@@ -1,0 +1,13 @@
+# Development notes stay private for now
+*.md
+.claude/
+
+# Builds and dependencies
+node_modules/
+dist/
+target/
+
+# Local
+.env*
+*.log
+.DS_Store
