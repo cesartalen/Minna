@@ -314,15 +314,17 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const { anchorNode: a, anchorOffset, focusNode: f, focusOffset } = getSelection()!;
     return a && f && root.contains(a) && root.contains(f) ? [a, anchorOffset, f, focusOffset] : null;
   }
+  /** Where the browser can write: in a line, and not in the name of a picture. */
+  const canWrite = (n: Node | null): boolean => !!n && n !== root && !pictures.has(n) && (lines.has(n) || canWrite(n.parentNode));
   /** Before anything is written: puts the caret back if the browser has moved it by itself. Tells whether it had. */
   function hold() {
     const now = points();
     const moved = !!held && root.contains(held[0]) && root.contains(held[2]) && !now?.every((x, i) => x === held![i]);
     if (moved) getSelection()!.setBaseAndExtent(...held!);
-    // Where the browser would write outside of the text, or take letters though none are chosen: the caret goes into its line.
+    // Or it would write outside of the text, or take letters though none are chosen.
     const s = points() && selection();
-    const line = (n: Node | null): boolean => !!n && n !== root && (lines.has(n) || line(n.parentNode));
-    if (!s || blocks[s.f.b]!.type === "hr" || (line(getSelection()!.anchorNode) && line(getSelection()!.focusNode) && (!s.empty || getSelection()!.isCollapsed))) return moved;
+    const { anchorNode, focusNode, isCollapsed } = getSelection()!;
+    if (!s || blocks[s.f.b]!.type === "hr" || (canWrite(anchorNode) && canWrite(focusNode) && (!s.empty || isCollapsed))) return moved;
     select(s.a, s.f, false);
     return true;
   }
@@ -909,8 +911,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (points()) saw();
     const s = selection();
     if (!s) return;
-    // In the name of a picture no key would do anything.
-    if (getSelection()!.isCollapsed && (s.picture || getSelection()!.anchorNode!.parentElement!.closest(".picture"))) select(s.f, s.f, false);
+    // Where it cannot write, the browser does not even tell of a key.
+    if (getSelection()!.isCollapsed && (s.picture || !canWrite(getSelection()!.anchorNode))) select(s.f, s.f, false);
     const b = blocks[s.f.b]!;
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();

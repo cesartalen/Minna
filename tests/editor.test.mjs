@@ -955,6 +955,15 @@ check("Enter over a drawn line and a table leaves no table without rows, and a c
   await page.waitForTimeout(60);
   assert.ok(!(await text()).includes("\u200b"));
 });
+check("a caret in the frame of a picture among words: keys and composed words come after it", async () => {
+  for (const [how, run] of [["keys", () => type("Z")], ["composed", async () => (await compose("に"))("Z")]])
+    for (const at of [".picture", ".picture > span"]) {
+      await mount(`a ${P} b\n`);
+      await page.evaluate((at) => getSelection().collapse(document.querySelector(`.ed ${at}`), 0), at);
+      await run();
+      assert.ok([`aZ ${P} b\n`, `a Z${P} b\n`, `a ${P}Z b\n`].includes(await text()), `${how} ${at}: ${await text()}`);
+    }
+});
 check("up from a table that begins the note: what is composed goes in a cell", async () => {
   await mount("| a | b |\n|---|---|\n| c | d |\n");
   await caret("a|");

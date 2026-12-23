@@ -90,11 +90,12 @@ export async function state() {
   const [from, to] = [offset(s.anchorNode, s.anchorOffset), offset(s.focusNode, s.focusOffset)];
   // A picture that stands alone is chosen, and it is seen.
   let [first, last] = from && to && (from[0] - to[0] || from[1] - to[1]) > 0 ? [to, from] : [from, to];
+  const drawn = !!s.focusNode && !linesOf(root).some((l) => l.contains(s.focusNode));
   // After a picture that stands alone the next line begins.
   if (first && last && first[0] < last[0] && first[1] && all[first[0]] === "\ufffc" && !linesOf(root)[first[0]]!.closest("table, pre")) first = [first[0] + 1, 0];
   // To the beginning of the next line is no more than the picture.
   const one = first && last && (first[0] === last[0] || (!first[1] && last[0] === first[0] + 1 && !last[1])) ? first[0] : -1;
-  const alone = all[one] === "\ufffc" && !linesOf(root)[one]!.closest("table, pre") ? one : -1;
+  const alone = !drawn && all[one] === "\ufffc" && !linesOf(root)[one]!.closest("table, pre") ? one : -1;
   const chosen = linesOf(root).findIndex((l) => l.querySelector(".chosen"));
   if (document.activeElement !== root) problems.push("the text has lost the keys");
   if (all.length && (!from || !to)) problems.push(`the caret is nowhere: ${s.anchorNode?.nodeName} ${s.anchorOffset} in ${s.anchorNode?.parentElement?.outerHTML.slice(0, 200)}`);
@@ -109,7 +110,7 @@ export async function state() {
     from,
     to,
     /** At a drawn line, which holds no letters. What is written there goes in a line of its own. */
-    drawn: !!s.focusNode && !linesOf(root).some((l) => l.contains(s.focusNode)),
+    drawn,
     problems,
     clashes: w.clashes.map((c) => c.theirs).join("\n"),
   };

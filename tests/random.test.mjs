@@ -259,7 +259,7 @@ async function round(seed, { page, cdp, errors }) {
       await page.waitForTimeout(5);
       if (during) await page.evaluate(() => R.settled());
       await look();
-      if (!during) return expect(was, [head + end + tail], letters, true), caret(was, [head + end], true, 0);
+      if (!during) return expect(was, [head + end + tail], letters, true), caret(was, [head + end], true, /^\ufffc?$/.test(head + tail) ? undefined : 0); // beside a picture that stands alone it gets a line
       const { before, after } = around(was, true);
       if (without(now.lines, word).replace(/ (?=[^ ]*$)/, "") !== letters([...before, head + end + tail, ...after]).replace(/ (?=[^ ]*$)/, "") && none(without(now.lines, word)) !== none(letters([...before, head + end + tail, ...after]))) wrong(`${word} came during a composition, and it is\n${JSON.stringify(now.lines)}\nand was\n${JSON.stringify(was.lines)}`);
       if (!now.lines.join("\n").includes(word) && !now.clashes.includes(word)) wrong(`${word} is gone`);
