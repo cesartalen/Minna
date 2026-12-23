@@ -123,7 +123,7 @@ export function fill(id = here()) {
   const open = opened();
   const { root } = openPage();
   if (id && id === open.beside?.id) return set({ wide: !open.wide });
-  if (open.fill) return unfill();
+  if (open.fill && (!id || id === open.fill)) return unfill();
   id ??= tree.leaves(root)[0]?.id;
   if (!id || (root?.t === "leaf" && openPage().layout === "tidy")) return;
   set({ fill: id });
