@@ -22,10 +22,11 @@
    * One leaf of a page, drawn by any layout: its frame, heading, menus, tabs, colour, form, the marks on what belongs to
    * what is chosen, and their number in the heading. It lies at `at` in the nearest positioned box, in pixels, heading included.
    *   <Sheet {leaf} at={{ x, y, w, h, z }}>…</Sheet>   children lie on top, for handles to size it by
+   * `unseen`: nobody can read it now, so its form keeps the size it had until somebody can.
    * In the page it is `[data-leaf="<id>"]`, its heading `[data-drag="leaf:<id>"]`.
    * A form can put `data-panel` on its outermost element: then the whole sheet, with its heading, is a strong colour with white text.
    */
-  let { leaf, at, beside = false, children }: { leaf: Leaf; at: Rect & { z?: number }; beside?: boolean; children?: Snippet } = $props();
+  let { leaf, at, beside = false, unseen = false, children }: { leaf: Leaf; at: Rect & { z?: number }; beside?: boolean; unseen?: boolean; children?: Snippet } = $props();
   const sheet = $derived(shown(leaf));
   const form = $derived(formOf(sheet));
   const open = $derived(opened());
@@ -63,10 +64,11 @@
   const room_ = () => ({ w: at.w, h: at.h - head() });
   let inner = $state.raw(untrack(room_));
   const follow = () => {
-    if (at.h > head() + 1) inner = room_();
+    if (at.h > head() + 1 && !unseen) inner = room_();
   };
   $effect(() => {
     const { w, h } = room_();
+    if (unseen) return;
     untrack(() => (w !== inner.w || h !== inner.h) && soon(follow));
   });
 
