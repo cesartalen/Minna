@@ -1,5 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod changes;
+mod files;
+mod folder;
+mod format;
+mod names;
+mod notes;
+mod plugins;
+mod repair;
+mod search;
+mod store;
+mod types;
+
 use std::{path::PathBuf, thread, time::Duration};
 use tauri::{Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, window::Color};
 

@@ -1,0 +1,487 @@
+//! The database of one folder: opening, schema, settings and the log. `Core` is the writing side, behind one lock.
+//! The page's questions are answered over a second connection (`connect`), so they never wait for a save or a first reading.
+
+use crate::{
+    names::{self, Names},
+    notes::Delta,
+    repair, search,
+    types::{Code, CoreError, LogEntry, Parts, Problem, R, Repaired, fail},
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const VERSION: i64 = 1;
+
+const SCHEMA: &str = "
+CREATE TABLE note(
+  id INTEGER PRIMARY KEY,
+  path TEXT NOT NULL,               -- as on disk, with '/' and ending
+  key TEXT NOT NULL,                -- names::key(path): capital letters do not matter
+  gone INTEGER NOT NULL DEFAULT 0,
+  mtime INTEGER NOT NULL,           -- nanoseconds; -1: read again at the next look
+  size INTEGER NOT NULL,
+  head INTEGER NOT NULL DEFAULT 0,  -- the newest version; 0: not read yet
+  born TEXT NOT NULL,               -- day first seen from the file's own dates
+  moved INTEGER,                    -- the note that took over when this one was moved and edited
+  was TEXT NOT NULL DEFAULT '[]',   -- earlier paths that no other note has taken since, as JSON
+  info TEXT NOT NULL,               -- types::Note as JSON, see there
+  content BLOB NOT NULL);           -- newest text, exact bytes; last, so lists do not read it
+CREATE UNIQUE INDEX note_key ON note(key) WHERE gone=0;
+CREATE INDEX note_gone ON note(key) WHERE gone=1;
+-- A change is what `undo` takes: all versions with the same `change`, which is the id its first version had. Never reused.
+-- One sitting of saves (each save replaces the row before it and takes over its `change`), a rename with the references it
+-- updated, what one run did to one note, or a note moved and edited outside (the removal and the new note).
+CREATE TABLE version(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, note INTEGER NOT NULL, at INTEGER NOT NULL,
+  run INTEGER NOT NULL,             -- outside: the change that began the run. Otherwise the same as `change`
+  change INTEGER NOT NULL,
+  author TEXT NOT NULL,             -- user, outside, undo, found
+  undoes INTEGER,                   -- the change this one undid
+  old_path TEXT, old_gone INTEGER NOT NULL, -- the state before; null: there was no note
+  pre INTEGER NOT NULL, suf INTEGER NOT NULL, mid BLOB NOT NULL); -- old = new[..pre] + mid + new[len-suf..]
+CREATE INDEX version_note ON version(note, id);
+CREATE INDEX version_run ON version(run);
+CREATE INDEX version_change ON version(change);
+CREATE INDEX version_undoes ON version(undoes) WHERE undoes IS NOT NULL;
+CREATE INDEX version_outside ON version(id) WHERE author='outside';
+CREATE TABLE unsaved(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, base BLOB, content BLOB NOT NULL,
+  at INTEGER NOT NULL, stuck INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE question(id INTEGER PRIMARY KEY AUTOINCREMENT, note INTEGER NOT NULL, gone INTEGER NOT NULL, info TEXT NOT NULL);
+CREATE INDEX question_note ON question(note);
+CREATE TABLE log(id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE INDEX log_owner ON log(owner, id);
+CREATE TABLE setting(owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(owner, key)) WITHOUT ROWID;
+CREATE TABLE plugin(id TEXT PRIMARY KEY, state TEXT NOT NULL, rev INTEGER NOT NULL, since INTEGER);
+CREATE TABLE plugin_file(id TEXT NOT NULL, name TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(id, name));
+";
+
+/// What is kept in memory about a file that is there now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub id: i64,
+    pub path: String,
+    pub head: i64,
+    pub mtime: i64,
+    pub size: u64,
+    pub was: Vec<String>,
+    /// References as written, from `info`.
+    pub near: Vec<String>,
+    pub problem: Problem,
+}
+
+pub struct Core {
+    /// The folder's real path, `\\?\` on Windows, so long paths work.
+    pub root: PathBuf,
+    /// Where this folder's database is.
+    pub dir: PathBuf,
+    pub folder_id: String,
+    pub db: Connection,
+    pub repaired: Repaired,
+    /// Every file that is there, Minna's own too, by `names::key`. Equal to the table `note` where `gone=0`.
+    pub files: HashMap<String, Row>,
+    pub names: Names,
+    pub parts: Parts,
+    /// The first reading is complete: from now on, what others write is `outside`, not `found`.
+    pub indexed: bool,
+    /// What has changed since the page was last told.
+    pub(crate) delta: Delta,
+    /// Who had this path before: key to note. The same as all `was` together.
+    pub(crate) earlier: HashMap<String, i64>,
+    /// Files not found at the last look. Only a second miss counts.
+    pub(crate) missing: HashSet<String>,
+    /// Rows in `unsaved` whose text the page has in hand, since it was told so.
+    pub(crate) told: HashSet<i64>,
+    #[cfg(test)]
+    pub(crate) test: crate::notes::Test,
+    _lock: fs::File,
+}
+
+/// Milliseconds since 1970.
+fn clock() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |d| d.as_millis() as i64)
+}
+
+impl Core {
+    pub fn now(&self) -> i64 {
+        #[cfg(test)]
+        if let Some(at) = self.test.clock {
+            return at;
+        }
+        clock()
+    }
+
+    /// Reads into memory what the database says. Also after a failed transaction, when memory may be ahead of it.
+    pub(crate) fn reload(&mut self) -> R<()> {
+        #[derive(Deserialize)]
+        struct Info {
+            near: Vec<String>,
+            problem: Problem,
+        }
+        self.files.clear();
+        self.earlier.clear();
+        let mut query = self
+            .db
+            .prepare_cached("SELECT id,path,key,head,mtime,size,was,info FROM note WHERE gone=0")?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let info: Info = serde_json::from_str(row.get_ref(7)?.as_str().map_err(odd)?)?;
+            let id = row.get(0)?;
+            let was: Vec<String> = serde_json::from_str(row.get_ref(6)?.as_str().map_err(odd)?)?;
+            for path in &was {
+                self.earlier.insert(names::key(path), id);
+            }
+            let file = Row {
+                id,
+                path: row.get(1)?,
+                head: row.get(3)?,
+                mtime: row.get(4)?,
+                size: row.get::<_, i64>(5)? as u64,
+                was,
+                near: info.near,
+                problem: info.problem,
+            };
+            self.files.insert(row.get(2)?, file);
+        }
+        drop(rows);
+        drop(query);
+        self.names = Names::of(self.files.values().map(|r| (&*r.path, &*r.was)));
+        self.indexed = get(&self.db, "core", "indexed")?.is_some();
+        Ok(())
+    }
+}
+
+fn odd(error: impl std::fmt::Display) -> CoreError {
+    fail(Code::Inside, format!("database: {error}"))
+}
+
+/// A connection to a database, which is made or brought up to date if needed. Error `newer` if a newer Minna made it.
+pub fn connect(path: &Path) -> R<Connection> {
+    let db = Connection::open(path)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.set_prepared_statement_cache_capacity(64);
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version > VERSION {
+        return Err(fail(
+            Code::Newer,
+            format!("the database has version {version}"),
+        ));
+    }
+    db.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;",
+    )?;
+    // Tests imitate a stopped program, never a power cut, and make thousands of databases.
+    #[cfg(test)]
+    db.execute_batch("PRAGMA synchronous=OFF")?;
+    if version == 0 {
+        // Everything or nothing: a stop halfway leaves an empty database with version 0.
+        db.execute_batch(&format!(
+            "BEGIN IMMEDIATE; {SCHEMA} {} PRAGMA user_version={VERSION}; COMMIT;",
+            search::SCHEMA
+        ))?;
+    }
+    Ok(db)
+}
+
+/// Opens a folder and its database. Looks at nothing else in the folder: `recover`, then `look`, come after.
+pub fn open(data: &Path, folder: &Path) -> R<Core> {
+    let away = |e: std::io::Error| fail(Code::Folder, format!("{}: {e}", folder.display()));
+    let root = fs::canonicalize(folder).map_err(away)?;
+    if !root.is_dir() {
+        return Err(fail(Code::Folder, "not a folder"));
+    }
+    let tmp = names::inside(&root, ".minna/tmp/x")?;
+    fs::create_dir_all(tmp.parent().unwrap_or(&root)).map_err(away)?;
+    let mut id = match read_id(&root) {
+        Some(id) => id,
+        None => write_id(&root)?,
+    };
+    let mut dir = data.join("folders").join(&id);
+    // The same id in two places that both exist: this one is a copy, and must not share the other's history.
+    if let Ok(other) = fs::read_to_string(dir.join("folder"))
+        && let Ok(other) = fs::canonicalize(other)
+        && other != root
+        && read_id(&other).as_ref() == Some(&id)
+    {
+        id = write_id(&root)?;
+        dir = data.join("folders").join(&id);
+    }
+    fs::create_dir_all(&dir)?;
+    let lock = fs::File::create(dir.join("lock"))?;
+    if lock.try_lock().is_err() {
+        return Err(fail(Code::Running, "another Minna has this folder open"));
+    }
+    fs::write(dir.join("folder"), root.to_string_lossy().as_bytes())?;
+    let (db, repaired) = repair::open(&dir)?;
+    let mut core = Core {
+        root,
+        dir,
+        folder_id: id,
+        db,
+        repaired,
+        files: HashMap::new(),
+        names: Names::default(),
+        parts: Parts::default(),
+        indexed: false,
+        delta: Delta::default(),
+        earlier: HashMap::new(),
+        missing: HashSet::new(),
+        told: HashSet::new(),
+        #[cfg(test)]
+        test: Default::default(),
+        _lock: lock,
+    };
+    core.reload()?;
+    core.parts = parts(&core.db)?;
+    Ok(core)
+}
+
+/// The id of a folder, from `.minna/id`. It becomes part of a path, so only what we could have written counts.
+pub fn read_id(root: &Path) -> Option<String> {
+    let id = fs::read_to_string(root.join(".minna").join("id")).ok()?;
+    let id = id.trim();
+    let good = id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit());
+    good.then(|| id.to_lowercase())
+}
+
+fn write_id(root: &Path) -> R<String> {
+    use std::hash::{BuildHasher, RandomState};
+    // RandomState is seeded by the system, so two computers do not choose the same.
+    let id = format!("{:016x}", RandomState::new().hash_one(clock()));
+    fs::write(root.join(".minna").join("id"), &id)?;
+    Ok(id)
+}
+
+/// The parts as `.minna/parts.md` has them, or one per folder at the top.
+pub fn parts(db: &Connection) -> R<Parts> {
+    let file: Option<(i64, Vec<u8>)> = db
+        .prepare_cached("SELECT head,content FROM note WHERE key='.minna/parts.md' AND gone=0")?
+        .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let mut top: Vec<String> = vec![];
+    let mut query = db.prepare_cached(
+        "SELECT DISTINCT substr(path, 1, instr(path,'/')-1) FROM note WHERE gone=0 AND instr(path,'/')>1 AND path NOT LIKE '.%'",
+    )?;
+    for name in query.query_map([], |r| r.get::<_, String>(0))? {
+        top.push(name?);
+    }
+    top.sort_by_key(|n| n.to_lowercase());
+    let text = file
+        .as_ref()
+        .and_then(|f| crate::files::decode(&f.1))
+        .map(|d| d.0);
+    let mut parts = crate::format::parts(text.as_deref(), &top);
+    parts.head = file.map_or(0, |f| f.0);
+    Ok(parts)
+}
+
+/// A day in the person's own time zone.
+pub fn day(db: &Connection, seconds: i64) -> R<String> {
+    let day: Option<String> = db
+        .prepare_cached("SELECT date(?, 'unixepoch', 'localtime')")?
+        .query_row([seconds], |r| r.get(0))?;
+    Ok(day.unwrap_or_else(|| "1970-01-01".into()))
+}
+
+// ---- settings and the log. Owner "core" is for ourselves.
+
+pub fn get(db: &Connection, owner: &str, key: &str) -> R<Option<String>> {
+    let value = db
+        .prepare_cached("SELECT value FROM setting WHERE owner=? AND key=?")?
+        .query_row([owner, key], |r| r.get(0))
+        .optional()?;
+    Ok(value)
+}
+
+pub fn set(db: &Connection, owner: &str, key: &str, value: Option<&str>) -> R<()> {
+    match value {
+        Some(value) => db
+            .prepare_cached("INSERT OR REPLACE INTO setting VALUES(?,?,?)")?
+            .execute([owner, key, value])?,
+        None => db
+            .prepare_cached("DELETE FROM setting WHERE owner=? AND key=?")?
+            .execute([owner, key])?,
+    };
+    Ok(())
+}
+
+fn not_ours(owner: &str) -> R<()> {
+    if owner.is_empty() || owner == "core" {
+        return Err(fail(
+            Code::Name,
+            format!("{owner:?} is not an owner of settings or a log"),
+        ));
+    }
+    Ok(())
+}
+
+pub fn settings(db: &Connection, owner: &str) -> R<serde_json::Map<String, serde_json::Value>> {
+    not_ours(owner)?;
+    let mut query = db.prepare_cached("SELECT key,value FROM setting WHERE owner=?")?;
+    let mut rows = query.query([owner])?;
+    let mut all = serde_json::Map::new();
+    while let Some(row) = rows.next()? {
+        all.insert(
+            row.get(0)?,
+            serde_json::from_str(&row.get::<_, String>(1)?)?,
+        );
+    }
+    Ok(all)
+}
+
+pub fn set_setting(db: &Connection, owner: &str, key: &str, value: &serde_json::Value) -> R<()> {
+    not_ours(owner)?;
+    if value.is_null() {
+        return set(db, owner, key, None);
+    }
+    let text = value.to_string();
+    if text.len() > 1_000_000 {
+        return Err(fail(Code::Big, "a setting may be 1 MB"));
+    }
+    set(db, owner, key, Some(&text))
+}
+
+pub fn log_append(
+    db: &Connection,
+    owner: &str,
+    entries: Vec<serde_json::Value>,
+) -> R<Vec<LogEntry>> {
+    not_ours(owner)?;
+    let texts: Vec<String> = entries.iter().map(|e| e.to_string()).collect();
+    if texts.iter().any(|t| t.len() > 64 * 1024) {
+        return Err(fail(Code::Big, "an entry may be 64 kB"));
+    }
+    let at = clock();
+    let all = db.unchecked_transaction()?;
+    let mut done = vec![];
+    for (data, text) in entries.into_iter().zip(texts) {
+        db.prepare_cached("INSERT INTO log(owner,at,data) VALUES(?,?,?)")?
+            .execute(params![owner, at, text])?;
+        done.push(LogEntry {
+            id: db.last_insert_rowid(),
+            at,
+            data,
+        });
+    }
+    all.commit()?;
+    Ok(done)
+}
+
+pub fn log_read(db: &Connection, owner: &str, after: i64) -> R<Vec<LogEntry>> {
+    not_ours(owner)?;
+    let mut query = db.prepare_cached(
+        "SELECT id,at,data FROM log WHERE owner=? AND id>? ORDER BY id LIMIT 20000",
+    )?;
+    let mut rows = query.query(params![owner, after])?;
+    let mut all = vec![];
+    while let Some(row) = rows.next()? {
+        all.push(LogEntry {
+            id: row.get(0)?,
+            at: row.get(1)?,
+            data: serde_json::from_str(&row.get::<_, String>(2)?)?,
+        });
+    }
+    Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notes::tests::Bench;
+    use serde_json::json;
+
+    #[test]
+    fn an_older_empty_and_a_newer_database() {
+        let bench = Bench::new("versions");
+        let dir = bench.base.join("db");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("minna.db");
+        connect(&path).unwrap();
+        connect(&path)
+            .unwrap()
+            .execute_batch("PRAGMA user_version=99")
+            .unwrap();
+        let before = fs::read(&path).unwrap();
+        assert_eq!(connect(&path).unwrap_err().code, Code::Newer);
+        assert_eq!(before, fs::read(&path).unwrap());
+    }
+
+    #[test]
+    fn one_folder_is_open_once_and_a_copy_gets_its_own_id() {
+        let bench = Bench::new("twice");
+        let first = bench.open();
+        let again = open(&bench.data(), &bench.root()).err();
+        assert_eq!(again.unwrap().code, Code::Running);
+        let id = first.folder_id.clone();
+        drop(first);
+        assert_eq!(bench.open().folder_id, id);
+
+        let copy = bench.base.join("copy");
+        fs::create_dir_all(copy.join(".minna")).unwrap();
+        fs::copy(bench.root().join(".minna/id"), copy.join(".minna/id")).unwrap();
+        let other = open(&bench.data(), &copy).unwrap();
+        assert_ne!(other.folder_id, id);
+        drop(other);
+
+        // Moved, not copied: the same id, so the same history.
+        let moved = bench.base.join("moved");
+        fs::rename(bench.root(), &moved).unwrap();
+        assert_eq!(open(&bench.data(), &moved).unwrap().folder_id, id);
+    }
+
+    #[test]
+    fn an_id_from_the_folder_cannot_lead_elsewhere() {
+        let bench = Bench::new("bad-id");
+        fs::create_dir_all(bench.root().join(".minna")).unwrap();
+        for bad in ["..\\..\\..\\evil", "", "0123", "0123456789abcde/"] {
+            fs::write(bench.root().join(".minna/id"), bad).unwrap();
+            let core = bench.open();
+            assert_eq!(core.folder_id.len(), 16);
+            assert!(core.dir.starts_with(bench.data().join("folders")));
+        }
+    }
+
+    #[test]
+    fn a_missing_folder_is_not_made() {
+        let bench = Bench::new("missing");
+        let gone = bench.base.join("no such");
+        assert_eq!(open(&bench.data(), &gone).err().unwrap().code, Code::Folder);
+        assert!(!gone.exists());
+    }
+
+    #[test]
+    fn settings_and_log() {
+        let bench = Bench::new("settings");
+        let db = bench.open().db;
+        set_setting(&db, "app", "look", &json!({"ink": 1})).unwrap();
+        set_setting(&db, "app", "look", &json!([1, null])).unwrap();
+        set_setting(&db, "lamp", "look", &json!("x")).unwrap();
+        assert_eq!(
+            json!(settings(&db, "app").unwrap()),
+            json!({"look": [1, null]})
+        );
+        set_setting(&db, "app", "look", &json!(null)).unwrap();
+        assert_eq!(json!(settings(&db, "app").unwrap()), json!({}));
+        let big = json!("x".repeat(1_000_001));
+        assert_eq!(
+            set_setting(&db, "app", "big", &big).unwrap_err().code,
+            Code::Big
+        );
+        assert_eq!(settings(&db, "core").unwrap_err().code, Code::Name);
+
+        let a = log_append(&db, "cards", vec![json!({"g": 1}), json!(2)]).unwrap();
+        log_append(&db, "other", vec![json!(3)]).unwrap();
+        assert_eq!(log_read(&db, "cards", 0).unwrap(), a);
+        assert_eq!(log_read(&db, "cards", a[0].id).unwrap(), a[1..]);
+        let refused = log_append(&db, "cards", vec![json!(1), json!("x".repeat(70_000))]);
+        assert_eq!(refused.unwrap_err().code, Code::Big);
+        assert_eq!(log_read(&db, "cards", 0).unwrap().len(), 2);
+    }
+}
