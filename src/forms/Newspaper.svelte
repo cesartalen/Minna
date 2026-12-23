@@ -6,7 +6,7 @@
   import { lift, notesOf, placed, to } from "./about.ts";
   import Brief from "./Brief.svelte";
   import Empty from "./Empty.svelte";
-  import { level, rove } from "./fit.ts";
+  import { letters, level, rove } from "./fit.ts";
   import Later from "./Later.svelte";
   import Picture from "./Picture.svelte";
   import Poster from "./Poster.svelte";
@@ -33,27 +33,25 @@
 
   // Beside a long lead there is room for more stories, and under a short one too. One is placed at a time, until both end at about the same height.
   const wide = $derived(w / zoom() >= 760 && rest.length > 0);
-  let places = $state.raw<("beside" | "under")[]>([]);
-  /** With no more stories to place, those beside say more. If that is still too little, all of them go below instead. */
-  let gap = $state<"" | "say more" | "below">("");
+  interface Laid { for: unknown; places: ("beside" | "under")[]; /** With no more to place, those beside say more. If that is still too little, all of them go below. */ gap: "" | "say more" | "below" }
+  let arrived = $state(false);
+  letters.finally(() => (arrived = true));
+  const room = $derived({ w, rest, body, arrived });
+  let last = $state.raw<Laid>();
+  const laid = $derived<Laid>(last?.for === room ? last : { for: room, places: ["beside"], gap: "" });
+  const { places, gap } = $derived(laid);
   let front: HTMLElement | undefined = $state();
-  const at = (n: Note) => places[rest.indexOf(n)];
-  $effect.pre(() => {
-    void [w, rest, body];
-    places = ["beside"];
-    gap = "";
-  });
   $effect(() => {
-    void [places, gap];
     if (!wide || gap === "below" || !front) return;
     const [left, right] = [...front.children].map((column) => column.lastElementChild!.getBoundingClientRect().bottom) as [number, number];
-    const next = rest[places.length];
+    const next = places.length < 12 ? rest[places.length] : undefined;
     if (left - right > 110) {
-      if (next && places.length < 12) places = [...places, "beside"];
-      else if (!gap) gap = "say more";
-      else if (left - right > 260) gap = "below";
-    } else if (right - left > 170 && next && (!paper || next.date === day) && places.length < 12) places = [...places, "under"];
+      if (next) last = { ...laid, places: [...places, "beside"] };
+      else if (!gap) last = { ...laid, gap: "say more" };
+      else if (left - right > 260) last = { ...laid, gap: "below" };
+    } else if (right - left > 170 && next && (!paper || next.date === day)) last = { ...laid, places: [...places, "under"] };
   });
+  const at = (n: Note) => places[rest.indexOf(n)];
   const beside = $derived(rest.filter((n) => at(n) === "beside"));
   const under = $derived(rest.filter((n) => at(n) === "under"));
   const left = $derived(!wide || gap === "below" ? rest : rest.slice(places.length));
@@ -109,14 +107,14 @@
     </div>
   </Brief>
 {:else}
-  <Scroll {sheet} name="newspaper" {w} {h} of={[all, body, places, gap]} ready={text !== undefined}>
+  <Scroll {sheet} name="newspaper" scales={[1.9, 1.7, 1.5, 1.4, 1.3, 1.2, 1.1, 1.05]} {w} {h} of={[all, body, places, gap]} ready={text !== undefined}>
     <div class="np full" {@attach rove}>
       <header>
         <h3>{date(day, { weekday: "long", day: "numeric", month: "long" })}</h3>
         <span class="quiet">{paper ? count : part?.about ? `${all.length === 1 ? "1 thing" : `${all.length} things`}, gathered for you` : "Newest first"}</span>
       </header>
       <div class={["front", { wide: wide && gap !== "below" }]} bind:this={front}>
-        <div class="lead">
+        <div class="lead" data-column>
           <h2>{@render title(top, 52)}</h2>
           {#if top.gist}<p class="gist">{top.gist}</p>{/if}
           <p class="by">{@render by(top)}</p>
@@ -128,7 +126,7 @@
           {#if wide && gap !== "below" && under.length}<div class="under">{#each under as n (n.id)}{@render small(n)}{/each}</div>{/if}
         </div>
         {#if wide && gap !== "below"}
-          <div class="side">
+          <div class="side" data-column>
             {#each beside as n (n.id)}
               {#if old(n)}<h3 class="earlier">{back}</h3>{/if}
               {@render small(n, gap === "say more")}
@@ -150,7 +148,7 @@
 {#snippet drawing()}<div class="foot"><Picture note={top!} /></div>{/snippet}
 
 <style>
-  h2, h3 { font-family: Head, "Arial Narrow", sans-serif; font-weight: 850; line-height: .92; letter-spacing: -.005em; text-wrap: balance; overflow-wrap: break-word; }
+  h2, h3 { font-family: Head, "Arial Narrow", sans-serif; font-weight: 850; line-height: .92; letter-spacing: -.005em; text-wrap: balance; overflow-wrap: anywhere; }
   h2 button, h3 button { font-size: calc(1em * var(--tight, 1)); border-radius: 0; }
   :is(h2, h3) button:hover { text-decoration: underline; text-decoration-thickness: .05em; text-underline-offset: .08em; }
   p { font: 400 17px/1.5 "Text Serif", Georgia, serif; }
@@ -161,17 +159,18 @@
   /* In short */
   .brief h2 { font-size: clamp(38px, min(10.4cqi, 19cqh), 118px); font-weight: 900; }
   .brief .gist { font-size: 18px; }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; border-top: 1px solid var(--ink); margin-top: 14px; padding-top: 11px; }
-  .two > div { padding-top: var(--air, 0px); }
+  .two { display: flex; flex-wrap: wrap; gap: 14px 24px; border-top: 1px solid var(--ink); margin-top: 14px; padding-top: 11px; }
+  .two > div { flex: 1 1 calc(50% - 12px); padding-top: var(--air, 0px); }
   .two h3 { font-size: clamp(23px, 4.4cqi, 34px); font-weight: 800; }
   /* The picture takes whatever room is left, out to the edges. */
   .foot { flex: 1 1 0; min-height: 0; display: flex; margin: 14px calc(-1 * var(--p)) calc(var(--p) * -.7); }
   @container (min-height: 308px) { .foot { min-height: min(19.5cqi, 34cqh); } }
-  @container (max-width: 400px) { .two { grid-template-columns: 1fr; } }
+  @container (max-width: 400px) { .two > div { flex-basis: 100%; } }
   @container (min-width: 620px) and (max-height: 300px) {
     .brief { display: grid; grid-template-columns: 1.7fr 1fr; gap: 0 28px; align-content: start; }
     .brief h2 { font-size: clamp(38px, 7cqi, 90px); }
-    .two { grid-template-columns: 1fr; align-content: start; gap: 12px; margin: 0; padding: 0 0 0 24px; border: 0; border-left: 1px solid var(--ink); }
+    .two { flex-direction: column; flex-wrap: nowrap; gap: 12px; margin: 0; padding: 0 0 0 24px; border: 0; border-left: 1px solid var(--ink); }
+    .two > div { flex: none; }
   }
 
   /* All of it */
@@ -186,7 +185,9 @@
   .body { margin-top: 16px; }
   .body p + p { margin-top: .55em; }
   .columns { columns: 2; column-gap: 28px; }
+  /* Side by side, lines lie at the same height. */
   .columns p { break-inside: avoid; }
+  .columns p + p { text-indent: 1.3em; margin: 0; }
   .wide { display: grid; grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr); gap: 0 28px; }
   .side { min-width: 0; border-left: 1px solid var(--ink); padding-left: 28px; }
   .side article { padding: 16px 0 22px; }

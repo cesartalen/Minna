@@ -90,7 +90,7 @@
 
 {#snippet hero(q: Question)}
   <p class="when">{from === q.front ? "" : from}</p>
-  <p class="big" {lang} style:font-weight={speech ? weight(q) : undefined} style:--tight={tight(q.front, 30, size === "full" ? 1 : 1.3)}><button data-note={leads(q)} onclick={() => say(q)}>{q.front}</button></p>
+  <p class="big" {lang} style:font-weight={speech ? weight(q) : undefined} style:--tight={tight(q.front, 30, 1.3)}><button data-note={leads(q)} onclick={() => say(q)}>{q.front}</button></p>
   <p class="answer" aria-live="polite">{#if shown}<span>{q.back}</span>{/if}</p>
   <div class="acts">
     {#if shown && cards.length > 1}<button class="btn" onclick={() => { turn = (turn + 1) % cards.length; shown = false; }}>Another one</button>
@@ -122,12 +122,12 @@
   {/each}
 {/snippet}
 
-{#if questions.all.length && !card}
-  <Empty {sheet} {w} {h} title={own.length ? "No questions yet" : undefined} text={own.length ? "Questions and phrases in these notes show up here." : undefined} />
-{:else if size === "poster" && card}
+{#if !card}
+  <Empty {sheet} {w} {h} ready={!own.length || questions.all.length > 0} title={own.length ? "No questions yet" : undefined} text={own.length ? "Questions and phrases in these notes show up here." : undefined} />
+{:else if size === "poster"}
   <Poster {sheet} {w} {h} text={card.front} panel {lang} />
-{:else if size !== "full" || !card}
-  <Form panel {ready}><div class="hero brief" {@attach shrink(now(w, h, card, shown))}>{#if card}{@render hero(card)}{/if}</div></Form>
+{:else if size !== "full"}
+  <Form panel {ready}><div class="hero brief" {@attach shrink(now(w, h, card, shown))}>{@render hero(card)}</div></Form>
 {:else}
   <Scroll {sheet} name="phrasebook" {w} {h} of={[mine, own, conversations, shown]} {ready} scales={[]}>
     <div class="book">
@@ -185,7 +185,7 @@
 
   /* First in the book */
   .book { min-height: 100cqh; display: flex; flex-direction: column; padding-bottom: 56px; }
-  .book .hero { --big: clamp(36px, 7.6cqi, 80px); flex: 1 0 auto; min-height: 300px; max-height: 620px; margin: 0 calc(-1 * var(--p)); padding: 26px var(--p) 28px; }
+  .book .hero { --big: clamp(36px, 7.6cqi, 96px); flex: 1 0 auto; min-height: 300px; max-height: 620px; margin: 0 calc(-1 * var(--p)); padding: 26px var(--p) 28px; }
   .bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 16px; padding: 28px 0 0; }
   h2 { font-size: 24px; line-height: 30px; font-weight: 650; letter-spacing: -.02em; }
   section { padding-top: 26px; display: grid; gap: 4px 32px; }

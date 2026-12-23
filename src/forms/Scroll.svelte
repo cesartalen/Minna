@@ -2,7 +2,7 @@
   import { untrack, type Snippet } from "svelte";
   import { app, remember } from "../state.svelte.ts";
   import type { Sheet } from "../types.ts";
-  import { fill, now, whole } from "./fit.ts";
+  import { fill, now, unclip, whole } from "./fit.ts";
   import Form from "./Form.svelte";
   /** Everything a form has to say. It remembers where it was, and stops at whole lines. */
   interface Props {
@@ -19,7 +19,7 @@
 
   function onscroll(e: Event) {
     const box = e.currentTarget as HTMLElement;
-    if (box.style.clipPath) box.style.clipPath = "";
+    unclip(box);
     onmove?.(box);
     clearTimeout(rest);
     rest = setTimeout(() => {

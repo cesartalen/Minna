@@ -106,7 +106,7 @@
     </div>
   </Brief>
 {:else}
-  <Scroll {sheet} name="year" {w} {h} of={[months, year]} {ready} {onmove} scales={[1.2, 1.1]}>
+  <Scroll {sheet} name="year" {w} {h} of={[months, year]} {ready} {onmove} scales={[1.4, 1.3, 1.2, 1.1]}>
     <div class="year" bind:this={list} {@attach rove}>
       <div class="top">{@render strip()}</div>
       {#if news.length}<p class="also news">In the news: {#each news.slice(0, 6) as n, i (n.id)}{i ? ", " : ""}<button class="link" {...to(n)}>{n.title}</button>{/each}</p>{/if}

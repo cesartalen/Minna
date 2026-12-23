@@ -5,11 +5,11 @@
   import { now, shrink } from "./fit.ts";
   import Form from "./Form.svelte";
   /** A part with nothing in it yet, or with nothing that suits the form. */
-  let { sheet, w, h, title = "Nothing here yet", text }: { sheet: Sheet; w: number; h: number; title?: string; text?: string } = $props();
+  let { sheet, w, h, ready, title = "Nothing here yet", text }: { sheet: Sheet; w: number; h: number; ready?: boolean; title?: string; text?: string } = $props();
   const part = $derived(notes.part(sheet.part ?? ""));
 </script>
 
-<Form>
+<Form {ready}>
   <div class="empty" {@attach shrink(now(w, h, title, text))}>
     <h2>{title}</h2>
     <p>{text ?? (part ? `Notes about “${part.about || part.title}” gather here as you write them.` : "Your notes gather here as you write them.")}</p>

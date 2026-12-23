@@ -26,6 +26,11 @@ export const least = (form: Name): Size => {
 
 // ------------------------------------------------------------------ when to fit
 
+/** Nothing can be measured before the letters are here, and they are asked for at once. */
+export const letters = Promise.all(["Mona", "Head", '"Text Serif"'].map((face) => document.fonts.load(`16px ${face}`)));
+let here = false;
+letters.finally(() => (here = true));
+
 /** What a fitting depends on: the size, the look, and whatever else is in the sheet. */
 export const now = (w: number, h: number, ...more: unknown[]) => [w, h, app.arrangement.look, ...more];
 const last = new WeakMap<Element, { at: number; deps: unknown[] }>();
@@ -40,7 +45,7 @@ function settle(el: HTMLElement, deps: unknown[], fit: (quick: boolean) => void)
   const all = () => gone || fit(false);
   fit(pulled);
   const timer = pulled ? setTimeout(all, 140) : undefined;
-  if (document.fonts.status === "loading") document.fonts.ready.then(all);
+  if (!here) letters.finally(all);
   return () => {
     gone = true;
     clearTimeout(timer);
@@ -56,6 +61,7 @@ const overflows = (el: Element) => el.scrollHeight > el.clientHeight + 1;
 /**
  * Shows as many `data-opt` as fit whole, the first ones first, in the largest letters that lose none of them.
  * `data-more` appears where there is room left, `data-yield` gives way when it would be alone, `data-group` hides with its contents.
+ * What follows with a `data-count` leads to the rest, and goes when that many are shown.
  * `none` runs when not even the first fits: then one line says it better.
  */
 export const trim =
@@ -67,6 +73,7 @@ export const trim =
     const extra = find(box, "[data-more]");
     const groups = find(box, "[data-group]");
     const yields = box.querySelector<HTMLElement>("[data-yield]");
+    const foot = box.nextElementSibling?.matches("[data-count]") ? (box.nextElementSibling as HTMLElement) : undefined;
     const seen = () => all.filter((e) => !e.hidden);
 
     function cut(scale: number, alone = false): number {
@@ -95,15 +102,16 @@ export const trim =
     return settle(box, deps, (quick) => {
       if (quick) return void cut(Number(box.style.getPropertyValue("--g")) || 1);
       box.style.setProperty("--air", "0px");
+      if (foot) foot.hidden = false;
       let [best, most, tried] = [1, cut(1), 1];
       for (const scale of scales) {
         if (scale > 1.06 && best < scale - 0.17) break;
         const count = cut((tried = scale));
         if (count > most || (count === most && scale > 1)) [best, most] = [scale, count];
       }
-      // Other letters are on their way, and may be narrower.
-      if (all.length && most < 1) return document.fonts.status === "loading" ? undefined : none();
+      if (all.length && most < 1) return here ? none() : undefined;
       if (tried !== best) cut(best);
+      if (foot) foot.hidden = seen().length >= Number(foot.dataset.count);
       reveal(box, extra);
       share(box, seen(), air);
     });
@@ -136,6 +144,8 @@ export const grow =
   (box) =>
     settle(box, deps, () => {
       const text = box.firstElementChild as HTMLElement;
+      text.style.webkitLineClamp = "";
+      text.style.overflowWrap = "normal"; // letters get smaller before a word is broken
       const fits = (size: number) => ((text.style.fontSize = `${size}px`), text.offsetHeight <= box.clientHeight && text.scrollWidth <= box.clientWidth);
       let [low, high] = [12, most];
       while (high - low > 1) {
@@ -145,6 +155,7 @@ export const grow =
       }
       fits(Math.floor(low));
       // Even the smallest letters may be too many: then as many whole lines as there is room for.
+      text.style.overflowWrap = "";
       const line = parseFloat(getComputedStyle(text).lineHeight);
       text.style.webkitLineClamp = `${Math.max(1, Math.floor(box.clientHeight / line))}`;
     });
@@ -171,9 +182,9 @@ export const fill =
       for (const e of extra) e.hidden = true;
       if (!overflows(box)) {
         reveal(box, extra);
-        for (const scale of scales) {
+        for (const scale of scales.filter((s) => box.clientWidth / s >= 380)) {
           text.style.zoom = `${scale}`;
-          if (!overflows(box) && box.scrollWidth <= box.clientWidth) break;
+          if (!overflows(box)) break;
           text.style.zoom = "";
         }
       }
@@ -181,43 +192,54 @@ export const fill =
     });
   };
 
-/** Never half a line at the foot of what scrolls: at rest, a last line that would be cut is left out. */
+/**
+ * Never half a line at the foot of what scrolls: at rest, a last line that would be cut is left out.
+ * Text side by side does not share its lines, so each `data-column` ends where it suits it.
+ */
 export function whole(box: HTMLElement) {
-  box.style.clipPath = "";
+  unclip(box);
+  const edge = box.getBoundingClientRect();
   // A drawing in the way of the edge ends there instead.
   for (const e of find(box, "[data-stretch]")) {
     e.style.height = "";
-    const [r, b] = [e.getBoundingClientRect(), box.getBoundingClientRect()];
+    const r = e.getBoundingClientRect();
     const scale = r.height / e.offsetHeight || 1;
-    if (!box.scrollTop && r.top + 90 * scale < b.bottom && r.bottom > b.bottom) e.style.height = `${(b.bottom - r.top) / scale}px`;
+    if (!box.scrollTop && r.top + 90 * scale < edge.bottom && r.bottom > edge.bottom) e.style.height = `${(edge.bottom - r.top) / scale}px`;
   }
   if (box.scrollHeight - box.scrollTop - box.clientHeight < 3) return;
-  const edge = box.getBoundingClientRect();
-  const near = edge.bottom - 160;
+  const columns = find(box, "[data-column]").filter((e) => e.getBoundingClientRect().bottom > edge.bottom);
+  for (const area of [...columns, box]) {
+    const y = lastLine(area, edge.bottom, area === box ? columns : []);
+    const { bottom, height } = area.getBoundingClientRect();
+    if (y < edge.bottom) area.style.clipPath = `inset(0 0 ${Math.ceil((bottom - y) / (height / area.offsetHeight))}px 0)`;
+  }
+}
+/** Something moves: all of it shows until it rests. */
+export function unclip(box: HTMLElement) {
+  for (const e of [box, ...find(box, "[data-column]")]) if (e.style.clipPath) e.style.clipPath = "";
+}
+/** Where to end so that no line is cut. */
+function lastLine(area: HTMLElement, edge: number, not: HTMLElement[]) {
+  const near = edge - 160;
   const lines: [top: number, bottom: number][] = [];
-  const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  const add = (r: DOMRect, slack: number) => r.bottom > near && r.top < edge && lines.push([r.top + slack * 2, r.bottom - slack]);
+  const walk = document.createTreeWalker(area, NodeFilter.SHOW_TEXT);
   const range = new Range();
   while (walk.nextNode()) {
-    const { data, parentElement } = walk.currentNode as Text;
-    if (!data.trim()) continue;
-    const around = parentElement!.getBoundingClientRect();
-    if (around.top > edge.bottom || around.bottom < near) continue;
-    range.selectNodeContents(walk.currentNode);
-    // Lines are taller than their letters.
-    for (const r of range.getClientRects()) if (r.bottom > near && r.top < edge.bottom) lines.push([r.top + r.height * 0.16, r.bottom - r.height * 0.16]);
+    const text = walk.currentNode as Text;
+    const around = text.parentElement!.getBoundingClientRect();
+    if (!text.data.trim() || around.top > edge || around.bottom < near || not.some((e) => e.contains(text))) continue;
+    range.selectNodeContents(text);
+    for (const r of range.getClientRects()) add(r, r.height * 0.08); // lines are taller than their letters
   }
-  for (const e of find(box, "[data-whole]")) {
-    const r = e.getBoundingClientRect();
-    if (r.bottom > near && r.top < edge.bottom) lines.push([r.top, r.bottom]);
+  for (const e of find(area, "[data-whole]")) add(e.getBoundingClientRect(), 0);
+  let y = edge;
+  for (let i = 0; i < 8; i++) {
+    const cut = lines.filter(([top, bottom]) => top < y && bottom > (i ? y + 1 : y - 6)); // nor one that touches the edge
+    if (!cut.length) return y;
+    y = Math.min(...cut.map(([top]) => top)) - 3;
   }
-  let y = edge.bottom;
-  for (let i = 0; i < 5; i++) {
-    const cut = lines.filter(([top, bottom]) => top < y - 1 && bottom > y + 1);
-    if (!cut.length) break;
-    y = Math.min(...cut.map(([top]) => top)) - 5;
-  }
-  const scale = edge.height / box.offsetHeight || 1;
-  if (y < edge.bottom - 1 && edge.bottom - y < 150) box.style.clipPath = `inset(0 0 ${Math.ceil((edge.bottom - y) / scale)}px 0)`;
+  return edge;
 }
 
 /** Scrolls until `to` is `room` below the top. What is drawn on the way may move it, so it looks again when it is there. */

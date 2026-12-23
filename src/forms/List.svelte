@@ -52,7 +52,7 @@
   {const some = $derived(lift(all.toSorted((a, b) => Number(placed(a)) - Number(placed(b)))).slice(0, 12))}
   <Brief {sheet} {w} {h} of={[some]} poster={some[0]!.title} scales={[0.92, 1.06, 1.14]} air={12} wide>
     <div class="rows">{#each some as n (n.id)}<button class="row" data-opt data-row data-note={n.id} onclick={() => run("open", n.id)}>{@render inside(n)}</button>{/each}</div>
-    {#snippet below()}<p class="all"><button class="link" onclick={() => run("fill", sheet.id)}>See {all.length > 1 ? `all ${all.length}` : "it"}</button></p>{/snippet}
+    {#snippet below()}<p class="all" data-count={all.length}><button class="link" onclick={() => run("fill", sheet.id)}>See {all.length > 1 ? `all ${all.length}` : "it"}</button></p>{/snippet}
   </Brief>
 {:else}
   <div class={["both", { reads }]} style:--half="{half}px">

@@ -64,7 +64,7 @@
     <div class="some">
       {#each some as e (e.term)}<div class="entry" data-opt data-row><button class="term" onclick={() => word(e.term)}>{e.term}</button><button data-note={e.refs[0]!.note} onclick={() => run("open", e.refs[0]!.note)}>{e.refs[0]!.label}</button></div>{/each}
     </div>
-    {#snippet below()}<p class="all"><button class="link" onclick={() => run("fill", sheet.id)}>See {entries.length > 1 ? `all ${entries.length} words` : "it"}</button></p>{/snippet}
+    {#snippet below()}<p class="all" data-count={entries.length}><button class="link" onclick={() => run("fill", sheet.id)}>See {entries.length > 1 ? `all ${entries.length} words` : "it"}</button></p>{/snippet}
   </Brief>
 {:else}
   <div class="both">

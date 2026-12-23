@@ -15,8 +15,8 @@
 
 <style>
   .room { height: 100%; padding: 0 var(--p) calc(var(--p) * .6); }
-  button { display: block; width: 100%; height: 100%; overflow: hidden; }
-  span { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; padding-bottom: .1em; font-weight: 720; line-height: 1; letter-spacing: -.04em; text-wrap: balance; }
+  button { display: flex; align-items: flex-start; width: 100%; height: 100%; overflow: hidden; }
+  span { display: -webkit-box; width: 100%; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; padding-bottom: .1em; font-weight: 720; line-height: 1; letter-spacing: -.04em; text-wrap: balance; }
   .press span { font-family: Head, "Arial Narrow", sans-serif; font-weight: 900; line-height: .92; letter-spacing: -.005em; }
   @container (max-width: 180px) or (max-height: 90px) { .room { padding: 0 12px 4px; } }
 </style>
