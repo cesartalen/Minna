@@ -202,7 +202,7 @@
   /** Its name, as large as it can be there: from afar the wall reads as a map of names. */
   const called = ({ w, h }: Rect, name: string) => {
     const long = Math.max(...name.split(/\s+/).map((word) => word.length));
-    return Math.round(Math.max(11, Math.min(34, h * 0.36, (w - 12) / (long * 0.5))));
+    return Math.round(Math.max(11, Math.min(26, h * 0.36, (w - 12) / (long * 0.5))));
   };
   const outside = (e: PointerEvent) => {
     const [x, y] = look.inside(e);
@@ -543,7 +543,7 @@
 
   // The dots keep their distance from each other as one goes further away.
   const dots = $derived(24 * view.zoom * 2 ** Math.max(0, Math.ceil(Math.log2(14 / (24 * view.zoom)))));
-  const tab = $derived(Math.max(15, Math.min(28, 28 * drawn)));
+  const tab = $derived(Math.max(20, Math.min(28, 28 * drawn)));
 </script>
 
 <svelte:window onkeydowncapture={onkey} onkeyup={(e) => !e.altKey && settle()} onblur={settle} onpointerdowncapture={() => (pressed = true)} onpointerup={() => setTimeout(() => (pressed = false))} onpointercancel={() => (pressed = false)} />
