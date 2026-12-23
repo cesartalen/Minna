@@ -29,7 +29,7 @@ export const fill =
   };
 
 /**
- * Never half a line where it scrolls: at rest, a line that would be cut at the foot is left out, and one at the top is moved in or out.
+ * Never half a line where it scrolls: at rest, a line that would be cut at the foot is left out. See `evenTop` for the other end.
  * Text side by side does not share its lines, so each `data-column` ends where it suits it.
  */
 export function whole(box: HTMLElement) {
@@ -42,7 +42,6 @@ export function whole(box: HTMLElement) {
     const scale = enlarged(e);
     if (!box.scrollTop && r.top + 90 * scale < edge.bottom && r.bottom > edge.bottom) e.style.height = `${(edge.bottom - r.top) / scale}px`;
   }
-  if (box.scrollTop) evenTop(box, edge.top);
   if (box.scrollHeight - box.scrollTop - box.clientHeight < 3) return;
   const columns = find(box, "[data-column]").filter((e) => e.getBoundingClientRect().bottom > edge.bottom);
   for (const area of [...columns, box]) {
@@ -54,10 +53,11 @@ export function whole(box: HTMLElement) {
 export function unclip(box: HTMLElement) {
   for (const e of [box, ...find(box, "[data-column]")]) if (e.style.clipPath) e.style.clipPath = "";
 }
-/** Goes to the nearest place where no line is cut at the top, or by what stays there. */
-function evenTop(box: HTMLElement, top: number) {
+/** Goes to the nearest place where no line is cut at the top, or by what stays there. Not while anything is fitted, since it would lead away from what one reads. */
+export function evenTop(box: HTMLElement) {
+  if (!box.scrollTop) return;
   const over = find(box, "[data-over]");
-  const edge = over[0]?.getBoundingClientRect().bottom ?? top;
+  const edge = over[0]?.getBoundingClientRect().bottom ?? box.getBoundingClientRect().top;
   const lines = linesIn(box, edge - 90, edge + 90, over);
   const whole = (y: number) => !lines.some(([top, bottom]) => top < y - 1 && bottom > y + 1);
   if (whole(edge)) return;
