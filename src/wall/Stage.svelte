@@ -129,9 +129,9 @@
   let letGo: (() => void) | undefined;
   /** The click that comes after a pull is not a press. */
   let dragged = false;
-  /** How fast the wall rolls when somebody pulls at its very edge, or past it: slowly at first, so that a slip does not lose the place. */
+  /** How fast the wall rolls, in pixels a millisecond, when somebody pulls at its very edge, or past it: slowly at first, so that a slip does not lose the place. */
   const EDGE = 6;
-  const speed = (past: number, since: number) => (past <= 0 ? 0 : Math.min(16, 2 + past / 6) * Math.min(1, since / 500));
+  const speed = (past: number, since: number) => (past <= 0 ? 0 : Math.min(1.2, 0.15 + past / 80) * Math.min(1, since / 500));
 
   /** Follows a pull in the wall's own measure. At the edges the wall rolls along. `end` tells whether anything moved. */
   function follow(e: PointerEvent, move: (dx: number, dy: number, e: PointerEvent) => void, end: (moved: boolean, ok: boolean) => void) {
@@ -141,6 +141,7 @@
     let moved = false;
     let frame = 0;
     let since = 0;
+    let then = 0;
     const step = () => {
       const to = look.point(last);
       move(to.x - from.x, to.y - from.y, last);
@@ -159,10 +160,11 @@
       });
       if (by.some((d) => d > 0)) {
         since ||= now;
-        const [left, top, right, bottom] = by.map((d) => speed(d, now - since)) as [number, number, number, number];
+        const [left, top, right, bottom] = by.map((d) => speed(d, now - since) * Math.min(50, now - then)) as [number, number, number, number];
         look.now = { ...look.now, x: look.now.x + (right - left) / look.now.zoom, y: look.now.y + (bottom - top) / look.now.zoom };
         step();
       } else since = 0;
+      then = now;
       frame = requestAnimationFrame(roll);
     };
     look.glides = false;

@@ -115,6 +115,7 @@ test("turned off it leaves nothing, and turned on again it remembers", async () 
   await page.evaluate(() => minna.deny("flashcards"));
   await page.locator(".quiz").waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => minna.get("command", "quiz")), undefined);
+  assert.deepEqual(await page.evaluate(() => minna.questions.known), {}, "nor what it knew");
   await page.evaluate(() => minna.allow("flashcards", ""));
   await page.getByText("Question 2 of 5").waitFor();
 });
@@ -259,4 +260,24 @@ test("a new day comes also to a window that is never left", async () => {
   await page.getByText("That is it for now").waitFor();
   await page.clock.fastForward("25:00:00");
   await guess().waitFor();
+});
+
+test("an answer on its way when it is turned off is kept, and tells nobody", async () => {
+  await quiz();
+  await guess().waitFor();
+  await page.keyboard.press("Enter");
+  await page.evaluate(() => {
+    const { core } = minna, was = core.logAppend;
+    core.logAppend = async (...a) => { await new Promise((ok) => (window.saves = ok)); return was(...a); };
+  });
+  await page.keyboard.press("2");
+  await page.waitForFunction(() => window.saves);
+  const kept = await page.evaluate(async () => {
+    await minna.deny("flashcards");
+    const before = JSON.stringify(minna.app.remembered);
+    window.saves();
+    await new Promise((ok) => setTimeout(ok, 100));
+    return [Object.keys(minna.questions.known).length, before === JSON.stringify(minna.app.remembered)];
+  });
+  assert.deepEqual([kept, (await entries()).length], [[0, true], 1]);
 });
