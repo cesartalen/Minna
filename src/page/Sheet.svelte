@@ -54,7 +54,15 @@
   });
   /** The page shows at once with its headings, and the sheets are filled in while they fade in. */
   let drawn = $state(false);
-  requestAnimationFrame(() => soon(() => (drawn = true)));
+  const fillIn = () => soon(make);
+  const make = () => (drawn = true);
+  // What is in sight comes first, and what is not is ready before anybody gets there.
+  $effect(() => {
+    if (drawn) return;
+    if (!unseen) return void requestAnimationFrame(fillIn);
+    const timer = setTimeout(fillIn, 400);
+    return () => clearTimeout(timer);
+  });
 
   let menu = $state(false);
   let pictures = $state(false);
@@ -195,7 +203,7 @@
           <button class="tool keep" onclick={keepNote}>Keep it here</button>
           <button class="tool sq" aria-label={open.wide ? "Beside the page" : "Fill the page"} title={open.wide ? "Beside the page (F)" : "Fill the page (F)"} onclick={() => fill(leaf.id)}><Icon of="fill" /></button>
           <button class="tool sq" aria-label="Close this note" title="Close (Escape)" onclick={closeNote}><Icon of="close" /></button>
-        {:else}
+        {:else if drawn}
           {#if !tight && !filled && !(alone && page.layout === "tidy")}
             <button class="tool sq hov" aria-label="Fill the page" title="Fill the page (F)" onclick={() => fill(leaf.id)}><Icon of="fill" /></button>
           {/if}
