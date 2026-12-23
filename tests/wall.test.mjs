@@ -603,8 +603,13 @@ test("the wall shows its headings at once, then what is in sight, and the rest a
   await rest();
   const seen = await page.evaluate(async () => {
     const count = () => {
-      const all = [...document.querySelectorAll(".stage [data-leaf]")].map((e) => [e.getBoundingClientRect().y < innerHeight, !!e.querySelector(".body *")]);
-      return [all.length, all.filter(([near, filled]) => near && !filled).length, all.filter(([near, filled]) => !near && filled).length];
+      const s = document.querySelector(".stage").getBoundingClientRect();
+      const all = [...document.querySelectorAll(".stage [data-leaf]")].map((e) => {
+        const b = e.getBoundingClientRect();
+        // How far outside. What is close to the edge may come with the first.
+        return [Math.max(b.x - s.right, b.y - s.bottom), !!e.querySelector(".body *")];
+      });
+      return [all.length, all.filter(([out, filled]) => out < 0 && !filled).length, all.filter(([out, filled]) => out > 170 && filled).length];
     };
     minna.run("layout", "free");
     await new Promise((ok) => requestAnimationFrame(ok));
