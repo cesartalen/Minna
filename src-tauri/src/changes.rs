@@ -7,8 +7,7 @@ use crate::{
     notes::{Author, Outcome, Put, State, unpatch},
     store::Core,
     types::{
-        By, Change, Changes, Code, Did, Kind, Note, Piece, R, Refused, Undone, UndoneOne, Version,
-        fail,
+        By, Change, Changes, Code, Did, Note, Piece, R, Refused, Undone, UndoneOne, Version, fail,
     },
 };
 use rusqlite::{Connection, OptionalExtension, params};

@@ -40,8 +40,10 @@ struct World {
     count: usize,
     /// Texts that must be found.
     must: BTreeSet<Vec<u8>>,
+    /// Texts that met a conflict, for the page's next one to replace.
+    waiting: HashMap<i64, Vec<u8>>,
     /// The person's last text for a note, which the next in the same sitting may replace.
-    mine: HashMap<i64, Vec<u8>>,
+    mine: HashMap<i64, (i64, Vec<u8>)>,
     log: String,
 }
 
@@ -130,7 +132,26 @@ impl World {
         }
     }
 
+    /// Whatever the app takes away from the disk itself must be kept, also what it had not seen before.
     fn person(&mut self, core: &mut Core) {
+        let before = self.files();
+        let mine = self.mine.clone();
+        self.act(core);
+        let after: HashSet<Vec<u8>> = self.files().into_iter().map(|f| f.1).collect();
+        let gone = before
+            .into_iter()
+            .map(|f| f.1)
+            .filter(|t| !after.contains(t));
+        let sitting: Vec<&Vec<u8>> = mine
+            .values()
+            .filter(|m| self.clock - m.0 < 600_000)
+            .map(|m| &m.1)
+            .collect();
+        let gone = gone.filter(|t| !sitting.contains(&t));
+        self.must.extend(gone);
+    }
+
+    fn act(&mut self, core: &mut Core) {
         let mut all: Vec<(String, i64, i64)> = core
             .files
             .values()
@@ -138,24 +159,28 @@ impl World {
             .map(|r| (names::id(&r.path).to_string(), r.id, r.head))
             .collect();
         all.sort();
-        let Some((id, note, head)) = self.r.of(&all).cloned() else {
-            let text = self.text();
-            self.must.insert(text.clone().into());
-            let _ = core.create("", &text);
-            return;
-        };
-        let what = self.r.below(8);
+        let one = self.r.of(&all).cloned();
+        let what = if one.is_some() { self.r.below(9) } else { 2 };
+        let (id, note, head) = one.unwrap_or_default();
         let result = match what {
             0 => core.remove(&id, head).map(|_| ()),
+            // Also with a crash in the middle.
+            8 => {
+                let all = changes(&core.db, 0, None).unwrap().list;
+                let id = self.r.of(&all).map_or(String::new(), |c| {
+                    c.undone.as_ref().unwrap_or(&c.id).clone()
+                });
+                undo(core, &[id]).map(|_| ())
+            }
             1 => core.rename(&id, NAMES[self.r.below(12)]).map(|_| ()),
             2 => {
                 let text = self.text();
                 let folder = ["", "inbox", "x"][self.r.below(3)];
                 core.create(folder, &text).map(|saved| {
-                    let (now, _) = core
-                        .state(core.files[&names::key(&names::path(&saved.id))].id)
-                        .unwrap();
-                    self.must.insert(now.content);
+                    let note = core.files[&names::key(&names::path(&saved.id))].id;
+                    let made = core.state(note).unwrap().0.content;
+                    self.must.insert(made.clone());
+                    self.mine.insert(note, (self.clock, made));
                 })
             }
             _ => {
@@ -167,15 +192,29 @@ impl World {
                 };
                 // Sometimes the page is behind.
                 let base = if self.r.below(6) == 0 { head - 1 } else { head };
-                let had = self.mine.insert(note, text.clone().into());
                 self.must.insert(text.clone().into());
                 let result = core.write(&id, base, &text);
-                if matches!(&result, Ok(saved) if saved.ok)
-                    && let Some(had) = had
-                    && had != text.as_bytes()
+                // The page's next text for a note takes the place of one that waits, and in one sitting of the last one.
+                let mut old = vec![];
+                old.extend(self.waiting.remove(&note));
+                if matches!(&result, Ok(saved) if !saved.ok) {
+                    self.waiting.insert(note, text.clone().into());
+                } else if let Some((at, had)) =
+                    self.mine.insert(note, (self.clock, text.clone().into()))
+                    && self.clock - at < 600_000
                 {
-                    self.must.remove(&had);
+                    old.push(had);
                 }
+                for old in old.iter().filter(|o| *o != text.as_bytes()) {
+                    self.must.remove(old);
+                }
+                let _ = writeln!(
+                    self.log,
+                    "{} -> ok {:?}: {:?}",
+                    base == head,
+                    result.as_ref().map(|s| s.ok).ok(),
+                    text.replace("A long line å 😀 ", "~")
+                );
                 result.map(|_| ())
             }
         };
@@ -216,7 +255,34 @@ impl World {
         }
     }
 
-    /// What is on the disk now must never be lost.
+    /// Like `Bench::ready`, but recovery happens at our time too.
+    fn start(&mut self) -> Core {
+        // Now they wait for the person to say what to do.
+        self.waiting.clear();
+        let mut core = self.bench.open();
+        core.test.clock = Some(self.clock);
+        core.recover().unwrap();
+        while core.look_once().1 {}
+        core.set_indexed().unwrap();
+        core
+    }
+
+    /// A text saved at the start is the person's: in one sitting it replaces their last one, and the next replaces it.
+    fn recovered(&mut self, core: &Core, before: &[(String, Vec<u8>)]) {
+        for r in core.files.values() {
+            let text = core.state(r.id).unwrap().0.content;
+            if !before.iter().any(|f| f.1 == text) {
+                if let Some((at, had)) = self.mine.insert(r.id, (self.clock, text))
+                    && self.clock - at < 600_000
+                {
+                    self.must.remove(&had);
+                }
+            }
+        }
+    }
+
+    /// The core has looked: what is on the disk now must never be lost. Before that, others may well replace each
+    /// other's texts without anybody knowing.
     fn see(&mut self) {
         for (_, text) in self.files() {
             self.must.insert(text);
@@ -304,16 +370,16 @@ fn play(seed: u64, steps: usize) {
         count: 0,
         must: BTreeSet::new(),
         mine: HashMap::new(),
+        waiting: HashMap::new(),
         log: format!("seed {seed}\n"),
     };
     for _ in 0..6 {
         w.outside();
     }
-    let mut core = w.bench.ready();
+    let mut core = w.start();
     for step in 0..steps {
         w.clock += [1000, 60_000, 700_000][w.r.below(3)];
         core.test.clock = Some(w.clock);
-        w.see();
         let _ = writeln!(w.log, "-- {step}");
         match w.r.below(20) {
             0..=5 => {
@@ -325,23 +391,25 @@ fn play(seed: u64, steps: usize) {
                 );
                 if w.r.below(3) > 0 {
                     core.look_now().unwrap();
+                    w.see();
                 }
             }
             6..=12 => w.person(&mut core),
             13..=16 => w.undo(&mut core),
             17 => {
                 drop(core);
-                core = w.bench.ready();
+                core = w.start();
                 let _ = writeln!(w.log, "restart");
             }
             _ => {
                 // The program dies in the middle of something.
                 core.test.stop = 1 + w.r.below(7) as u8;
                 let _ = writeln!(w.log, "crash at {}", core.test.stop);
+                let before = w.files();
                 w.person(&mut core);
                 drop(core);
-                core = w.bench.ready();
-                w.mine.clear();
+                core = w.start();
+                w.recovered(&core, &before);
             }
         }
         if step % 5 == 4 || step + 1 == steps {

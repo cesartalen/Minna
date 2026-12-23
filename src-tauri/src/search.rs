@@ -152,11 +152,17 @@ impl Words {
         if newest == self.newest {
             return Ok(());
         }
-        let changed: Vec<i64> = db
-            .prepare_cached("SELECT DISTINCT note FROM version WHERE id>? LIMIT 501")?
-            .query_map([self.newest], |r| r.get(0))?
+        // Only a new name or a new index changes where the index leads.
+        let changed: Vec<(i64, bool)> = db
+            .prepare_cached(
+                "SELECT v.note, max(v.old_gone<>n.gone OR v.old_path IS NOT n.path OR n.key LIKE '.minna/index%')
+                 FROM version v JOIN note n ON n.id=v.note WHERE v.id>? GROUP BY v.note LIMIT 501",
+            )?
+            .query_map([self.newest], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?;
+        let mut names = changed.iter().any(|c| c.1);
         if self.newest == 0 || newest < self.newest || changed.len() > 500 {
+            names = true;
             self.all.clear();
             let mut query = db.prepare_cached("SELECT term,doc FROM vocab")?;
             let mut rows = query.query([])?;
@@ -166,7 +172,7 @@ impl Words {
                 self.all.insert(word, (row.get(1)?, mask));
             }
         } else {
-            for note in changed {
+            for (note, _) in changed {
                 let content: Vec<u8> = db
                     .prepare_cached("SELECT content FROM note WHERE id=?")?
                     .query_row([note], |r| r.get(0))?;
@@ -175,6 +181,10 @@ impl Words {
                     self.all.entry(word).or_insert((1, mask));
                 }
             }
+        }
+        if !names {
+            self.newest = newest;
+            return Ok(());
         }
         self.names = Names::load(db)?;
         self.index.clear();
