@@ -59,7 +59,9 @@ test("20,000 random texts with any marks, in every kind of block, are read back 
       ...(!random(4) && { b: "**" }), ...(!random(5) && { i: "*" }), ...(!random(8) && { s: "~~" }), ...(!random(5) && { c: "`" }), ...(!random(8) && { a: "(https://a.b)" }), ...(!random(8) && { w: "Note" }),
     }));
     const as = type === "code" ? [{ t: words(rs) }] : rs;
-    const old = type === "cell" ? parse("|a|b|\n|-|-|").blocks[0] : make({ type, check: random(2) ? undefined : false, eol });
+    // As others may write it, or as Minna does.
+    const other = { cell: ["|a|b|\n|-|-|"], h: ["a\n===", "a b\n---", "## a ##"], li: ["3) a", "* [X] a", "+   a"], code: ["~~~js\na\n~~~", "````\na\n````"], quote: [">a"] }[type];
+    const old = other && (type === "cell" || !random(3)) ? parse(other[random(other.length)].replace(/\n/g, eol)).blocks[0] : make({ type, check: random(2) ? undefined : false, eol });
     const b = put(old, 0, as, eol);
     const say = JSON.stringify({ type, eol, rs, file: source(b) });
     const want = type === "h" || type === "cell" ? words(rs).replace(/\n/g, " ") : words(rs);

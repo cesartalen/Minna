@@ -90,7 +90,7 @@ async function round(seed, { page, cdp, errors }) {
   const moved = new Set();
   /** Something is undone already, so redo may lead further than where this undo began. */
   let behind = false;
-  const tokens = () => new Set(now.lines.join(" ").match(/agent\d+/g));
+  const tokens = () => new Set(now.lines.join(" ").match(/agent\d+x/g));
   const wrong = (why) => assert.fail(`round ${seed}, after ${log.length} actions: ${why}\n\nbegan as ${JSON.stringify(first)}\n${log.join("\n")}\n\nis ${JSON.stringify(now.text)}`);
   const look = async () => {
     now = await page.evaluate(() => R.state());
@@ -109,7 +109,7 @@ async function round(seed, { page, cdp, errors }) {
   const press = (key) => page.keyboard.press(key);
 
   const outside = async () => {
-    const [edit, word, at] = [some(["top", "end", "middle", "inside"]), `agent${++words}`, random(9)];
+    const [edit, word, at] = [some(["top", "end", "middle", "inside"]), `agent${++words}x`, random(9)];
     log.push(`outside ${edit} ${word} ${at}`);
     others = true;
     await page.evaluate(([edit, word, at]) => R.outside(edit, word, at), [edit, word, at]);

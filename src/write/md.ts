@@ -495,8 +495,11 @@ export function withText(b: Block, c: number, some: Run[], eol = "\n"): Block {
     const fence = mark[0]!.repeat(Math.max(mark.length, ...ends.map((n) => n + 1)));
     if (fence !== mark) [next.pre, next.post] = [b.pre.replace(mark, fence), next.post.replace(/[`~]+/, fence)];
   }
-  // A heading with a line under it, which not every text can have.
-  if (b.type === "h" && !b.pre.includes("#") && parse(source(next)).blocks[0]!.level !== b.level) return { ...make({ type: "h", level: b.level, rs, eol }), sep: b.sep };
+  // A heading with a line under it, or signs after it, which not every text can have.
+  if (b.type === "h" && b.post) {
+    const again = parse(`x\n\n${source(next)}`).blocks[1];
+    if (again?.level !== b.level || again?.text !== text) return { ...make({ type: "h", level: b.level, rs, eol }), sep: b.sep };
+  }
   return next;
 }
 
