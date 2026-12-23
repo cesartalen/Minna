@@ -46,6 +46,12 @@
   const room = $derived(at.w - title.length * 8.6 - (many ? leaf.tabs.length * 18 : 0) - (filled ? 110 : 0) - 120);
   const tight = $derived(room < 40 && !beside && !filled);
 
+  /** Somebody has just gone to the page that this sheet is, which is told once. */
+  const fresh = $derived(app.opened === sheet.id);
+  $effect(() => {
+    if (fresh) app.opened = "";
+  });
+
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let menu = $state(false);
   let pictures = $state(false);
@@ -193,7 +199,7 @@
       </div>
     </header>
     <div class="body" bind:this={body} hidden={at.h <= head() + 1} style:width="{inner.w}px" style:height="{inner.h}px" {@attach marks}>
-      {#key sheet.id}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h }} />{/key}
+      {#key sheet.id}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}
     </div>
   </div>
   {@render children?.()}

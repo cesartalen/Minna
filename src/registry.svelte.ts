@@ -27,6 +27,9 @@ export const run = (command: string, arg?: unknown) => get("command", command)?.
 /** Where more than one has added the same thing: { "piece:shell": ["minna", "atlas"] }. */
 export const rivals = () => Object.fromEntries(Object.entries(stacks).map(([key, stack]) => [key, [...new Set(stack.map((x) => x.by))]] as const).filter(([, by]) => by.length > 1));
 
+/** What the thing is called by whoever had it first, so that it is called the same whoever has it now. */
+export const titleOf = (key: string): string | undefined => stacks[key]?.find((x) => x.entry.title)?.entry.title;
+
 /** Takes out an entry that failed, so the one under it is shown instead. Tells whose it was. */
 export function drop(entry: unknown) {
   const by = Object.values(stacks).flat().find((x) => x.entry === entry)?.by;

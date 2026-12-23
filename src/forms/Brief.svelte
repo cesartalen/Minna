@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { arrows } from "../arrows.ts";
+  import { run } from "../registry.svelte.ts";
   import type { Sheet } from "../types.ts";
-  import { now, rove, trim } from "./fit.ts";
+  import { now, trim } from "./fit.ts";
   import Form from "./Form.svelte";
   import Poster from "./Poster.svelte";
   /** Only what fits, whole: see `trim` for how the contents are marked. If nothing does, `poster` is shown instead. */
@@ -11,11 +13,13 @@
     of: unknown[]; ready?: boolean; scales?: number[]; air?: number;
     /** Rows reach a little into the margin. */
     wide?: boolean;
-    /** Something in `below` fills the room that is left. */
-    filled?: boolean;
-    above?: Snippet; children: Snippet; below?: Snippet;
+    /** How many there are, for a way to all of them. */
+    count?: number; what?: string;
+    above?: Snippet; children: Snippet;
+    /** Fills the room that is left. */
+    below?: Snippet;
   }
-  let { sheet, w, h, poster, press, of, ready = true, scales, air, wide = false, filled = false, above, children, below }: Props = $props();
+  let { sheet, w, h, poster, press, of, ready = true, scales, air, wide = false, count, what = "", above, children, below }: Props = $props();
   const deps = $derived(now(w, h, ready, ...of));
   let tight = $state.raw<unknown[]>();
 </script>
@@ -24,9 +28,10 @@
   <Poster {sheet} {w} {h} text={poster} {press} />
 {:else}
   <Form {ready}>
-    <div class="brief" {@attach rove}>
+    <div class="brief" {@attach arrows}>
       {@render above?.()}
-      <div class={["trim", { wide, filled }]} {@attach trim(deps, () => (tight = deps), scales, air)}>{@render children()}</div>
+      <div class={["trim", { wide, filled: below }]} {@attach trim(deps, () => (tight = deps), scales, air)}>{@render children()}</div>
+      {#if count}<p class="all" data-count={count}><button class="link" onclick={() => run("fill", sheet.id)}>See {count > 1 ? `all ${count}${what}` : "it"}</button></p>{/if}
       {@render below?.()}
     </div>
   </Form>
@@ -36,5 +41,6 @@
   .brief { height: 100%; padding: 0 var(--p) calc(var(--p) * .7); display: flex; flex-direction: column; }
   .trim { flex: 1; min-height: 0; overflow: hidden; zoom: var(--g, 1); }
   .wide { margin: -4px -12px 0; }
+  .all { flex: none; padding-top: 8px; font-size: 14px; }
   .filled { flex: 0 1 auto; }
 </style>

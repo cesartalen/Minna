@@ -1,31 +1,53 @@
 <script lang="ts">
+  import { tick } from "svelte";
+  import { arrows } from "../arrows.ts";
   import { notes } from "../notes.svelte.ts";
-  import { allow, deny, plugins } from "../plugins.svelte.ts";
-  import { get, rivals, run } from "../registry.svelte.ts";
+  import { allow, deny, plugins, refresh } from "../plugins.svelte.ts";
+  import { rivals, run, titleOf } from "../registry.svelte.ts";
   import { app, change, first, go, say, trouble } from "../state.svelte.ts";
-  import type { Kind, PluginInfo } from "../types.ts";
+  import type { PluginInfo } from "../types.ts";
   import Folder from "./Folder.svelte";
   import { count } from "./wishes.ts";
 
-  /** The plugin a person has begun to turn on. It runs only after a second yes. */
-  let asking = $state("");
+  /** The plugin a person has begun to turn on, and exactly which code the question is about. It runs only after a second yes. */
+  let asking = $state.raw<{ id: string; offer: string; again?: boolean } | null>(null);
   let busy = $state("");
   const who = (by: string) => (by === "minna" ? "Minna" : (plugins.list.find((p) => p.id === by)?.name ?? by));
   const choices = $derived(
     Object.entries(rivals()).map(([key, by]) => {
-      const [kind, id] = [key.slice(0, key.indexOf(":")) as Kind, key.slice(key.indexOf(":") + 1)];
-      return { key, by, title: get(kind, id)?.title ?? id, now: app.arrangement.use[key] && by.includes(app.arrangement.use[key]) ? app.arrangement.use[key] : by.at(-1) };
+      return { key, by, title: titleOf(key) ?? `The ${key.replace(":", " ")}`, now: app.arrangement.use[key] && by.includes(app.arrangement.use[key]) ? app.arrangement.use[key] : by.at(-1) };
     }),
   );
-  async function turn(p: PluginInfo, on: boolean) {
+  async function turn(p: PluginInfo, offer?: string) {
     busy = p.id;
     try {
-      await (on ? allow(p.id, p.offer) : deny(p.id));
-      asking = "";
+      await (offer ? allow(p.id, offer) : deny(p.id));
+      asking = null;
+      if (offer && choices.some((c) => c.key === "piece:shell" && c.now === p.id)) say(`${p.name} has the whole window now. Ctrl and comma opens these settings.`);
     } catch (e) {
-      trouble((e as { code?: string })?.code === "changed" ? { message: `${p.name} has changed since this window was opened. Look at it again before you say yes.` } : e);
+      if ((e as { code?: string })?.code !== "changed") trouble(e);
+      else {
+        await refresh().catch(trouble);
+        askAgain(p.id);
+      }
     }
     busy = "";
+    void back(p.id);
+  }
+  /** The keyboard stays with the plugin when the button it was on has gone. */
+  async function back(id: string) {
+    await tick();
+    if (document.activeElement === document.body) document.querySelector<HTMLElement>(`#plugin-${id} .btn:not(:disabled)`)?.focus();
+  }
+  function askAgain(id: string) {
+    const now = plugins.list.find((p) => p.id === id);
+    asking = now ? { id, offer: now.offer, again: true } : null;
+  }
+  /** Only for the code that was asked about, and never by the second half of a double click on "Turn on". */
+  function yes(e: MouseEvent, p: PluginInfo) {
+    if (e.detail > 1 || !asking) return;
+    if (p.offer !== asking.offer) askAgain(p.id);
+    else void turn(p, asking.offer);
   }
   function over() {
     change("Starting over", (draft) => void Object.assign(draft, first(notes.parts), { plugins: draft.plugins }));
@@ -48,21 +70,22 @@
     {#each plugins.list as p (p.id)}
       {const on = $derived(p.state === "on" || (p.state === "changed" && !!p.url))}
       {const wrong = $derived(plugins.errors[p.id] ?? p.error)}
-      <li>
+      <li id="plugin-{p.id}">
         <div>
           <b>{p.name}</b>
-          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? "Comes with Minna" : on ? "On" : ""}</span>
-          {#if p.state === "changed"}<button class="btn alt" disabled={!!busy} onclick={() => (asking = p.id)}>Use the new one</button>{/if}
-          {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p, false)}>Turn off</button>
-          {:else if p.state !== "broken" && asking !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, true) : (asking = p.id))}>Turn on</button>{/if}
+          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? "Comes with Minna" : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : "On"}</span>
+          {#if p.state === "changed"}<button class="btn alt" disabled={!!busy} onclick={() => (asking = p)}>Use the new one</button>{/if}
+          {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
+          {:else if p.state !== "broken" && asking?.id !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, p.offer) : (asking = p))}>Turn on</button>{/if}
         </div>
-        {#if asking === p.id}
+        {#if asking?.id === p.id}{#key asking}
           <div class="box" role="group" aria-label="Turn on {p.name}?">
+            {#if asking.again}<p role="alert"><b>The files of {p.name} were changed while you were being asked.</b> So this is a new question, about the new files.</p>{/if}
             <p>{p.name} will be able to read all your notes, change them, and send them to others. Minna cannot check what it does. Turn it on only if you trust whoever made it.</p>
-            <button class="btn" disabled={!!busy} onclick={() => turn(p, true)} {@attach (el) => el.focus()}>I trust it, turn it on</button>
-            <button class="btn alt" onclick={() => (asking = "")}>Not now</button>
+            <button class="btn" disabled={!!busy} onclick={(e) => yes(e, p)}>I trust it, turn it on</button>
+            <button class="btn alt" onclick={() => { asking = null; void back(p.id); }} {@attach (el) => el.focus()}>Not now</button>
           </div>
-        {/if}
+        {/key}{/if}
       </li>
     {:else}<li class="quiet">There are none yet.</li>{/each}
   </ul>
@@ -73,7 +96,7 @@
     {#each choices as c (c.key)}
       <div class="choice">
         <b id="use-{c.key}">{c.title}</b>
-        <div class="seg" role="radiogroup" aria-labelledby="use-{c.key}">
+        <div class="seg" role="radiogroup" aria-labelledby="use-{c.key}" {@attach arrows}>
           {#each c.by as by (by)}<button role="radio" aria-checked={c.now === by} onclick={() => change(`${who(by)} for ${c.title}`, (draft) => void (draft.use[c.key] = by))}>{who(by)}</button>{/each}
         </div>
       </div>

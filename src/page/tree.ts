@@ -129,6 +129,8 @@ export interface Border {
   path: number[];
   a: number;
   b: number;
+  /** All that stand in the same line, and their sizes now. */
+  line: { ids: number[]; px: number[] };
   axis: "x" | "y";
   /** Its line in the page, and where the first of the two begins. */
   x: number;
@@ -166,11 +168,15 @@ export function share(space: number, size: number[], min: number[]): number[] {
 
 /**
  * Rectangles for a page `W` wide and at least `H` high, with a line of one pixel between them. Below a comfortable size
- * rows wrap and the page grows, so nothing is squeezed. A leaf in `shut` is only its heading, `head` high.
+ * rows wrap and the page grows, so nothing is squeezed. A leaf in `shut` is only its heading, `head` high,
+ * and then there are no borders, since the lines lie elsewhere than in the page's own tree.
  */
-export function layout(root: Node | null, W: number, H: number, least: Least = roomy, shut?: { ids: Set<string>; head: number }): Laid {
+export function layout(root: Node | null, W: number, H: number, comfort: Least = roomy, shut?: { ids: Set<string>; head: number }): Laid {
   const out: Laid = { at: {}, borders: [], w: W, h: H };
   if (!root) return out;
+  // Asked once for each leaf, since the answer depends on what is in it.
+  const asked = new Map(leaves(root).map((l) => [l, comfort(l)]));
+  const least = (l: Leaf) => asked.get(l)!;
   const closed = (n: Node): boolean => !!shut && leaves(n).every((l) => shut.ids.has(l.id));
 
   const wide = (n: Node): number =>
@@ -222,9 +228,9 @@ export function layout(root: Node | null, W: number, H: number, least: Least = r
         const kid = n.kids[i]!;
         if (axis === "x") place(kid, x, y, s, h, [...path, i]);
         else place(kid, x, y, w, s, [...path, i]);
-        if (next !== undefined && !closed(kid) && !closed(n.kids[next]!))
+        if (next !== undefined && !shut)
           out.borders.push({
-            path, a: i, b: next, axis, x: axis === "x" ? x + s : x, y: axis === "x" ? y : y + s, length: axis === "x" ? h : w,
+            path, a: i, b: next, line: { ids, px: sizes }, axis, x: axis === "x" ? x + s : x, y: axis === "x" ? y : y + s, length: axis === "x" ? h : w,
             from: axis === "x" ? x : y, px: [s, sizes[j + 1]!], min: [min[j]!, min[j + 1]!],
           });
         if (axis === "x") x += s + 1;
@@ -267,13 +273,16 @@ const edit = (n: Node, path: number[], change: (n: Branch) => Node): Node => {
   const [at, ...rest] = path;
   return at === undefined ? change(n) : { ...n, kids: n.kids.map((kid, i) => (i === at ? edit(kid, rest, change) : kid)) };
 };
-/** The border moved, so that the first of its two sides is `first` pixels. */
+/** The border moved, so that the first of its two sides is `first` pixels. The others in the line stay as they are seen. */
 export const setBorder = (root: Node, b: Border, first: number): Node =>
   edit(root, b.path, (n) => {
-    const px = b.px[0] + b.px[1];
-    const both = n.size[b.a]! + n.size[b.b]!;
-    const part = clamp(first, Math.min(b.min[0], px / 2), px - Math.min(b.min[1], px / 2)) / px;
-    return { ...n, size: n.size.map((s, i) => (i === b.a ? both * part : i === b.b ? both * (1 - part) : s)) };
+    const both = b.px[0] + b.px[1];
+    const to = clamp(first, Math.min(b.min[0], both / 2), both - Math.min(b.min[1], both / 2));
+    // What is seen may be larger than its share, when somebody would else be smaller than their least.
+    const share = sum(b.line.ids.map((i) => n.size[i]!)) / sum(b.line.px);
+    const size = [...n.size];
+    b.line.ids.forEach((i, j) => (size[i] = share * (i === b.a ? to : i === b.b ? both - to : b.line.px[j]!)));
+    return { ...n, size };
   });
 /** The border on a side of a leaf, the one after it first, and which way pulling it makes the leaf larger. */
 export function borderOf(root: Node, borders: Border[], id: string, axis: "x" | "y") {
@@ -312,7 +321,8 @@ export function next(at: Record<string, Rect>, id: string, side: Side): string |
     .filter(([key, r]) => key !== id && gap(r) >= -2 && over(r) > 8)
     .sort(([, r], [, q]) => gap(r) - gap(q) || over(q) - over(r))[0]?.[0];
 }
-const shape = (n: Node | null): string => (!n ? "" : n.t === "leaf" ? n.id : `${n.t}(${n.kids.map(shape)})`);
+/** Who lies beside whom, without the sizes. */
+export const shape = (n: Node | null): string => (!n ? "" : n.t === "leaf" ? n.id : `${n.t}(${n.kids.map(shape)})`);
 /** One step past the neighbour on that side, or out along the page's edge. null: it is there already. */
 export function step(root: Node, at: Record<string, Rect>, id: string, side: Side): Node | null {
   const leaf = find(root, id);

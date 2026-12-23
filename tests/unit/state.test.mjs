@@ -113,3 +113,49 @@ test("what belongs, and what leads where", () => {
   assert.ok(notes.links("How things work/Why there are two tides").some((n) => n.id === "Diary/2026-07-02"));
   assert.deepEqual(notes.landmarks.map((n) => n.title), ["Kitchen renovation", "A week in Lisbon", "Started learning Italian"]);
 });
+
+test("back to the page before, however one came here, and what a page is about goes with it", () => {
+  const sheet = () => state.openPage().root.tabs[0];
+  go("today");
+  go("part:diary");
+  go("form:quiz", { part: "italian" });
+  assert.deepEqual([sheet().data, app.opened], [{ part: "italian" }, "form:quiz"]);
+  go("form:quiz");
+  assert.equal(sheet().data, undefined, "asked for again, about nothing");
+  go("form:write");
+  for (const page of ["form:quiz", "part:diary", "today", "today"]) {
+    go(null);
+    assert.equal(app.page, page);
+  }
+  for (let i = 0; i < 40; i++) go(i % 2 ? "today" : `part:${i}`);
+  assert.ok((app.remembered.trail ?? []).length < 10);
+});
+
+test("what a plugin has told about questions goes when it goes", () => {
+  const { questions } = folder;
+  questions.know({ a: 0.5, b: 1 }, "one");
+  questions.know({ b: 0.2, c: 0 }, "two");
+  questions.know({ a: 0.7 }, "one");
+  questions.know(null, "one");
+  assert.deepEqual(questions.known, { b: 0.2, c: 0 });
+  questions.know(null, "two");
+});
+
+test("undo says what was undone, unless something could not be", async () => {
+  change("Another hue", (draft) => void (draft.look.hue = 77));
+  app.message = null;
+  await undo();
+  assert.equal(app.message.text, "Undone: Another hue");
+  await redo();
+  assert.equal(app.message.text, "Done again: Another hue");
+  await undo();
+});
+
+test("the notes of a part are those its folders hold, also a new one", async () => {
+  const house = notes.of("house");
+  assert.ok(house.length > 1);
+  assert.deepEqual(house, notes.all.filter((n) => notes.partOf(n)?.id === "house"));
+  const { id } = await notes.create("# A new hinge", "The house");
+  assert.ok(notes.of("house").some((n) => n.id === id));
+  await undo();
+});

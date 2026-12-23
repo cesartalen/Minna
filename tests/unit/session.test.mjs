@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { load } from "./load.mjs";
 
@@ -12,7 +13,7 @@ const ids = (list) => list.map((q) => q.id);
 test("the same log gives the same cards", () => {
   const some = log(["a", true, T], ["b", false, T], ["a", true, T + 5 * DAY], ["a", false, T + 30 * DAY]);
   assert.deepEqual(replay(some), replay(structuredClone(some)));
-  assert.deepEqual(replay(some).a, answer(answer(answer(undefined, true, T), true, T + 5 * DAY), false, T + 30 * DAY));
+  assert.deepEqual(replay(some).a, answer(answer(answer(undefined, true, T), true, T + 5 * DAY), false, T + 30 * DAY, 4));
 });
 
 test("an unknown or damaged entry is passed over", () => {
@@ -62,4 +63,35 @@ test("known grows with the answers, fades with time and stays from 0 to 1", () =
 
 test("a wait reads as a person would say it", () => {
   assert.deepEqual([1, 5, 44, 94, 298, 700].map(wait), ["Tomorrow", "In 5 days", "In 44 days", "In 3 months", "In 10 months", "In 2 years"]);
+});
+
+test("a corrected answer counts as if it had been right from the start, and nothing in the log is changed", () => {
+  const more = (at, data) => ({ id: 9, at, data });
+  const wrong = log(["a", true, T], ["b", true, T], ["a", false, T + 5 * DAY]);
+  const right = log(["a", true, T], ["b", true, T], ["a", true, T + 5 * DAY]);
+  assert.deepEqual(replay([...wrong, more(T + 6 * DAY, { q: "a", ok: true, instead: 3 })]), replay(right));
+  assert.deepEqual(replay([...wrong, more(T, { q: "a", ok: true, instead: 3 }), more(T, { q: "a", ok: false, instead: 3 })]), replay(wrong), "the last word counts");
+  assert.deepEqual(replay([...wrong, more(T, { q: "a", ok: false, instead: 2 }), more(T, { q: "a", ok: false, instead: 77 })]), replay(wrong), "of another question, or of nothing");
+});
+
+test("what was missed comes back the next day, however well it was known", () => {
+  let card, at = T;
+  for (let i = 0; i < 8; i++) at = (card = answer(card, true, at)).at + card.days * DAY;
+  assert.equal(answer(card, false, at + 900 * DAY).days, 1);
+});
+
+test("what was answered while the clock was ahead is asked now, and not when that day comes", () => {
+  const cards = replay(log(["a", true, T + 400 * DAY], ["b", true, T]));
+  assert.deepEqual(ids(deck([q("a"), q("b")], cards, T + 36e5)), ["a"]);
+  assert.ok(answer(cards.a, true, T + DAY).days >= 1);
+});
+
+test("the quiz uses nothing in the page but what any plugin is promised", () => {
+  const promised = /What a plugin's views can count on[^]*?\*\//.exec(readFileSync("src/types.ts", "utf8"))[0];
+  const quiz = readFileSync("src/plugins/flashcards/Quiz.svelte", "utf8");
+  const [body, css] = [quiz.slice(0, quiz.indexOf("<style>")), quiz.slice(quiz.indexOf("<style>"))];
+  for (const [, name] of css.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(promised.includes(name), name);
+  for (const [, names] of body.matchAll(/class="([^"{]+)"/g))
+    for (const name of names.split(" ")) assert.ok(new RegExp(`\\.${name}\\b`).test(css) || promised.includes(`.${name}`), name);
+  assert.ok(!/Mona|Head\b|from "\.\.\/\.\.\/(?!types)/.test(quiz));
 });
