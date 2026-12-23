@@ -1,17 +1,18 @@
 <script lang="ts">
+  import { arrows } from "../arrows.ts";
   import { notes, questions } from "../notes.svelte.ts";
   import { get, run } from "../registry.svelte.ts";
   import { app, choose } from "../state.svelte.ts";
   import type { Question, Sheet } from "../types.ts";
   import { date, today } from "../ui.ts";
-  import { notesOf, to } from "./about.ts";
+  import { folderOf, notesOf, to } from "./about.ts";
   import Empty from "./Empty.svelte";
-  import { level, now, rove, shrink } from "./fit.ts";
+  import { level, now, shrink } from "./fit.ts";
   import Form from "./Form.svelte";
   import Later from "./Later.svelte";
   import Poster from "./Poster.svelte";
   import Scroll from "./Scroll.svelte";
-  import { group, month, pieces, said, talks, tight } from "./words.ts";
+  import { group, pieces, reach, said, soft, talks, tight } from "./words.ts";
 
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
   const size = $derived(level("phrasebook", w, h));
@@ -40,7 +41,8 @@
   let turn = $state(0);
   let shown = $state(false);
   const cards = $derived.by(() => {
-    const some = (phrases.length ? phrases : speech ? words : asked).toSorted((a, b) => known(a) - known(b)).slice(0, 7);
+    // Of those known as little the last one, since the first ones are already read right below.
+    const some = (phrases.length ? phrases : speech ? words : asked).toReversed().sort((a, b) => known(a) - known(b)).slice(0, 7);
     const pick = app.pick;
     const chosen = pick ? mine.filter((q) => q.front === pick.label || pick.notes.includes(leads(q) ?? "")).slice(0, 7) : [];
     return chosen.length ? chosen : some;
@@ -51,6 +53,11 @@
     void cards;
     shown = false;
   });
+
+  function next() {
+    if (shown && cards.length > 1) turn = (turn + 1) % cards.length;
+    shown = !shown;
+  }
 
   let shut = $state(false);
   let peeked = $state.raw(new Set<string>());
@@ -64,14 +71,19 @@
   const conversations = $derived(size === "full" ? Object.assign({}, ...[...new Set(phrases.map((q) => q.note))].map((id) => talks(notes.text(id) ?? ""))) : {}) as ReturnType<typeof talks>;
   const ready = $derived(mine.length > 0 && (size !== "full" || phrases.slice(0, 1).every((q) => notes.text(q.note) !== undefined)));
   const folders = $derived((part?.folders.length ?? 2) > 1);
-  const topics = $derived(
-    group(asked, (q) => {
-      const n = notes.get(q.note);
-      if (!n) return "";
-      if (folders) return n.folder === "inbox" ? "Not placed yet" : n.folder.split("/").pop() || "Notes";
-      return date(n.date, month(n.date).slice(0, 4) === today().slice(0, 4) ? { month: "long" } : { month: "long", year: "numeric" });
-    }),
-  );
+  function topic(q: Question) {
+    const n = notes.get(q.note);
+    if (!n) return "";
+    if (folders) return folderOf(n);
+    return date(n.date, n.date.slice(0, 4) === today().slice(0, 4) ? { month: "long" } : { month: "long", year: "numeric" });
+  }
+  /** They keep their order, so that nothing moves away from the reader when the first phrase of one is taken out. */
+  const order: string[] = [];
+  const sections = $derived.by(() => {
+    const some = group(speech ? phrases : asked, (q) => (speech ? q.when : topic(q)));
+    order.push(...some.map(([name]) => name).filter((name) => !order.includes(name)));
+    return some.sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
+  });
   const piles = $derived(
     (
       [
@@ -89,20 +101,20 @@
 </script>
 
 {#snippet hero(q: Question)}
-  <p class="when">{from === q.front ? "" : from}</p>
-  <p class="big" {lang} style:font-weight={speech ? weight(q) : undefined} style:--tight={tight(q.front, 30, 1.3)}><button data-note={leads(q)} onclick={() => say(q)}>{q.front}</button></p>
-  <p class="answer" aria-live="polite">{#if shown}<span>{q.back}</span>{/if}</p>
+  <p class="when" dir="auto">{from === q.front ? "" : from}</p>
+  <p class={["big", reach(q.front)]} dir="auto" {lang} style:font-weight={speech ? weight(q) : undefined} style:--tight={tight(q.front, 30, 1.3)}><button data-note={leads(q)} onclick={() => say(q)}>{soft(q.front)}</button></p>
+  <p class="answer" aria-live="polite">{#if shown}<span dir="auto">{q.back}</span>{/if}</p>
   <div class="acts">
-    {#if shown && cards.length > 1}<button class="btn" onclick={() => { turn = (turn + 1) % cards.length; shown = false; }}>Another one</button>
-    {:else}<button class="btn" onclick={() => (shown = !shown)}>{shown ? "Hide" : "Show"} the {speech ? "meaning" : "answer"}</button>{/if}
+    <!-- One button that changes, so that the keyboard stays on it. -->
+    <button class="btn" onclick={next}>{shown && cards.length > 1 ? "Another one" : `${shown ? "Hide" : "Show"} the ${speech ? "meaning" : "answer"}`}</button>
     {#if mine.length > 4 && get("command", "quiz")}<button class="btn alt" onclick={() => run("quiz", part?.id)}>Five questions</button>{/if}
   </div>
 {/snippet}
 {#snippet line(q: Question)}
   {const hidden = $derived(shut && !peeked.has(q.id))}
   <button class={["line", { hidden }]} data-note={leads(q)} aria-pressed={speech ? app.pick?.label === q.front : undefined} onclick={() => say(q)}>
-    <b {lang} style:font-weight={speech ? weight(q) : undefined}>{q.front}</b>
-    <span aria-hidden={hidden}>{q.back}</span>
+    <b dir="auto" {lang} style:font-weight={speech ? weight(q) : undefined}>{soft(q.front)}</b>
+    <span dir="auto" aria-hidden={hidden}>{soft(q.back)}</span>
     {#if hidden}<i>Show the {speech ? "meaning" : "answer"}</i>{/if}
   </button>
 {/snippet}
@@ -110,11 +122,11 @@
   {#each pieces(list, 40) as some, i}
     <Later height={some.length * 75} now={first && !i}>
       <section>
-        <h3>{i ? "" : name}</h3>
+        <h3 dir="auto">{i ? "" : soft(name)}</h3>
         <div>
           {#each some as q (q.id)}{@render line(q)}{/each}
           {#if speech && conversations[name] && (i + 1) * 40 >= list.length}
-            <ul class="talk" aria-label="{name}, a conversation">{#each conversations[name] as t}<li data-whole class={{ me: t.me }} {lang}>{t.text}</li>{/each}</ul>
+            <ul class="talk" aria-label="{name}, a conversation">{#each conversations[name] as t}<li data-whole dir="auto" class={{ me: t.me }} {lang}>{t.text}</li>{/each}</ul>
           {/if}
         </div>
       </section>
@@ -123,7 +135,7 @@
 {/snippet}
 
 {#if !card}
-  <Empty {sheet} {w} {h} ready={!own.length || questions.all.length > 0} title={own.length ? "No questions yet" : undefined} text={own.length ? "Questions and phrases in these notes show up here." : undefined} />
+  <Empty {sheet} {w} {h} waits={own.length > 0 && !questions.ready} title={own.length ? "No questions yet" : undefined} text={own.length ? "Questions and phrases in these notes show up here." : undefined} />
 {:else if size === "poster"}
   <Poster {sheet} {w} {h} text={card.front} panel {lang} />
 {:else if size !== "full"}
@@ -132,13 +144,13 @@
   <Scroll {sheet} name="phrasebook" {w} {h} of={[mine, own, conversations, shown]} {ready} scales={[]}>
     <div class="book">
       <div class="hero panel">{@render hero(card)}</div>
-      <div {@attach rove}>
+      <div {@attach arrows}>
         {#if phrases.length || asked.length}
           <div class="bar">
             <h2>{speech ? "What to say" : "All the questions"}</h2>
             <button class="link" onclick={() => { shut = !shut; peeked = new Set(); }}>{shut ? "Show" : "Hide"} the {speech ? "meanings" : "answers"}</button>
           </div>
-          {#each speech ? group(phrases, (q) => q.when) : topics as [name, list], i (name)}{@render section(name, list, !i)}{/each}
+          {#each sections as [name, list], i (name)}{@render section(name, list, !i)}{/each}
         {/if}
         {#if words.length}
           <div class="bar"><h2>Words</h2><span class="quiet">The heavier the letters, the better you know it</span></div>
@@ -146,7 +158,7 @@
             {#each piles as { title, low, list } (title)}
               <div class={{ mid: low === 0.45, done: low === 0.8 }}>
                 <h3>{title}</h3>
-                <ul>{#each list.slice(0, many) as q (q.id)}<li><button {lang} data-note={leads(q)} style:font-weight={weight(q)} onclick={() => say(q)}>{q.front}</button> <span>{q.back}</span></li>{/each}</ul>
+                <ul>{#each list.slice(0, many) as q (q.id)}<li><button {lang} data-note={leads(q)} dir="auto" style:font-weight={weight(q)} onclick={() => say(q)}>{soft(q.front)}</button> <span dir="auto">{soft(q.back)}</span></li>{/each}</ul>
               </div>
             {/each}
           </div>
@@ -154,7 +166,7 @@
         {/if}
         {#if readings.length}
           <div class="bar"><h2>Your notes</h2></div>
-          <div class="notes">{#each readings.slice(0, 60) as n (n.id)}<button {...to(n)}><b>{n.title}</b><span>{said(n)}</span></button>{/each}</div>
+          <div class="notes">{#each readings.slice(0, 60) as n (n.id)}<button {...to(n)}><b dir="auto">{soft(n.title)}</b> <span dir="auto">{said(n)}</span></button>{/each}</div>
         {/if}
       </div>
     </div>
@@ -164,7 +176,7 @@
 <style>
   .hero { display: flex; flex-direction: column; }
   .when { font-size: 16px; color: var(--sub); }
-  .big { font-size: calc(var(--big) * var(--tight) * var(--k, 1)); line-height: 1.04; letter-spacing: -.035em; font-weight: 600; margin: 12px 0 14px; overflow-wrap: break-word; }
+  .big { font-size: calc(var(--big) * var(--tight) * var(--k, 1)); line-height: 1.04; letter-spacing: -.035em; font-weight: 600; margin: 12px 0 14px; overflow-wrap: anywhere; }
   .big button { letter-spacing: inherit; line-height: inherit; text-wrap: balance; }
   .big button:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .12em; }
   .answer { font-size: 22px; line-height: 30px; min-height: 30px; text-wrap: balance; }
@@ -175,23 +187,23 @@
   /* Alone on its sheet */
   .brief { --big: clamp(27px, min(11.6cqi, 19cqh), 132px); height: 100%; overflow: hidden; padding: 2px var(--p) calc(var(--p) * .7); }
   .brief .when { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
-  .brief .big { margin: 6px 0 8px; }
+  .brief .big { margin: 6px 0 8px; overflow-wrap: normal; }
   .brief .answer { font-size: calc(clamp(17px, 4.4cqi, 24px) * max(.75, var(--k, 1))); line-height: 1.25; min-height: 28px; }
   .brief .acts { padding-top: 10px; gap: 8px; }
-  .brief .btn { height: 38px; padding: 0 14px; }
-  @container (max-width: 330px) { .brief .btn { padding: 0 8px; font-size: 13.5px; } }
-  @container (max-height: 225px) { .brief .when { display: none; } .brief .big { margin: 0; } .brief .answer { min-height: 24px; font-size: 17px; } }
+  .brief .btn { height: auto; min-height: 38px; padding: 6px 14px; line-height: 20px; white-space: normal; }
+  @container (max-width: 330px) { .brief .btn { padding: 6px 8px; font-size: 13.5px; } }
+  @container (max-height: 225px) { .brief .when { display: none; } .brief .big { margin: 0; } .brief .high { padding-top: .14em; } .brief .answer { min-height: 24px; font-size: 17px; } }
   @container (max-width: 290px) and (max-height: 260px) { .brief .alt { display: none; } }
 
   /* First in the book */
-  .book { min-height: 100cqh; display: flex; flex-direction: column; padding-bottom: 56px; }
+  .book { overflow-wrap: anywhere; min-height: 100cqh; display: flex; flex-direction: column; padding-bottom: 56px; }
   .book .hero { --big: clamp(36px, min(7.6cqi, 14cqh), 128px); flex: 1 0 auto; min-height: clamp(210px, 46cqh, 300px); max-height: 540px; margin: 0 calc(-1 * var(--p)); padding: 26px var(--p) 28px; }
   .bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 16px; padding: 28px 0 0; }
   h2 { font-size: 24px; line-height: 30px; font-weight: 650; letter-spacing: -.02em; }
-  section { padding-top: 26px; display: grid; gap: 4px 32px; }
-  section h3 { font-size: 17px; font-weight: 600; color: var(--blue); padding-top: 5px; overflow-wrap: anywhere; }
+  section { padding-top: 26px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 32px; }
+  section h3 { font-size: 17px; font-weight: 600; color: var(--blue); padding-top: 5px; }
   .line { display: block; position: relative; width: 100%; padding: 3px 0 13px; border-radius: 3px; }
-  .line b { display: block; font-size: 27px; line-height: 34px; font-weight: 550; letter-spacing: -.022em; text-wrap: pretty; overflow-wrap: break-word; }
+  .line b { display: block; font-size: 27px; line-height: 34px; font-weight: 550; letter-spacing: -.022em; text-wrap: var(--wrap, pretty); }
   .line span { display: block; font-size: 17px; line-height: 25px; color: var(--sub); }
   .line:hover b { color: var(--blue); }
   .hidden span { visibility: hidden; }

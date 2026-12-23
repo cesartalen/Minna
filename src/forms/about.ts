@@ -17,6 +17,7 @@ export const lift = (list: Note[]) => (app.pick ? [...list.filter(picked), ...li
 /** For a button about a note: `<button {...to(note)}>`. */
 export const to = (note: Note) => ({ "data-note": note.id, onclick: () => run("open", note.id) });
 export const placed = (note: Note) => note.folder !== "inbox";
+export const folderOf = (note: Note) => (placed(note) ? note.folder.split("/").pop() || "Notes" : "Not placed yet");
 
 /** Everything from some days: what was written, what the days led to, and the news about that. */
 export function chooseDays(label: string, from: string, till: string, sheet: Sheet) {
