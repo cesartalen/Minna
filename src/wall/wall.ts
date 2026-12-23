@@ -226,40 +226,54 @@ export function snap(r: Rect, others: Rect[], sides: Sides, near: number): { r: 
 // ------------------------------------------------------------------ tidying up
 
 interface Block extends Rect { id: string }
-/** Sizes that nearly agree were meant to. */
-const NEARLY = 24;
+/** What differs less than this was meant to be in line, or side by side with one gap. */
+const NEARLY = 40;
 
-/**
- * The rows and columns that blocks already lie in, found by cutting where they are furthest apart, and then moved together
- * from the corner of `some` with one gap between them. Nobody is stretched to fill a row: only what nearly reaches the edge does.
- */
-function lined(some: Block[], x = Math.min(...some.map((b) => b.x)), y = Math.min(...some.map((b) => b.y))): Block[] {
-  if (some.length < 2) return some.map((b) => ({ ...b, x, y }));
-  let best = { gap: -Infinity, axis: "x" as "x" | "y", at: 1, order: some };
-  for (const [axis, size] of [["x", "w"], ["y", "h"]] as const) {
-    const order = [...some].sort((a, b) => a[axis] + a[size] / 2 - b[axis] - b[size] / 2);
-    for (let at = 1; at < order.length; at++) {
-      const gap = Math.min(...order.slice(at).map((b) => b[axis])) - Math.max(...order.slice(0, at).map((b) => b[axis] + b[size]));
-      if (gap > best.gap) best = { gap, axis, at, order };
-    }
+/** Groups of those whose edges nearly agree, first one first. */
+function lines(some: Block[], axis: "x" | "y"): Block[][] {
+  const all: Block[][] = [];
+  for (const b of [...some].sort((a, b) => a[axis] - b[axis])) {
+    const last = all.at(-1);
+    if (last && b[axis] - last[0]![axis] <= NEARLY) last.push(b);
+    else all.push([b]);
   }
-  const row = best.axis === "x";
-  const one = lined(best.order.slice(0, best.at), x, y);
-  const box = around(one)!;
-  const both = [one, row ? lined(best.order.slice(best.at), x + box.w + GAP, y) : lined(best.order.slice(best.at), x, y + box.h + GAP)];
-  const [axis, size] = row ? (["y", "h"] as const) : (["x", "w"] as const);
-  const all = around(both.flat())!;
-  const end = all[axis] + all[size];
-  return both.flatMap((some) => {
-    const { [axis]: from, [size]: long } = around(some)!;
-    const last = from + long;
-    return some.map((b) => (last < end && end - last <= NEARLY && b[axis] + b[size] === last && !b.id.startsWith(PLACE) ? { ...b, [size]: b[size] + end - last } : b));
+  return all;
+}
+/**
+ * Left edges that nearly agree make a column and top edges a row. Each column and row moves as one: exactly in line, after what
+ * comes before it with one gap between them, and nowhere if there is nothing near. Sizes are kept.
+ */
+function lined(some: Block[]): Block[] {
+  const at = new Map(some.map((b) => [b.id, { ...b }]));
+  const cols = lines(some, "x");
+  // Two in the same row and the same column lie on top of each other: the later one gets a row of its own.
+  const rows = lines(some, "y").flatMap((row) => {
+    const own: Block[][] = [];
+    for (const b of row) {
+      const free = own.find((line) => !line.some((o) => cols.some((c) => c.includes(o) && c.includes(b))));
+      if (free) free.push(b);
+      else own.push([b]);
+    }
+    return own;
   });
+  const overlap = (a: Block, b: Block, axis: "x" | "y", size: "w" | "h") => Math.min(a[axis] + a[size], b[axis] + b[size]) - Math.max(a[axis], b[axis]);
+  const settle = (all: Block[][], axis: "x" | "y", size: "w" | "h", faces: (a: Block, b: Block) => boolean) => {
+    all.forEach((line, i) => {
+      const edges = line.map((b) => b[axis]).sort((a, b) => a - b);
+      const now = edges[edges.length >> 1]!;
+      const least = Math.max(...all.slice(0, i).flat().flatMap((a) => (line.some((b) => faces(a, b)) ? at.get(a.id)![axis] + a[size] + GAP : [])));
+      for (const b of line) at.get(b.id)![axis] = now - least <= NEARLY ? least : now;
+    });
+  };
+  // Side by side are those of one row, and those that share more of their height than of their width. The others are above each other.
+  settle(cols, "x", "w", (a, b) => rows.some((row) => row.includes(a) && row.includes(b)) || (overlap(a, b, "y", "h") > 0 && overlap(a, b, "y", "h") >= overlap(a, b, "x", "w")));
+  settle(rows, "y", "h", (a, b) => overlap(at.get(a.id)!, at.get(b.id)!, "x", "w") > -GAP);
+  return some.map((b) => at.get(b.id)!);
 }
 const PLACE = "place ";
 /** Edges in line and nothing on top of anything, with everything about where it was and as large as it was. Areas are in order inside too. */
 export function straighten(free: Free): Free {
-  // Closer together there may be a simpler way to divide them, so it goes on until nothing moves. Once or twice is usual.
+  // What has moved may nearly agree with something else, so it goes on until nothing moves. Once or twice is usual.
   for (let i = 0; i < 20; i++) {
     const now = straighter(free);
     if (JSON.stringify(now) === JSON.stringify(free)) break;
@@ -269,16 +283,21 @@ export function straighten(free: Free): Free {
 }
 function straighter(free: Free): Free {
   const blocks = (ids: string[]): Block[] => ids.flatMap((id) => (free.at[id] ? [{ ...free.at[id]!, id }] : []));
+  // A frame that is nearly around what is in it is so exactly.
+  const near = (at: number, to: number, out: 1 | -1) => ((to - at) * out > -NEARLY ? to : at);
   const inner = new Map(free.areas.map((a) => [a.id, lined(blocks(a.has))]));
   const outer = free.areas.map((a): Block => {
-    const has = inner.get(a.id)!;
-    return { ...whole(has.length ? { ...a, ...grown(around(has)!, MARGIN), x: a.x, y: a.y } : a), id: PLACE + a.id };
+    const has = around(inner.get(a.id)!);
+    const { x, y, w, h } = has ? grown(has, MARGIN) : a;
+    const [left, top] = [near(a.x, x, -1), near(a.y, y, -1)];
+    return { ...whole({ ...a, x: left, y: top, w: near(a.x + a.w, x + w, 1) - left, h: near(a.y + a.h, y + h, 1) - top }), id: PLACE + a.id };
   });
   const owned = new Set(free.areas.flatMap((a) => a.has));
   const laid = new Map(lined([...outer, ...blocks(Object.keys(free.at).filter((id) => !owned.has(id)))]).map((b) => [b.id, b]));
   const areas = free.areas.map((a) => {
     const r = laid.get(PLACE + a.id)!;
-    for (const b of lined(inner.get(a.id)!, r.x + MARGIN, r.y + TAB + MARGIN)) laid.set(b.id, b);
+    const from = outer.find((o) => o.id === r.id)!;
+    for (const b of inner.get(a.id)!) laid.set(b.id, { ...b, x: b.x + r.x - from.x, y: b.y + r.y - from.y });
     return { ...a, x: r.x, y: r.y + TAB, w: r.w, h: r.h - TAB };
   });
   return { at: Object.fromEntries(Object.entries(free.at).map(([id, p]) => {

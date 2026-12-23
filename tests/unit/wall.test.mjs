@@ -140,11 +140,28 @@ test("a new frame gets room, and nothing that was apart comes together", () => {
 test("tidying up lines things up where they are, and changes nothing the second time", () => {
   const f = wall.straighten(free({ a: place(10, 5, 400, 610), b: place(431, 0, 300, 290), c: place(440, 320, 310, 300) }));
   const { a, b, c } = f.at;
-  assert.deepEqual([a.y, a.y + a.h], [b.y, c.y + c.h]);
-  assert.deepEqual([b.x, b.x + b.w], [c.x, c.x + c.w]);
+  assert.deepEqual([a.y, b.x], [b.y, c.x]);
   assert.deepEqual([b.x - a.x - a.w, c.y - b.y - b.h], [GAP, GAP]);
-  assert.ok(Math.abs(a.w - 400) < 20 && Math.abs(b.h - 290) < 20, "sizes stay about the same");
+  assert.deepEqual([a.w, a.h, b.w, b.h, c.w, c.h], [400, 610, 300, 290, 310, 300], "sizes are kept");
   assert.deepEqual(wall.straighten(f), f);
+});
+
+test("a grid that is a little off is exactly in line afterwards, and what lies far away stays there", () => {
+  let seed = 3;
+  const off = (by) => ((seed = (seed * 48271) % 2147483647) % (2 * by + 1)) - by;
+  for (let round = 0; round < 300; round++)
+    for (const [cols, rows, by] of [[3, 3, 6], [5, 4, 15]]) {
+      const at = {};
+      for (let i = 0; i < cols * rows; i++) at[i] = place((i % cols) * 420 + off(by), Math.floor(i / cols) * 340 + off(by), 400, 320);
+      at.far = place(6000, 4000, 400, 320);
+      const now = wall.straighten(free(at)).at;
+      for (let i = 0; i < cols * rows; i++) {
+        assert.equal(now[i].x, now[i % cols].x);
+        assert.equal(now[i].y, now[i - (i % cols)].y);
+        assert.ok(Math.abs(now[i].x - at[i].x) < 80 && Math.abs(now[i].y - at[i].y) < 80);
+      }
+      assert.deepEqual([now.far.x, now.far.y], [6000, 4000]);
+    }
 });
 
 test("whatever the wall looks like, tidying leaves nothing on top of anything and every sheet in its own area", () => {
@@ -156,7 +173,7 @@ test("whatever the wall looks like, tidying leaves nothing on top of anything an
     for (let i = 0; i < random(4); i++) f = wall.frame(f, `k${i}`, { x: random(2500), y: random(1500), w: 300 + random(900), h: 300 + random(700) });
     const { at: now, areas } = wall.straighten(f);
     assert.deepEqual(wall.straighten({ at: now, areas }), { at: now, areas }, `round ${round}: pressed again`);
-    for (const [id, p] of Object.entries(now)) assert.ok(p.w >= f.at[id].w && p.h >= f.at[id].h && p.w - f.at[id].w <= 72 && p.h - f.at[id].h <= 72, `round ${round}: ${id} keeps its size`);
+    for (const [id, p] of Object.entries(now)) assert.deepEqual([p.w, p.h], [f.at[id].w, f.at[id].h], `round ${round}: ${id} keeps its size`);
     const sheets = Object.values(now);
     sheets.forEach((p, i) => sheets.slice(i + 1).forEach((q) => assert.ok(!over(p, q), `round ${round}`)));
     areas.forEach((a, i) => areas.slice(i + 1).forEach((b) => assert.ok(!over(wall.whole(a), wall.whole(b)), `round ${round}`)));
