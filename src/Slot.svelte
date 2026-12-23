@@ -1,0 +1,45 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import { failed } from "./plugins.svelte.ts";
+  import { drop, get, later } from "./registry.svelte.ts";
+  import type { Handle, View, ViewKind } from "./types.ts";
+
+  /** Of several ids the first that exists is shown, so a sheet can fall back when its plugin is off. */
+  let { kind, id, props = {} }: { kind: ViewKind; id: string | string[]; props?: object } = $props();
+  const entry = $derived([id].flat().map((x) => get(kind, x) as View<object> | undefined).find(Boolean));
+
+  // Mounts in the first run of the effect, not before it: a parent may measure itself and change the props in between.
+  const put = (view: View<object>) => (el: HTMLElement) => {
+    let handle: Handle<object> | void;
+    let up = false;
+    $effect(() => {
+      const now = props;
+      untrack(() => {
+        try {
+          if (up) return handle?.update?.(now);
+          up = true;
+          handle = view.mount(el, now);
+        } catch (e) {
+          // Not at once: the registry must not change in the middle of an effect that reads it.
+          queueMicrotask(() => failed(drop(view), e));
+        }
+      });
+    });
+    return () =>
+      later(() => {
+        try {
+          handle?.stop?.();
+        } catch (e) {
+          failed(undefined, e);
+        }
+      });
+  };
+</script>
+
+{#key entry}
+  {#if entry}<div class="slot" {@attach put(entry)}></div>{/if}
+{/key}
+
+<style>
+  .slot { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; height: 100%; }
+</style>

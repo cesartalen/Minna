@@ -179,6 +179,13 @@ impl Names {
             .map(|x| &**x)
     }
 
+    /// Like `resolve`, but not by way of earlier names: is the reference right as it stands?
+    pub fn leads_now(&self, link: &str) -> Option<&str> {
+        let key = key(id(link.trim().trim_start_matches('/')));
+        let leaf = || self.leaf.get(&key).and_then(|x| x.as_ref());
+        self.ids.get(&key).or_else(leaf).map(|x| &**x)
+    }
+
     /// Resolved, each once, without those that lead nowhere or to `me`.
     pub fn resolve_all(&self, links: &[String], me: &str) -> Vec<String> {
         let mut seen = HashSet::from([me]);

@@ -94,10 +94,19 @@ pub struct Core {
     pub(crate) delta: Delta,
     /// Who had this path before: key to note. The same as all `was` together.
     pub(crate) earlier: HashMap<String, i64>,
-    /// Files not found at the last look. Only a second miss counts.
-    pub(crate) missing: HashSet<String>,
-    /// Rows in `unsaved` whose text the page has in hand, since it was told so.
-    pub(crate) told: HashSet<i64>,
+    /// Files not found at the last look, and how many looks in a row.
+    pub(crate) missing: HashMap<String, u32>,
+    /// Files that could not be read. Left alone until something happens to them.
+    pub(crate) refused: HashSet<String>,
+    /// Rows in `unsaved` whose text the page itself sent and still has, by `names::key`.
+    pub(crate) told: HashMap<String, i64>,
+    /// The names behind the references the page has been given.
+    pub(crate) told_names: Names,
+    /// To do at the end of the transaction: names changed, an index file changed.
+    pub(crate) fresh_names: bool,
+    pub(crate) fresh_index: bool,
+    /// To do at the end of a look: pair notes that went with notes that came.
+    pub(crate) came_or_went: bool,
     #[cfg(test)]
     pub(crate) test: crate::notes::Test,
     _lock: fs::File,
@@ -154,6 +163,7 @@ impl Core {
         drop(query);
         self.names = Names::of(self.files.values().map(|r| (&*r.path, &*r.was)));
         self.indexed = get(&self.db, "core", "indexed")?.is_some();
+        (self.fresh_names, self.fresh_index) = (false, false);
         Ok(())
     }
 }
@@ -232,13 +242,19 @@ pub fn open(data: &Path, folder: &Path) -> R<Core> {
         indexed: false,
         delta: Delta::default(),
         earlier: HashMap::new(),
-        missing: HashSet::new(),
-        told: HashSet::new(),
+        missing: HashMap::new(),
+        refused: HashSet::new(),
+        told: HashMap::new(),
+        told_names: Names::default(),
+        fresh_names: false,
+        fresh_index: false,
+        came_or_went: false,
         #[cfg(test)]
         test: Default::default(),
         _lock: lock,
     };
     core.reload()?;
+    core.told_names = core.names.clone();
     core.parts = parts(&core.db)?;
     Ok(core)
 }

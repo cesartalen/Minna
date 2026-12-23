@@ -1,0 +1,440 @@
+use super::*;
+use crate::{notes::tests::Bench, types::By};
+
+#[test]
+fn a_conflict_gives_their_text_and_keeps_mine() {
+    let bench = Bench::new("conflict");
+    bench.write("a.md", "base");
+    let mut core = bench.ready();
+    let head = core.head_of("a");
+    bench.write("a.md", "theirs");
+    let saved = core.write("A", head, "mine").unwrap();
+    assert_eq!(
+        (saved.ok, &*saved.id, saved.text),
+        (false, "a", Some(Some("theirs".into())))
+    );
+    assert_eq!(bench.read("a.md").unwrap(), "theirs");
+    let kept = unsaved(&core.db).unwrap();
+    assert_eq!(
+        (kept.len(), &*kept[0].text, kept[0].id.as_deref()),
+        (1, "mine", Some("a"))
+    );
+    // A second conflict, with more typed: still one kept text, the newest.
+    let again = core.write("a", head, "mine and more").unwrap();
+    assert!(!again.ok);
+    assert_eq!(unsaved(&core.db).unwrap()[0].text, "mine and more");
+    // Merged and written on top of theirs: nothing is left to offer.
+    let done = core
+        .write("a", saved.head, "theirs and mine and more")
+        .unwrap();
+    assert!(done.ok);
+    assert_eq!(unsaved(&core.db).unwrap(), []);
+    let note = core.note("a");
+    assert_eq!(core.authors(note), ["user", "outside", "found"]);
+    core.check_all();
+}
+
+#[test]
+fn a_text_from_before_a_restart_stays_until_the_person_decides() {
+    let bench = Bench::new("kept");
+    bench.write("a.md", "base");
+    let mut core = bench.ready();
+    let head = core.head_of("a");
+    bench.write("a.md", "theirs");
+    assert!(!core.write("a", head, "typed before the crash").unwrap().ok);
+    drop(core);
+    let mut core = bench.ready();
+    // Another save of the same note says nothing about the old text.
+    assert!(core.set("a", "theirs, and a new line").ok);
+    let kept = unsaved(&core.db).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].text, "typed before the crash");
+    // Taking it up, or saying no, does.
+    assert!(core.set("a", "typed before the crash").ok);
+    assert_eq!(unsaved(&core.db).unwrap(), []);
+    core.hold("b.md", None, b"new", true).unwrap();
+    let kept = unsaved(&core.db).unwrap();
+    assert_eq!(kept[0].id, None);
+    core.forget(&kept[0].key).unwrap();
+    assert_eq!(unsaved(&core.db).unwrap(), []);
+    assert_eq!(core.forget("x").unwrap_err().code, Code::Missing);
+}
+
+#[test]
+fn writing_to_a_note_that_was_removed_or_renamed_outside() {
+    let bench = Bench::new("removed-under");
+    bench.write("a.md", "a");
+    bench.write("b.md", "b");
+    let mut core = bench.ready();
+    let (a, b) = (core.head_of("a"), core.head_of("b"));
+    bench.take_out("a.md");
+    let saved = core.write("a", a, "mine").unwrap();
+    assert_eq!((saved.ok, saved.text), (false, Some(None)));
+    assert_eq!(bench.read("a.md"), None, "not made again behind their back");
+    // The same when we have already seen it.
+    let saved = core.write("a", a, "mine 2").unwrap();
+    assert_eq!((saved.ok, saved.text), (false, Some(None)));
+    assert_eq!(unsaved(&core.db).unwrap()[0].text, "mine 2");
+    assert_eq!(core.write("a", 0, "x").unwrap_err().code, Code::Missing);
+    assert_eq!(core.write("never", 7, "x").unwrap_err().code, Code::Missing);
+
+    bench.rename("b.md", "c.md");
+    core.look_now().unwrap();
+    let saved = core.write("b", b, "mine").unwrap();
+    assert_eq!((saved.ok, &*saved.id), (false, "c"));
+    assert!(core.write("b", saved.head, "mine").unwrap().ok);
+    assert_eq!(bench.read("c.md").unwrap(), "mine");
+}
+
+#[test]
+fn a_kept_text_is_not_replaced_by_another_note_with_the_same_name() {
+    let bench = Bench::new("same-name");
+    bench.write("Tea.md", "base");
+    let mut core = bench.ready();
+    let head = core.head_of("Tea");
+    bench.take_out("Tea.md");
+    assert!(!core.write("Tea", head, "typed").unwrap().ok);
+    core.create("", "# Tea\nanother").unwrap();
+    assert!(core.set("Tea", "another, longer").ok);
+    assert_eq!(unsaved(&core.db).unwrap()[0].text, "typed");
+    // The page makes a note of it.
+    core.create("", "typed").unwrap();
+    assert_eq!(unsaved(&core.db).unwrap(), []);
+    // And a kept text follows its own note to its new name.
+    let head = core.head_of("typed");
+    bench.write("typed.md", "theirs");
+    assert!(!core.write("typed", head, "mine").unwrap().ok);
+    core.rename("typed", "other").unwrap();
+    bench.write("typed.md", "a third");
+    core.look_now().unwrap();
+    assert!(core.set("typed", "a third, longer").ok);
+    assert_eq!(unsaved(&core.db).unwrap()[0].text, "mine");
+}
+
+#[test]
+fn a_note_renamed_by_others_under_a_save_is_still_the_same_note() {
+    let bench = Bench::new("renamed-under");
+    bench.write("a.md", "a");
+    let mut core = bench.ready();
+    let (note, head) = (core.note("a"), core.head_of("a"));
+    bench.rename("a.md", "b.md");
+    let saved = core.write("a", head, "mine").unwrap();
+    assert_eq!(
+        (saved.ok, &*saved.id, saved.text),
+        (false, "b", Some(Some("a".into())))
+    );
+    assert_eq!(core.note("b"), note);
+    assert!(core.write("b", saved.head, "mine").unwrap().ok);
+    assert_eq!(unsaved(&core.db).unwrap(), []);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_held_file_is_busy_and_the_text_is_kept() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let bench = Bench::new("busy");
+    bench.write("a.md", "base");
+    let mut core = bench.ready();
+    let head = core.head_of("a");
+    let open = |share: u32| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(share)
+            .open(bench.root().join("a.md"))
+            .unwrap()
+    };
+    for share in [0, 1] {
+        let held = open(share);
+        assert_eq!(core.write("a", head, "mine").unwrap_err().code, Code::Busy);
+        assert_eq!(core.remove("a", head).unwrap_err().code, Code::Busy);
+        assert_eq!(core.rename("a", "b").unwrap_err().code, Code::Busy);
+        drop(held);
+        assert_eq!(bench.read("a.md").unwrap(), "base");
+        assert_eq!(unsaved(&core.db).unwrap()[0].text, "mine");
+    }
+    // The program ends before the page tries again: saved at the next start, as the person's.
+    drop(core);
+    let core = bench.ready();
+    assert_eq!(bench.read("a.md").unwrap(), "mine");
+    assert_eq!(core.authors(core.note("a")), ["user", "found"]);
+    assert_eq!(unsaved(&core.db).unwrap(), []);
+}
+
+#[test]
+fn a_file_that_cannot_be_written() {
+    let bench = Bench::new("readonly");
+    bench.write("a.md", "base");
+    let mut core = bench.ready();
+    let file = bench.root().join("a.md");
+    let mut rights = std::fs::metadata(&file).unwrap().permissions();
+    rights.set_readonly(true);
+    std::fs::set_permissions(&file, rights.clone()).unwrap();
+    assert_eq!(
+        core.write("a", core.head_of("a"), "x").unwrap_err().code,
+        Code::Readonly
+    );
+    assert_eq!(bench.read("a.md").unwrap(), "base");
+    #[allow(clippy::permissions_set_readonly_false)]
+    rights.set_readonly(false);
+    std::fs::set_permissions(&file, rights).unwrap();
+    assert!(core.set("a", "x").ok);
+    core.check_all();
+}
+
+#[test]
+fn creating() {
+    let bench = Bench::new("create");
+    bench.write("Kitchen/Tea.md", "old");
+    let mut core = bench.ready();
+    core.test.clock = Some(1_798_000_000_000); // 23 December 2026
+    let mut create =
+        |folder: &str, text: &str| core.create(folder, text).map(|s| s.id).map_err(|e| e.code);
+    assert_eq!(
+        create("kitchen", "# Tea\n\nGreen.").unwrap(),
+        "Kitchen/Tea 2",
+        "as the disk writes the folder"
+    );
+    assert_eq!(create("", "# What? A/B: \"c\"\n").unwrap(), "What A B c");
+    assert_eq!(create("inbox", "").unwrap(), "inbox/Untitled");
+    assert_eq!(create("inbox", "").unwrap(), "inbox/Untitled 2");
+    assert_eq!(create("a/b/c", "...").unwrap(), "a/b/c/Untitled");
+    assert_eq!(create("", "# CON").unwrap(), "Note CON");
+    assert_eq!(create("", "# Agents").unwrap(), "Note Agents");
+    assert_eq!(create("", &"ö".repeat(500)).unwrap().chars().count(), 40);
+    assert_eq!(
+        create("Diary", "# 2026-12-22\n").unwrap(),
+        "Diary/2026-12-22"
+    );
+    for bad in [
+        "..",
+        "a/../..",
+        ".minna",
+        ".minna/plugins/x",
+        "C:",
+        "a.",
+        "NUL",
+    ] {
+        assert_eq!(create(bad, "x"), Err(Code::Name), "{bad:?}");
+    }
+    assert_eq!(
+        create("", &"x".repeat(files::LIMIT as usize + 1)),
+        Err(Code::Big)
+    );
+    assert_eq!(
+        bench.read("Kitchen/Tea 2.md").unwrap(),
+        "---\ndate: 2026-12-23\n---\n# Tea\n\nGreen."
+    );
+    assert_eq!(bench.read("Diary/2026-12-22.md").unwrap(), "# 2026-12-22\n");
+    core.check_all();
+}
+
+#[test]
+fn creating_where_a_note_was_removed_is_a_new_note() {
+    let bench = Bench::new("create-again");
+    let mut core = bench.ready();
+    core.create("", "# Tea\nfirst").unwrap();
+    let old = core.note("Tea");
+    assert!(core.remove("Tea", core.head_of("Tea")).unwrap().is_ok());
+    core.create("", "# Tea\nsecond").unwrap();
+    assert_ne!(core.note("Tea"), old);
+    core.check_all();
+}
+
+#[test]
+fn removing() {
+    let bench = Bench::new("remove");
+    bench.write("a.md", "a");
+    let mut core = bench.ready();
+    let head = core.head_of("a");
+    bench.write("a.md", "theirs");
+    let refused = core.remove("a", head).unwrap().unwrap_err();
+    assert_eq!(
+        (refused.ok, refused.text),
+        (false, Some(Some("theirs".into())))
+    );
+    assert_eq!(bench.read("a.md").unwrap(), "theirs");
+    let note = core.note("a");
+    core.take_events(By::App).unwrap();
+    let change = core.remove("a", refused.head).unwrap().unwrap();
+    assert_eq!(
+        core.change_of(core.state(note).unwrap().1)
+            .unwrap()
+            .to_string(),
+        change
+    );
+    assert_eq!((bench.read("a.md"), core.files.len()), (None, 0));
+    let event = core.take_events(By::App).unwrap().remove(0);
+    assert_eq!(
+        (event.removed, event.notes.len()),
+        (vec!["a".to_string()], 0)
+    );
+
+    // Brought back, as undo does it.
+    let (state, head) = core.state(note).unwrap();
+    let to = State {
+        gone: false,
+        ..state
+    };
+    let put = Put {
+        note: Some(note),
+        base: head,
+        to: &to,
+        author: Author::Undo,
+        part_of: None,
+        undoes: Some(1),
+    };
+    assert!(matches!(core.put(put).unwrap(), Outcome::Done(_)));
+    assert_eq!(bench.read("a.md").unwrap(), "theirs");
+    assert_eq!(core.authors(note)[0], "undo");
+    core.check_all();
+}
+
+#[test]
+fn renaming() {
+    let bench = Bench::new("rename");
+    bench.write("a.md", "a");
+    bench.write("b.md", "b");
+    let mut core = bench.ready();
+    assert_eq!(core.rename("a", "B").unwrap_err().code, Code::Taken);
+    std::fs::write(bench.root().join("unseen.md"), "unseen").unwrap();
+    assert_eq!(core.rename("a", "unseen").unwrap_err().code, Code::Taken);
+    assert_eq!(bench.read("unseen.md").unwrap(), "unseen");
+    assert_eq!(core.rename("x", "y").unwrap_err().code, Code::Missing);
+    for bad in ["../a", "a:b", "CON", "", "a.", ".minna/x"] {
+        assert_eq!(
+            core.rename("a", bad).unwrap_err().code,
+            Code::Name,
+            "{bad:?}"
+        );
+    }
+    let answer = core.rename("a", "New folder/A").unwrap();
+    assert_eq!(answer.id, "New folder/A");
+    assert_eq!(
+        core.rename("New folder/A", "new FOLDER/a").unwrap().id,
+        "New folder/a",
+        "the folder keeps its letters"
+    );
+    let same = core.rename("New folder/a", "New folder/a").unwrap();
+    assert_eq!(same.change, "");
+    // Edited by somebody else a moment ago: recorded, then moved.
+    bench.write("b.md", "theirs");
+    core.rename("b", "c").unwrap();
+    assert_eq!(core.text("c"), "theirs");
+    core.check_all();
+}
+
+#[test]
+fn own_files_are_written_but_are_no_notes() {
+    let bench = Bench::new("own");
+    bench.write("a.md", "a");
+    let mut core = bench.ready();
+    let made = core
+        .write(".minna/data/atlas/places.json", 0, "{}")
+        .unwrap();
+    assert!(made.ok && made.id == ".minna/data/atlas/places.json");
+    assert_eq!(bench.read(".minna/data/atlas/places.json").unwrap(), "{}");
+    let event = core.take_events(By::App).unwrap().remove(0);
+    assert_eq!(
+        (event.files, event.notes.len()),
+        (vec![".minna/data/atlas/places.json".to_string()], 0)
+    );
+    let next = core
+        .write(".minna/data/atlas/places.json", made.head, "{\"a\":1}")
+        .unwrap();
+    assert_eq!(next.change, made.change);
+    assert!(
+        !core
+            .write(".minna/data/atlas/places.json", 0, "x")
+            .unwrap()
+            .ok
+    );
+    for bad in [
+        ".minna/plugins/x/main",
+        ".minna/tmp/x",
+        ".minna/../x",
+        ".minna/data/../../x",
+    ] {
+        assert_eq!(
+            core.write(bad, 0, "x").unwrap_err().code,
+            Code::Name,
+            "{bad:?}"
+        );
+    }
+    assert_eq!(notes(&core.db).unwrap().len(), 1);
+    core.check_all();
+}
+
+#[test]
+fn texts_come_in_order_and_unread_ones_are_named() {
+    let bench = Bench::new("texts");
+    bench.write("a.md", "a");
+    bench.write("b.md", "b");
+    let mut core = bench.open();
+    let ids = ["b", "none", "A"].map(String::from);
+    core.plan(&Default::default(), 1).unwrap();
+    let (all, unread) = texts(&core.db, &ids).unwrap();
+    assert_eq!((all, unread.len()), (vec![None, None, None], 2));
+    let plan = core.plan_unread(&unread);
+    let got = plan.read();
+    core.take_in(plan, got, false).unwrap();
+    let (all, unread) = texts(&core.db, &ids).unwrap();
+    let all: Vec<_> = all.into_iter().map(|t| t.map(|t| (t.id, t.text))).collect();
+    let told = |s: &str| Some((s.to_string(), s.to_string()));
+    assert_eq!((all, unread.len()), (vec![told("b"), None, told("a")], 0));
+    assert_eq!(core.authors(core.note("a")), ["found"]);
+    let many = vec!["a".to_string(); 1001];
+    assert_eq!(texts(&core.db, &many).unwrap_err().code, Code::Big);
+}
+
+#[test]
+fn dates_are_added_where_they_belong() {
+    assert_eq!(with_date("a", "D"), "---\ndate: D\n---\na");
+    assert_eq!(with_date("a\r\nb", "D"), "---\r\ndate: D\r\n---\r\na\r\nb");
+    assert!(
+        begins_with_day("2026-12-22 x")
+            && !begins_with_day("2026-12-2")
+            && !begins_with_day("abcd-ef-gh")
+    );
+}
+
+#[test]
+fn links_are_written_as_they_were() {
+    let none: &[String] = &[];
+    let names = Names::of(
+        [
+            ("The house/New name.md", none),
+            ("x/Twin.md", none),
+            ("y/Twin.md", none),
+        ]
+        .into_iter(),
+    );
+    let link = |written: &str, to: &str, me: &str, relative: bool| {
+        write_link(written, to, me, relative, &names)
+    };
+    assert_eq!(link("Old", "The house/New name", "a", false), "New name");
+    assert_eq!(
+        link("Old", "x/Twin", "a", false),
+        "x/Twin",
+        "a name that two have needs its folder"
+    );
+    assert_eq!(
+        link("The house/Old", "The house/New name", "a", false),
+        "The house/New name"
+    );
+    assert_eq!(
+        link("The house/Old.md", "The house/New name", "a", false),
+        "The house/New name.md"
+    );
+    assert_eq!(
+        link("Old.md", "The house/New name", "The house/me", true),
+        "New%20name.md"
+    );
+    assert_eq!(
+        link("../The%20house/Old.md", "The house/New name", "x/me", true),
+        "../The%20house/New%20name.md"
+    );
+    assert_eq!(
+        link("Old.md", "The house/New name", "a/b/me", true),
+        "../../The%20house/New%20name.md"
+    );
+}

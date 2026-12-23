@@ -8,6 +8,9 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "tauri": "tauri",
+    "test": "node --test tests/unit",
+    "test:browser": "node --test tests/browser.test.mjs",
+    "size": "vite build --logLevel warn && node tests/size.mjs",
     "test:window": "node --test tests/window.test.mjs"
   },
   "dependencies": {

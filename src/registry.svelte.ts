@@ -1,0 +1,64 @@
+import { mount, unmount, untrack, type Component } from "svelte";
+import { app } from "./state.svelte.ts";
+import type { Entries, Kind, View } from "./types.ts";
+
+interface Owned { by: string; entry: any }
+let stacks = $state.raw<Record<string, Owned[]>>({});
+
+/** Same id again: the newest wins, and the one under it comes back when it goes. */
+export function add<K extends Kind>(kind: K, entry: Entries[K], by = "minna") {
+  const key = `${kind}:${entry.id}`;
+  const owned = { by, entry };
+  untrack(() => (stacks = { ...stacks, [key]: [...(stacks[key] ?? []), owned] }));
+  return () => untrack(() => (stacks = { ...stacks, [key]: stacks[key]!.filter((x) => x !== owned) }));
+}
+
+/** The one in use: a person's choice if there is one, otherwise the newest. */
+export function get<K extends Kind>(kind: K, id: string): Entries[K] | undefined {
+  const key = `${kind}:${id}`;
+  const stack = stacks[key];
+  return (stack?.find((x) => x.by === app.arrangement.use[key]) ?? stack?.at(-1))?.entry;
+}
+export const list = <K extends Kind>(kind: K): Entries[K][] =>
+  Object.keys(stacks).flatMap((key) => (key.startsWith(`${kind}:`) ? (get(kind, key.slice(kind.length + 1)) ?? []) : []));
+
+export const run = (command: string, arg?: unknown) => get("command", command)?.run(arg);
+
+/** Where more than one has added the same thing: { "piece:shell": ["minna", "atlas"] }. */
+export const rivals = () => Object.fromEntries(Object.entries(stacks).flatMap(([key, stack]) => (stack.length > 1 ? [[key, stack.map((x) => x.by)]] : [])));
+
+/** Takes out an entry that failed, so the one under it is shown instead. Tells whose it was. */
+export function drop(entry: unknown) {
+  const by = Object.values(stacks).flat().find((x) => x.entry === entry)?.by;
+  stacks = Object.fromEntries(Object.entries(stacks).map(([key, stack]) => [key, stack.filter((x) => x.entry !== entry)]));
+  return by;
+}
+
+/** A Svelte component as a view, the same shape a plugin uses. The set of props is fixed when it is mounted. */
+export const view = <P extends object>(id: string, title: string, C: Component<any>): View<P> => ({
+  id,
+  title,
+  mount(target, first) {
+    let now = $state.raw<P>(first);
+    const props = Object.defineProperties({}, Object.fromEntries(Object.keys(first).map((k) => [k, { enumerable: true, get: () => now[k as keyof P] }])));
+    const component = mount(C, { target, props });
+    return { update: (next) => void (now = next), stop: () => void unmount(component) };
+  },
+});
+
+export const watch = <T>(read: () => T, then: (value: T) => void) =>
+  $effect.root(() => {
+    $effect(() => {
+      const value = read();
+      untrack(() => then(value));
+    });
+  });
+
+// Views are stopped just after Svelte is done, not in the middle of it: another framework may start effects of its own while it cleans up.
+const ends: (() => void)[] = [];
+export function settle() {
+  while (ends.length) ends.shift()!();
+}
+export function later(end: () => void) {
+  if (ends.push(end) === 1) queueMicrotask(settle);
+}
