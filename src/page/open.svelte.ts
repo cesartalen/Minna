@@ -198,10 +198,12 @@ export const places = (): Record<string, Rect> =>
       return r ? [[id, { x: r.x, y: r.y, w: r.width, h: r.height }]] : [];
     }),
   );
+/** Rows and columns are changed only where they are seen: a wall keeps its own places, and must not lose the tidy page behind it. */
+const tidy = () => openPage().layout === "tidy";
 /** The place a step takes a sheet to, or null when it is there already. */
 export const stepped = (id: string, side: Side) => {
   const { root } = openPage();
-  return root && tree.step(root, places(), id, side);
+  return root && tidy() ? tree.step(root, places(), id, side) : null;
 };
 export function step(id: string, side: Side) {
   const to = stepped(id, side);
@@ -218,11 +220,12 @@ export function look(side: Side) {
   if (id === beside) return void (side === "left" && focus(first));
   void focus(tree.next(places(), id, side) ?? (side === "right" && beside ? beside : id));
 }
+export const even = () => tidy() && changePage("Making all the same size", (p) => void (p.root = tree.even(p.root)));
 /** Wider, narrower, taller or lower. */
 export function size(side: Side) {
   const id = here();
   const { root } = openPage();
-  if (!id || !root || opened().fill) return;
+  if (!id || !root || !tidy() || opened().fill) return;
   const found = tree.borderOf(root, tree.layout(root, ...stage.size, least).borders, id, side === "left" || side === "right" ? "x" : "y");
   if (!found) return;
   const by = (side === "right" || side === "bottom" ? 32 : -32) * found.way;

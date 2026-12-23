@@ -2,9 +2,9 @@ import { view } from "../registry.svelte.ts";
 import { changePage } from "../state.svelte.ts";
 import type { Entry } from "../types.ts";
 import Layouts from "./Layouts.svelte";
-import { back, closeNote, fill, keepNote, look, openNote, put, size, step, type Put } from "./open.svelte.ts";
+import { back, closeNote, even, fill, keepNote, look, openNote, put, size, step, type Put } from "./open.svelte.ts";
 import Tidy from "./Tidy.svelte";
-import { even, layouts, leaves, type Side } from "./tree.ts";
+import { layouts, leaves, type Side } from "./tree.ts";
 
 const here = () => document.activeElement?.closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
 const id = (arg: unknown) => (typeof arg === "string" ? arg : undefined);
@@ -29,7 +29,7 @@ export default [
     title: "Lay out the page",
     run: (name) => changePage(`The layout ${name}`, (p) => void (p.root && Object.assign(p, { root: layouts[String(name)]!(leaves(p.root)), layout: "tidy" }))),
   }],
-  ["command", { id: "even", title: "Make all sheets the same size", run: () => changePage("Making all the same size", (p) => void (p.root = even(p.root))) }],
+  ["command", { id: "even", title: "Make all sheets the same size", run: even }],
   ...ways.flatMap(([side, key, where, change]): Entry[] => [
     ["command", { id: `look-${side}`, title: `Go to the sheet ${where}`, key: `Alt ${key}`, run: () => look(side) }],
     ["command", {
