@@ -808,7 +808,7 @@ const press = async (n) => {
   await page.mouse.click(x + width / 2, y + height / 2);
   await page.waitForTimeout(20);
 };
-const chosen = () => page.evaluate(() => [...document.querySelectorAll(".picture")].map((p) => p.classList.contains("chosen")).indexOf(true));
+const chosen = () => page.evaluate(async () => (await new Promise((go) => requestAnimationFrame(() => setTimeout(go))), [...document.querySelectorAll(".picture")].map((p) => p.classList.contains("chosen")).indexOf(true)));
 check("a picture pasted at the end, at the start, in a list, beside another, alone: what comes next is after it", async () => {
   const next = { type: () => type("Z"), compose: async () => (await compose("に", "にほ"))("Z"), "Enter and type": async () => { await key("Enter"); await type("Z"); }, paste: () => paste({ "text/plain": "Z" }), "paste a page": () => paste({ "text/html": "<p>Z</p>" }) };
   for (const [name, start, keys, want] of [
