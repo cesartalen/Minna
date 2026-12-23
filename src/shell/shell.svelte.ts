@@ -78,7 +78,7 @@ async function made<T>(words: string, make: (words: string, w: World) => T) {
 /** To the page, when what had the keyboard is gone. */
 export async function toPage() {
   await tick();
-  if (document.activeElement === document.body) document.querySelector<HTMLElement>(".place")?.focus({ preventScroll: true });
+  if (document.activeElement === document.body || document.activeElement?.closest("[inert]")) document.querySelector<HTMLElement>(".place")?.focus({ preventScroll: true });
 }
 
 /** Goes to a page from the column. The open one shows itself again, without the note that lies on it. */
