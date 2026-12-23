@@ -1,0 +1,227 @@
+import { tick } from "svelte";
+import type { Json, NoteId } from "../core.ts";
+import { notes } from "../notes.svelte.ts";
+import { run } from "../registry.svelte.ts";
+import { app, changePage, choose, leaf, openPage, remember, say, uid } from "../state.svelte.ts";
+import type { Leaf, Sheet } from "../types.ts";
+import { least, nameOf, pageName } from "./sheets.ts";
+import * as tree from "./tree.ts";
+import type { Rect, Side } from "./tree.ts";
+
+/**
+ * What lies open on a page. Reading never rearranges the page itself: a note lies beside it, or one of its sheets fills it.
+ * Kept in `app.remembered.open`, without undo.
+ */
+export interface Open {
+  page: string;
+  /** The sheet that fills the page. */
+  fill?: string;
+  /** The note beside the page. */
+  beside?: Leaf;
+  /** It covers all of the page. */
+  wide?: boolean;
+  /** The notes read before it, for Back. */
+  trail?: NoteId[];
+}
+export function opened(): Open {
+  const open = app.remembered.open as unknown as Open | undefined;
+  return open?.page === openPage().id ? open : { page: openPage().id };
+}
+const set = (open: Partial<Open>) => remember("open", { ...opened(), ...open } as unknown as Json);
+
+class Stage {
+  /** The room the tidy page has. */
+  size = $state.raw<[w: number, h: number]>([1000, 700]);
+  /** The leaf that has just been put down or asked for, which flashes. */
+  flash = $state.raw<string | null>(null);
+}
+export const stage = new Stage();
+
+export const phone = () => matchMedia("(max-width: 760px)").matches;
+export const frame = (id: string) => document.querySelector<HTMLElement>(`[data-leaf="${CSS.escape(id)}"]`);
+export async function focus(id: string | undefined) {
+  await tick();
+  if (id) frame(id)?.querySelector<HTMLElement>("[data-drag]")?.focus({ preventScroll: true });
+}
+export function flash(id: string) {
+  stage.flash = null;
+  requestAnimationFrame(() => (stage.flash = id));
+}
+
+// ------------------------------------------------------------------ a note beside the page
+
+/** How much of a page this wide a note beside it takes. */
+export const besideWidth = (w: number) => (w < 660 ? w : Math.round(Math.max(340, Math.min(620, w * 0.42))));
+
+/** Where the keyboard was before the note, so that it can go back there. */
+let origin: { element: Element | null; note: NoteId } | undefined;
+
+export function openNote(id: NoteId) {
+  const note = notes.get(id);
+  if (!note) return;
+  const { beside, trail = [] } = opened();
+  const before = beside && tree.shown(beside).note;
+  const there = tree.leaves(openPage().root).find((l) => l.tabs.some((s) => s.note === note.id && s.form === "note"));
+  if (there && !(phone() && before)) {
+    show(there, there.tabs.findIndex((s) => s.note === note.id && s.form === "note"));
+    void focus(there.id);
+    return flash(there.id);
+  }
+  if (before === note.id) return void focus(beside!.id);
+  if (!beside) origin = { element: document.activeElement, note: note.id };
+  // The same leaf, so that the sheet stays and only what is in it changes.
+  const next: Leaf = { ...(beside ?? leaf()), tabs: [{ id: uid(), form: "note", note: note.id }] };
+  set({ beside: next, trail: before ? [...trail, before] : [] });
+  void focus(next.id);
+}
+export function closeNote() {
+  const { beside, fill } = opened();
+  if (!beside) return;
+  remember("open", fill ? { page: app.page, fill } : null);
+  void tick().then(() => {
+    const { element, note } = origin ?? {};
+    const back = element?.isConnected ? element : note && document.querySelector(`[data-note="${CSS.escape(note)}"]`);
+    if (back) (back as HTMLElement).focus({ preventScroll: true });
+    else void focus(tree.leaves(openPage().root)[0]?.id);
+  });
+}
+/** One step back: to the note before, away from the note, from the sheet that fills the page, or from what is chosen. */
+export function back() {
+  // A menu that is open is what is nearest.
+  const menu = document.querySelector<HTMLElement>("[popover=auto]:popover-open");
+  if (menu) return menu.hidePopover();
+  const { beside, trail, fill } = opened();
+  const before = trail?.at(-1);
+  if (beside && before) {
+    set({ beside: { ...beside, tabs: [{ id: uid(), form: "note", note: before }] }, trail: trail!.slice(0, -1) });
+    void focus(beside.id);
+  } else if (beside) closeNote();
+  else if (fill) unfill();
+  else choose(null);
+}
+/** The note beside the page becomes part of it, just where it is. */
+export function keepNote() {
+  const { beside } = opened();
+  if (!beside) return;
+  const share = Math.max(0.25, Math.min(0.5, (frame(beside.id)?.offsetWidth ?? 420) / stage.size[0]));
+  remember("open", null);
+  changePage(`Keeping ${nameOf(tree.shown(beside))}`, (p) => void (p.root = p.root ? tree.neat({ t: "row", size: [1 - share, share], kids: [p.root, beside] }) : beside));
+  say(`${nameOf(tree.shown(beside))} stays on ${pageName(openPage())}.`, undoing);
+  void focus(beside.id);
+}
+const undoing = { title: "Undo", run: () => run("undo") };
+
+// ------------------------------------------------------------------ one sheet
+
+/** The leaf the keyboard is in, for commands that come without one. */
+const here = () => document.activeElement?.closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
+
+export function fill(id = here()) {
+  const open = opened();
+  const { root } = openPage();
+  if (id && id === open.beside?.id) return set({ wide: !open.wide });
+  if (open.fill) return unfill();
+  id ??= tree.leaves(root)[0]?.id;
+  if (!id || (root?.t === "leaf" && openPage().layout === "tidy")) return;
+  set({ fill: id });
+  void focus(id);
+}
+function unfill() {
+  const { fill, beside } = opened();
+  if (beside) set({ fill: undefined });
+  else remember("open", null);
+  void focus(fill);
+}
+/** Which of several sheets in one place shows. */
+export const show = (l: Leaf, on: number) => changePage("", (p) => tree.leaves(p.root).forEach((x) => x.id === l.id && (x.on = on)));
+
+/** Takes the sheet that shows off the page. */
+export function close(l: Leaf) {
+  if (l.id === opened().beside?.id) return closeNote();
+  const sheet = tree.shown(l);
+  const beside = (["left", "right", "top", "bottom"] as const).map((side) => tree.next(places(), l.id, side)).find(Boolean);
+  if (opened().fill === l.id && l.tabs.length < 2) unfill();
+  changePage(`Taking away ${nameOf(sheet)}`, (p) => void (p.root = tree.drop(p.root, sheet.id)));
+  say(`${nameOf(sheet)} is off this page.`, undoing);
+  void focus(l.tabs.length > 1 ? l.id : beside);
+}
+export const change = (what: string, sheet: Sheet, edit: (sheet: Sheet) => void) =>
+  changePage(`${what} ${nameOf(sheet)}`, (p) => tree.leaves(p.root).flatMap((l) => l.tabs).forEach((s) => s.id === sheet.id && edit(s)));
+
+// ------------------------------------------------------------------ putting things on the page
+
+/** "part:italian", "note:<id>", "find:<words>", "form:night", or a sheet of any kind as JSON. undefined: nothing that can be put on a page. */
+export function sheetOf(what: string): Sheet | undefined {
+  if (what.startsWith("{")) return { ...JSON.parse(what), id: uid() };
+  const [, kind, ref = ""] = /^(\w+):(.*)$/s.exec(what) ?? [];
+  if (kind === "part") return { id: uid(), part: ref };
+  if (kind === "note") return { id: uid(), form: "note", note: ref };
+  if (kind === "find") return { id: uid(), form: "find", query: ref };
+  if (kind === "form") return { id: uid(), form: ref };
+}
+/** Where the page has the same thing already. It is never put twice by accident: asking for it again moves it. */
+export function already(sheet: Sheet) {
+  const key = (s: Sheet) => JSON.stringify([s.part ?? s.form, s.note, s.query, s.data]);
+  for (const l of tree.leaves(openPage().root)) for (const s of l.tabs) if (key(s) === key(sheet)) return { leaf: l, sheet: s };
+}
+export interface Put { what: string; beside?: string; side?: Side }
+export function put(arg: string | Put) {
+  const { what, beside, side } = typeof arg === "string" ? ({ what: arg } as Put) : arg;
+  const sheet = sheetOf(what);
+  if (!sheet) return;
+  const had = already(sheet);
+  if (opened().fill) unfill();
+  if (had && (!side || had.leaf.id === beside)) {
+    show(had.leaf, had.leaf.tabs.indexOf(had.sheet));
+    return flash(had.leaf.id);
+  }
+  const alone = had?.leaf.tabs.length === 1;
+  const goes = alone ? had!.leaf : leaf(had?.sheet ?? sheet);
+  changePage(`${had ? "Moving" : "Adding"} ${nameOf(sheet)}`, (p) => {
+    const load = { root: goes, from: had?.leaf.id ?? null, sheet: had && !alone ? had.sheet.id : null };
+    p.root = side ? tree.land(p.root, load, { id: beside, at: side }) : tree.bestSpot(p.root, goes, stage.size, beside, least);
+  });
+  flash(goes.id);
+  void focus(goes.id);
+}
+
+// ------------------------------------------------------------------ the keyboard
+
+/** Where every sheet lies now, in any layout. */
+export const places = (): Record<string, Rect> =>
+  Object.fromEntries(
+    tree.leaves(openPage().root).flatMap(({ id }) => {
+      const r = frame(id)?.getBoundingClientRect();
+      return r ? [[id, { x: r.x, y: r.y, w: r.width, h: r.height }]] : [];
+    }),
+  );
+/** The place a step takes a sheet to, or null when it is there already. */
+export const stepped = (id: string, side: Side) => {
+  const { root } = openPage();
+  return root && tree.step(root, places(), id, side);
+};
+export function step(id: string, side: Side) {
+  const to = stepped(id, side);
+  const l = tree.find(openPage().root, id);
+  if (!to || !l) return;
+  changePage(`Moving ${nameOf(tree.shown(l))}`, (p) => void (p.root = to));
+  void focus(id);
+}
+export function look(side: Side) {
+  const id = here();
+  const first = tree.leaves(openPage().root)[0]?.id;
+  const beside = opened().beside?.id;
+  if (!id) return void focus(first);
+  if (id === beside) return void (side === "left" && focus(first));
+  void focus(tree.next(places(), id, side) ?? (side === "right" && beside ? beside : id));
+}
+/** Wider, narrower, taller or lower. */
+export function size(side: Side) {
+  const id = here();
+  const { root } = openPage();
+  if (!id || !root || opened().fill) return;
+  const found = tree.borderOf(root, tree.layout(root, ...stage.size, least).borders, id, side === "left" || side === "right" ? "x" : "y");
+  if (!found) return;
+  const by = (side === "right" || side === "bottom" ? 32 : -32) * found.way;
+  changePage("Changing a size", (p) => void (p.root = tree.setBorder(root, found.b, found.b.px[0] + by)));
+}

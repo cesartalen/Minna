@@ -89,14 +89,15 @@ export function step(step: Step) {
   keepSoon();
 }
 
-/** The one way to change the arrangement. `say` names the undo step. */
+/** The one way to change the arrangement. `say` names the undo step. Empty: not worth one, such as which of two sheets shows. */
 export function change(say: string, edit: (draft: Arrangement) => void) {
   const was = app.arrangement;
   const draft = structuredClone(was);
   edit(draft);
   if (JSON.stringify(draft) === JSON.stringify(was)) return;
   app.arrangement = draft;
-  step({ say, page: app.page, was });
+  if (say) step({ say, page: app.page, was });
+  else keepSoon();
 }
 
 async function hop(from: "steps" | "undone", to: "steps" | "undone") {

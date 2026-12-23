@@ -86,6 +86,18 @@ export const drop = (n: Node | null, sheet: string) =>
 export const copy = (n: Node, uid: () => string): Node =>
   each(n, (l) => ({ ...l, id: uid(), tabs: l.tabs.map((s) => ({ ...s, id: uid() })) }))!;
 
+/** Where something is let go: on a side of a sheet or, without `id`, of the page; in a sheet's place; or together with it. */
+export interface Spot { id?: string; at: Side | "swap" | "with" | "all" }
+/** What is held: its tree, the leaf it comes from, and which sheet of that leaf if not all. */
+export interface Load { root: Node; from: string | null; sheet: string | null }
+/** The page after letting go. */
+export function land(n: Node | null, { root, from, sheet }: Load, { id, at }: Spot): Node {
+  if (!n || at === "all") return root;
+  if (at === "swap") return swap(n, from!, id!);
+  if (at === "with") return from ? join(n, from, sheet, id!) : add(n, id!, leaves(root).flatMap((l) => l.tabs))!;
+  return insert(sheet ? drop(n, sheet) : from ? without(n, from) : n, id ?? null, at, root);
+}
+
 const same = (n: Node[]) => n.map(() => 1 / n.length);
 const branch = (t: "row" | "col", kids: Node[], size = same(kids)) => neat({ t, size, kids })!;
 /** Ready-made layouts for one or more leaves. */
