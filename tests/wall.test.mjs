@@ -29,10 +29,7 @@ const sheet = (id) => page.locator(`[data-leaf="${id}"]`);
 const grip = (id) => page.locator(`[data-drag="leaf:${id}"]`);
 const tool = (name) => page.getByRole("toolbar", { name: "The wall" }).getByRole("button", { name });
 const rest = () => page.waitForTimeout(450);
-const free = () => page.evaluate(() => {
-  const p = minna.openPage();
-  return p.data?.free ?? { at: minna.app.remembered[`wall/${p.id}`].given, areas: [] };
-});
+const free = () => page.evaluate(() => minna.openPage().data.free);
 const says = () => page.evaluate(() => minna.app.steps.map((s) => s.say));
 const undo = async () => { await page.evaluate(() => minna.undo()); await rest(); };
 const box = async (id) => { const { x, y, width: w, height: h } = await sheet(id).boundingBox(); return { x, y, w, h }; };

@@ -13,7 +13,7 @@
   import { Writing } from "../write/writing.svelte.ts";
   import { here } from "./here.ts";
   import * as wall from "./wall.ts";
-  import type { Area, Free, Guide, Place, Sides, View } from "./wall.ts";
+  import type { Area, Free, Guide, Sides, View } from "./wall.ts";
 
   let { page }: { page: Page } = $props();
   let W = $state(0);
@@ -28,19 +28,15 @@
 
   // ---------------------------------------------------------------- where everything lies
 
-  /** Kept without undo: where one looks, and the places of sheets that came here some other way than by being put down. */
-  interface Seen { view?: View; given?: Record<string, Place> }
+  /** Where one looks, kept without undo. */
   const key = untrack(() => `wall/${page.id}`);
-  const seen = $derived((app.remembered[key] ?? {}) as unknown as Seen);
-  const base = $derived.by((): Free => {
-    const free = page.data?.free as unknown as Free | undefined;
-    return wall.kept({ at: { ...seen.given, ...free?.at }, areas: free?.areas ?? [] }, new Set(byId.keys()));
-  });
+  const seen = $derived(app.remembered[key] as unknown as View | undefined);
+  const base = $derived(wall.kept((page.data?.free as unknown as Free | undefined) ?? { at: {}, areas: [] }, new Set(byId.keys())));
   /** The wall while something is pulled. It is committed once, on release. */
   let hold = $state.raw<Free | null>(null);
   const free = $derived(hold ?? base);
 
-  let view = $state.raw<View>(untrack(() => seen.view) ?? { x: 0, y: 0, zoom: 1 });
+  let view = $state.raw<View>(untrack(() => seen) ?? { x: 0, y: 0, zoom: 1 });
   /** How close the sheets are set. While zooming they are only pictures of that, and are set again at rest. */
   let drawn = $state.raw(untrack(() => view.zoom));
   const rects = $derived(
@@ -67,7 +63,7 @@
   };
   const name = (id: string) => nameOf(shown(byId.get(id)!));
 
-  // New sheets get a place as soon as they are seen here.
+  // Sheets that came here some other way than by being put down get a place as soon as they are seen. That is no undo step.
   $effect.pre(() => {
     const fresh = all.filter((l) => !base.at[l.id]);
     if (!W || !H || !fresh.length) return;
@@ -76,10 +72,9 @@
       let next = base;
       if (begins) next = wall.put(base, all.length === 1 ? { [all[0]!.id]: { x: 0, y: 0, w: size(all[0]!)[0], h: size(all[0]!)[1] } } : wall.first(page.root, [W, H - 52]));
       else for (const l of fresh) next = wall.put(next, { [l.id]: wall.spot(next, size(l), window_()) });
-      const given = { ...seen.given, ...Object.fromEntries(fresh.map((l) => [l.id, next.at[l.id]!])) };
       if (begins) view = wall.centred(view, wall.extent(next), room);
-      else go(wall.shows(view, given[fresh[0]!.id]!, room));
-      remember(key, { view, given } as unknown as Json);
+      else go(wall.shows(view, next.at[fresh[0]!.id]!, room));
+      commit("", next);
     });
   });
   const size = (l: Leaf): [number, number] => {
@@ -104,14 +99,14 @@
   function rest() {
     glides = false;
     drawn = view.zoom;
-    remember(key, { ...seen, view } as unknown as Json);
+    remember(key, view as unknown as Json);
   }
   const soon = (ms: number) => {
     clearTimeout(resting);
     resting = setTimeout(rest, ms);
   };
   $effect(() => () => {
-    if (untrack(() => view !== seen.view)) rest();
+    if (untrack(() => view !== seen)) rest();
     clearTimeout(resting);
   });
   function go(to: View) {
