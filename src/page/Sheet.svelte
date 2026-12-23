@@ -1,6 +1,5 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from "svelte";
-  import { fade } from "svelte/transition";
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
   import Slot from "../Slot.svelte";
@@ -66,6 +65,9 @@
   /** Whoever comes back before it has faded away finds it as new, not as it was left. */
   let visit = $state(0);
   let left = false;
+
+  /** Unlike Svelte's own `fade` it does not ask for the opacity now, which would lay out the whole page once more. */
+  const fade = (_: Element, duration: number) => ({ duration: calm.current ? 0 : duration, css: (t: number) => `opacity: ${t}` });
 
   let menu = $state(false);
   let pictures = $state(false);
@@ -182,8 +184,8 @@
     if (left) visit++;
     left = false;
   }}
-  in:fade={{ duration: calm.current ? 0 : 300 }}
-  out:fade={{ duration: calm.current ? 0 : 160 }}
+  in:fade={300}
+  out:fade={160}
 >
   <div class={["paper", { panel: strong, own: strong && hueOf(sheet) !== null, tint: !strong && hueOf(sheet) !== null }]} style:--h={hueOf(sheet)}>
     <header>

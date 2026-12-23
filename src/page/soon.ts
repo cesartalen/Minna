@@ -6,6 +6,8 @@ import { flushSync } from "svelte";
  * What took long the last time waits until the hand has rested a moment, and is told that it is `late`.
  */
 const BUDGET = 2;
+/** For what has not been done before: a page that is opened should be whole soon, and nothing moves meanwhile. */
+const FIRST = 12;
 const LONG = 5;
 const REST = 90;
 type Work = (late: boolean) => void;
@@ -14,14 +16,15 @@ const waiting = new Set<Work>();
 const took = new WeakMap<Work, number>();
 let rest: ReturnType<typeof setTimeout> | undefined;
 function run() {
-  const end = performance.now() + BUDGET;
+  const start = performance.now();
   for (const [work, late] of due) {
     const from = performance.now();
+    const budget = took.has(work) ? BUDGET : FIRST;
     due.delete(work);
     flushSync(() => work(late));
     void document.body.offsetHeight; // what the browser has to do for it counts too
     took.set(work, performance.now() - from);
-    if (performance.now() > end) break;
+    if (performance.now() - start > budget) break;
   }
   if (due.size) requestAnimationFrame(run);
 }
