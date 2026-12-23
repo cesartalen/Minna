@@ -251,6 +251,7 @@ async function round(seed, { page, cdp, errors }) {
       log.push(key);
       if (/^[a-z]/.test(key)) await page.evaluate((key) => R.act((ed) => ed.turn(key === "check" ? { type: "li", check: false } : { type: key })), key);
       else await press(key);
+      if (/Tab/.test(key)) await page.focus(".ed"); // from the first letter of a list item it may lead out
       await look();
       const spaced = (l) => none(letters(l)); // a heading is one line
       if (spaced(now.lines) !== spaced(was.lines)) wrong(`only the look should change, but\n${JSON.stringify(was.lines)}\nis\n${JSON.stringify(now.lines)}`);
