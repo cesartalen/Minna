@@ -1,0 +1,227 @@
+import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
+import { app, step, trouble } from "./state.svelte.ts";
+
+/**
+ * What is fetched when somebody first reads it. `get` gives undefined until it is here, and then all that read it run again.
+ * Everything asked for in the same moment is fetched together. After `stale` the old value stays until the new one comes.
+ */
+class Fetched<T> {
+  #have = $state.raw<Record<string, T>>({});
+  #asked = new Map<string, symbol>();
+  #wanted: string[] = [];
+  #fetch: (keys: string[]) => Promise<T[]>;
+  constructor(fetch: (keys: string[]) => Promise<T[]>) {
+    this.#fetch = fetch;
+  }
+  get(key: string): T | undefined {
+    if (!this.#asked.has(key)) {
+      this.#asked.set(key, Symbol());
+      if (this.#wanted.push(key) === 1) queueMicrotask(() => this.#ask());
+    }
+    return this.#have[key];
+  }
+  put(key: string, value: T) {
+    this.#asked.set(key, Symbol());
+    this.#have = { ...this.#have, [key]: value };
+  }
+  stale(keys: string[] = [...this.#asked.keys()]) {
+    for (const key of keys) this.#asked.delete(key);
+    this.#have = { ...this.#have };
+  }
+  async #ask() {
+    const wanted = this.#wanted;
+    this.#wanted = [];
+    for (let i = 0; i < wanted.length; i += 100) {
+      const keys = wanted.slice(i, i + 100);
+      const asked = keys.map((key) => this.#asked.get(key));
+      try {
+        const got = await this.#fetch(keys);
+        // An answer that something newer has overtaken is dropped.
+        const fresh = keys.flatMap((key, j) => (asked[j] && this.#asked.get(key) === asked[j] ? [[key, got[j]!] as const] : []));
+        this.#have = { ...this.#have, ...Object.fromEntries(fresh) };
+      } catch (e) {
+        trouble(e);
+      }
+    }
+  }
+}
+const one = <T>(fetch: () => Promise<T>) => new Fetched<T>(async () => [await fetch()]);
+
+const texts = new Fetched<Text>(async (ids) => (await core.read(ids)).map((text, i) => text ?? { id: ids[i]!, head: 0, text: "" }));
+const gathered = new Fetched<Gathered>((words) => core.gather(words));
+const terms = one(async () => (await core.index()).list);
+const asked = one(() => core.questions());
+const outside = one(async () => (await core.changes(0, "outside")).list);
+
+/** Saves of one sitting are one change in the core, and so one undo step. No id: nothing was new. */
+function changed(say: string, id: string) {
+  if (id && !app.steps.at(-1)?.changes?.includes(id)) step({ say, changes: [id] });
+}
+
+/** The head after our own last save, and the save that runs now. */
+const written = new Map<NoteId, number>();
+let saving: Promise<unknown> = Promise.resolve();
+
+/** What the page knows about the folder. The lists change by the core's events only. */
+class Notes {
+  #byId = $state.raw(new Map<NoteId, Note>());
+  #parts = $state.raw<Parts>({ head: 0, list: [], bad: [] });
+  /** Newest first. */
+  all = $derived([...this.#byId.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)));
+  #earlier = $derived(new Map(this.all.flatMap((n) => n.was.map((id) => [id, n]))));
+  #into = $derived.by(() => {
+    const into = new Map<NoteId, NoteId[]>();
+    for (const n of this.all) for (const id of n.near) into.set(id, [...(into.get(id) ?? []), n.id]);
+    return into;
+  });
+  /** null: none chosen yet. */
+  folder = $state.raw<string | null>(null);
+  status = $state.raw<Start["status"]>({ phase: "names", done: 0, total: 0 });
+  unsaved = $state.raw<Start["unsaved"]>([]);
+  /** Notes that last from one day to another, oldest first. */
+  landmarks = $derived(this.all.filter((n) => n.span).sort((a, b) => (a.span!.from < b.span!.from ? -1 : 1)));
+
+  get parts() {
+    return this.#parts.list;
+  }
+  get index(): Term[] {
+    return terms.get("") ?? [];
+  }
+  /** Also finds a note by an earlier id. */
+  get = (id: NoteId): Note | undefined => this.#byId.get(id) ?? this.#earlier.get(id);
+  /** undefined while it is fetched, "" if there is none. */
+  text = (id: NoteId): string | undefined => texts.get(id)?.text;
+  gather = (about: string): Gathered | undefined => gathered.get(about);
+  search = (query: string) => core.search(query);
+
+  part = (id: string): Part | undefined => this.parts.find((p) => p.id === id);
+  /** The part a note lies in: the one that names its folder, or the nearest folder above. */
+  partOf = (note: Note): Part | undefined => {
+    for (let folder = note.folder; folder; folder = folder.slice(0, Math.max(0, folder.lastIndexOf("/")))) {
+      const part = this.parts.find((p) => p.folders.includes(folder));
+      if (part) return part;
+    }
+    return this.parts.find((p) => p.folders.includes("*"));
+  };
+  /** The notes of a part: by folder, newest first, or about its words, those with the words in the title first. */
+  of = (id: string): Note[] => {
+    const part = this.part(id);
+    if (!part) return [];
+    if (!part.about) return this.all.filter((n) => this.partOf(n) === part);
+    const about = gathered.get(part.about);
+    return about ? [...about.core, ...about.rest].flatMap((id) => this.get(id) ?? []) : [];
+  };
+  /** The notes it leads to, and those that lead to it. */
+  links = (id: NoteId): Note[] => {
+    const note = this.get(id);
+    return note ? [...new Set([...note.near, ...(this.#into.get(note.id) ?? [])])].flatMap((x) => this.get(x) ?? []) : [];
+  };
+
+  /** `base` is the head of the text it was made from: by default the one `text` gave last. A conflict writes nothing. */
+  save = (id: NoteId, text: string, base = texts.get(id)?.head): Promise<Saved> => {
+    const mine = written.get(id);
+    const next = saving.then(async () => {
+      // Our own save that was still on its way is no conflict.
+      if (written.get(id) !== mine) base = written.get(id);
+      base ??= (await core.read([id]))[0]?.head ?? 0;
+      const saved = await core.write(id, base, text);
+      if (saved.ok) {
+        written.set(id, saved.head);
+        texts.put(id, { id, head: saved.head, text });
+        changed(`Writing in “${this.get(id)?.title ?? id}”`, saved.change);
+      }
+      return saved;
+    });
+    saving = next.catch(() => {});
+    return next;
+  };
+  /** Not placed yet, so it goes to the inbox. */
+  create = async (text: string, folder = "inbox") => {
+    const saved = await core.create(folder, text);
+    if (saved.ok) changed(`Writing “${this.get(saved.id)?.title}”`, saved.change);
+    return saved;
+  };
+  remove = async (id: NoteId) => {
+    const note = this.get(id);
+    if (!note) return;
+    const gone = await core.remove(note.id, note.head);
+    if (gone.ok) changed(`Removing “${note.title}”`, gone.change);
+    else throw { code: "changed", message: `“${note.title}” was changed just now, so it was not removed.` };
+  };
+  rename = async (id: NoteId, to: NoteId) => {
+    const renamed = await core.rename(id, to);
+    changed(`Renaming “${this.get(renamed.id)?.title}”`, renamed.change);
+    return renamed;
+  };
+  setParts = async (say: string, list: Part[]) => {
+    const saved = await core.setParts(this.#parts.head, list);
+    if (saved.ok) changed(say, saved.change);
+    return saved;
+  };
+
+  open(start: Start) {
+    this.folder = start.folder;
+    this.status = start.status;
+    this.unsaved = start.unsaved;
+    this.#byId = new Map(start.notes.map((n) => [n.id, n]));
+    this.#parts = start.parts;
+  }
+  apply(c: Changed) {
+    const byId = new Map(this.#byId);
+    for (const { from } of c.renamed) byId.delete(from);
+    for (const id of c.removed) byId.delete(id);
+    for (const n of c.notes) byId.set(n.id, n);
+    this.#byId = byId;
+    if (c.parts) this.#parts = c.parts;
+    texts.stale([...c.renamed.flatMap((r) => [r.from, r.to]), ...c.removed, ...c.notes.map((n) => n.id), ...c.files]);
+    gathered.stale();
+    if (c.stale.questions) asked.stale();
+    if (c.stale.index) terms.stale();
+    if (c.stale.changes) outside.stale();
+  }
+}
+export const notes = new Notes();
+
+class Questions {
+  /** From 0 to 1, by the question's id. Told by whoever asks the questions. */
+  known = $state.raw<Record<string, number>>({});
+  get all(): Question[] {
+    return asked.get("") ?? [];
+  }
+  know = (known: Record<string, number>) => {
+    this.known = { ...this.known, ...known };
+  };
+}
+export const questions = new Questions();
+
+export const changes = {
+  /** What was done outside Minna, newest first. */
+  get all(): Change[] {
+    return outside.get("") ?? [];
+  },
+  undo: async (ids: string[]) => {
+    const undone = await core.undo(ids);
+    if (undone.done.length) step({ say: undone.done.length > 1 ? "Undoing several changes" : "Undoing a change", changes: undone.done.map((d) => d.by) });
+    return undone;
+  },
+};
+
+/** Fills `notes` and follows the folder from then on. */
+export async function open(plugins: () => void) {
+  let seq = -1;
+  const early: Changed[] = [];
+  const apply = (c: Changed) => {
+    if (c.seq <= seq) return;
+    seq = c.seq;
+    notes.apply(c);
+    if (c.stale.plugins) plugins();
+  };
+  core.on("changed", (c) => (seq < 0 ? early.push(c) : apply(c)));
+  core.on("status", (s) => (notes.status = s));
+  core.on("trouble", trouble);
+  const start = await core.start();
+  notes.open(start);
+  seq = start.seq;
+  early.forEach(apply);
+  return start;
+}
