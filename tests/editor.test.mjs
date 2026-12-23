@@ -374,6 +374,10 @@ check("pasting from Word, into a word, and an address over words", async () => {
   await paste({ "text/html": word, "text/plain": "p" });
   await same("x\n\n**Fet å** och vanlig\n\n- Ett\n  - Två\n");
   await mount(S);
+  await caret("|Last one.", "Last one.|");
+  await paste({ "text/html": "<b style='mso-bidi-font-weight:normal'><span>Fat</span></b>" });
+  await same(S.replace("Last one.", "**Fat**"));
+  await key("Control+z");
   await caret("Fir|st");
   await paste({ "text/html": "<meta charset=utf-8><b style='font-weight:normal'><span>ab <b>c</b></span></b>" });
   await same(S.replace("First", "Firab **c**st"));
@@ -569,6 +573,147 @@ check("a note that begins: the first line is a heading while it is short", async
   await page.click(".ed");
   await type("- milk");
   await same("- milk");
+});
+
+/** What is written and seen is the same when the note is opened again. */
+const again = async (want) => {
+  await same(want);
+  const what = await page.locator(".ed").innerText();
+  await mount(want);
+  assert.equal(await page.locator(".ed").innerText(), what);
+  assert.equal(await page.locator(".raw").count(), 0, "no source is shown");
+};
+check("typing and deleting inside code and inside a link's name", async () => {
+  await mount("Press `Ctrl C` now\n");
+  await caret("Ctrl| C");
+  await type("+Shift");
+  await same("Press `Ctrl+Shift C` now\n");
+  await key("Backspace", "Delete");
+  await again("Press `Ctrl+ShifC` now\n");
+  await mount("See [[Paint colours|the colours]] now\n");
+  await caret("the| colours");
+  await type(" new");
+  await key("Backspace");
+  await same("See [[Paint colours|the ne colours]] now\n");
+  await type("]]");
+  await again("See [[Paint colours|the ne]]]][[Paint colours| colours]] now\n");
+});
+check("a line break after bold, in every kind of block and file", async () => {
+  for (const [before, line, as] of [["- ", "\n  ", (x) => x], ["> ", "\n> ", (x) => x], ["", "\n", (x) => x], ["", "\n", (x) => x.replace(/\n/g, "\r\n")]]) {
+    await mount(as(`${before}Buy **milk** today\n\nx\n`));
+    await caret("milk|");
+    await key("Shift+Enter");
+    await type("and eggs");
+    await again(as(`${before}Buy **milk${line}and eggs** today\n\nx\n`));
+  }
+});
+check("three clicks choose one paragraph: typing, deleting and the tools leave the next alone", async () => {
+  const file = "Alpha beta gamma.\n\nSecond paragraph.\n\n- item\n- next\n";
+  const three = async (words) => {
+    await mount(file);
+    await page.getByText(words).click({ clickCount: 3 });
+  };
+  await three("Alpha beta");
+  await type("New");
+  await same(file.replace("Alpha beta gamma.", "New"));
+  await three("Second");
+  await key("Backspace");
+  await type("x");
+  await same(file.replace("Second paragraph.", "x"));
+  await three("Alpha beta");
+  await page.evaluate(() => E.turn({ type: "h", level: 2 }));
+  await same(`## ${file}`);
+  await three("Second");
+  await (await compose("に"))("日");
+  await same(file.replace("Second paragraph.", "日"));
+});
+check("nothing pasted or typed goes away: front matter, zero width, signs, old line ends", async () => {
+  await mount("x\n");
+  await caret("x|");
+  await key("Enter");
+  await paste({ "text/plain": "---\nMeeting notes, Monday\n---\nBuy milk" });
+  await again("x\n\n\\---\nMeeting notes, Monday\n\\---\n\nBuy milk\n");
+  await mount("แม่\u200bน้ำ a\u200bb\n");
+  await caret("แม่|");
+  await type("x");
+  await same("แม่x\u200bน้ำ a\u200bb\n");
+  await mount("");
+  await page.click(".ed");
+  await paste({ "text/plain": "one\rtwo" });
+  await type(" C:\\_old &amp; R\\&D");
+  await again("one\ntwo C:\\\\\\_old \\&amp; R\\\\&D");
+});
+check("what is typed is still the same kind of block when it is opened again", async () => {
+  await mount("# Title\n");
+  await caret("Title|");
+  await type(" in C #");
+  await again("# Title in C \\#\n");
+  await mount("```\na\n```\n\nafter\n");
+  await caret("a|");
+  await key("Enter");
+  await type("```");
+  await again("````\na\n```\n````\n\nafter\n");
+  await mount("a | b\n");
+  await caret("b|");
+  await key("Shift+Enter");
+  await type("--- | ---");
+  await again("a | b\n\\--- | ---\n");
+  await mount("");
+  await page.click(".ed");
+  await type("[todo]: call Bo");
+  await again("\\[todo]: call Bo");
+  await mount("Shopping:\n- milk\n");
+  await caret("|milk");
+  await key("Shift+End", "Backspace");
+  await again("Shopping:\n\n- \n");
+});
+check("undo takes back only what the person did, wherever others have written", async () => {
+  const file = "One.\n\nTwo.\n\nThree.\n\nFour.\n";
+  await mount(file);
+  await caret("Three.|");
+  await type("x");
+  await page.waitForTimeout(650);
+  await caret("One.|");
+  await key("Enter");
+  const save = () => page.evaluate(() => (base = E.text())); // now others build on it
+  await save();
+  const theirs = (await text()).replace("Three.x", "Agent.\n\nThree.x");
+  await outside(theirs);
+  await same(theirs);
+  await key("Control+z", "Control+z");
+  await same(file.replace("Three.", "Agent.\n\nThree."));
+  await key("Control+y", "Control+y");
+  await same(theirs);
+  await save();
+  await outside(`Top.\n\n${theirs}`);
+  await key("Control+z", "Control+z");
+  await same(`Top.\n\n${file.replace("Three.", "Agent.\n\nThree.")}`);
+});
+check("pictures: pasted where the caret is, and dropped where they are let go", async () => {
+  await mount("ab\n\ncd\n");
+  await page.evaluate(() => {
+    const root = document.querySelector(".ed").cloneNode();
+    document.querySelector("#app").replaceChildren(root);
+    window.E = Editor.mount(root, "ab\n\ncd\n", { onpicture: async (file) => `![${file.name}](pictures/1.png)` });
+    root.focus();
+  });
+  const give = (type, at) =>
+    page.evaluate(([type, at]) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["x"], "cat", { type: "image/png" }));
+      const p = document.querySelectorAll(".ed p")[at];
+      const { x, y } = p.getBoundingClientRect();
+      p.dispatchEvent(type === "paste" ? new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }) : new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true, clientX: x + 1, clientY: y + 9 }));
+    }, [type, at]);
+  await caret("a|b");
+  await give("paste", 0);
+  await page.waitForTimeout(50);
+  await same("a![cat](pictures/1.png)b\n\ncd\n");
+  await give("drop", 1);
+  await page.waitForTimeout(50);
+  await same("a![cat](pictures/1.png)b\n\n![cat](pictures/1.png)cd\n");
+  await key("Control+z", "Control+z");
+  await same("ab\n\ncd\n");
 });
 
 /** Any two places, and a key. Gives what can be seen. */

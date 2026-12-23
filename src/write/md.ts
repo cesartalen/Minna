@@ -18,7 +18,9 @@ export interface Run {
   w?: string;
 }
 export type Mark = "b" | "i" | "s" | "c" | "a" | "w";
-export interface Cell { pre: string; text: string }
+export interface Cell { pre: string; text: string; live?: Live }
+/** `text` as it is while it is written. A space can be bold here, but not in the file. */
+interface Live { text: string; kind: Kind; rs: Run[] }
 /** The |---| line belongs to the `post` of the first row. */
 export interface Row { cells: Cell[]; post: string }
 /** raw: shown as its source, because it is something the editor does not know or could not write back exactly. */
@@ -34,12 +36,13 @@ export interface Block {
   ordered?: boolean;
   check?: boolean;
   rows?: Row[];
+  live?: Live;
 }
 export interface File { front: string; blocks: Block[]; end: string; eol: string }
 /** What a new block is made from. */
 export interface Plan { type: Type; rs?: Run[]; level?: number; depth?: number; ordered?: boolean; check?: boolean; cells?: Run[][][]; eol?: string }
 
-const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
+const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)(\[[ xX]\][ \t]+)?/;
 const RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const STARTS = /^ {0,3}(#{1,6}[ \t]|>|```|~~~|([-*_])([ \t]*\2){2,}[ \t]*$)/;
 /** Front matter, and empty lines at the top. */
@@ -100,7 +103,7 @@ export function parse(src: string): File {
       b.depth = Math.min(list.length - 1, DEEPEST);
       b.ordered = /\d/.test(m[2]!);
       if (m[4]) b.check = /x/i.test(m[4]);
-      more(goesOn);
+      more((l) => goesOn(l) && !ITEM.test(bare(l)));
     } else if (/^ {0,3}>/.test(line)) {
       b.type = "quote";
       b.pre = /^ {0,3}> ?/.exec(line)![0];
@@ -411,7 +414,7 @@ function fit(rs: Run[], kind: Kind) {
   return out;
 }
 
-const BLOCKISH = /^( {4}| {0,3}(\t|#{1,6}[ \t]|>|```|~~~|[-*+][ \t]|\d+[.)][ \t]|([-*_])([ \t]*\3)*[ \t]*$|=+[ \t]*$|<[a-z!/?]|\$\$|\[[^\]]+\]:|\[[ x]\][ \t]|[-:|][-:| \t]*$))/i;
+const BLOCKISH = /^( {4}| {0,3}(\t|#{1,6}[ \t]|>|```|~~~|[-*+][ \t]|(\+|\d+[.)])([ \t]|$)|([-*_])([ \t]*\5)*[ \t]*$|=+[ \t]*$|<[a-z!/?]|\$\$|\[[^\]]+\]:|\[[ x]\][ \t]|[-:|][-:| \t]*$))/i;
 const shield = (line: string) =>
   !BLOCKISH.test(line) ? line : /^( {4}| *\t)/.test(line) ? (line[0] === "\t" ? "&#9;" : "&#32;") + line.slice(1) : line.replace(/^( *)(\d+)?/, "$1$2\\");
 /** A line must not become another kind of block, nor a cell end too early. */
@@ -430,6 +433,14 @@ const holds = (s: string) => {
 const BREAK = { quote: /^\r?\n {0,3}> ?$/, li: /^\r?\n[ \t]*$/ };
 /** Runs as Markdown. It is read back to check it: escapes are added only when the text would otherwise mean something else. */
 export function inline(rs: Run[], kind: Kind, eol = "\n") {
+  // Written once more it must be the same, or it would not be itself after the next letter.
+  for (let s = once(rs, kind, eol), i = 0; ; i++) {
+    const again = once(runs(s, kind, eol), kind, eol);
+    if (again === s || i > 3) return s;
+    s = again;
+  }
+}
+function once(rs: Run[], kind: Kind, eol: string) {
   if (kind === "code" || kind === "raw") return rs.map((r) => r.e || r.t.replace(/\n/g, eol)).join("");
   const plain = newline(kind, eol);
   const fits = kind === "quote" || kind === "li" ? BREAK[kind] : /^\r?\n$/;
@@ -453,32 +464,29 @@ export function inline(rs: Run[], kind: Kind, eol = "\n") {
   return guard(write(only("*"), true), kind);
 }
 
-/** The text of a block or a cell while it is shown. A space can be bold here, but not in the file. */
-const live = new WeakMap<{ text: string }, Run[]>();
-export const cells = (b: Block): { text: string }[] => (b.rows ? b.rows.flatMap((r) => r.cells) : b.type === "hr" ? [] : [b]);
+export const cells = (b: Block): (Block | Cell)[] => (b.rows ? b.rows.flatMap((r) => r.cells) : b.type === "hr" ? [] : [b]);
 export const kind = (b: Block): Kind => (b.type === "table" ? "cell" : b.type);
 export function textOf(b: Block, c = 0, eol = "\n"): Run[] {
   const it = cells(b)[c];
   if (!it) return [];
-  if (!live.has(it)) live.set(it, runs(it.text, kind(b), eol));
-  return live.get(it)!;
+  const k = kind(b);
+  if (it.live?.text !== it.text || it.live.kind !== k) it.live = { text: it.text, kind: k, rs: runs(it.text, k, eol) };
+  return it.live.rs;
 }
 /** The block with another text in it, or in one of its cells. */
 export function withText(b: Block, c: number, some: Run[], eol = "\n"): Block {
   const k = kind(b);
   const rs = fit(some, k);
   const text = inline(rs, k, eol);
-  const keep = <T extends { text: string }>(it: T) => {
-    const now = runs(text, k, eol);
-    if (meaning(now, k) === meaning(rs, k)) live.set(it, rs);
-    else if (letters(now) !== letters(rs)) live.set(it, rs.map(({ t, e }) => ({ t, e })));
-    return it;
-  };
+  const now = runs(text, k, eol);
+  const shown = meaning(now, k) === meaning(rs, k) ? rs : letters(now) === letters(rs) ? now : rs.map(({ t, e }) => ({ t, e }));
+  const live: Live = { text, kind: k, rs: shown };
   if (b.rows) {
     let n = 0;
-    return { ...b, rows: b.rows.map((r) => ({ ...r, cells: r.cells.map((x) => (n++ === c ? keep({ ...x, text }) : x)) })) };
+    return { ...b, rows: b.rows.map((r) => ({ ...r, cells: r.cells.map((x) => (n++ === c ? { ...x, text, live } : x)) })) };
   }
-  const next: Block = { ...b, text };
+  const next: Block = { ...b, text, live };
+  if (b.type === "li" && !/\s$/.test(b.pre)) next.pre += " ";
   if (b.type === "code") {
     if (text && b.post && !/^\r?\n/.test(b.post)) next.post = eol + b.post;
     // The fence is longer than any in the text.
@@ -489,7 +497,7 @@ export function withText(b: Block, c: number, some: Run[], eol = "\n"): Block {
   }
   // A heading with a line under it, which not every text can have.
   if (b.type === "h" && !b.pre.includes("#") && parse(source(next)).blocks[0]!.level !== b.level) return { ...make({ type: "h", level: b.level, rs, eol }), sep: b.sep };
-  return keep(next);
+  return next;
 }
 
 // ------------------------------------------------------------------ new blocks

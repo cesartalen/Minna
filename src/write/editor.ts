@@ -247,9 +247,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         return true;
       }
       if (pictures.has(x)) {
-        if (x.contains(node)) return true;
-        n++;
-        return false;
+        const inside = x.contains(node);
+        if (!inside || off) n++;
+        return inside;
       }
       if (x.nodeType === 3) {
         n += x.nodeValue!.length;
@@ -402,13 +402,16 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (!composing) touched = null;
     if (i < 0) return;
     const s = selection();
-    const all = linesOf(els[i]!);
     let b = blocks[i]!;
+    let all = linesOf(els[i]!);
+    // The browser may take an emptied line out of the page. Then the whole block is read, and drawn again.
+    const whole = all.length === cells(b).length;
+    if (!whole && !b.rows) all = [els[i]!];
     all.forEach((line, c) => {
       const [was, now] = [letters(read(b, c)), said(line)];
       if (was === now) return;
       // The same letter may stand on both sides: what was typed ends at the caret.
-      const after = s?.f.b === i && s.f.c === c ? now.length - s.f.o : now.length;
+      const after = whole && s?.f.b === i && s.f.c === c ? now.length - s.f.o : now.length;
       let [from, same] = [0, 0];
       while (same < Math.min(after, was.length) && was.at(-1 - same) === now.at(-1 - same)) same++;
       while (from < Math.min(was.length, now.length) - same && was[from] === now[from]) from++;
@@ -417,8 +420,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const old = blocks[i]!;
     if (!composing) {
       if (on.titled && !i && titled(b) !== b) return change(0, 1, [b], s?.f ?? null, true);
-      const wrong = all.filter((line, c) => !isDrawn(line, read(b, c)));
-      all.forEach((line, c) => wrong.includes(line) && fill(line, read(b, c)));
+      const wrong = all.filter((line, c) => !whole || !isDrawn(line, read(b, c)));
+      if (!whole) swap(i, 1, [b]);
+      else all.forEach((line, c) => wrong.includes(line) && fill(line, read(b, c)));
       if (wrong.length && s) select(s.a, s.f);
     }
     if (b === old) return;
@@ -443,7 +447,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (from.b === to.b) return [clear(x, from, to)];
     const stands = (b: Block) => b.type === "table" || b.type === "hr";
     if (!stands(x) && !stands(y)) {
-      if (isEmpty(x) && !to.o) return [y];
+      if (x.type === "p" && !size(read(x)) && !to.o) return [y];
       const rest = isSource(x) ? flat(cut(read(y), to.o)) : cut(read(y), to.o);
       return [{ ...put(x, 0, [...cut(read(x), 0, from.o), ...rest]), sep: y.sep }];
     }
@@ -481,7 +485,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const indent = now.type === "raw" ? /[ \t]*(?=[^\n]*$)/.exec(said.slice(0, s.from.o))![0] : "";
       return insert([{ t: `\n${indent}` }], s);
     }
-    if (now.type === "table") return down(s.f);
+    if (now.type === "table") return down(s.from);
     if (s.empty && !said && (now.type === "li" || now.type === "quote")) return change(s.from.b, 1, [now.depth ? shifted(now, -1) : paragraph([], now.sep)], s.from);
     if (s.empty && now.type === "p" && /^```\w*$/.test(said)) return change(s.f.b, 1, [{ ...make({ type: "code", eol: file.eol }), pre: said + file.eol, sep: now.sep }], { ...s.f, o: 0 });
     if (s.empty && now.type === "p" && /^\|([^|]+\|)+$/.test(said)) {
@@ -674,12 +678,13 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (!s.empty) return remove(s);
       if (!from || !to || !order(from, to)) return;
       const overTable = from.b === to.b ? from.c !== to.c : blocks[from.b]!.type === "table" || blocks[to.b]!.type === "table";
-      if (!overTable) remove({ from, to });
+      // At the end of a paragraph only the break goes, not also the first word or picture of the next.
+      if (!overTable) remove({ from, to: from.b === to.b ? to : { b: from.b + 1, c: 0, o: 0 } });
       return;
     }
     e.preventDefault();
     if (type === "insertParagraph") enter();
-    else if (type === "insertLineBreak") /^(table|code|raw)$/.test(blocks[s.from.b]!.type) ? enter() : insert([{ t: "\n" }], s);
+    else if (type === "insertLineBreak") /^(table|code|raw|h)/m.test(`${blocks[s.from.b]!.type}\n${blocks[s.to.b]!.type}`) ? enter() : insert([{ t: "\n" }], s);
     else if (type === "historyUndo") travel(true);
     else if (type === "historyRedo") travel(false);
     else if (type === "formatBold") mark("b");
@@ -695,9 +700,13 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   listen("compositionstart", () => {
     sync();
     const s = selection();
+    const last = past.at(-1);
     if (s && (s.from.b !== s.to.b || s.from.c !== s.to.c || blocks[s.f.b]!.type === "hr")) remove(s);
+    else if (s && !s.empty) select(s.from, s.to); // the browser would take the beginning of the next paragraph too
     composing = true;
-    composed = false;
+    // What was taken away for it comes back with the same undo.
+    composed = !!s && past.at(-1) !== last;
+    if (composed) past.at(-1)!.typing = true;
     caretBefore = caret();
   });
   listen("compositionend", () => {
@@ -782,7 +791,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const some = blocks.slice(s.from.b, s.to.b + 1).map((b, i, all) => (b.rows || b.type === "hr" ? b : put(b, 0, cut(read(b), i ? 0 : s.from.o, i === all.length - 1 ? s.to.o : END))));
     const mine = one ? [paragraph(cut(read(blocks[s.from.b]!, s.from.c), s.from.o, s.to.o))] : some;
     const data = e.clipboardData!;
-    data.setData("text/plain", String(getSelection()));
+    data.setData("text/plain", mine.map((b) => cells(b).map((_, c) => flat(read(b, c))[0]!.t).join("\t")).join("\n"));
     data.setData("text/html", el("div", {}, getSelection()!.getRangeAt(0).cloneContents()).innerHTML);
     data.setData("text/x-minna", stringify({ front: "", blocks: mine, end: "", eol: file.eol }));
     if (e.type === "cut" && root.isContentEditable) remove(s);

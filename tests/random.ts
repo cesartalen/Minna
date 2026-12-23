@@ -1,0 +1,159 @@
+// What the random test loads into a page: the editor on a real `Writing`, on the example folder, and ways to look at it.
+import { core } from "../src/core.ts";
+import { open } from "../src/notes.svelte.ts";
+import { app } from "../src/state.svelte.ts";
+import { mount, type Editor } from "../src/write/editor.ts";
+import { Writing } from "../src/write/writing.svelte.ts";
+
+await open(() => {});
+const LINES = "p, h1, h2, h3, h4, h5, h6, li > div, blockquote, pre > code, td, th, .raw";
+const id = "The house/Boiler service";
+let w: Writing;
+let ed: Editor;
+let root: HTMLElement;
+const main = document.querySelector("main")!;
+
+/** The letters of a line, a picture as one letter, without the break that only gives an empty line its height. */
+function leaves(line: Node, marks = ""): [letters: string, marks: string][] {
+  return [...line.childNodes].flatMap((n): [string, string][] => {
+    if (n.nodeType === 3) return [[n.nodeValue!, marks]];
+    const e = n as HTMLElement;
+    if (e.className?.startsWith("picture")) return [["\ufffc", ""]];
+    return e.tagName === "SPAN" ? leaves(e, marks) : leaves(e, `${marks}${e.tagName}${e.getAttribute("href") ?? ""} `);
+  });
+}
+const linesOf = (at: Element) => [...at.querySelectorAll<HTMLElement>(LINES)];
+const said = (line: Node) => leaves(line).map((x) => x[0]).join("");
+/** Every line that is not empty, with the marks of its letters. */
+const seen = (at: Element) =>
+  linesOf(at)
+    .map((line) => leaves(line).map(([t, marks]) => [...t].map((c) => (c === "\n" ? c : `${c}${/\s/.test(c) ? "" : `{${marks}}`}`)).join("")).join(""))
+    .join("\n").split("\n").map((l) => l.trim()).filter(Boolean).join("\n").replaceAll("{}", "");
+
+export async function begin(text: string) {
+  if (w) {
+    await w.leave(field);
+    if (w.dirty) throw Error("not saved");
+  }
+  for (const key of Object.keys(localStorage)) localStorage.removeItem(key);
+  app.remembered = {};
+  app.steps = [];
+  texts = new Set();
+  const [{ head }] = (await core.read([id])) as [{ head: number }];
+  await core.write(id, head, text);
+  w = new Writing(id);
+  while (w.text === undefined) await new Promise((go) => setTimeout(go));
+  root = document.createElement("div");
+  main.replaceChildren(root);
+  ed = mount(root, w.text, { onchange: () => (w.typed(field), texts?.add(shown())), onpicture: async () => "![photo](pictures/a.png)" });
+  Object.assign(field, { text: ed.text, outside: ed.outside, composing: ed.composing, editing: () => true });
+  w.enter(field);
+  root.focus();
+  texts = new Set([shown()]);
+}
+/** Every text there has been, letters only, to know what undo may lead to. null: others have written in the middle of it. */
+let texts: Set<string> | null = null;
+const shown = () => linesOf(root).map(said).join("").replace(/\s+/g, "");
+export const known = () => !texts || texts.has(shown());
+const field = {} as Parameters<Writing["enter"]>[0];
+
+function offset(node: Node | null, off: number): [line: number, at: number] | null {
+  const lines = linesOf(root);
+  const i = lines.findIndex((l) => l.contains(node));
+  if (i < 0) return null;
+  const range = document.createRange();
+  range.setStart(lines[i]!, 0);
+  const picture = (node as Element).parentElement!.closest(".picture") ?? (node as Element).closest?.(".picture");
+  if (!picture) range.setEnd(node!, off);
+  else if (off) range.setEndAfter(picture);
+  else range.setEndBefore(picture);
+  return [i, said(range.cloneContents()).length];
+}
+/** What is on the screen, what the file would be, and what is wrong between them. */
+export function state() {
+  const s = getSelection()!;
+  const text = ed.text();
+  const again = document.createElement("div");
+  mount(again, text);
+  const [live, back] = [seen(root), seen(again)];
+  const problems = [];
+  if (!ed.composing() && live !== back) problems.push(`opened again it is\n${back}\nand not\n${live}`);
+  const lines = (t = "") => t.replace(/(\r?\n)+/g, "\n"); // empty paragraphs are only here
+  if (lines(text) !== lines(w.text)) problems.push(`Writing has ${JSON.stringify(w.text)}`);
+  return {
+    lines: linesOf(root).map(said),
+    kinds: linesOf(root).map((l) => l.closest("table, pre, li, .raw, p, blockquote, h1, h2, h3, h4, h5, h6")!.tagName + (l.className === "raw" ? "RAW" : "")),
+    text,
+    from: offset(s.anchorNode, s.anchorOffset),
+    to: offset(s.focusNode, s.focusOffset),
+    problems,
+    clashes: w.clashes.map((c) => c.theirs).join("\n"),
+  };
+}
+/** Any two places. */
+export function choose([a, x]: [number, number], [b, y]: [number, number]) {
+  const lines = linesOf(root);
+  const at = (line: number, share: number): [Node, number] => {
+    const l = lines[line % lines.length]!;
+    const walker = document.createTreeWalker(l, NodeFilter.SHOW_TEXT, (n) => (n.parentElement!.closest(".picture") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+    const all: Text[] = [];
+    while (walker.nextNode()) all.push(walker.currentNode as Text);
+    // Between whole letters, as a person can.
+    let left = Math.round(share * all.reduce((n, t) => n + t.length, 0));
+    for (const t of all) {
+      if (left <= t.length) {
+        const ends = [0, ...[...new Intl.Segmenter().segment(t.data)].map((g) => g.index + g.segment.length)];
+        return [t, ends.reduce((best, e) => (Math.abs(e - left) < Math.abs(best - left) ? e : best), 0)];
+      }
+      left -= t.length;
+    }
+    return [l, 0];
+  };
+  getSelection()!.setBaseAndExtent(...at(a, x), ...at(b, y));
+}
+/** With a clipboard of its own, since other programs use the real one. */
+export function clip(type: "cut" | "paste", text?: string) {
+  if (type === "cut" || text !== undefined) held = new DataTransfer();
+  if (text !== undefined) held.setData("text/plain", text);
+  const n = getSelection()!.anchorNode!;
+  (n.nodeType === 3 ? n.parentNode! : n).dispatchEvent(new ClipboardEvent(type, { clipboardData: held, bubbles: true, cancelable: true }));
+}
+let held = new DataTransfer();
+export const spot = (line: number) => {
+  const l = linesOf(root)[line % linesOf(root).length] ?? root;
+  l.scrollIntoView({ block: "center" });
+  const { x, y, height } = l.getBoundingClientRect();
+  return [x + 3, y + Math.min(height / 2, 12)];
+};
+/** Somebody else changes the file. What is here and not saved is not in it. */
+export async function outside(edit: "top" | "end" | "middle" | "inside", word: string, at: number) {
+  const [{ head, text }] = (await core.read([id])) as [{ head: number; text: string }];
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const front = /^\uFEFF?(---\r?\n[^]*?\r?\n---\r?\n)?/.exec(text)![0];
+  const body = text.slice(front.length);
+  const gaps = [...body.matchAll(/(?:\r?\n){2}(?=\S)/g)].map((m) => m.index + m[0].length);
+  const plain = [...body.matchAll(/^[A-Za-z]\w+ \w+(?=\r?$)/gm)];
+  let now = `${word}${eol}${eol}${body}`;
+  if (edit === "end") now = `${body.trimEnd()}${eol}${eol}${word}${eol}`;
+  if (edit === "middle" && gaps.length) now = body.slice(0, gaps[at % gaps.length]) + word + eol + eol + body.slice(gaps[at % gaps.length]);
+  if (edit === "inside" && plain.length) {
+    const m = plain[at % plain.length]!;
+    now = `${body.slice(0, m.index)}${m[0]} ${word}${body.slice(m.index + m[0].length)}`;
+  }
+  await core.write(id, head, front + now);
+  if (/top|end/.test(edit) && texts) texts = new Set([...texts].map((t) => (edit === "top" ? word + t : t + word)));
+  else texts = null;
+}
+export const settled = async () => {
+  await new Promise((go) => setTimeout(go));
+  await w.save();
+  await new Promise((go) => setTimeout(go));
+  await w.save();
+  return ((await core.read([id])) as [{ text: string }])[0].text;
+};
+export const save = () => void w.save();
+export const act = (run: (ed: Editor) => void) => run(ed);
+export const undoAll = () => {
+  for (let i = 0; i < 600; i++) ed.undo();
+  return ed.text();
+};

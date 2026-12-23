@@ -19,10 +19,11 @@
     if (!box) return void (at = null);
     let view = page.parentElement!;
     while (view.parentElement && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
-    const { top, bottom } = view.getBoundingClientRect();
+    const { x, width, top, bottom } = view.getBoundingClientRect();
     if (box.bottom < top || box.top > bottom) return void (at = null);
-    // Above what is chosen, or below when there is no room.
-    at = { x: box.x + box.width / 2, y: box.top - 48 > top ? box.top - 46 : Math.min(box.bottom + 8, bottom - 46) };
+    // At the lower edge of the sheet, always in the same place, so that it lies over no line beside what is chosen.
+    const low = Math.min(bottom, innerHeight) - 54;
+    at = { x: x + width / 2, y: box.bottom < low - 8 ? low : top + 12 };
   }
   let frame = 0;
   const soon = () => {

@@ -39,7 +39,7 @@ async function show() {
 export async function addPicture(note: NoteId, picture: File) {
   try {
     const name = picture.name.replace(/\.\w+$/, "").replace(/[[\]\n]/g, " ");
-    return `![${name === "image" ? "" : name}](${encodeURI(await core.savePicture(note, picture))})`;
+    return `![${name === "image" ? "" : name}](${encodeURI(await core.savePicture(note, new Uint8Array(await picture.arrayBuffer())))})`;
   } catch (e) {
     const { code } = (e ?? {}) as Partial<CoreError>;
     say(code === "big" ? "That picture is too large. The most is 10 MB." : code === "name" ? "Only png, jpg, gif and webp pictures can be put in a note." : "That picture could not be saved. Try again in a moment.");

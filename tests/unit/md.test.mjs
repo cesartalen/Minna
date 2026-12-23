@@ -64,6 +64,8 @@ test("20,000 random texts with any marks, in every kind of block, are read back 
     const say = JSON.stringify({ type, eol, rs, file: source(b) });
     const want = type === "h" || type === "cell" ? words(rs).replace(/\n/g, " ") : words(rs);
     assert.equal(words(read(b, 0, eol)), want, say);
+    const text = b.rows ? b.rows[0].cells[0].text : b.text;
+    assert.equal(inline(runs(text, type, eol), type, eol), text, say);
     const beside = [make({ type: "p", rs: [{ t: "x | y" }] }), make({ type: "li", rs: [{ t: "- | -" }] })];
     const file = stringify({ front: "", blocks: [beside[0], b, beside[1]], end: "", eol });
     const back = parse(file);

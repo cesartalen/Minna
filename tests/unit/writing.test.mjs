@@ -188,6 +188,45 @@ test("removed or renamed somewhere else in the middle of a sentence", async () =
   await w.leave(f);
 });
 
+test("renamed while a save is on its way: one note, with everything in it", async () => {
+  const id = "The house/Paint colours";
+  const [w, f] = await opened(id);
+  const count = notes.all.length;
+  const back = instead("write", async (real, ...args) => {
+    await core.rename(id, "The house/Paint");
+    return real(...args);
+  });
+  f.type(`${f.text()}Renamed `);
+  await w.save();
+  back();
+  assert.equal(w.id, "The house/Paint");
+  assert.match(await inFolder("The house/Paint"), /Renamed $/);
+  assert.equal(notes.all.length, count);
+  await w.leave(f);
+  await core.rename("The house/Paint", id);
+});
+
+test("a paragraph that waits for an answer: remembered after a rename, and the right one of two that are alike", async () => {
+  const id = "The house/Paint colours";
+  const was = await inFolder(id);
+  await elsewhere(id, () => "- milk\n- bread\n- eggs\n");
+  const [w, f] = await opened(id);
+  f.type("- milk\n- milk\n- eggs\n");
+  await elsewhere(id, () => "- milk\n- butter\n- eggs\n");
+  await w.save();
+  await core.rename(id, "The house/Paint");
+  await w.leave(f);
+  const [again, g] = await opened("The house/Paint");
+  assert.equal(again.clashes.length, 1);
+  again.settle(again.clashes[0], "theirs");
+  await again.save();
+  assert.equal(await inFolder("The house/Paint"), "- milk\n- butter\n- eggs\n");
+  assert.equal(app.remembered[`clash ${id}`], undefined);
+  await again.leave(g);
+  await core.rename("The house/Paint", id);
+  await elsewhere(id, () => was);
+});
+
 test("a clean note that is removed is just gone", async () => {
   const [w] = await opened("The kitchen/Sunday ragù");
   await notes.remove("The kitchen/Sunday ragù");
@@ -225,7 +264,9 @@ test("closed in the middle of a sentence: a note and a new note come back, once"
   box.set(`${where}b`, JSON.stringify({ id: null, base: "", text: "# Half a thou", folder: "inbox" }));
   await elsewhere(boiler, (t) => t.replace("# Boiler service\n", "# Boiler service\n\nThe agent was here.\n"));
   const count = notes.all.length;
+  notes.unsaved = [{ key: "1", id: boiler, text: `${base}Cut off in mid sen`, at: 0 }, { key: "2", id: boiler, text: "Something else", at: 0 }];
   await recover();
+  assert.deepEqual(notes.unsaved.map((u) => u.key), ["2"], "not asked about once more");
   await until(() => !kept().length, "still kept");
   assert.match(await inFolder(), /The agent was here\.[^]*Cut off in mid sen$/);
   assert.equal(notes.all.length, count + 1);
