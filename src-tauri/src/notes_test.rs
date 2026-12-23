@@ -399,7 +399,7 @@ fn many_saves_are_one_version_and_one_change() {
     let mut heads = vec![first.head];
     let mut text = "start\n1".to_string();
     for i in 0..200 {
-        now += 60_000;
+        now += 15_000;
         core.test.clock = Some(now);
         text.push_str(&format!(" word{i}"));
         let saved = core.set("a", &text);
@@ -441,6 +441,42 @@ fn many_saves_are_one_version_and_one_change() {
     assert_ne!(renamed.change, fourth);
     let fifth = core.set("b", "theirs, mine!").change.unwrap();
     assert_ne!(fifth, renamed.change);
+    core.check_all();
+}
+
+/// Words are taken away a few at a time, and somebody writes for hours without a pause.
+#[test]
+fn a_sitting_never_hides_much_text() {
+    let bench = Bench::new("long-sitting");
+    bench.write("a.md", "old\n");
+    let mut core = bench.ready();
+    let mut now = 1_766_000_000_000;
+    let mut text = "old\n".to_string();
+    let mut save = |core: &mut Core, text: &str, seconds: i64| {
+        now += seconds * 1000;
+        core.test.clock = Some(now);
+        assert!(core.set("a", text).ok);
+        let all = core.versions(core.note("a"));
+        all.into_iter().map(|v| v.state.content).collect::<Vec<_>>()
+    };
+    for i in 0..40 {
+        text += &format!("Sentence {i} that the person thought about and wrote. ");
+        assert_eq!(save(&mut core, &text, 5).len(), 2);
+    }
+    let whole = text.clone();
+    while text.len() > 100 {
+        text.truncate(text.len() - 60);
+        let kept = save(&mut core, &text, 5);
+        let longest = kept.iter().map(Vec::len).max().unwrap();
+        assert!(whole.len() - longest < 200, "{longest} of {}", whole.len());
+    }
+    // Ever longer, and never quiet for ten minutes: at least a version an hour.
+    let before = core.versions(core.note("a")).len();
+    for i in 0..3 * 60 {
+        text += &format!("{i} ");
+        save(&mut core, &text, 60);
+    }
+    assert_eq!(core.versions(core.note("a")).len(), before + 3);
     core.check_all();
 }
 
@@ -570,4 +606,32 @@ fn questions_keep_their_ids() {
     // The same front twice: two questions.
     let twice = set(&[q("tre", "3", 0), q("tre", "drei", 5)]);
     assert!(twice[0] == ids[2] && twice[1] != ids[2]);
+}
+
+/// Two computers, or two people on one, with a database each: their rows have the same numbers.
+#[test]
+fn two_of_us_on_one_folder_do_not_mix_the_notes() {
+    let bench = Bench::new("two");
+    bench.write("a.md", "a");
+    bench.write("b.md", "b");
+    let mut one = bench.ready();
+    let mut two = store::open(&bench.base.join("data-2"), &bench.root()).unwrap();
+    while two.look_once().1 {}
+    two.set_indexed().unwrap();
+    for core in [&mut one, &mut two] {
+        core.test.stop = 3;
+    }
+    let head = (one.head_of("a"), two.head_of("b"));
+    one.write("a", head.0, "text of a").unwrap_err();
+    two.write("b", head.1, "text of b").unwrap_err();
+    // The first one starts again while the other one is saving.
+    drop(one);
+    let mut one = bench.open();
+    one.recover().unwrap();
+    assert_eq!(bench.read("a.md").unwrap(), "text of a");
+    drop(two);
+    let mut two = store::open(&bench.base.join("data-2"), &bench.root()).unwrap();
+    assert!(there(&two.tmp(1, "new")), "only one's own are tidied away");
+    two.recover().unwrap();
+    assert_eq!(bench.read("b.md").unwrap(), "text of b");
 }

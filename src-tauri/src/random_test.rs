@@ -45,6 +45,8 @@ struct World {
     count: usize,
     /// Texts that must be found.
     must: BTreeSet<Vec<u8>>,
+    /// Texts that another in the same sitting took the place of. Hardly anything in them may be gone.
+    near: BTreeSet<Vec<u8>>,
     /// Texts that met a conflict, for the page's next one to replace.
     waiting: HashMap<i64, Vec<u8>>,
     /// The person's last text for a note, which the next in the same sitting may replace.
@@ -152,7 +154,8 @@ impl World {
             .filter(|m| self.clock - m.0 < 600_000)
             .map(|m| &m.1)
             .collect();
-        let gone = gone.filter(|t| !sitting.contains(&t));
+        let (near, gone): (Vec<_>, Vec<_>) = gone.partition(|t| sitting.contains(&t));
+        self.near.extend(near);
         self.must.extend(gone);
     }
 
@@ -225,18 +228,18 @@ impl World {
                     self.must.insert(theirs.into());
                 }
                 // The page's next text for a note takes the place of one that waits, and in one sitting of the last one.
-                let mut old = vec![];
-                old.extend(self.waiting.remove(&note));
+                if let Some(old) = self.waiting.remove(&note)
+                    && old != text.as_bytes()
+                {
+                    self.must.remove(&old);
+                }
                 if matches!(&result, Ok(saved) if !saved.ok) {
                     self.waiting.insert(note, text.clone().into());
                 } else if let Some((at, had)) =
                     self.mine.insert(note, (self.clock, text.clone().into()))
                     && self.clock - at < 600_000
                 {
-                    old.push(had);
-                }
-                for old in old.iter().filter(|o| *o != text.as_bytes()) {
-                    self.must.remove(old);
+                    self.replaced(had);
                 }
                 let _ = writeln!(
                     self.log,
@@ -253,6 +256,11 @@ impl World {
             "person {what} {id}: {:?}",
             result.map_err(|e| e.message)
         );
+    }
+
+    fn replaced(&mut self, text: Vec<u8>) {
+        self.must.remove(&text);
+        self.near.insert(text);
     }
 
     fn undo(&mut self, core: &mut Core) {
@@ -305,7 +313,7 @@ impl World {
                 && let Some((at, had)) = self.mine.insert(r.id, (self.clock, text))
                 && self.clock - at < 600_000
             {
-                self.must.remove(&had);
+                self.replaced(had);
             }
         }
     }
@@ -372,6 +380,17 @@ impl World {
             );
         }
 
+        for text in self.near.iter().filter(|t| !found.contains(*t)) {
+            // 200 bytes may go away in a sitting, and each time a word that is cut in two at either end.
+            let least = found.iter().map(|f| missing(text, f)).min().unwrap();
+            assert!(
+                least < 300,
+                "{least} bytes gone in a sitting: {:?}\n{}",
+                String::from_utf8_lossy(text),
+                self.log
+            );
+        }
+
         let notes = edit::notes(&core.db).unwrap().len() as i64;
         assert_eq!(
             list("SELECT count(*) FROM find"),
@@ -391,6 +410,23 @@ impl World {
     }
 }
 
+/// Bytes in the words of `old` that `new` does not have.
+fn missing(old: &[u8], new: &[u8]) -> usize {
+    let mut has: HashMap<&[u8], i32> = HashMap::new();
+    for word in new.split(u8::is_ascii_whitespace) {
+        *has.entry(word).or_default() += 1;
+    }
+    let mut gone = 0;
+    for word in old.split(u8::is_ascii_whitespace) {
+        let left = has.entry(word).or_default();
+        *left -= 1;
+        if *left < 0 {
+            gone += word.len();
+        }
+    }
+    gone
+}
+
 fn play(seed: u64, steps: usize) {
     let mut w = World {
         bench: Bench::new("random"),
@@ -398,6 +434,7 @@ fn play(seed: u64, steps: usize) {
         clock: 1_766_400_000_000,
         count: 0,
         must: BTreeSet::new(),
+        near: BTreeSet::new(),
         mine: HashMap::new(),
         waiting: HashMap::new(),
         log: format!("seed {seed}\n"),

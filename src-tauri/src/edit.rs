@@ -229,8 +229,7 @@ impl Core {
             .rsplit_once('/')
             .map_or(String::new(), |p| format!("{}/", p.0));
         let day = store::day(&self.db, self.now() / 1000)?;
-        // No kept text has row 0, so what a stop leaves behind is removed at the next start.
-        let tmp = names::inside(&self.root, ".minna/tmp/0.new.tmp")?;
+        let tmp = self.tmp(0, "new");
         files::write_flushed(&tmp, bytes)?;
         let result = self.place_picture(&tmp, &folder, &day, ending);
         if result.is_err() {

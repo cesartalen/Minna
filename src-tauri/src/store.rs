@@ -45,6 +45,8 @@ CREATE TABLE version(
   author TEXT NOT NULL,             -- user, outside, undo, found
   undoes INTEGER,                   -- the change this one undid
   old_path TEXT, old_gone INTEGER NOT NULL, -- the state before; null: there was no note
+  began INTEGER NOT NULL,           -- when the first save of the sitting was
+  cut INTEGER NOT NULL DEFAULT 0,   -- bytes that the later saves of the sitting have taken away, in all
   pre INTEGER NOT NULL, suf INTEGER NOT NULL, mid BLOB NOT NULL); -- old = new[..pre] + mid + new[len-suf..]
 CREATE INDEX version_note ON version(note, id);
 CREATE INDEX version_run ON version(run);
@@ -83,6 +85,8 @@ pub struct Core {
     /// Where this folder's database is.
     pub dir: PathBuf,
     pub folder_id: String,
+    /// In the names of our temporary files: another computer may have this folder open with a database of its own.
+    pub(crate) token: String,
     pub db: Connection,
     pub repaired: Repaired,
     /// Every file that is there, Minna's own too, by `names::key`. Equal to the table `note` where `gone=0`.
@@ -212,7 +216,7 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
     fs::create_dir_all(tmp.parent().unwrap_or(&root)).map_err(away)?;
     let mut id = match read_id(&root) {
         Some(id) => id,
-        None => write_id(&root)?,
+        None => write_id(&id_file(&root))?,
     };
     let mut dir = data.join("folders").join(&id);
     // The same id in two places that both exist: this one is a copy, and must not share the other's history.
@@ -221,7 +225,7 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         && other != root
         && read_id(&other).as_ref() == Some(&id)
     {
-        id = write_id(&root)?;
+        id = write_id(&id_file(&root))?;
         dir = data.join("folders").join(&id);
     }
     fs::create_dir_all(&dir)?;
@@ -235,7 +239,12 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         eprintln!("the text for agents: {}", e.message);
     }
     let (db, repaired) = repair::open(&dir)?;
+    let token = dir.join("token");
     let mut core = Core {
+        token: match read_random(&token) {
+            Some(token) => token,
+            None => write_id(&token)?,
+        },
         root,
         dir,
         folder_id: id,
@@ -264,19 +273,28 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
     Ok(core)
 }
 
-/// The id of a folder, from `.minna/id`. It becomes part of a path, so only what we could have written counts.
+fn id_file(root: &Path) -> PathBuf {
+    root.join(".minna").join("id")
+}
+
+/// The id of a folder, from `.minna/id`.
 pub fn read_id(root: &Path) -> Option<String> {
-    let id = fs::read_to_string(root.join(".minna").join("id")).ok()?;
+    read_random(&id_file(root))
+}
+
+/// It becomes part of a path, so only what we could have written counts.
+fn read_random(file: &Path) -> Option<String> {
+    let id = fs::read_to_string(file).ok()?;
     let id = id.trim();
     let good = id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit());
     good.then(|| id.to_lowercase())
 }
 
-fn write_id(root: &Path) -> R<String> {
+fn write_id(file: &Path) -> R<String> {
     use std::hash::{BuildHasher, RandomState};
     // RandomState is seeded by the system, so two computers do not choose the same.
     let id = format!("{:016x}", RandomState::new().hash_one(clock()));
-    fs::write(root.join(".minna").join("id"), &id)?;
+    fs::write(file, &id)?;
     Ok(id)
 }
 

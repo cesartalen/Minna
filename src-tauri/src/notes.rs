@@ -18,6 +18,10 @@ use std::{
 /// A run of outside changes, and a sitting of saves, end after 10 minutes of quiet.
 const QUIET: i64 = 10 * 60 * 1000;
 
+/// Nor does a sitting go on for longer than an hour, or take away more bytes than this: then what was there is a version.
+const SITTING: i64 = 60 * 60 * 1000;
+const CUT: i64 = 200;
+
 /// What a note is, or was, at one version.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
@@ -234,7 +238,7 @@ impl Core {
         let (pre, suf, mid) = patch(old, &put.to.content);
         self.db
             .prepare_cached(
-                "INSERT INTO version(note,at,run,change,author,undoes,old_path,old_gone,pre,suf,mid) VALUES(?,?,0,0,?,?,?,?,?,?,?)",
+                "INSERT INTO version(note,at,began,run,change,author,undoes,old_path,old_gone,pre,suf,mid) VALUES(?1,?2,?2,0,0,?3,?4,?5,?6,?7,?8,?9)",
             )?
             .execute(params![
                 note,
@@ -283,58 +287,44 @@ impl Core {
         before: Option<&State>,
         at: i64,
     ) -> R<Option<i64>> {
-        let Some(before) = before else {
+        let plain = put.author == Author::User && put.part_of.is_none() && put.undoes.is_none();
+        let Some(before) = before.filter(|b| !b.gone && plain && *b.path == put.to.path) else {
             return Ok(None);
         };
-        let new = &put.to.content;
-        let plain = put.author == Author::User && put.part_of.is_none() && put.undoes.is_none();
-        if !plain || put.to.gone || before.gone || put.to.path != before.path {
-            return Ok(None);
-        }
-        if patch(&before.content, new).2.len() >= 200 {
-            return Ok(None);
-        }
-        type Last = (i64, i64, i64, Option<String>, bool, i64, i64, Vec<u8>);
+        let cut = patch(&before.content, &put.to.content).2.len() as i64;
+        // Not after a rename, and not when the change has several parts.
+        type Last = (i64, i64, i64, Vec<u8>);
         let last: Option<Last> = self
             .db
             .prepare_cached(
-                "SELECT id,at,change,old_path,old_gone,pre,suf,mid FROM version v
-                 WHERE id=(SELECT max(id) FROM version WHERE note=?) AND author='user'
+                "SELECT id,pre,suf,mid FROM version v
+                 WHERE id=(SELECT max(id) FROM version WHERE note=?1) AND author='user' AND (old_gone OR old_path=?2)
+                 AND at<=?3 AND at>?3-?4 AND began>?3-?5 AND cut<?6-?7
                  AND NOT EXISTS (SELECT 1 FROM version o WHERE o.change=v.change AND o.id<>v.id)",
             )?
-            .query_row([note], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                    r.get(7)?,
-                ))
-            })
+            .query_row(
+                params![note, before.path, at, QUIET, SITTING, CUT, cut],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
             .optional()?;
-        let Some((id, then, change, old_path, old_gone, pre, suf, mid)) = last else {
+        let Some((id, pre, suf, mid)) = last else {
             return Ok(None);
         };
-        let renamed = !old_gone && old_path.as_ref() != Some(&before.path);
-        if renamed || !(0..QUIET).contains(&(at - then)) {
-            return Ok(None);
-        }
         let Some(first) = unpatch(&before.content, pre as usize, suf as usize, &mid) else {
             return Ok(None);
         };
-        let (pre, suf, mid) = patch(&first, new);
+        let (pre, suf, mid) = patch(&first, &put.to.content);
+        self.db
+            .prepare_cached(
+                "INSERT INTO version(note,at,began,cut,run,change,author,old_path,old_gone,pre,suf,mid)
+                 SELECT note,?2,began,cut+?3,run,change,author,old_path,old_gone,?4,?5,?6 FROM version WHERE id=?1",
+            )?
+            .execute(params![id, at, cut, pre as i64, suf as i64, mid])?;
+        let version = self.db.last_insert_rowid();
         self.db
             .prepare_cached("DELETE FROM version WHERE id=?")?
             .execute([id])?;
-        self.db
-            .prepare_cached(
-                "INSERT INTO version(note,at,run,change,author,old_path,old_gone,pre,suf,mid) VALUES(?,?,?,?,'user',?,?,?,?,?)",
-            )?
-            .execute(params![note, at, change, change, old_path, old_gone, pre as i64, suf as i64, mid])?;
-        Ok(Some(self.db.last_insert_rowid()))
+        Ok(Some(version))
     }
 
     /// Updates everything that follows from a note's newest state: the row, memory, questions, search, and what to tell the page.
@@ -903,9 +893,10 @@ impl Core {
         Ok(self.db.last_insert_rowid())
     }
 
-    fn tmp(&self, row: i64, kind: &str) -> PathBuf {
+    /// `row`: in `unsaved`, or 0, which none of them has. What a stop leaves there is then removed at the next start.
+    pub(crate) fn tmp(&self, row: i64, kind: &str) -> PathBuf {
         let tmp = self.root.join(".minna").join("tmp");
-        tmp.join(format!("{row}.{kind}.tmp"))
+        tmp.join(format!("{}-{row}.{kind}.tmp", self.token))
     }
 
     fn finish(&mut self, p: Pending) -> R<Outcome> {
@@ -1086,6 +1077,8 @@ impl Core {
         let mut query = self.db.prepare("SELECT 1 FROM unsaved WHERE id=?")?;
         for entry in fs::read_dir(self.root.join(".minna").join("tmp"))?.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
+            let ours = name.strip_prefix(&*self.token);
+            let name = ours.and_then(|n| n.strip_prefix('-')).unwrap_or("");
             let row = name
                 .strip_suffix(".new.tmp")
                 .or(name.strip_suffix(".old.tmp"));
