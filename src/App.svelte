@@ -49,7 +49,7 @@
     const field = (e.target as Element).closest("input, textarea, select, [contenteditable]");
     if (field && (!ctrl || key === "ctrl z" || key === "ctrl y")) return;
     if (app.dialog && !ctrl) return;
-    const command = list("command").find((c) => c.key?.toLowerCase() === key);
+    const command = list("command").find((c) => c.key?.toLowerCase().split(" or ").includes(key));
     if (!command) return;
     e.preventDefault();
     command.run();

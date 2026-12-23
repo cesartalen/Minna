@@ -33,7 +33,7 @@ export default [
   ["piece", view("find", "Find", Find)],
   ["piece", view("settings", "Settings", Settings)],
   ["piece", view("help", "How this works", Help)],
-  ["command", { id: "find", title: "Find, or say what you want", key: "/", run: () => void find() }],
+  ["command", { id: "find", title: "Find, or say what you want", key: "/ or Ctrl f", run: () => void find() }],
   ["command", { id: "settings", title: "Settings", key: "Ctrl ,", run: () => void (app.halted || (app.dialog = "settings")) }],
   ["command", { id: "help", title: "How this works", key: "?", run: () => void (app.dialog = "help") }],
   ["command", { id: "column", title: "Show or hide the left column", key: "Ctrl b", run: () => change("The left column", (draft) => void (draft.column = !draft.column)) }],
