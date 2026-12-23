@@ -231,7 +231,7 @@
         <Thread rects={filled ? {} : laid.at} />
         {#each all as l (l.id)}<Sheet leaf={l} at={at(l.id)} inert={under(l.id)} />{/each}
         {#if !filled}
-          <Borders {page} {laid} bind:pulled />
+          <Borders {page} {laid} {cover} bind:pulled />
         {/if}
       {/if}
     </div>
