@@ -887,9 +887,14 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     caretBefore = caret();
     word = caretBefore && selection()!.from;
   });
-  listen("compositionend", () => {
+  listen("compositionend", (e) => {
     composing = false;
-    touched = els[selection()?.f.b ?? -1] ?? touched;
+    touched = els[word?.b ?? selection()?.f.b ?? -1] ?? touched;
+    // After the word, wherever the browser left the caret, unless a click ended it.
+    if (word && held) {
+      sync();
+      select({ ...word, o: word.o + e.data.length });
+    }
     // The last letters come after this in some browsers.
     setTimeout(() => {
       sync();

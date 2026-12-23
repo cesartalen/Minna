@@ -964,6 +964,13 @@ check("a caret in the frame of a picture among words: keys and composed words co
       assert.ok([`aZ ${P} b\n`, `a Z${P} b\n`, `a ${P}Z b\n`].includes(await text()), `${how} ${at}: ${await text()}`);
     }
 });
+check("a composed word that is given up leaves the caret where it began", async () => {
+  await mount(`after ${P}it\n`);
+  await page.evaluate(() => getSelection().setBaseAndExtent(document.querySelector(".ed p").firstChild, 0, document.querySelector(".picture"), 0));
+  await (await compose("k", ""))("");
+  await type("Z");
+  await same(`Z${P}it\n`);
+});
 check("up from a table that begins the note: what is composed goes in a cell", async () => {
   await mount("| a | b |\n|---|---|\n| c | d |\n");
   await caret("a|");
