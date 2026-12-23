@@ -3,7 +3,12 @@
 
 use super::*;
 use crate::{edit, notes::tests::Bench};
-use std::{fmt::Write, fs};
+use std::{
+    fmt::Write,
+    fs, io,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 struct Rng(u64);
 impl Rng {
@@ -193,7 +198,32 @@ impl World {
                 // Sometimes the page is behind.
                 let base = if self.r.below(6) == 0 { head - 1 } else { head };
                 self.must.insert(text.clone().into());
+                let other = (self.r.below(3) == 0).then(|| {
+                    // What was there is seen first, or the other one's save would be what loses it.
+                    core.look_now().unwrap();
+                    self.count += 1;
+                    let theirs = format!("theirs {} {}", self.count, "t".repeat(300));
+                    let path = self.bench.root().join(names::path(&id));
+                    let (way, wait, pause) = (
+                        self.r.below(WAYS),
+                        self.r.below(2500) as u64,
+                        self.r.below(1000) as u64,
+                    );
+                    (
+                        other_program(path, theirs.clone(), way, wait, pause),
+                        theirs,
+                    )
+                });
                 let result = core.write(&id, base, &text);
+                if let Some((other, theirs)) = other
+                    && other.join().unwrap()
+                {
+                    if core.test.stop == 0 {
+                        core.look_now().unwrap();
+                    }
+                    let _ = writeln!(self.log, "at the same time: {}", &theirs[..12]);
+                    self.must.insert(theirs.into());
+                }
                 // The page's next text for a note takes the place of one that waits, and in one sitting of the last one.
                 let mut old = vec![];
                 old.extend(self.waiting.remove(&note));
@@ -402,7 +432,7 @@ fn play(seed: u64, steps: usize) {
             }
             _ => {
                 // The program dies in the middle of something.
-                core.test.stop = 1 + w.r.below(7) as u8;
+                core.test.stop = 1 + w.r.below(6) as u8;
                 let _ = writeln!(w.log, "crash at {}", core.test.stop);
                 let before = w.files();
                 w.person(&mut core);
@@ -454,4 +484,147 @@ fn a_waiting_text_is_not_replaced_by_another_note() {
         let waits = edit::unsaved(&core.db).unwrap();
         assert!(waits.iter().any(|u| u.text == "mine"), "{by_app}");
     }
+}
+
+/// How other programs save a file: in place, slowly, emptied first, by a new file over the old one, or with the old one moved away.
+const WAYS: usize = 5;
+
+/// Another program saves a file `wait` from now, and tries again when it is refused. True: it was told that it worked.
+fn other_program(
+    path: PathBuf,
+    text: String,
+    way: usize,
+    wait: u64,
+    pause: u64,
+) -> std::thread::JoinHandle<bool> {
+    use std::io::{Seek, Write};
+    // Sleeping is far too long for this.
+    let spin = |micros: u64| {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_micros(micros) {
+            std::hint::spin_loop();
+        }
+    };
+    let save = move || -> io::Result<()> {
+        let beside = path.with_extension("x");
+        match way {
+            0 => fs::write(&path, &text),
+            1 => {
+                let mut file = fs::File::create(&path)?;
+                file.write_all(&text.as_bytes()[..text.len() / 2])?;
+                spin(pause);
+                file.write_all(&text.as_bytes()[text.len() / 2..])
+            }
+            2 => {
+                let mut file = fs::File::options()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(&path)?;
+                file.set_len(0)?;
+                spin(pause);
+                file.rewind()?;
+                file.write_all(text.as_bytes())
+            }
+            3 => {
+                fs::write(&beside, &text)?;
+                fs::rename(&beside, &path)
+            }
+            _ => {
+                let _ = fs::rename(&path, &beside);
+                fs::write(&path, &text)
+            }
+        }
+    };
+    std::thread::spawn(move || {
+        spin(wait);
+        (0..400).any(|_| {
+            let done = save().is_ok();
+            if !done {
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            done
+        })
+    })
+}
+
+/// The person and another program save the same note at the same moment, and sometimes the app dies in the middle of it.
+#[test]
+fn both_texts_are_kept_when_two_save_at_once() {
+    let rounds = std::env::var("SWAP_ROUNDS").map_or(300, |r| r.parse().unwrap());
+    let bench = Bench::new("at-once");
+    let mut r = Rng(std::env::var("RANDOM_FROM").map_or(7, |r| r.parse().unwrap()));
+    let mut core = bench.ready();
+    let (mut lost, mut conflicts, mut saved, mut crashed) = (vec![], 0, 0, 0);
+    let mut errors = BTreeSet::new();
+    for i in 0..rounds {
+        let (id, way) = (format!("d{}/n{i}", i / 200), i % WAYS);
+        let path = format!("{id}.md");
+        bench.write(&path, format!("base {i}"));
+        core.look_at(&path).unwrap();
+        let note = core.note(&id);
+        let mine = format!("mine {i} {}", "m".repeat(500));
+        let theirs = format!("theirs {i} {}", "t".repeat(500));
+        let (wait, pause) = (r.below(3000) as u64, r.below(1500) as u64);
+        core.test.stop = if r.below(4) == 0 {
+            1 + r.below(6) as u8
+        } else {
+            0
+        };
+        let full = bench.root().join(&path);
+        let other = other_program(full, theirs.clone(), way, wait, pause);
+        std::thread::sleep(Duration::from_micros(r.below(2000) as u64));
+        let result = core.write(&id, core.files[&names::key(&path)].head, &mine);
+        let stopped = core.test.stop > 0;
+        if stopped {
+            crashed += 1;
+            drop(core);
+            core = bench.open();
+            core.recover().unwrap();
+            core.set_indexed().unwrap();
+        } else {
+            match &result {
+                Ok(s) if s.ok => saved += 1,
+                Ok(_) => conflicts += 1,
+                Err(e) => {
+                    errors.insert(format!("{e:?}"));
+                }
+            }
+        }
+        let wrote = other.join().unwrap();
+        core.look_at(&path).unwrap();
+        let mut found: HashSet<Vec<u8>> = core
+            .versions(note)
+            .into_iter()
+            .map(|v| v.state.content)
+            .collect();
+        for r in core.files.values().filter(|r| r.path == path) {
+            found.extend(core.versions(r.id).into_iter().map(|v| v.state.content));
+        }
+        found.extend(
+            edit::unsaved(&core.db)
+                .unwrap()
+                .into_iter()
+                .map(|u| u.text.into_bytes()),
+        );
+        core.db.execute("DELETE FROM unsaved", []).unwrap();
+        if !found.contains(mine.as_bytes()) {
+            lost.push(format!("mine {i}, way {way}, {result:?}"));
+        }
+        if wrote && !found.contains(theirs.as_bytes()) {
+            lost.push(format!(
+                "theirs {i}, way {way}, stopped {stopped}, {result:?}"
+            ));
+        }
+        if !bench.root().join(&path).exists() {
+            lost.push(format!(
+                "no file {i}, way {way}, stopped {stopped}, {result:?}"
+            ));
+        }
+    }
+    println!(
+        "{rounds} rounds: {saved} saved, {conflicts} conflicts, {crashed} crashes, {errors:?}"
+    );
+    assert!(lost.is_empty(), "{} lost\n{}", lost.len(), lost.join("\n"));
+    assert!(errors.is_empty(), "{errors:?}");
 }

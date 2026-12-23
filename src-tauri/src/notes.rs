@@ -742,11 +742,14 @@ impl Core {
 
     fn put_away(&mut self, note: i64, live: &State, put: Put) -> R<Outcome> {
         let full = names::inside(&self.root, &live.path)?;
-        if read(&full)?.is_none_or(|d| d.bytes != live.content) {
+        // What somebody writes just now must not go to the bin with it.
+        let still = files::patiently(|| files::still(&full, &live.content, false))?;
+        if still.is_none() {
             self.look_at(&live.path)?;
             return Ok(Outcome::Conflict);
         }
         discard(&full)?;
+        drop(still);
         let to = State {
             gone: true,
             ..live.clone()
@@ -915,38 +918,34 @@ impl Core {
         }
         let mark = files::write_flushed(&new, &p.content)?;
         self.step(3, &p.path)?;
-        if read(&to)?.map(|d| d.bytes) != p.base {
-            return self.stuck(&p);
-        }
-        self.step(4, &p.path)?;
-        #[cfg(test)]
-        if p.base.is_some() && self.test.stop == 5 && fs::rename(&to, &old).is_ok() {
-            return Err(fail(Code::Inside, "stopped in the middle of the swap"));
-        }
-        let swapped = match p.base {
-            Some(_) => files::patiently(|| files::replace(&to, &new, &old)),
-            None => files::patiently(|| files::move_new(&new, &to)),
+        let swapped = match &p.base {
+            Some(base) => files::patiently(|| {
+                let between = || {
+                    self.step(4, &p.path)
+                        .map_err(|_| io::Error::other("stopped"))
+                };
+                files::swap(&to, &new, &old, base, between)
+            })?,
+            None => match files::patiently(|| files::move_new(&new, &to)) {
+                Err(_) if there(&to) => false,
+                moved => moved.map(|_| true)?,
+            },
         };
-        if let Err(e) = swapped {
-            if p.base.is_some() && !there(&to) && there(&old) {
-                // Error 1177: the swap stopped in the middle and the note has no file.
-                files::patiently(|| files::move_new(&new, &to))?;
-            } else if read(&to)?.map(|d| d.bytes) != p.base {
-                return self.stuck(&p);
-            } else {
-                return Err(e.into());
-            }
+        if !swapped {
+            let outcome = self.stuck(&p);
+            // It held `base`, which is in the history.
+            let _ = fs::remove_file(&old);
+            return outcome;
         }
+        self.step(5, &p.path)?;
+        let version = self.commit(&p, mark)?;
         self.step(6, &p.path)?;
-        let version = self.commit(&p, &old, mark)?;
-        self.step(7, &p.path)?;
         let _ = fs::remove_file(&old);
         Ok(Outcome::Done(version))
     }
 
-    /// The text is on the disk. Records it, and before it what was there if that is not what we thought.
-    fn commit(&mut self, p: &Pending, old: &Path, mark: Mark) -> R<i64> {
-        let replaced = read(old)?.map(|d| d.bytes);
+    /// The text is on the disk. Records it.
+    fn commit(&mut self, p: &Pending, mark: Mark) -> R<i64> {
         self.within(|c| {
             let mut note = c.files.get(&key(&p.path)).map(|r| r.id);
             if note.is_none() {
@@ -956,31 +955,11 @@ impl Core {
                     Whose::AsPath => c.gone(&p.path)?,
                 };
             }
-            let known = match note {
-                Some(note) => Some(c.state(note)?.0)
-                    .filter(|s| !s.gone)
-                    .map(|s| s.content),
-                None => None,
-            };
-            let state = |content: &Vec<u8>| State {
+            let to = State {
                 path: p.path.clone(),
                 gone: false,
-                content: content.clone(),
+                content: p.content.clone(),
             };
-            if let Some(theirs) = replaced.filter(|r| Some(r) != known.as_ref()) {
-                let to = state(&theirs);
-                let put = Put {
-                    note,
-                    base: 0,
-                    to: &to,
-                    author: Author::Outside,
-                    part_of: None,
-                    undoes: None,
-                };
-                c.record(put, UNSURE)?;
-                note = c.files.get(&key(&p.path)).map(|r| r.id);
-            }
-            let to = state(&p.content);
             let put = Put {
                 note,
                 base: 0,
@@ -1052,28 +1031,32 @@ impl Core {
     fn recover_one(&mut self, p: Pending) -> R<()> {
         let to = names::inside(&self.root, &p.path)?;
         let old = self.tmp(p.row, "old");
-        let disk = read(&to)?;
-        let replaced = read(&old)?.map(|d| d.bytes);
-        let bytes = disk.as_ref().map(|d| &d.bytes);
-        if bytes == Some(&p.content) {
-            self.commit(&p, &old, UNSURE)?;
-        } else if bytes.is_none() && replaced.is_some() {
-            let new = self.tmp(p.row, "new");
-            let mark = files::write_flushed(&new, &p.content)?;
-            files::move_new(&new, &to)?;
-            self.commit(&p, &old, mark)?;
-        } else if bytes == p.base.as_ref() {
+        let bytes = |path| R::Ok(read(path)?.map(|d| d.bytes));
+        let mut disk = bytes(&to)?;
+        if let Some(replaced) = bytes(&old)? {
+            if disk.is_none() {
+                // Stopped between the two moves of a swap. It is made again from the start.
+                files::patiently(|| files::move_new(&old, &to))?;
+                disk = Some(replaced);
+            } else {
+                // A new database does not know what was there before.
+                if !self.indexed || Some(&replaced) != p.base.as_ref() {
+                    self.take_text(&p.path, replaced)?;
+                }
+                files::patiently(|| fs::remove_file(&old))?;
+            }
+        }
+        if disk.as_ref() == Some(&p.content) {
+            self.commit(&p, UNSURE)?;
+        } else if disk == p.base {
             self.finish(p)?;
         } else {
-            if let Some(theirs) = replaced {
-                self.take_text(&p.path, theirs)?;
-            }
             self.stuck(&p)?;
         }
         Ok(())
     }
 
-    /// Records a text that somebody else had put there for a moment.
+    /// Records a text that was there before the one that is there now.
     fn take_text(&mut self, path: &str, content: Vec<u8>) -> R<()> {
         let note = self.files.get(&key(path)).map(|r| r.id);
         let note = match note {

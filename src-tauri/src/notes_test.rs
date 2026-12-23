@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub struct Test {
     /// Milliseconds since 1970, instead of the real clock.
     pub clock: Option<i64>,
-    /// The program "dies" after this step of a save. 5: in the middle of the swap.
+    /// The program "dies" after this step of a save. 4: between the two moves of the swap.
     pub stop: u8,
     /// Another program does this just before step `out_at`. None: removes the file.
     pub out_at: u8,
@@ -258,11 +258,11 @@ const MINE: &str = "MY NEW WORDS";
 fn no_text_is_lost_whenever_the_program_stops() {
     let mut cases = vec![];
     for create in [false, true] {
-        for stop in 0..=7u8 {
-            for out_at in 0..=8u8 {
+        for stop in 0..=6u8 {
+            for out_at in 0..=7u8 {
                 for out in [Some("THEIRS"), None] {
                     for after in 0..3u8 {
-                        for again in [0u8, 3, 5, 6] {
+                        for again in [0u8, 3, 4, 5] {
                             cases.push((create, stop, out_at, out, after, again));
                         }
                     }
@@ -270,7 +270,7 @@ fn no_text_is_lost_whenever_the_program_stops() {
             }
         }
     }
-    assert_eq!(cases.len(), 3456);
+    assert_eq!(cases.len(), 2688);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let bad = std::sync::Mutex::new(vec![]);
     std::thread::scope(|s| {

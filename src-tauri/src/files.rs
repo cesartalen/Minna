@@ -296,19 +296,39 @@ pub fn write_flushed(path: &Path, bytes: &[u8]) -> io::Result<(i64, u64)> {
 #[cfg(windows)]
 mod system {
     use super::*;
-    use std::{os::windows::ffi::OsStrExt, ptr::null};
+    use std::{
+        ffi::c_void,
+        mem::offset_of,
+        os::windows::{
+            ffi::OsStrExt,
+            fs::{FileTimesExt, MetadataExt, OpenOptionsExt},
+            io::AsRawHandle,
+        },
+        ptr::null_mut,
+    };
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
-        fn ReplaceFileW(
-            to: *const u16,
-            from: *const u16,
-            old: *const u16,
-            flags: u32,
-            _: *const u8,
-            _: *const u8,
+        fn SetFileInformationByHandle(
+            file: *mut c_void,
+            class: i32,
+            info: *const c_void,
+            size: u32,
         ) -> i32;
+        fn SetFileAttributesW(path: *const u16, attributes: u32) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn GetFileSecurityW(
+            path: *const u16,
+            what: u32,
+            to: *mut c_void,
+            size: u32,
+            needed: *mut u32,
+        ) -> i32;
+        fn SetFileSecurityW(path: *const u16, what: u32, from: *const c_void) -> i32;
     }
 
     fn wide(path: &Path) -> Vec<u16> {
@@ -329,13 +349,103 @@ mod system {
         done(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) })
     }
 
-    pub fn replace(to: &Path, from: &Path, old: &Path) -> io::Result<()> {
-        let (to, from, old) = (wide(to), wide(from), wide(old));
-        // SAFETY: all end with a zero and live through the call; the last two are reserved and must be null.
-        done(unsafe { ReplaceFileW(to.as_ptr(), from.as_ptr(), old.as_ptr(), 0, null(), null()) })
+    /// While this is open nobody else can write to the file, and with `alone` not move, remove or replace it either.
+    /// Error 32 as long as somebody has it open for writing.
+    pub fn hold(path: &Path, alone: bool) -> io::Result<File> {
+        const READ: u32 = 0x8000_0000;
+        const DELETE: u32 = 0x1_0000;
+        const SHARE_READ: u32 = 1;
+        const SHARE_DELETE: u32 = 4;
+        let mut how = fs::OpenOptions::new();
+        match alone {
+            true => how.access_mode(READ | DELETE).share_mode(SHARE_READ),
+            false => how.access_mode(READ).share_mode(SHARE_READ | SHARE_DELETE),
+        };
+        how.open(path)
+    }
+
+    /// Moves the file that is held, whatever has its name now.
+    pub fn move_held(file: &File, _: &Path, to: &Path) -> io::Result<()> {
+        #[repr(C)]
+        struct Rename {
+            replace: u32,
+            root: *mut c_void,
+            length: u32,
+            name: [u16; 1],
+        }
+        const RENAME: i32 = 3;
+        let name = wide(to);
+        let at = offset_of!(Rename, name);
+        let size = at + name.len() * 2;
+        let mut info = vec![0u64; size.div_ceil(8).max(size_of::<Rename>().div_ceil(8))];
+        let start = info.as_mut_ptr().cast::<u8>();
+        // SAFETY: `info` is aligned for `Rename`, and long enough for it and the whole name. `replace` and `root` stay zero.
+        unsafe {
+            let length = start.add(offset_of!(Rename, length)).cast::<u32>();
+            length.write((name.len() as u32 - 1) * 2);
+            start
+                .add(at)
+                .cast::<u16>()
+                .copy_from_nonoverlapping(name.as_ptr(), name.len());
+            done(SetFileInformationByHandle(
+                file.as_raw_handle(),
+                RENAME,
+                start.cast(),
+                size as u32,
+            ))
+        }
+    }
+
+    const PERMISSIONS: u32 = 4;
+
+    /// Who may do what with a file, as Windows writes it.
+    fn permissions(path: &[u16]) -> io::Result<Vec<u32>> {
+        let mut size = 0;
+        // SAFETY: with room for nothing it only tells how much it needs.
+        unsafe { GetFileSecurityW(path.as_ptr(), PERMISSIONS, null_mut(), 0, &mut size) };
+        let mut all = vec![0u32; (size as usize).div_ceil(4)];
+        // SAFETY: `all` holds `size` bytes, aligned as asked for.
+        done(unsafe {
+            GetFileSecurityW(
+                path.as_ptr(),
+                PERMISSIONS,
+                all.as_mut_ptr().cast(),
+                size,
+                &mut size,
+            )
+        })?;
+        Ok(all)
+    }
+
+    /// Gives `new` what belongs to the file and not to its text: permissions, attributes and the day it was made.
+    pub fn carry_over(file: &File, path: &Path, new: &Path) -> io::Result<()> {
+        // Hidden, system, archive, not indexed, always kept here, only in the cloud when possible.
+        const SETTABLE: u32 = 0x2 | 0x4 | 0x20 | 0x2000 | 0x8_0000 | 0x10_0000;
+        let meta = file.metadata()?;
+        let made = File::options().write(true).open(new)?;
+        made.set_times(fs::FileTimes::new().set_created(meta.created()?))?;
+        let attributes = meta.file_attributes() & SETTABLE;
+        let has = made.metadata()?.file_attributes();
+        drop(made);
+        let (path, new) = (wide(path), wide(new));
+        if attributes != has & SETTABLE {
+            // SAFETY: the path ends with a zero and lives through the call.
+            done(unsafe { SetFileAttributesW(new.as_ptr(), attributes) })?;
+        }
+        let mut wanted = permissions(&path)?;
+        if wanted != permissions(&new)? {
+            // Bit 0x400 of the second half of the first word says that they follow the folder's. It is set only if 0x100 asks.
+            if let Some(first) = wanted.first_mut() {
+                *first |= (*first & 0x400_0000) >> 2;
+            }
+            // SAFETY: `wanted` is what the system itself wrote, and lives through the call.
+            done(unsafe { SetFileSecurityW(new.as_ptr(), PERMISSIONS, wanted.as_ptr().cast()) })?;
+        }
+        Ok(())
     }
 }
 
+/// Here nobody can be kept from writing, so a program that writes in the very same moment may lose its text.
 #[cfg(not(windows))]
 mod system {
     use super::*;
@@ -345,17 +455,68 @@ mod system {
         fs::remove_file(from)
     }
 
-    pub fn replace(to: &Path, from: &Path, old: &Path) -> io::Result<()> {
-        let _ = fs::remove_file(old);
-        fs::hard_link(to, old)?;
-        fs::rename(from, to)
+    pub fn hold(path: &Path, _: bool) -> io::Result<File> {
+        File::open(path)
+    }
+
+    pub fn move_held(_: &File, from: &Path, to: &Path) -> io::Result<()> {
+        move_new(from, to)
+    }
+
+    pub fn carry_over(file: &File, _: &Path, new: &Path) -> io::Result<()> {
+        fs::set_permissions(new, file.metadata()?.permissions())
     }
 }
 
 /// Moves a file. Never overwrites: an error if `to` exists.
 pub use system::move_new;
-/// Puts `from` in the place of `to`, and what was there in `old`.
-pub use system::replace;
+
+/// The file, if its bytes are these. Nobody can write to it until it is let go, see `hold`.
+pub fn still(path: &Path, bytes: &[u8], alone: bool) -> io::Result<Option<File>> {
+    let mut file = match system::hold(path, alone) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        file => file?,
+    };
+    if file.metadata()?.len() != bytes.len() as u64 {
+        return Ok(None);
+    }
+    let mut now = Vec::with_capacity(bytes.len() + 1);
+    file.read_to_end(&mut now)?;
+    Ok((now == bytes).then_some(file))
+}
+
+/// Puts `new` in the place of `to`, if the bytes there are `base`. What was there is then in `old`. False: somebody else has
+/// written there or taken it away, and nothing of theirs is touched.
+///
+/// Two moves that never overwrite, since a swap in one call overwrites what others write during it. For the moment between
+/// them the name is free. `between` is called then, and its error is the end, as if the program had died.
+pub fn swap(
+    to: &Path,
+    new: &Path,
+    old: &Path,
+    base: &[u8],
+    mut between: impl FnMut() -> io::Result<()>,
+) -> io::Result<bool> {
+    let Some(file) = still(to, base, true)? else {
+        return Ok(false);
+    };
+    if file.metadata()?.permissions().readonly() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    system::carry_over(&file, to, new)?;
+    system::move_held(&file, to, old)?;
+    between()?;
+    let Err(error) = move_new(new, to) else {
+        return Ok(true);
+    };
+    // Back at once, and not after trying for a while: a note must have a file.
+    match system::move_held(&file, old, to) {
+        Ok(()) => Err(error),
+        // Somebody has made the file again.
+        Err(_) if fs::symlink_metadata(to).is_ok() => Ok(false),
+        Err(e) => Err(e),
+    }
+}
 
 /// Tries for 2 seconds while another program holds the file.
 pub fn patiently<T>(mut run: impl FnMut() -> io::Result<T>) -> io::Result<T> {
@@ -370,10 +531,9 @@ pub fn patiently<T>(mut run: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     }
 }
 
-/// Sharing violation, lock violation, "cannot remove the file to be replaced", and access denied, which is also what a file
-/// that is just being deleted gives.
+/// Sharing violation, lock violation, and access denied, which is also what a file that is just being deleted gives.
 fn held(error: &io::Error) -> bool {
-    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33 | 1175))
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
 }
 
 /// To the system's bin. The one place that knows the `trash` crate, which nobody maintains.
@@ -618,7 +778,8 @@ mod tests {
         fs::write(&to, "old").unwrap();
         let (new, old) = (root.join("new"), root.join("old"));
         write_flushed(&new, b"new").unwrap();
-        replace(&to, &new, &old).unwrap();
+        assert!(!swap(&to, &new, &old, b"odd", || Ok(())).unwrap());
+        assert!(swap(&to, &new, &old, b"old", || Ok(())).unwrap());
         assert_eq!(
             (fs::read(&to).unwrap(), fs::read(&old).unwrap()),
             (b"new".into(), b"old".into())
@@ -646,7 +807,8 @@ mod tests {
         };
         let held = hold();
         let start = Instant::now();
-        let error = patiently(|| replace(&at("a"), &at("new"), &at("old"))).unwrap_err();
+        let error =
+            patiently(|| swap(&at("a"), &at("new"), &at("old"), b"old", || Ok(()))).unwrap_err();
         assert_eq!(crate::types::CoreError::from(error).code, Code::Busy);
         assert!(start.elapsed() >= Duration::from_secs(2));
         assert_eq!(bench.read("a").unwrap(), "old");
@@ -657,19 +819,83 @@ mod tests {
             thread::sleep(Duration::from_millis(300));
             drop(held);
         });
-        patiently(|| replace(&at("a"), &at("new"), &at("old"))).unwrap();
+        patiently(|| swap(&at("a"), &at("new"), &at("old"), b"old", || Ok(()))).unwrap();
         letting_go.join().unwrap();
         assert_eq!(bench.read("a").unwrap(), "new");
+    }
+
+    /// As `ReplaceFileW` did it.
+    #[cfg(windows)]
+    #[test]
+    fn a_swap_keeps_what_belongs_to_the_file() {
+        use std::os::windows::fs::{FileTimesExt, MetadataExt};
+        let bench = Bench::new("belongs");
+        let at = |n: &str| bench.root().join(n);
+        let run = |program: &str, args: &[&str]| {
+            let out = std::process::Command::new(program)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let long_ago = UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+        // Its folder's permissions, one more, and only its own.
+        for more in [&[][..], &["/grant", "*S-1-5-32-546:R"], &["/inheritance:d"]] {
+            bench.write("a", "old");
+            let path = at("a").to_string_lossy().replace('/', "\\");
+            if !more.is_empty() {
+                run("icacls", &[&[&*path], more].concat());
+            }
+            run("attrib", &["+h", "-a", &path]);
+            let file = File::options().write(true).open(at("a")).unwrap();
+            file.set_times(fs::FileTimes::new().set_created(long_ago))
+                .unwrap();
+            drop(file);
+            let before = run("icacls", &[&path]);
+            write_flushed(&at("new"), b"new").unwrap();
+            assert!(swap(&at("a"), &at("new"), &at("old"), b"old", || Ok(())).unwrap());
+            assert_eq!(bench.read("a").unwrap(), "new");
+            assert_eq!(run("icacls", &[&path]), before, "{more:?}");
+            let meta = fs::metadata(at("a")).unwrap();
+            assert_eq!(meta.created().unwrap(), long_ago);
+            assert_eq!(meta.file_attributes() & 6, 2);
+            run("attrib", &["-h", &path]);
+            fs::remove_file(at("a")).unwrap();
+            fs::remove_file(at("old")).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_made_again_inside_the_swap_stays() {
+        let bench = Bench::new("made-again");
+        let at = |n: &str| bench.root().join(n);
+        bench.write("a", "old");
+        bench.write("new", "new");
+        let theirs = || fs::write(at("a"), "theirs");
+        assert!(!swap(&at("a"), &at("new"), &at("old"), b"old", theirs).unwrap());
+        assert_eq!(bench.read("a").unwrap(), "theirs");
+        assert_eq!(bench.read("old").unwrap(), "old");
+        // When the second move cannot be made, the old file is back at once.
+        fs::remove_file(at("new")).unwrap();
+        fs::remove_file(at("old")).unwrap();
+        bench.write("new", "new");
+        let gone = || fs::remove_file(at("new"));
+        assert!(swap(&at("a"), &at("new"), &at("old"), b"theirs", gone).is_err());
+        assert_eq!(bench.read("a").unwrap(), "theirs");
     }
 
     #[test]
     fn the_real_bin_takes_a_file() {
         let bench = Bench::new("bin");
         bench.write("made by a Minna test.md", "x");
-        bin(&fs::canonicalize(bench.root())
-            .unwrap()
-            .join("made by a Minna test.md"))
-        .unwrap();
+        let path = fs::canonicalize(bench.root()).unwrap();
+        let path = path.join("made by a Minna test.md");
+        // Also while we keep others from writing to it.
+        let held = still(&path, b"x", false).unwrap().unwrap();
+        assert!(fs::write(&path, "y").is_err());
+        bin(&path).unwrap();
+        drop(held);
         assert_eq!(bench.read("made by a Minna test.md"), None);
     }
 
