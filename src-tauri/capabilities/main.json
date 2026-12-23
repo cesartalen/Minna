@@ -1,0 +1,6 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "windows": ["main"],
+  "permissions": ["allow-painted", "core:event:allow-listen", "core:event:allow-unlisten"]
+}

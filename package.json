@@ -1,0 +1,25 @@
+{
+  "name": "minna",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "tauri": "tauri",
+    "test:window": "node --test tests/window.test.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "5.1.1",
+    "@tauri-apps/cli": "2.13.1",
+    "playwright-core": "1.66.1",
+    "svelte": "5.63.0",
+    "svelte-check": "4.8.2",
+    "typescript": "6.0.3",
+    "vite": "6.4.6"
+  }
+}

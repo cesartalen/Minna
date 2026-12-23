@@ -1,0 +1,13 @@
+/* Paper and ink per theme. The same values are in `src-tauri/src/main.rs`. */
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#f5f7fa, #141820);
+  --ink: light-dark(#0b1118, #e8ecf2);
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
