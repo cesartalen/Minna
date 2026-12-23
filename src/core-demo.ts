@@ -107,6 +107,8 @@ function written(note: Note, text: string): Note {
   return placed({ ...note, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !heading, start, date, words: all.split(/\s+/).length });
 }
 
+/** Until the page is loaded again. */
+const pasted: Record<string, string> = {};
 const world = begin();
 let seq = 1;
 let count = Math.max(...world.changes.map((c) => Number(c.id)));
@@ -288,7 +290,16 @@ export const demo: Core = {
   },
 
   read: async (ids) => ids.map((id) => world.files[id] ?? (noteOf(id) ? { id, head: noteOf(id)!.head, text: world.texts[id]! } : null)),
-  pictures: async (of) => of.map(({ link }) => (drawings[`./${link}`] ? `data:image/svg+xml,${encodeURIComponent(drawings[`./${link}`]!)}` : null)),
+  pictures: async (of) => of.map(({ link }) => pasted[link] ?? (drawings[`./${link}`] ? `data:image/svg+xml,${encodeURIComponent(drawings[`./${link}`]!)}` : null)),
+  async savePicture(note, picture) {
+    if (!noteOf(note)) fail("missing", note);
+    const [, kind] = /^image\/(png|jpeg|gif|webp)$/.exec(picture.type) ?? fail("name", "not a png, jpg, gif or webp");
+    const link = `pictures/${new Date().toLocaleDateString("sv-SE")}-${Object.keys(pasted).length + 1}.${kind!.replace("e", "")}`;
+    let bytes = "";
+    for (const b of new Uint8Array(await picture.arrayBuffer())) bytes += String.fromCharCode(b);
+    pasted[link] = `data:${picture.type};base64,${btoa(bytes)}`;
+    return link;
+  },
   questions: async () => world.questions,
   index: async () => ({ list: world.index, bad: [] }),
   gather: async (about) => about.map(gather),

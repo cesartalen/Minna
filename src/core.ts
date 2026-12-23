@@ -319,6 +319,8 @@ export interface Core {
   read(ids: NoteId[]): Promise<(Text | null)[]>;
   /** Pictures as data: addresses, in the order asked for, null if missing or over 10 MB. Only png, jpg, gif, webp, avif and svg in the folder. */
   pictures(of: { note: NoteId; link: string }[]): Promise<(string | null)[]>;
+  /** Keeps a png, jpg, gif or webp of at most 10 MB in `pictures/` beside the note. Gives the link to write in the text. Errors: big, name (another kind), missing. */
+  savePicture(note: NoteId, picture: Blob): Promise<string>;
   /** All of them. About 1 MB for 5,000 questions: ask once, and again when `stale.questions`. */
   questions(): Promise<Question[]>;
   index(): Promise<{ list: Term[]; bad: number[] }>;
@@ -422,6 +424,7 @@ const tauri: Core = {
   openFolder: (path) => begin("open_folder", { path }),
   read: (ids) => invoke("read", { ids }),
   pictures: (of) => invoke("pictures", { of }),
+  savePicture: async (note, picture) => invoke("save_picture", new Uint8Array(await picture.arrayBuffer()), { headers: { note: encodeURIComponent(note) } }),
   questions: () => invoke("questions"),
   index: () => invoke("index"),
   gather: (about) => invoke("gather", { about }),
