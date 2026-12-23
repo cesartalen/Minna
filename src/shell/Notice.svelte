@@ -8,11 +8,17 @@
   const left = $derived(notes.status.total - notes.status.done);
   const reading = $derived(["names", "reading"].includes(notes.status.phase) && left > 100);
   const lost = $derived(notes.unsaved[0]);
-  const drop = (gone: Unsaved) => (notes.unsaved = notes.unsaved.filter((u) => u !== gone));
 
+  let busy = $state(false);
+  /** One at a time: a second click before the first is done would make a second note. */
+  async function once(run: (text: Unsaved) => Promise<void>, text: Unsaved) {
+    busy = true;
+    await run(text).catch(trouble);
+    busy = false;
+  }
   async function forget(text: Unsaved) {
     await core.forget(text.key);
-    drop(text);
+    notes.unsaved = notes.unsaved.filter((u) => u !== text);
   }
   async function rescue(text: Unsaved) {
     const saved = await notes.create(text.text);
@@ -29,8 +35,8 @@
       <button class="tool" onclick={() => (app.dialog = "settings")}>Look for it</button></p>
   {:else if lost}
     <p><b>Something you wrote was not saved{notes.unsaved.length > 1 ? ` (${notes.unsaved.length})` : ""}.</b> <span class="words">“{lost.text.replace(/^---\n[^]*?\n---\n/, "").trim().slice(0, 120)}”</span>
-      <button class="tool" onclick={() => rescue(lost).catch(trouble)}>Keep it as a note</button>
-      <button class="tool" onclick={() => forget(lost).catch(trouble)}>I do not need it</button></p>
+      <button class="tool" disabled={busy} onclick={() => once(rescue, lost)}>Keep it as a note</button>
+      <button class="tool" disabled={busy} onclick={() => once(forget, lost)}>I do not need it</button></p>
   {:else if reading}
     <p class="reading"><b>Reading your notes.</b> <span>{count(left, "note")} left, newest first. You can begin already.</span>
       <progress max={notes.status.total} value={notes.status.done} aria-label="Notes read"></progress></p>

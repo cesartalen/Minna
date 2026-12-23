@@ -8,7 +8,7 @@
   import type { Hit, Note, Range } from "../types.ts";
   import { marked } from "../ui.ts";
   import { finder } from "./finder.svelte.ts";
-  import { grant, makePart, put, shell, visit, world } from "./shell.svelte.ts";
+  import { grant, makePart, put, shell, toPage, visit, world } from "./shell.svelte.ts";
   import { acts, cap, fold, named, size, wish, type Wish } from "./wishes.ts";
 
   // What was written is there again after a reload, or when the column has been away.
@@ -53,6 +53,7 @@
     if (e.key === "Escape") {
       shell.leave();
       field.blur();
+      void toPage();
     } else if (e.key === "Enter") eager = words;
     else if (e.key === "ArrowDown") document.querySelector<HTMLElement>("#found :is(.btn, .row)")?.focus();
     else return;
@@ -62,7 +63,8 @@
     eager = "";
     if (ready) return perform(ready);
     const first = answer?.hits[0];
-    if (first) open(first.note);
+    // An answer is there to be read, and what only resembles it is not what was meant.
+    if (first && !(asked && (!acts(asked) || answer!.loose))) open(first.note);
   }
   function perform(wish: Wish) {
     shell.leave();
@@ -71,10 +73,12 @@
   }
   function open(id: string) {
     shell.over = false;
-    if (shell.phone) shell.leave();
+    if (shell.phone || app.dialog) shell.leave();
     run("open", id);
   }
+  let writing = $state(false);
   async function write() {
+    writing = true;
     try {
       const saved = await notes.create(shell.words);
       if (!saved.ok) return;
@@ -82,6 +86,8 @@
       run("open", saved.id);
     } catch (e) {
       trouble(e);
+    } finally {
+      writing = false;
     }
   }
   /** A hit in a question is shown as that question, with the same words marked. */
@@ -129,6 +135,7 @@
       {#if answer?.via && !asked}<p class="via">“{answer.via.term}” leads to {answer.via.see.join(" and ")}.</p>{/if}
       {#if answer?.loose && hits.length && !asked}<p class="via">Nothing has just that. This is close.</p>{/if}
     </div>
+    {#if words && search.failed === words}<p class="via">The search did not work this time. Change the words to try again.</p>{/if}
     {#if hits.length && !asked}
       <div class="keep">
         {#if had}<button class="tool" data-drag="part:{had.id}" onclick={() => visit(`part:${had.id}`)}>Open {had.title}</button>
@@ -144,7 +151,7 @@
     {#if answer && !answer.hits.length && !asked}<p class="via">Nothing for “{answer.words}”. Try a name, a place or a single word.</p>
       <div class="keep">
         <button class="tool" onclick={() => { shell.leave(); void makePart(words); }}>Start a part for “{cap(words)}”</button>
-        <button class="tool" onclick={write}>Keep it as a note</button>
+        <button class="tool" disabled={writing} onclick={write}>Keep it as a note</button>
       </div>{/if}
     {#if answer?.may.length && !asked}
       <p class="via">This may belong with</p>

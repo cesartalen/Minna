@@ -4,6 +4,7 @@ import { app, change, changePage } from "../state.svelte.ts";
 import type { Entry } from "../types.ts";
 import Bar from "./Bar.svelte";
 import Column from "./Column.svelte";
+import Find from "./Find.svelte";
 import Help from "./Help.svelte";
 import { looks } from "./looks.ts";
 import Settings from "./Settings.svelte";
@@ -14,6 +15,11 @@ import Yours from "./Yours.svelte";
 async function find() {
   shell.finding ||= shell.phone || !app.arrangement.column;
   await tick();
+  // The column may be a plugin's, without a field of ours.
+  if (!document.querySelector("#find")) {
+    app.dialog = "find";
+    await tick();
+  }
   const field = document.querySelector<HTMLInputElement>("#find");
   field?.focus();
   field?.select();
@@ -24,6 +30,7 @@ export default [
   ["piece", view("column", "The left column", Column)],
   ["piece", view("bar", "The bar at the top", Bar)],
   ["piece", view("yours", "The panel for looks", Yours)],
+  ["piece", view("find", "Find", Find)],
   ["piece", view("settings", "Settings", Settings)],
   ["piece", view("help", "How this works", Help)],
   ["command", { id: "find", title: "Find, or say what you want", key: "/", run: () => void find() }],
@@ -31,17 +38,7 @@ export default [
   ["command", { id: "help", title: "How this works", key: "?", run: () => void (app.dialog = "help") }],
   ["command", { id: "column", title: "Show or hide the left column", key: "Ctrl b", run: () => change("The left column", (draft) => void (draft.column = !draft.column)) }],
   ["command", { id: "add", title: "Put something on this page", run: (at) => void (shell.adding = (at as typeof shell.adding) ?? {}) }],
-  [
-    "command",
-    {
-      id: "yours",
-      title: "Make it yours",
-      run() {
-        shell.over = false;
-        shell.yours = !shell.yours;
-      },
-    },
-  ],
+  ["command", { id: "yours", title: "Make it yours", run: () => { shell.over = false; shell.yours = !shell.yours; } }],
   ["command", { id: "layout", title: "Tidy or free", run: (id) => changePage(id === "tidy" ? "Making the page tidy" : "Making the page a wall", (p) => void (p.layout = String(id))) }],
   ...looks.map((look): Entry => ["look", look]),
 ] satisfies Entry[];
