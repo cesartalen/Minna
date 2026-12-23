@@ -242,7 +242,7 @@
   section:is(:hover, :focus-within) .hov { opacity: 1; }
   @media (hover: none) { .hov { opacity: 1; } }
 
-  .body { font-family: var(--face); font-stretch: var(--wide); }
+  .body { contain: strict; font-family: var(--face); font-stretch: var(--wide); }
   header .phone { display: none; }
 
   @media (max-width: 760px) {

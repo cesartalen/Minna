@@ -23,10 +23,10 @@ export const nameOf = (sheet: Sheet): string =>
 export const pageName = (page: Page) => page.name || (page.root ? nameOf(shown(leaves(page.root)[0]!)) : "This page");
 
 /** How high a heading is: `--head` in `App.svelte`. */
-export const head = () => [38, 42, 48][app.arrangement.look.dense]!;
+export const head = () => [38, 42, 48][app.look.dense]!;
 export const least: Least = (leaf) => {
   const [w, h] = formOf(shown(leaf))?.least ?? [260, 200];
-  const { dense, size } = app.arrangement.look;
+  const { dense, size } = app.look;
   const by = [0.94, 1, 1.12][dense]! * [0.95, 1, 1.08, 1.16][size]!;
   return [w * by, h * by];
 };
@@ -37,7 +37,7 @@ export const sizeOf = (sheet: Sheet, w: number, h: number) => (formOf(sheet)?.si
 export const hues = { Sun: 92, Peach: 55, Rose: 12, Lilac: 312, Sky: 245, Sea: 195, Leaf: 140 };
 const PAINT = [55, 92, 140, 195, 312, 245, 12];
 export function hueOf(sheet: Sheet): number | null {
-  if (sheet.hue !== undefined || !sheet.part || !app.arrangement.look.paint) return sheet.hue ?? null;
+  if (sheet.hue !== undefined || !sheet.part || !app.look.paint) return sheet.hue ?? null;
   return PAINT[notes.parts.findIndex((p) => p.id === sheet.part) % PAINT.length] ?? null;
 }
 
