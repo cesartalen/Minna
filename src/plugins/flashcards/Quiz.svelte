@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import type { Json, Minna, Question, Sheet } from "../../types.ts";
   import type { Memory } from "./memory.svelte.ts";
-  import { deck, next, wait } from "./session.ts";
+  import { deck, FIVE, next, wait } from "./session.ts";
 
   interface Props { sheet: Sheet; w: number; h: number; opened?: boolean }
   /**
@@ -11,23 +11,28 @@
    * `redo` is the question that is answered once more, because the last answer was wrong.
    */
   interface Round { ids: string[]; since: number; on?: { q: string; guess: string; shown?: boolean }; redo?: string }
-  type Rounds = Record<string, Round>;
+  type Rounds = Record<string, unknown>;
   const ROUNDS = "flashcards/rounds";
 
   const { minna, memory, first, page }: { minna: Minna; memory: Memory; first: Props; page: string } = $props();
   let { sheet, w, h } = $state.raw(untrack(() => first));
-  /** Whatever is next takes the focus only where somebody is answering. */
-  let mine = untrack(() => first.opened || first.sheet.id === page);
+  /** Somebody has asked for this quiz, and whatever comes first takes the focus. */
+  let asks = untrack(() => !!first.opened);
+  /** Somebody is answering here, so whatever is next takes the focus after what they pressed, but never from anything else. */
+  let mine = false;
   export function update(props: Props) {
     ({ sheet, w, h } = props);
-    if (props.opened) focus(next_);
+    if (props.opened) {
+      asks = true;
+      if (next_) take(next_);
+    }
   }
 
   const part = $derived(sheet.part ?? String((sheet.data as { part?: string } | undefined)?.part ?? ""));
   let ready = $state.raw(false);
   let all = $state.raw<Question[]>([]);
   let own = $state.raw<Question[]>([]);
-  let kept = $state.raw<Round | null>(null);
+  let kept = $state.raw<unknown>();
   let busy = false;
 
   // What the app knows is followed with `watch`, as in any plugin. Each on its own: a letter in the guess must not go through all questions.
@@ -42,23 +47,37 @@
       (is) => ({ ready, all, own } = is),
     );
   });
-  const rounds = () => (minna.state.remembered[ROUNDS] ?? {}) as unknown as Rounds;
+  const rounds = () => ({ ...(minna.state.remembered[ROUNDS] as Rounds | null) });
   $effect(() => {
     const of = part;
     return minna.watch(
       () => rounds()[of],
-      (is) => (kept = is ?? null),
+      (is) => (kept = is),
     );
   });
 
   const byId = $derived(new Map(all.map((q) => [q.id, q])));
   const cards = $derived(memory.cards ?? {});
   const waiting = $derived(memory.cards ? deck(own, memory.cards, memory.now) : []);
+  /**
+   * What is remembered, as far as it still holds: questions that are gone are left out, with all that was done with them.
+   * What is damaged, from an older Minna or from another log begins a new round.
+   */
   const round = $derived.by((): Round => {
-    const ids = kept?.ids.filter((id) => byId.has(id)) ?? [];
+    const { ids: all, since, on, redo } = ((typeof kept === "object" && kept) || {}) as Partial<Record<keyof Round, unknown>>;
+    const ids = Array.isArray(all) ? [...new Set<string>(all)].filter((id) => byId.has(id)).slice(0, FIVE) : [];
+    const fresh = { ids: waiting.map((q) => q.id), since: memory.newest };
+    if (!ids.length || typeof since !== "number" || !(since <= memory.newest)) return fresh;
+    const answered = (id: unknown) => typeof id === "string" && ids.includes(id) && cards[id]?.entry! > since;
     // What is finished stays until the day is over.
-    const over = ids.every((id) => cards[id] && cards[id]!.entry > kept!.since && new Date(cards[id]!.at).toDateString() !== new Date(memory.now).toDateString());
-    return kept && ids.length && !over ? { ...kept, ids } : { ids: waiting.map((q) => q.id), since: memory.newest };
+    if (ids.every((id) => answered(id) && new Date(cards[id]!.at).toDateString() !== new Date(memory.now).toDateString())) return fresh;
+    const { q, guess, shown } = (on ?? {}) as NonNullable<Round["on"]>;
+    return {
+      ids,
+      since,
+      ...(ids.includes(q) && { on: { q, guess: typeof guess === "string" ? guess : "", shown: !!shown } }),
+      ...(answered(redo) && { redo: redo as string }),
+    };
   });
   const asked = $derived(round.ids.map((id) => byId.get(id)!));
   /** The answers of this round. */
@@ -129,16 +148,13 @@
 
   let quiz: HTMLElement;
   let next_: HTMLElement | undefined;
-  /** What was in focus has gone, or is still here: then the next has it. Never when somebody writes elsewhere. */
-  const focus = (el?: HTMLElement) => {
+  /** What is next. Never when somebody writes elsewhere, nor from what has the focus elsewhere, unless this was asked for. */
+  const take = (el: HTMLElement) => {
     next_ = el;
     const { activeElement } = document;
-    if (activeElement?.closest("input, textarea, [contenteditable]") && !quiz.contains(activeElement)) return;
-    el?.focus({ preventScroll: true });
-  };
-  const take = (el: HTMLElement) => {
-    if (mine) focus(el);
-    else next_ = el;
+    const free = !activeElement || activeElement === document.body || quiz.contains(activeElement);
+    if (free ? mine || asks : asks && !activeElement.closest("input, textarea, [contenteditable]")) el.focus({ preventScroll: true });
+    asks = false;
   };
   /** The largest letters that fit in the box around it. */
   const fit = (..._again: number[]) => (el: HTMLElement) => {

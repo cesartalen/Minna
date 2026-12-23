@@ -281,3 +281,68 @@ test("an answer on its way when it is turned off is kept, and tells nobody", asy
   });
   assert.deepEqual([kept, (await entries()).length], [[0, true], 1]);
 });
+
+test("a question that goes away while its answer is corrected leaves the others", async () => {
+  await quiz();
+  await guess().waitFor();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("2");
+  await page.getByText("Question 2 of 5").waitFor();
+  await page.getByRole("button", { name: "Change the last answer" }).click();
+  await page.getByText("Question 1 of 5").waitFor();
+  await without(await page.evaluate(() => minna.app.remembered["flashcards/rounds"][""].redo));
+  await page.getByText("Question 1 of 4").waitFor();
+  await page.reload();
+  await page.getByText("Question 1 of 4").waitFor();
+});
+
+test("whatever is remembered of a round, there is a quiz, and what is wrong begins a new one", async () => {
+  await page.evaluate(() => minna.go("lisbon"));
+  const ids = await page.evaluate(() => minna.questions.all.slice(0, 3).map((q) => q.id)).catch(() => []);
+  const wrong = [
+    { ids, since: 0, redo: "gone" }, { ids, since: 0, redo: ids[0] }, { ids: ["gone"], since: 0, redo: "gone" }, { ids, since: 99 }, { ids, done: {}, guess: "", shown: true, last: 0 },
+    { ids: "abc", since: 0 }, { ids: [null, 3, {}], since: 0 }, { ids, since: 0, on: "x" }, { ids, since: 0, on: { q: ids[0], shown: true } }, { ids, since: 0, on: { q: ids[0], guess: 5 } }, 7, "x", [], null,
+  ].map((round) => ({ "": round }));
+  for (const rounds of [...wrong, null, "x", 3, []]) {
+    await page.evaluate((rounds) => { minna.go("lisbon"); minna.remember("flashcards/rounds", rounds); }, rounds);
+    await page.locator(".quiz").waitFor({ state: "detached" });
+    await quiz();
+    await page.getByText(/^Question 1 of \d/).waitFor({ timeout: 4000 }).catch(() => assert.fail(JSON.stringify(rounds)));
+    await page.locator(".quiz h1").waitFor();
+  }
+});
+
+test("a quiz that has been written in and grows again leaves the focus where it is", async () => {
+  await beside({});
+  await page.evaluate(() => minna.changePage("Wall", (p) => { p.layout = "free"; p.data = { free: { at: { q0: { x: 0, y: 0, w: 420, h: 420, z: 1 } }, areas: [] } }; }));
+  await nth(0).getByRole("textbox").fill("mine");
+  await page.locator('[data-drag="leaf:q0"]').focus();
+  const press = async (key, times) => {
+    for (let i = 0; i < times; i++) await page.keyboard.press(`Control+Alt+${key}`);
+    await page.waitForTimeout(500);
+  };
+  await page.evaluate(() => document.querySelector(".quiz input").focus());
+  await page.evaluate(() => minna.changePage("Low", (p) => { p.data = { free: { at: { q0: { x: 0, y: 0, w: 420, h: 200, z: 1 } }, areas: [] } }; }));
+  await nth(0).getByRole("textbox").waitFor({ state: "detached" });
+  await page.locator('[data-drag="leaf:q0"]').focus();
+  await press("ArrowDown", 8);
+  await press("ArrowDown", 8);
+  assert.equal(await page.evaluate(() => minna.openPage().data.free.at.q0.h), 200 + 256);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.drag), "leaf:q0");
+});
+
+test("a plugin that has stopped changes nothing", async () => {
+  await page.route("**/plugins/hello/*/main.js", (route) => route.fulfill({ contentType: "text/javascript", body: "export const start = (minna) => { window.own = minna; };" }));
+  const said = await page.evaluate(async () => {
+    await minna.allow("hello", "1");
+    minna.stop("hello");
+    const before = JSON.stringify([minna.app.arrangement, minna.app.remembered]);
+    own.go("lisbon");
+    own.change("Late", (draft) => { draft.column = !draft.column; });
+    own.remember("late", 1);
+    own.undo();
+    const log = await own.log.append(1).then(() => "kept", () => "refused");
+    return [before === JSON.stringify([minna.app.arrangement, minna.app.remembered]), log];
+  });
+  assert.deepEqual(said, [true, "refused"]);
+});
