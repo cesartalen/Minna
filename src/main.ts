@@ -1,9 +1,51 @@
 import "./app.css";
-import { invoke, isTauri } from "@tauri-apps/api/core";
 import { mount } from "svelte";
 import App from "./App.svelte";
+import { core } from "./core.ts";
+import * as folder from "./notes.svelte.ts";
+import * as plugins from "./plugins.svelte.ts";
+import * as registry from "./registry.svelte.ts";
+import * as state from "./state.svelte.ts";
+import type { Entry } from "./types.ts";
 
+// The way back when a plugin has made a mess. Listened for before any plugin is loaded, and first of all.
+addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key === "F12" && e.ctrlKey && e.shiftKey) location.search = "safe";
+  },
+  true,
+);
+const asked = new URLSearchParams(location.search).has("safe");
+
+const { add } = registry;
+add("command", { id: "undo", title: "Undo", key: "Ctrl z", run: state.undo });
+add("command", { id: "redo", title: "Redo", key: "Ctrl y", run: state.redo });
+add("command", {
+  id: "look",
+  title: "Choose a look",
+  run(id) {
+    const look = registry.get("look", String(id));
+    if (look) state.change(`The look ${look.title}`, (draft) => void (draft.look = { ...state.look, ...look.values, id: look.id }));
+  },
+});
+// Every area adds its own, so nobody has to edit a shared list.
+for (const area of Object.values(import.meta.glob<Entry[]>("./*/index.ts", { eager: true, import: "default" })))
+  for (const [kind, entry] of area) add(kind, entry);
+
+try {
+  const start = await folder.open(() => void plugins.refresh().catch(state.trouble));
+  await state.open(start.parts.list);
+  await plugins.open(asked || !!start.safe);
+  if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
+} catch (e) {
+  state.trouble(e);
+}
 mount(App, { target: document.getElementById("app")! });
 
 // The window stays hidden until the page has a first frame to show.
-if (isTauri()) setTimeout(() => invoke("painted"));
+requestAnimationFrame(() => setTimeout(() => core.painted().catch(state.trouble)));
+setTimeout(() => core.started().catch(state.trouble), 3000);
+
+// For tests, and for looking around in the browser's console.
+if (import.meta.env.MODE !== "production") Object.assign(window, { minna: { ...folder, ...plugins, ...registry, ...state } });

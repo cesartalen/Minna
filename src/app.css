@@ -1,13 +1,100 @@
-/* Paper and ink per theme. The same values are in `src-tauri/src/main.rs`. */
+/* Relative addresses would end up in the bundle's folder, and the licences must lie beside the fonts. */
+@font-face { font-family: Mona; src: url("/fonts/mona.woff2") format("woff2"); font-weight: 200 900; font-stretch: 75% 125%; }
+@font-face { font-family: Head; src: url("/fonts/head.woff2") format("woff2"); font-weight: 1 1000; }
+@font-face { font-family: "Text Serif"; src: url("/fonts/serif.woff2") format("woff2"); font-weight: 200 900; }
+
+/*
+ * Tokens. One hue decides every colour, with lightness fixed so contrast always holds.
+ * --h hue, --c how much colour, --p room at the sides, --head height of a heading, --tz size of text,
+ * --face and --wide letters in sheets, --read letters in notes. `App.svelte` sets those that a look changes.
+ * The first --col and --ink are also in `src-tauri/src/main.rs`.
+ */
 :root {
-  color-scheme: light dark;
-  --paper: light-dark(#f5f7fa, #141820);
-  --ink: light-dark(#0b1118, #e8ecf2);
+  color-scheme: light;
+  --h: 262; --c: 1; --p: 24px; --head: 42px; --tz: 1; --wide: 100%;
+  --face: Mona, "Segoe UI", system-ui, sans-serif; --read: "Text Serif", Georgia, serif;
+  --bg: #fff; --col: #f5f7f9; --wall: #e6eaee; --ink: #0c1117; --sub: #55606c; --line: #dce1e7; --hover: #0c11170c; --del: #a02d2d;
+  --ease: cubic-bezier(.25, .8, .25, 1);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #15191f; --col: #0f1317; --wall: #090c0f; --ink: #edf0f4; --sub: #a4aeb9; --line: #2b323a; --hover: #ffffff10; --del: #f29a94;
+}
+/* Everything made from the hue. A sheet with a hue of its own repeats it: `.own` for its accents, `.tint` for its paper too. */
+:root, .tint, .own {
+  --blue: oklch(.43 calc(.17 * var(--c)) var(--h));
+  --soft: oklch(.945 calc(.028 * var(--c)) var(--h));
+  --panel: oklch(.41 calc(.165 * var(--c)) var(--h));
+  --psub: oklch(.88 calc(.05 * var(--c)) var(--h));
+  --pen: oklch(.88 calc(.085 * var(--c)) var(--h));
+}
+:root[data-theme="dark"], [data-theme="dark"] :is(.tint, .own) {
+  --blue: oklch(.81 calc(.105 * var(--c)) var(--h));
+  --soft: oklch(.29 calc(.05 * var(--c)) var(--h));
+  --panel: oklch(.38 calc(.12 * var(--c)) var(--h));
+  --psub: oklch(.87 calc(.05 * var(--c)) var(--h));
+  --pen: oklch(.42 calc(.1 * var(--c)) var(--h));
+}
+.own, .tint { --c: 1; }
+.tint {
+  --bg: oklch(.915 .075 var(--h)); --sub: oklch(.4 .045 var(--h)); --line: oklch(.82 .08 var(--h));
+  --blue: oklch(.38 .12 var(--h)); --soft: oklch(.85 .1 var(--h)); --pen: oklch(.8 .13 var(--h));
+}
+[data-theme="dark"] .tint {
+  --bg: oklch(.31 .055 var(--h)); --sub: oklch(.83 .04 var(--h)); --line: oklch(.42 .06 var(--h));
+  --blue: oklch(.87 .09 var(--h)); --soft: oklch(.4 .07 var(--h)); --pen: oklch(.47 .09 var(--h));
 }
 
-body {
-  margin: 0;
-  background: var(--paper);
-  color: var(--ink);
-  font-family: "Segoe UI", system-ui, sans-serif;
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+body { background: var(--col); color: var(--ink); font: 15px/22px Mona, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
+#app { height: 100dvh; overflow: hidden; }
+button, input, textarea { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; border-radius: 5px; text-align: left; }
+button { cursor: pointer; touch-action: manipulation; }
+button:disabled { cursor: default; }
+ul, ol { list-style: none; }
+svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+:focus { outline: 0; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+mark { background: var(--pen); color: var(--ink); border-radius: 2px; }
+
+.i { width: 16px; height: 16px; flex: none; }
+.quiet { color: var(--sub); }
+.link { color: var(--blue); font-weight: 550; border-radius: 3px; }
+.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.btn { height: 40px; padding: 0 18px; font-weight: 600; background: var(--blue); color: var(--bg); white-space: nowrap; }
+.btn:hover { filter: brightness(1.12); }
+.btn.alt { background: none; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.btn.alt:hover { background: var(--hover); filter: none; }
+.tool { height: 32px; padding: 0 9px; font-size: 14px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; flex: none; }
+.tool.sq { width: 32px; padding: 0; }
+.tool:hover:not(:disabled), .tool[aria-expanded="true"] { background: var(--hover); }
+.tool:disabled { opacity: .35; }
+/* One of a few, side by side. */
+.seg { display: flex; padding: 2px; background: var(--col); border-radius: 7px; flex: none; }
+.seg button { height: 28px; padding: 0 11px; font-size: 14px; font-weight: 550; color: var(--sub); text-align: center; }
+.seg button:hover { color: var(--ink); }
+.seg :is([aria-pressed="true"], [aria-checked="true"]) { background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+/* A line in a list: a <b>, a <time> and a <span> below them. */
+.row { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; width: 100%; padding: 9px 12px 10px; }
+.row b { font-weight: 620; font-size: 16px; letter-spacing: -.01em; }
+.row time { font-size: 13px; color: var(--sub); white-space: nowrap; }
+.row span { grid-column: 1 / -1; color: var(--sub); }
+.row:hover { background: var(--hover); }
+.row[aria-current] { background: var(--soft); }
+.row[aria-current] :is(span, time) { color: var(--ink); }
+
+/* What belongs to the chosen thing. Here and not in a component, because Svelte removes rules it cannot see used. */
+[data-lit] { text-decoration: underline var(--pen) .5em; text-underline-offset: -.3em; text-decoration-skip-ink: none; color: var(--ink); }
+.row[data-lit] { text-decoration: none; background: var(--pen); box-shadow: inset 4px 0 var(--blue); }
+.row[data-lit] :is(span, time) { color: var(--ink); }
+
+@media (max-width: 760px) {
+  :root { --p: 20px; }
+  .btn { height: 44px; }
+  .tool { height: 40px; }
+  .tool.sq { width: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
 }
