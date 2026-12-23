@@ -110,10 +110,11 @@ const cut = () =>
           if (e.style.clipPath) bottom = Math.min(bottom, e.getBoundingClientRect().bottom - (parseFloat(e.style.clipPath.split(" ")[2]) * e.getBoundingClientRect().height) / e.offsetHeight);
         for (let e = parent; e !== sheet; e = e.parentElement) if (getComputedStyle(e).webkitLineClamp !== "none") bottom = Math.min(bottom, e.getBoundingClientRect().bottom);
         range.selectNodeContents(text);
+        const right = Math.min(edge.right, parent.closest(".trim")?.getBoundingClientRect().right ?? Infinity);
         for (const r of range.getClientRects()) {
           const slack = r.height * 0.2;
           if (r.top + slack < bottom - 1 && r.bottom - slack > bottom + 1) found.push(`${sheet.id} cuts "${text.data.slice(0, 30)}" at its foot`);
-          if (r.right > edge.right + 1 && r.top < bottom) found.push(`${sheet.id} cuts "${text.data.slice(0, 30)}" at the side`);
+          if (r.right > right + 1 && r.top < bottom) found.push(`${sheet.id} cuts "${text.data.slice(0, 30)}" at the side`);
         }
       }
     }
@@ -227,6 +228,7 @@ test("with keys: one stop in every list, arrows inside it, and letters that lead
 test("a day in the year, a phrase and a word light up what belongs to them", async () => {
   await start();
   await show([[1024, 700]]);
+  await page.locator("#year-1024x700").getByRole("button", { name: "Ordering at a café Italian", exact: true }).first().waitFor();
   await page.locator("#year-1024x700 h3 button", { hasText: "Ordered in Italian" }).click();
   await page.waitForFunction(() => document.querySelector("#phrasebook-1024x700 [data-lit]"));
   await page.locator("#index-1024x700 .term", { hasText: "Bread" }).first().click();
@@ -297,6 +299,13 @@ test("months are whole words, and named under the line at every width", async ()
   await show([[520, 640], [600, 670], [1024, 900]], {}, ["year"]);
   const broken = await page.evaluate(() => [...document.querySelectorAll("#all .month")].filter((e) => { const range = new Range(); range.selectNodeContents(e); return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1; }).length);
   assert.equal(broken, 0);
+  await start();
+  await show([[632, 311]], {}, ["year"]);
+  const names = await page.evaluate(() => {
+    const range = new Range();
+    return [...document.querySelectorAll("#all .words button")].flatMap((e) => [...e.textContent.matchAll(/[\p{L}\u00AD]+/gu)].filter((m) => (range.setStart(e.firstChild, m.index), range.setEnd(e.firstChild, m.index + m[0].length), new Set([...range.getClientRects()].filter((r) => r.width > 2).map((r) => Math.round(r.top))).size > 1)).map((m) => m[0].replaceAll("\u00AD", "")));
+  });
+  assert.deepEqual(names.filter((n) => n.length < 9), [], "words with room are whole");
 });
 
 test("with Only these the year marks a month that is there, and a line never begins with a comma", async () => {
@@ -328,6 +337,14 @@ test("small sheets are filled, in any script and with the largest text", async (
   assert.deepEqual(wrong, []);
   await start([0, 1]);
   await show([[149, 200], [149, 330], [225, 180]], { size: 3 });
+  assert.deepEqual(await cut(), []);
+});
+
+test("letters that get heavier are fitted again", async () => {
+  await start([12, 6]);
+  await show([600, 640, 680, 700].flatMap((h) => [[1024, h], [390, h]]), {}, ["phrasebook"]);
+  await page.evaluate(() => minna.questions.know(Object.fromEntries(minna.questions.all.map((q, i) => [q.id, i % 3 ? 1 : 0.1]))));
+  await page.waitForTimeout(400);
   assert.deepEqual(await cut(), []);
 });
 
@@ -403,6 +420,174 @@ test("at rest no line is cut at the top either", async () => {
   }
 });
 
+test("in the year no line is cut under the months, nor in the names below them", async () => {
+  await start([12, 6]);
+  await show([[1024, 700], [520, 640]], {}, ["year"]);
+  for (const sheet of ["1024x700", "520x640"]) {
+    const box = page.locator(`#year-${sheet} .scroll`);
+    for (const to of [430, 777, 1103, 1391, 1750, 2222]) {
+      await box.evaluate((box, to) => box.scrollTo({ top: to, behavior: "instant" }), to);
+      await page.waitForTimeout(700);
+      const half = await box.evaluate((box) => {
+        const top = box.querySelector("[data-over]").getBoundingClientRect().bottom;
+        const range = new Range();
+        const texts = [...box.querySelectorAll("section *")].flatMap((e) => [...e.childNodes]).filter((n) => n.nodeType === 3 && n.data.trim());
+        return texts.flatMap((n) => (range.selectNodeContents(n), [...range.getClientRects()])).filter((r) => r.top + r.height * 0.25 < top && r.bottom - r.height * 0.25 > top).length;
+      });
+      assert.equal(half, 0, `${sheet} at ${to}`);
+    }
+  }
+  await start();
+  await show([[707, 231], [707, 273], [640, 250], [800, 262]], { size: 3, dense: 2 }, ["year"]);
+  assert.deepEqual(await cut(), []);
+});
+
+test("the colour of a day leaves the name of its month whole", async () => {
+  await start([40, 1.5]);
+  await show([[520, 640], [1024, 700]], {}, ["year"]);
+  for (const box of ["520x640", "1024x700"]) {
+    const name = page.locator(`#year-${box} [data-month="2026-07"] h2`);
+    await page.locator(`#year-${box} [data-month="2026-07"]`).evaluate((e) => e.scrollIntoView());
+    await name.waitFor();
+    await name.evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(500);
+    const letters = async () => {
+      const { x, y, width, height } = await name.boundingBox();
+      const png = (await page.screenshot({ clip: { x, y, width, height: height + 4 } })).toString("base64");
+      return page.evaluate(async (png) => {
+        const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))]));
+        const pen = new OffscreenCanvas(image.width, image.height).getContext("2d");
+        pen.drawImage(image, 0, 0);
+        return pen.getImageData(0, 0, image.width, image.height).data.filter((v, i, all) => i % 4 === 0 && v < 90 && all[i + 1] < 90 && all[i + 2] < 110).length;
+      }, png);
+    };
+    const was = await letters();
+    await page.evaluate(() => minna.app.pick = { label: "July", from: "", notes: minna.notes.of("diary").filter((n) => n.date.startsWith("2026-07")).map((n) => n.id) });
+    await page.waitForTimeout(500);
+    const is = await letters();
+    assert.ok(was > 100 && is >= was, `${box}: ${is} of ${was} dots are left`);
+    await page.evaluate(() => (minna.app.pick = null));
+    await page.waitForTimeout(300);
+  }
+});
+
+test("an empty sheet can be read at any size of text", async () => {
+  await start([0, 1]);
+  await show([[149, 200], [240, 160], [150, 240], [300, 240]], { size: 3 });
+  const small = await page.evaluate(() => [...document.querySelectorAll("#all .empty :is(h2, .btn)")].filter((e) => e.checkVisibility()).flatMap((e) => {
+    const style = getComputedStyle(e);
+    const size = parseFloat(style.fontSize) * e.currentCSSZoom;
+    const lines = Math.round((e.offsetHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / parseFloat(style.lineHeight));
+    return size < 16 || (e.matches(".btn") && lines > 1) ? [`${e.closest("section").id} ${e.tagName} ${size} px, ${lines} lines`] : [];
+  }));
+  assert.deepEqual(small, []);
+  assert.deepEqual(await cut(), []);
+});
+
+test("a list does not repeat the note beside it, and says where in it one is", async () => {
+  await start([6, 3]);
+  await show([[1024, 700], [440, 480]], {}, ["list"]);
+  assert.equal(await page.locator("#list-1024x700 .list .more:visible").count(), 0);
+  await start([200, 1]);
+  await show([[1024, 700]], {}, ["list", "index", "phrasebook"]);
+  for (const form of ["list", "index", "phrasebook"]) {
+    const row = page.locator(`#${form}-1024x700 [role=list] [role=listitem]`).nth(2);
+    assert.equal(await row.getAttribute("aria-posinset"), "3", form);
+    assert.ok(Number(await row.getAttribute("aria-setsize")) > 30, form);
+  }
+});
+
+test("the letters of the index have room at any height", async () => {
+  await start([12, 1.5]);
+  await show([362, 400, 440, 480, 700].map((h) => [400, h]), {}, ["index"]);
+  const near = await page.evaluate(() => [...document.querySelectorAll("#all nav")].flatMap((nav) => {
+    const tops = [...nav.children].map((e) => e.getBoundingClientRect().top);
+    const least = Math.min(...tops.slice(1).map((y, i) => y - tops[i]));
+    return least < 16 ? [`${nav.closest("section[id]").id}: ${least} px`] : [];
+  }));
+  assert.deepEqual(near, []);
+});
+
+test("the place is kept when notes above go, after Only these, and when the width changes at once", async () => {
+  await start([200, 1.5]);
+  await show([[400, 700], [1024, 700]], {}, ["list", "index"]);
+  const seen = (box) => box.evaluate((box) => {
+    const { top } = box.getBoundingClientRect();
+    const e = [...box.querySelectorAll("[data-note]")].find((e) => e.getBoundingClientRect().top > top + 150);
+    return [e.dataset.note, Math.round(e.getBoundingClientRect().top - top)];
+  });
+  const away = (box, [id]) => box.evaluate((box, id) => {
+    const e = [...box.querySelectorAll("[data-note]")].filter((e) => e.dataset.note === id).map((e) => Math.round(e.getBoundingClientRect().top - box.getBoundingClientRect().top));
+    return e[0] ?? "gone";
+  }, id);
+  const same = async (box, was, what) => {
+    const is = await away(box, was);
+    assert.ok(Math.abs(is - was[1]) < 40, `${what}: from ${was[1]} to ${is}`);
+  };
+  const list = page.locator("#list-400x700 .scroll");
+  await list.evaluate((box) => box.scrollTo({ top: 5000, behavior: "instant" }));
+  await page.waitForTimeout(600);
+  let was = await seen(list);
+  await page.evaluate(() => (minna.app.pick = { label: "Some", from: "", only: true, notes: minna.notes.of("house").slice(0, 3).map((n) => n.id) }));
+  await page.waitForTimeout(600);
+  await page.evaluate(() => (minna.app.pick = { ...minna.app.pick, only: false }));
+  await page.waitForTimeout(700);
+  await same(list, was, "after Only these");
+  await page.evaluate(() => (minna.app.pick = null));
+  await page.waitForTimeout(300);
+  was = await seen(list);
+  await page.evaluate(() => minna.notes.apply({ notes: [], removed: minna.notes.of("house").slice(0, 3).map((n) => n.id), renamed: [], files: [], stale: {} }));
+  await page.waitForTimeout(700);
+  await same(list, was, "when three have gone");
+  await show([[1024, 700]], {}, ["index"]);
+  const index = page.locator("#index-1024x700 .scroll");
+  await index.evaluate((box) => box.scrollTo({ top: 1500, behavior: "instant" }));
+  await page.waitForTimeout(600);
+  was = await seen(index);
+  await page.evaluate(() => {
+    const at = window.mounted.at(-1);
+    document.querySelector("#index-1024x700").style.width = "560px";
+    at.update({ sheet: { id: "index-1024x700", part: "rest", form: "index" }, w: 560, h: 658 });
+  });
+  await page.waitForTimeout(900);
+  await same(index, was, "in the index at another width");
+});
+
+test("one note alone has the whole of a large list", async () => {
+  await start([1, 1]);
+  await show([[690, 900], [1024, 700], [390, 700], [1400, 900]], {}, ["list"]);
+  assert.deepEqual(await cut(), []);
+  const used = await page.evaluate(() => [...document.querySelectorAll("#all > section")].map((s) => {
+    const { top, height } = s.getBoundingClientRect();
+    const text = [...s.querySelectorAll("p, h2, h3")].filter((e) => e.innerText.trim()).map((e) => e.getBoundingClientRect().bottom);
+    return (Math.max(...text) - top) / height;
+  }));
+  assert.ok(Math.min(...used) > 0.8, used.join());
+});
+
+test("the first step of a pull is as quick as the others", async () => {
+  await start([12, 1.5]);
+  await show([[1024, 700]]);
+  const quick = await page.evaluate(async () => {
+    const forms = ["newspaper", "phrasebook", "year", "list", "index"];
+    const parts = { newspaper: "news", phrasebook: "italian", year: "diary", list: "house", index: "rest" };
+    const sheets = forms.map((form) => ({ id: `${form}-1024x700`, part: parts[form], form }));
+    const size = (w, h) => window.mounted.forEach((view, i) => view.update({ sheet: sheets[i], w, h }));
+    size(1024, 658);
+    await new Promise((ok) => setTimeout(ok, 600));
+    size(1016, 652);
+    await Promise.resolve();
+    return forms.filter((form) => !document.querySelector(`#${form}-1024x700 .text`)?.style.getPropertyValue("--wrap"));
+  });
+  assert.deepEqual(quick, []);
+});
+
+test("a narrow sheet cuts nothing at its side", async () => {
+  await start([1, 1]);
+  await show([[140, 300], [140, 420], [150, 300], [170, 360]], { dense: 2 });
+  assert.deepEqual(await cut(), []);
+});
+
 test("what is far away is let go, and the place is kept", async () => {
   await start([400, 1.5]);
   await show([[1024, 700]], {}, ["year", "list", "phrasebook"]);
@@ -421,6 +606,32 @@ test("what is far away is let go, and the place is kept", async () => {
     await box.evaluate((e) => e.scrollTo({ top: 0, behavior: "instant" }));
     await page.waitForTimeout(300);
     assert.deepEqual(await cut(), []);
+  }
+});
+
+test("five thousand notes: only what is near is drawn, whatever is chosen, and End leads to the last", async () => {
+  await start([1000, 1]);
+  await show([[1000, 700]]);
+  for (const form of Object.keys(PARTS)) {
+    const box = page.locator(`#${form}-1000x700 .scroll`).first();
+    const count = () => box.evaluate((e) => e.querySelectorAll("*").length);
+    const few = await count();
+    assert.ok(few < 1000, `${form}: ${few} elements`);
+    await box.evaluate((e) => e.querySelector(".text button[tabindex='0']").focus());
+    await page.keyboard.press("End");
+    await page.waitForTimeout(900);
+    const [left, last] = await box.evaluate((e) => [e.scrollHeight - e.scrollTop - e.clientHeight, [...e.querySelectorAll("button:not(:disabled)")].findLast((b) => b.offsetParent) === document.activeElement]);
+    assert.ok(left < 160 && last, `${form}: End stops ${left} from the end, at the last: ${last}`);
+    await page.keyboard.press("Home");
+    await page.waitForTimeout(700);
+    assert.ok((await box.evaluate((e) => e.scrollTop)) < 5, `${form}: Home`);
+    for (const only of [false, true]) {
+      await page.evaluate((only) => (minna.app.pick = { label: "All", notes: minna.notes.all.map((n) => n.id), from: "elsewhere", only }), only);
+      await page.waitForTimeout(400);
+      assert.ok((await count()) < few * 2 + 600, `${form}: ${few} elements, and ${await count()} with everything chosen`);
+    }
+    await page.evaluate(() => (minna.app.pick = null));
+    await page.waitForTimeout(300);
   }
 });
 

@@ -12,7 +12,7 @@
   import Later from "./Later.svelte";
   import Poster from "./Poster.svelte";
   import Scroll from "./Scroll.svelte";
-  import { group, pieces, reach, said, soft, talks, tight } from "./words.ts";
+  import { group, pieces, place, reach, said, soft, talks, tight } from "./words.ts";
 
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
   const size = $derived(level("phrasebook", w, h));
@@ -124,7 +124,7 @@
       <section>
         <h3 dir="auto">{i ? "" : soft(name)}</h3>
         <div>
-          {#each some as q (q.id)}{@render line(q)}{/each}
+          <div role="list" aria-label={name}>{#each some as q, j (q.id)}<div role="listitem" {...place(list, i * 40 + j)}>{@render line(q)}</div>{/each}</div>
           {#if speech && conversations[name] && (i + 1) * 40 >= list.length}
             <ul class="talk" aria-label="{name}, a conversation">{#each conversations[name] as t}<li data-whole dir="auto" class={{ me: t.me }} {lang}>{t.text}</li>{/each}</ul>
           {/if}
@@ -141,7 +141,7 @@
 {:else if size !== "full"}
   <Form panel {ready}><div class="hero brief" {@attach shrink(now(w, h, card, shown))}>{@render hero(card)}</div></Form>
 {:else}
-  <Scroll {sheet} name="phrasebook" {w} {h} of={[mine, own, conversations, shown]} {ready} scales={[]}>
+  <Scroll {sheet} name="phrasebook" {w} {h} of={[mine, own, conversations, shown, questions.known]} {ready} scales={[]}>
     <div class="book">
       <div class="hero panel">{@render hero(card)}</div>
       <div {@attach arrows}>

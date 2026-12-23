@@ -6,8 +6,8 @@
   import { formOf, nameOf, sizeOf } from "./sheets.ts";
   import { leaves, setBorder, shown, type Border, type Laid } from "./tree.ts";
 
-  /** The borders of a tidy page. `pulled` is the page while one is pulled. It is committed once, on release. */
-  let { page, laid, pulled = $bindable() }: { page: Page; laid: Laid; pulled: Node | null } = $props();
+  /** The borders of a tidy page. `pulled` is the page while one is pulled. It is committed once, on release. From `cover` on a note lies over them. */
+  let { page, laid, cover, pulled = $bindable() }: { page: Page; laid: Laid; cover: number; pulled: Node | null } = $props();
   let sizes = $state.raw<{ x: number; y: number; rows: { names: string[]; now: string | undefined }[] } | null>(null);
   let holds = $state(false);
   let active = $state<string | null>(null);
@@ -73,6 +73,7 @@
   <div
     class={["border", b.axis, { on: active === keyOf(b), holds: holds && active === keyOf(b) }]}
     role="separator"
+    inert={b.x >= cover}
     tabindex="0"
     aria-orientation={b.axis === "x" ? "vertical" : "horizontal"}
     aria-valuenow={Math.round((100 * b.px[0]) / (b.px[0] + b.px[1]))}

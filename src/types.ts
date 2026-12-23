@@ -79,7 +79,7 @@ export interface Entries {
      *  The page tells it while a border is pulled, and lets no sheet fall to a smaller one when a note opens beside it. */
     sizes?: [title: string, w: number, h: number][];
   };
-  /** `key`: "Ctrl z", "Alt Shift ArrowLeft", "/". */
+  /** `key`: "Ctrl z", "Alt Shift ArrowLeft", "/ or Ctrl f". */
   command: { id: string; title: string; key?: string; run(arg?: unknown): void };
   look: { id: string; title: string; vars?: Record<string, string>; dark?: Record<string, string>; values?: Partial<LookValues> };
 }

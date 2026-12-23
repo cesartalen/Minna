@@ -7,7 +7,7 @@ import { app, change, choose, go, redo, remember, say, trouble, undo } from "./s
 import type { LogEntry, Minna, Plugin } from "./types.ts";
 
 // Those that ship with the app are part of its code.
-const bundled = import.meta.glob<Plugin>("./plugins/*/main.ts");
+const bundled = import.meta.glob<Plugin>("./plugins/*/main.ts", { eager: true });
 
 class Plugins {
   /** All there are, as the core knows them. */
@@ -46,7 +46,7 @@ const css = (href: string) =>
 async function load(p: PluginInfo) {
   if (p.api !== 1) throw new Error(`it is made for another version of Minna (${p.api})`);
   const inside = bundled[`./plugins/${p.id}/main.ts`];
-  if (inside) return { code: await inside() };
+  if (inside) return { code: inside };
   const [code, link] = await Promise.all([import(/* @vite-ignore */ `${p.url}main.js`) as Promise<Plugin>, p.css ? css(`${p.url}main.css`) : undefined]);
   return { code, link };
 }

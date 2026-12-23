@@ -88,7 +88,10 @@
 
   const some = $derived(lifted.slice(0, 16));
   const words = $derived(w / zoom() >= 600);
+  /** Drawn even when far away, so that the sheet can go there. */
+  const first = $derived(app.pick && days.find(picked));
   /** Words longer than a line are broken. */
+  const narrow = $derived(Math.max(7, Math.floor(((w / zoom() - 48) / 12 - 9) / 4.9)));
   const long = $derived(w / zoom() < 260 ? 8 : 15);
 </script>
 
@@ -106,7 +109,7 @@
     {#if words}
       <div class="words" data-opt data-yield>
         {#each { length: 12 }, i}
-          <div>{#each (months.find(([m]) => m === `${year}-${String(i + 1).padStart(2, "0")}`)?.[1] ?? []).slice(0, 2).reverse() as n (n.id)}<button dir="auto" {...to(n)}>{soft(n.title, 8)}</button>{/each}</div>
+          <div>{#each (months.find(([m]) => m === `${year}-${String(i + 1).padStart(2, "0")}`)?.[1] ?? []).slice(0, 2).reverse() as n (n.id)}<button dir="auto" {...to(n)}>{soft(n.title, narrow)}</button>{/each}</div>
         {/each}
       </div>
     {/if}
@@ -120,15 +123,15 @@
     </div>
   </Brief>
 {:else}
-  <Scroll {sheet} name="year" {w} {h} of={[months, year]} {ready} {onmove} scales={[1.4, 1.3, 1.2, 1.1]}>
+  <Scroll {sheet} name="year" {w} {h} of={[months, year]} {ready} {onmove} scales={[1.8, 1.6, 1.4, 1.3, 1.2, 1.1]}>
     <div class="year" bind:this={list} {@attach arrows}>
       <div class="top" data-over>{@render strip()}</div>
       {#if news.length}<p class="also news">In the news: {#each news.slice(0, 6) as n, i (n.id)}{@render named(n, i < Math.min(5, news.length - 1))}{/each}</p>{/if}
       {#each months as [m, own], i (m)}
         <section data-month={m}>
           {#each pieces(own, PIECE) as some, p}
-            <Later height={some.length * 130 + (p ? 0 : 130)} now={i + p < 2 || (!!app.pick && some.some(picked))}>
-              {#if !p}<h2>{date(`${m}-01`, { month: "long" })}{#if !thisYear(m)} <small>{m.slice(0, 4)}</small>{/if}</h2>{/if}
+            <Later height={some.length * 130 + (p ? 0 : 130)} now={i + p < 2 || some.includes(first!)}>
+              {#if !p}<h2>{date(`${m}-01`, { month: "long" })}{#if !thisYear(m)}{" "}<small>{m.slice(0, 4)}</small>{/if}</h2>{/if}
               {#each some as n, j (n.id)}
                 {const k = $derived(inside.get(n.id))}
                 {const refs = $derived(away(n))}
@@ -142,7 +145,7 @@
                   {#if !text.all}<button class="link" onclick={() => run("open", n.id)}>Read all of it</button>{/if}
                   {#if refs.length}
                     <div class="refs">
-                      {#each refs as x (x.id)}<button data-whole {...to(x)}><b dir="auto">{x.title}</b>{#if notes.partOf(x) && !notes.partOf(x)!.folders.includes("*")} <span>{notes.partOf(x)!.title}</span>{/if}</button>{/each}
+                      {#each refs as x (x.id)}<button data-whole {...to(x)}><b dir="auto">{x.title}</b>{#if notes.partOf(x) && !notes.partOf(x)!.folders.includes("*")}{" "}<span>{notes.partOf(x)!.title}</span>{/if}</button>{/each}
                     </div>
                   {/if}
                 </div>
@@ -162,7 +165,7 @@
   /* In short: every month has the names of what happened in it. */
   .words { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); margin-bottom: 16px; }
   .words > div + div { border-left: 1px solid var(--line); }
-  .words button { display: block; width: 100%; padding: 3px 9px 3px 5px; font-size: 14px; line-height: 16px; font-weight: 620; font-stretch: 76%; border-radius: 2px; hyphens: manual; }
+  .words button { display: block; width: 100%; padding: 3px 3px 3px 5px; font-size: 14px; line-height: 16px; font-weight: 620; font-stretch: 76%; border-radius: 2px; hyphens: manual; }
   .words button:hover { color: var(--blue); }
   .words button:global([data-lit]) { background: var(--pen); text-decoration: none; }
   .days { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 18px 24px; padding-top: 10px; align-content: start; }
@@ -182,7 +185,7 @@
   .top { position: sticky; top: 0; z-index: 2; background: var(--bg); margin: 0 calc(-1 * var(--p)); padding: 4px var(--p) 6px; }
   section { position: relative; padding-left: var(--side); max-width: 1060px; }
   section::before { content: ""; position: absolute; left: calc(var(--side) - 31px); top: 0; bottom: 0; width: 3px; background: var(--ink); }
-  h2 { font-size: clamp(44px, 8.6cqi, 84px); line-height: 1; font-weight: 750; font-stretch: 112%; letter-spacing: -.05em; padding: 26px 0 14px; }
+  h2 { font-size: clamp(44px, 8.6cqi, 84px); line-height: 1; font-weight: 750; font-stretch: 112%; letter-spacing: -.05em; padding: 26px 0 14px; position: relative; z-index: 1; /* above the colour of a chosen day */ }
   h2 small { font-size: .36em; font-weight: 600; letter-spacing: -.02em; color: var(--sub); margin-left: .6em; }
   .day { position: relative; padding: 4px 0 calc(24px + var(--gap)); }
   time { position: absolute; left: calc(-1 * var(--side)); width: calc(var(--side) - 46px); text-align: right; font-size: 14px; line-height: 18px; color: var(--sub); }
@@ -211,7 +214,8 @@
   .end { padding: 0 0 8px var(--side); color: var(--sub); font-size: 15px; }
   .end::before { content: ""; display: block; width: 17px; height: 3px; margin: 0 0 12px -38px; background: var(--ink); }
   @container (min-width: 860px) {
-    .day { padding-right: 300px; min-height: calc(var(--refs) * 38px + 12px); }
+    .year:has(.refs) .day { padding-right: 300px; }
+    .day { min-height: calc(var(--refs) * 38px + 12px); }
     .refs { position: absolute; right: 0; top: 4px; width: 264px; margin: 0; flex-direction: column; align-items: flex-start; }
   }
   @container (max-width: 700px) {
