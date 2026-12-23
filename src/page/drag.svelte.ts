@@ -48,17 +48,27 @@ class Drag {
 }
 export const drag = new Drag();
 
+/** The browser has a drag of its own for chosen text, pictures and links, which would take the pointer. In a field it moves words. */
+const stay = (e: DragEvent) => {
+  const on = e.target instanceof Element ? e.target : (e.target as Text).parentElement;
+  if (!on?.closest("input, textarea, [contenteditable]")) e.preventDefault();
+};
 const targets = new Map<HTMLElement, Over>();
 export const target = (over: Over) => (el: HTMLElement) => {
-  if (!targets.size) document.addEventListener("pointerdown", down);
+  if (!targets.size) {
+    document.addEventListener("pointerdown", down);
+    document.addEventListener("dragstart", stay);
+  }
   targets.set(el, over);
   return () => {
     targets.delete(el);
-    if (!targets.size) document.removeEventListener("pointerdown", down);
+    if (targets.size) return;
+    document.removeEventListener("pointerdown", down);
+    document.removeEventListener("dragstart", stay);
   };
 };
 
-/** Follows a pull that has begun, at most once a frame. Escape and a lost pointer end it with `ok` false. */
+/** Follows a pull that has begun, at most once a frame. Escape, a lost pointer and what it returns end it with `ok` false. */
 export function pull(start: PointerEvent, move: (e: PointerEvent) => void, end: (ok: boolean) => void) {
   const over = new AbortController();
   const { signal } = over;
@@ -69,6 +79,7 @@ export function pull(start: PointerEvent, move: (e: PointerEvent) => void, end: 
     if (last) move(last);
   };
   const stop = (ok: boolean) => {
+    if (signal.aborted) return;
     over.abort();
     if (frame) cancelAnimationFrame(frame);
     if (frame && ok) run();
@@ -85,6 +96,7 @@ export function pull(start: PointerEvent, move: (e: PointerEvent) => void, end: 
     e.stopImmediatePropagation();
     stop(false);
   }, { signal, capture: true });
+  return () => stop(false);
 }
 
 const REST = 350;
@@ -101,13 +113,13 @@ function down(e: PointerEvent) {
   let failed = false;
   const touched = (e: TouchEvent) => { if (begun) e.preventDefault(); }; // or the browser would scroll and take the pointer
   const start = (e: PointerEvent) => {
-    begun = begin(what);
+    begun = begin(what, cancel);
     failed = !begun;
     begun?.move(e);
   };
   const timer = waits ? setTimeout(() => start(e), REST) : undefined;
   if (waits) document.addEventListener("touchmove", touched, { passive: false });
-  pull(
+  const cancel = pull(
     e,
     (now) => {
       if (begun) return begun.move(now);
@@ -147,9 +159,16 @@ function hold(what: string): Held | null {
   return { what, name: nameOf(sheet), root: alone ? had.leaf : leaf(had.sheet), from: had.leaf.id, sheet: alone ? null : had.sheet.id };
 }
 
-function begin(what: string) {
+/** The open page itself, which is another object as soon as anything on it has changed. */
+const here = () => app.arrangement.pages.find((p) => p.id === app.page) ?? app.page;
+
+function begin(what: string, cancel: () => void) {
   const held = hold(what);
   if (!held) return;
+  const page = here();
+  // Everything can be dropped on, so nothing is folded away meanwhile.
+  const { pick } = app;
+  const whole = pick?.only ? (app.pick = { ...pick, only: false }) : null;
   drag.held = held;
   getSelection()?.removeAllRanges();
   const card = mount(Card, { target: document.body, props: { name: held.name } });
@@ -157,6 +176,7 @@ function begin(what: string) {
   let [x, y] = [0, 0];
   let now: Drop | null = null;
   const look = () => {
+    if (here() !== page) return cancel(); // what is held belongs to the page as it was
     let drop: Drop | null = null;
     for (const [el, over] of targets) {
       const r = el.getBoundingClientRect();
@@ -176,8 +196,10 @@ function begin(what: string) {
     },
     end(ok: boolean) {
       cancelAnimationFrame(frame);
+      ok &&= here() === page;
       if (ok) look();
       drag.held = null;
+      if (whole && app.pick === whole && !(ok && now?.drop)) app.pick = pick;
       void unmount(card);
       // The press that began the drag must not also open what it began on.
       const swallow = (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); };
