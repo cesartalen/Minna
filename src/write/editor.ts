@@ -675,6 +675,10 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   function link(to: string) {
     root.focus({ preventScroll: true });
     hold();
+    const { from, to: end } = selection()!;
+    // A double click takes the space after the word too.
+    const words = from.b === end.b && from.c === end.c ? letters(cut(read(blocks[from.b]!, from.c), from.o, end.o)) : "";
+    if (words.trim()) select({ ...from, o: end.o - words.trimStart().length }, { ...end, o: from.o + words.trimEnd().length });
     const url = safe(to) || (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(to) ? `https://${to}` : "");
     url ? mark("a", address(url)) : mark("w", to.replace(/[[\]|]/g, " ").trim() || undefined);
   }

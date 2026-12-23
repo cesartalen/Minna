@@ -101,8 +101,36 @@ test("two clicks on a word begin writing there, with a bar for what is chosen", 
   await folderHas(boiler, "The **boiler** showed");
   await bar.getByRole("button", { name: /^List/ }).click();
   await folderHas(boiler, "- The **boiler** showed");
+  await bar.getByRole("button", { name: /^Link/ }).click();
+  await page.keyboard.type("Lena"); // the field has the keys
+  await page.keyboard.press("Enter");
+  await folderHas(boiler, "- The **[[Lena|boiler]]** showed");
   await page.keyboard.press("ArrowRight");
   await bar.waitFor({ state: "hidden" });
+});
+
+test("a new note may begin with a picture, and undoing it is said and can be taken back", async () => {
+  const count = await page.evaluate(() => minna.notes.all.length);
+  await page.evaluate(() => minna.run("write"));
+  await page.waitForFunction(() => document.activeElement?.matches(".titled .ed"));
+  await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
+    const data = new DataTransfer();
+    data.items.add(new File([await new Promise((ok) => canvas.toBlob(ok))], "image.png", { type: "image/png" }));
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await page.locator(".titled .ed .picture").waitFor();
+  await page.keyboard.type("Below it");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction((n) => minna.notes.all.length === n + 1, count);
+  const id = await page.evaluate(() => minna.notes.all.find((n) => n.id.startsWith("inbox/Note") || /pictures/.test(n.title) || /Below/.test(n.title))?.id);
+  await folderHas(id, "Below it");
+  assert.match(await inFolder(id), /!\[\]\(pictures\/[^)]+\)\n\nBelow it/);
+  await page.evaluate(() => minna.undo());
+  await say("The note is not in your folder now.");
+  await page.locator(".message button", { hasText: "Redo" }).click();
+  await page.waitForFunction((n) => minna.notes.all.length === n + 1, count);
+  await folderHas(id, "Below it");
 });
 
 test("changed by others while somebody writes: put together, and shown where both changed the same", async () => {
