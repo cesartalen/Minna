@@ -441,3 +441,173 @@ fn links_are_written_as_they_were() {
         "../../The%20house/New%20name.md"
     );
 }
+
+#[test]
+fn references_follow_a_rename() {
+    let bench = Bench::new("references");
+    bench.write(
+        "The house/Boiler.md",
+        "# Boiler\nSee [paint](Paint%20colours.md) and ![x](drawings/b.svg), and [[Boiler]].\n",
+    );
+    bench.write(
+        "The house/Paint colours.md",
+        "---\nnear: Boiler, The house/Boiler\n---\n# Paint\n",
+    );
+    bench.write("The house/drawings/b.svg", "<svg/>");
+    bench.write("Diary/2026-12-01.md", "Cold. [[The house/Boiler]] again, [here](../The%20house/Boiler.md#part) and `[[Boiler]]`.\n");
+    bench.write("Other.md", "Nothing about it. [[Paint colours]]\n");
+    bench.write(
+        ".minna/index.md",
+        "# Index\n- Boiler: E4 [[The house/Boiler]] \"again\"\n- Heating: see Boiler\n",
+    );
+    let mut core = bench.ready();
+    let near = |core: &Core, id: &str| {
+        let all = notes(&core.db).unwrap();
+        all.into_iter().find(|n| n.id == id).unwrap().near
+    };
+    assert_eq!(near(&core, "Diary/2026-12-01"), ["The house/Boiler"]);
+    let before = bench.read("Other.md");
+    let paint_before = core.text("The house/Paint colours");
+
+    let done = core
+        .rename("the house/boiler", "Heat/Boiler service")
+        .unwrap();
+    assert_eq!(done.id, "Heat/Boiler service");
+    assert_eq!(done.left, [""; 0]);
+    let mut updated = done.updated.clone();
+    updated.sort();
+    assert_eq!(
+        updated,
+        [
+            ".minna/index",
+            "Diary/2026-12-01",
+            "Heat/Boiler service",
+            "The house/Paint colours"
+        ]
+    );
+    let text = |path: &str| bench.read(path).unwrap();
+    assert_eq!(
+        text("Diary/2026-12-01.md"),
+        "Cold. [[Heat/Boiler service]] again, [here](../Heat/Boiler%20service.md#part) and `[[Boiler service]]`.\n"
+    );
+    assert!(
+        text(".minna/index.md")
+            .contains("[[Heat/Boiler service]] \"again\"\n- Heating: see Boiler")
+    );
+    assert!(
+        text("The house/Paint colours.md").contains("near: Boiler service, Heat/Boiler service")
+    );
+    assert_eq!(
+        text("Heat/Boiler service.md"),
+        "# Boiler\nSee [paint](../The%20house/Paint%20colours.md) and ![x](../The%20house/drawings/b.svg), and [[Boiler service]].\n"
+    );
+    assert_eq!(bench.read("Other.md"), before);
+    core.check_all();
+
+    // One change: undone together, and done again.
+    let undone = crate::changes::undo(&mut core, std::slice::from_ref(&done.change)).unwrap();
+    assert_eq!(undone.refused, []);
+    assert_eq!(core.text("The house/Paint colours"), paint_before);
+    assert!(text("The house/Boiler.md").contains("(Paint%20colours.md)"));
+    assert_eq!(bench.read("Heat/Boiler service.md"), None);
+    core.check_all();
+}
+
+#[test]
+fn a_name_that_would_break_a_list_is_left_to_the_earlier_name() {
+    let bench = Bench::new("comma");
+    bench.write("a.md", "# A\n");
+    bench.write("b.md", "---\nnear: a, c\n---\n# B\n");
+    bench.write("c.md", "# C\n");
+    let mut core = bench.ready();
+    let done = core.rename("a", "salt, pepper").unwrap();
+    let all = notes(&core.db).unwrap();
+    let b = all.iter().find(|n| n.id == "b").unwrap();
+    // However it was written, it leads there still.
+    assert_eq!(
+        b.near,
+        ["salt, pepper", "c"],
+        "{done:?} {:?}",
+        bench.read("b.md")
+    );
+    core.check_all();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_reference_in_a_held_file_is_left() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let bench = Bench::new("left");
+    bench.write("a.md", "# A\n");
+    bench.write("b.md", "[[a]]\n");
+    let mut core = bench.ready();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(bench.root().join("b.md"))
+        .unwrap();
+    let done = core.rename("a", "x").unwrap();
+    assert_eq!((done.updated.len(), done.left), (0, vec!["b".to_string()]));
+    drop(held);
+    let all = notes(&core.db).unwrap();
+    assert_eq!(all.iter().find(|n| n.id == "b").unwrap().near, ["x"]);
+    assert_eq!(
+        unsaved(&core.db).unwrap(),
+        [],
+        "our own text is not offered to the person"
+    );
+}
+
+#[test]
+fn a_whole_sitting_is_undone_by_its_first_answer() {
+    let bench = Bench::new("undo-sitting");
+    bench.write("a.md", "start\n");
+    let mut core = bench.ready();
+    let first = core.set("a", "start\none").change.unwrap();
+    for i in 0..30 {
+        let text = format!("{} {i}", core.text("a"));
+        core.set("a", &text);
+    }
+    let undone = crate::changes::undo(&mut core, std::slice::from_ref(&first)).unwrap();
+    assert_eq!((undone.done.len(), undone.refused.len()), (1, 0));
+    assert_eq!(bench.read("a.md").unwrap(), "start\n");
+    let again = crate::changes::undo(&mut core, std::slice::from_ref(&undone.done[0].by)).unwrap();
+    assert_eq!(again.done.len(), 1);
+    assert!(bench.read("a.md").unwrap().ends_with(" 29"));
+    // The same for a new note and its first sitting: no note.
+    let made = core.create("", "# New\n").unwrap();
+    core.set("New", &(core.text("New") + "more"));
+    crate::changes::undo(&mut core, &[made.change.unwrap()]).unwrap();
+    assert_eq!(bench.read("New.md"), None);
+    core.check_all();
+}
+
+/// A save was refused, and before the person has answered, the app itself writes in the same note.
+#[test]
+fn a_refused_text_survives_a_rename_and_an_undo() {
+    let bench = Bench::new("refused-survives");
+    bench.write("a.md", "# A\n");
+    bench.write("b.md", "[[a]]\n");
+    let mut core = bench.ready();
+    let base = core.head_of("b");
+    bench.write("b.md", "[[a]] theirs\n");
+    assert!(!core.write("b", base, "[[a]] mine\n").unwrap().ok);
+    let kept = |core: &Core| -> Vec<String> {
+        unsaved(&core.db)
+            .unwrap()
+            .into_iter()
+            .map(|u| u.text)
+            .collect()
+    };
+    assert_eq!(kept(&core), ["[[a]] mine\n"]);
+    let done = core.rename("a", "x").unwrap();
+    assert_eq!(bench.read("b.md").unwrap(), "[[x]] theirs\n");
+    assert_eq!(kept(&core), ["[[a]] mine\n"]);
+    crate::changes::undo(&mut core, &[done.change]).unwrap();
+    assert_eq!(bench.read("b.md").unwrap(), "[[a]] theirs\n");
+    assert_eq!(kept(&core), ["[[a]] mine\n"]);
+    // The page's next one for the note takes its place, as before.
+    assert!(core.set("b", "[[a]] both\n").ok);
+    assert_eq!(kept(&core), [""; 0]);
+    core.check_all();
+}

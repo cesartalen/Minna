@@ -392,12 +392,6 @@ impl Core {
             undoes: None,
         };
         let saved = self.put(put)?;
-        if matches!(saved, Outcome::Conflict) {
-            // This text was ours, not the person's: nothing to offer them.
-            if let Some(row) = self.told.remove(&key(&to.path)) {
-                self.db.execute("DELETE FROM unsaved WHERE id=?", [row])?;
-            }
-        }
         Ok(Some(matches!(saved, Outcome::Done(_))))
     }
 }
