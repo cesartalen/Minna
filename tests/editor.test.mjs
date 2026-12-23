@@ -938,6 +938,23 @@ check("a line break beside a picture stays when the picture goes", async () => {
   await key("Backspace");
   await same("Text before\n\nand after it.\n");
 });
+check("a word composed in front of the letter that holds the caret", async () => {
+  await mount(`${P} x\n`);
+  await page.evaluate(() => getSelection().collapse(document.querySelector(".hold").firstChild, 0));
+  await (await compose("h", "he"))("hello");
+  await same(`hello${P} x\n`);
+});
+check("Enter over a drawn line and a table leaves no table without rows, and a copied place for the caret is no letter", async () => {
+  await mount("***\n\n| a |\n|---|\n| b |\n");
+  await page.evaluate(() => getSelection().setBaseAndExtent(document.querySelector(".ed"), 0, document.querySelector(".ed td").firstChild, 1));
+  await key("Enter");
+  await type("x");
+  await same("x\n\n|  |\n|---|\n|  |\n");
+  await mount(`a\n\n${P}*\\[\n`);
+  await key("Control+Home", "End", "Enter", "Shift+ArrowRight", "Control+x", "Control+v");
+  await page.waitForTimeout(60);
+  assert.ok(!(await text()).includes("\u200b"));
+});
 check("up from a table that begins the note: what is composed goes in a cell", async () => {
   await mount("| a | b |\n|---|---|\n| c | d |\n");
   await caret("a|");

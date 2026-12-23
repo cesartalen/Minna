@@ -59,11 +59,11 @@ const upTo = ({ lines, from }) => letters([...lines.slice(0, from[0]), lines[fro
  * The lines in front of the choice, what is before it in its line, what is after it, and the lines that follow. What is
  * written while a picture alone is chosen goes in a line of its own after it.
  */
-function around({ lines, from, to, chosen }, writes = false) {
-  // From after a picture that stands alone, which is where the next line begins.
-  if (chosen < 0 && from[0] < to[0] && from[1] && lines[from[0]] === "\ufffc") from = [from[0] + 1, 0];
+function around({ lines, kinds, from, to, chosen }, writes = false) {
   if (chosen >= 0) return { a: from, b: to, before: lines.slice(0, chosen + writes), head: "", tail: "", after: lines.slice(chosen + 1), empty: false };
-  const [a, b] = from[0] < to[0] || (from[0] === to[0] && from[1] <= to[1]) ? [from, to] : [to, from];
+  let [a, b] = from[0] < to[0] || (from[0] === to[0] && from[1] <= to[1]) ? [from, to] : [to, from];
+  // From after a picture that stands alone, which is where the next line begins.
+  if (a[0] < b[0] && a[1] && lines[a[0]] === "\ufffc" && !/TABLE|PRE|RAW/.test(kinds[a[0]])) a = [a[0] + 1, 0];
   return { a, b, before: lines.slice(0, a[0]), head: lines[a[0]].slice(0, a[1]), tail: lines[b[0]].slice(b[1]), after: lines.slice(b[0] + 1), empty: a[0] === b[0] && a[1] === b[1] };
 }
 /** Signs that were typed to mean something: "- " begins a list, and the last star of *x* makes it slanted. */
@@ -128,7 +128,7 @@ async function round(seed, { page, cdp, errors }) {
     const seen = none(upTo(now));
     const whole = now.chosen >= 0 ? [0, 1].map((o) => none(upTo({ lines: now.lines, from: [now.chosen, o] }))) : [seen]; // a chosen picture is on both sides
     if (!heads.some((h) => whole.includes(none(letters([...before, h]))))) wrong(`the caret is after ${JSON.stringify(seen.slice(-40))} and not ${JSON.stringify(heads)}`);
-    if (line !== undefined && !was.drawn && now.from[0] !== before.length + line) wrong(`the caret is in line ${now.from[0]} and not ${before.length + line}`);
+    if (line !== undefined && !was.drawn && now.from[0] !== before.length + line) wrong(`the caret is in line ${now.from[0]} and not ${before.length + line}, and was ${was.from} ${was.to} in ${JSON.stringify(was.lines)}`);
   };
   const press = (key) => page.keyboard.press(key);
 
@@ -161,6 +161,7 @@ async function round(seed, { page, cdp, errors }) {
       log.push(key);
       await press(key);
       await look();
+      if (was.drawn) return; // the drawn line itself goes
       if (!empty) return expect(was, [head + tail]), caret(was, [head], false, 0);
       const back = key.endsWith("Backspace");
       const side = back ? head : tail;

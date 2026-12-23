@@ -68,9 +68,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
   return e;
 }
 const HOLD = "\u200b";
-/** Holds a caret beside a picture. Its first letter is not in the text. */
+/** Holds a caret beside a picture. One letter in it is not in the text: the first, unless the browser wrote before it. */
 const holds = (n: Node | null): n is HTMLElement => (n as Element | null)?.className === "hold";
-const inHold = (n: Node) => holds(n.parentNode) && n.nodeValue!.startsWith(HOLD);
+const inHold = (n: Node) => holds(n.parentNode) && n.nodeValue!.includes(HOLD);
 const size = (rs: Run[]) => letters(rs).length;
 /** As source: for code, where a picture is what is written. */
 const flat = (rs: Run[]): Run[] => [{ t: rs.map((r) => (r.t === PICTURE && r.e) || r.t).join("") }];
@@ -162,7 +162,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     for (const n of line.childNodes) {
       const [picture, mark] = [pictures.get(n), marks.get(n)];
       if (picture) out.push({ t: PICTURE, as: `${marked}e${picture.e}` });
-      else if (n.nodeType === 3) inHold(n) && n.nodeValue === HOLD ? 0 : out.push({ t: inHold(n) ? n.nodeValue!.slice(1) : n.nodeValue!, as: marked });
+      else if (n.nodeType === 3) inHold(n) && n.nodeValue === HOLD ? 0 : out.push({ t: inHold(n) ? n.nodeValue!.replace(HOLD, "") : n.nodeValue!, as: marked });
       else if (n.nodeName === "BR") out.push({ t: "", as: "br" });
       else out.push(...leaves(n, marked + (mark ? mark.mark + mark.as : "?")));
     }
@@ -266,7 +266,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   function measure(line: Node, node: Node, off: number) {
     let n = 0;
     const found = (x: Node): boolean => {
-      if (inHold(x) && (x !== node || off)) n--;
+      if (inHold(x) && (x !== node || off > x.nodeValue!.indexOf(HOLD))) n--;
       if (x === node && x.nodeType === 3) {
         n += off;
         return true;
@@ -352,14 +352,13 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const end = to.c ? { ...to, c: to.c - 1, o: size(read(blocks[to.b]!, to.c - 1)) } : endOf(to.b - 1);
       if (order(from, end) < 0) to = end;
     }
-    if (isPicture(blocks[from.b])) {
-      if (from.b === to.b) {
-        [from, to] = [{ ...from, o: 0 }, { ...from, o: 1 }];
-        return { a: from, f: to, from, to, empty: false, picture: true };
-      }
-      if (from.o) from = { b: from.b + 1, c: 0, o: 0 }; // after it, which is where the next one begins
+    if (from.o && from.b < to.b && isPicture(blocks[from.b])) from = { b: from.b + 1, c: 0, o: 0 }; // after it, which is where the next one begins
+    if (from.b === to.b && isPicture(blocks[from.b])) {
+      [from, to] = [{ ...from, o: 0 }, { ...from, o: 1 }];
+      return { a: from, f: to, from, to, empty: false, picture: true };
     }
-    return order(a, f) <= 0 ? { a: from, f: to, from, to, empty: !order(from, to) } : { a: to, f: from, from, to, empty: false };
+    const empty = !order(from, to);
+    return order(a, f) <= 0 ? { a: from, f: to, from, to, empty } : { a: to, f: from, from, to, empty };
   }
   const caret = (s = selection()): Caret => s && [s.a, s.f];
   /** The other way: where in the page a place is. */
@@ -375,10 +374,10 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const parent = n.parentNode!;
       if (!pictures.has(n)) {
-        const extra = Number(inHold(n));
+        const extra = Number(inHold(n) && left >= n.nodeValue!.indexOf(HOLD));
         // Between a line break and a picture the caret stands beside the picture.
         if (found) return extra ? [n, 1] : found;
-        const size = n.nodeValue!.length - extra;
+        const size = n.nodeValue!.length - Number(inHold(n));
         if (left < size) return [n, left + extra];
         if (left === size) found = [n, left + extra];
         left -= size;
@@ -528,6 +527,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
     const out: Block[] = [];
     if (x.type !== "hr") out.push(clear(x, from, { ...from, c: END }));
+    else if (y.type === "table" || isSource(y)) out.push(paragraph([])); // what comes next does not go into them
     if (y.type !== "hr") out.push(clear(y, { ...to, c: -1, o: 0 }, to));
     return [out[0] ?? paragraph([]), ...out.slice(1)];
   }
@@ -547,6 +547,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   /** A new paragraph after block `b`, with the caret in it. */
   function below(b: number, instead: Block[] = [blocks[b]!]) {
     change(b, 1, [...instead, paragraph([], blocks[b]!.sep)], { b: b + 1, c: 0, o: 0 });
+  }
+  function above(b: number) {
+    change(b, 1, [paragraph([]), blocks[b]!], { b, c: 0, o: 0 });
   }
   /** A new paragraph after a picture or a line that is chosen, for what comes next. */
   function beside(s: Selected) {
@@ -631,7 +634,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     while (blocks[i]?.type === "hr") i += by;
     const to = blocks[i] && (by < 0 ? endOf(i) : { b: i, c: 0, o: 0 });
     if (to) select(extend ? (by < 0 ? s.to : s.from) : to, to);
-    else if (!extend) by < 0 ? change(b, 1, [paragraph([]), blocks[b]!], { b, c: 0, o: 0 }) : below(b);
+    else if (!extend) by < 0 ? above(b) : below(b);
     return true;
   }
 
@@ -675,7 +678,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   function link(to: string) {
     root.focus({ preventScroll: true });
     hold();
-    const { from, to: end } = selection()!;
+    const s = selection();
+    if (!s) return;
+    const { from, to: end } = s;
     // A double click takes the space after the word too.
     const words = from.b === end.b && from.c === end.c ? letters(cut(read(blocks[from.b]!, from.c), from.o, end.o)) : "";
     if (words.trim()) select({ ...from, o: end.o - words.trimStart().length }, { ...end, o: from.o + words.trimEnd().length });
@@ -839,7 +844,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (!s.empty) return remove(s);
       if (from && to && order(from, to) && from.b === to.b && from.c === to.c) return remove({ from, to });
       // The browser finds nothing to take away beside a letter that cannot be seen.
-      return only(back ? [...line.slice(0, s.f.o)].at(-1)! : [...line.slice(s.f.o)][0]!);
+      const signs = [...new Intl.Segmenter().segment(back ? line.slice(0, s.f.o) : line.slice(s.f.o))];
+      return only(signs.at(back ? -1 : 0)!.segment);
     }
     e.preventDefault();
     if (type === "insertParagraph") enter();
@@ -867,7 +873,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const last = past.at(-1);
     const { anchorNode, focusNode } = getSelection()!;
     // The browser replaces only letters in one place well. Beside a picture the new word would be lost.
-    if (s && !s.empty && (anchorNode !== focusNode || anchorNode!.nodeType !== 3)) remove(s);
+    if (s && !s.empty && (anchorNode !== focusNode || anchorNode!.nodeType !== 3)) {
+      remove(s);
+      // What is left may be a picture, which is not written in.
+      if (isPicture(blocks[s.from.b])) s.from.o ? beside(selection()!) : above(s.from.b);
+    }
     composing = true;
     // What was taken away for it comes back with the same undo.
     composed = !!s && past.at(-1) !== last;
@@ -1008,7 +1018,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const said = cells(b).map((_, c) => flat(read(b, c))[0]!.t);
       return b.rows ? b.rows.map((r) => said.splice(0, r.cells.length).join("\t")).join("\n") : said.join();
     }).join("\n"));
-    data.setData("text/html", el("div", {}, getSelection()!.getRangeAt(0).cloneContents()).innerHTML);
+    data.setData("text/html", el("div", {}, getSelection()!.getRangeAt(0).cloneContents()).innerHTML.replaceAll(HOLD, ""));
     data.setData("text/x-minna", stringify({ front: "", blocks: mine, end: "", eol: file.eol }));
     if (e.type === "cut" && root.isContentEditable) remove(s);
   }

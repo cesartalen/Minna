@@ -76,22 +76,22 @@
     {#if asking}
       <input aria-label="Where the words lead" placeholder="An address or a note's name" {@attach (el) => el.focus()} onkeydown={keys} onblur={() => ((asking = false), soon())} />
     {:else}
-    {#if !about.empty}
-      {#each MARKS as [mark, sign, title] (mark)}
-        <button tabindex="-1" class={["sign", mark]} {title} aria-label={title} aria-pressed={about.marks.includes(mark)} onclick={act(() => ed.mark(mark))}>{sign}</button>
-      {/each}
-      <button tabindex="-1" title="Link to a page or a note" aria-label="Link to a page or a note" aria-pressed={about.marks.includes("a") || about.marks.includes("w")} onclick={() => (asking = true)}>Link</button>
-    {/if}
-    {#if about.type === "table"}
-      {#each TABLE as [sign, what, add, key] (sign)}
-        <button tabindex="-1" title="{sign} (Ctrl Alt {key})" onclick={act(() => ed.table(what, add))}>{sign}</button>
-      {/each}
-    {:else}
-      <i></i>
-      {#each TURNS as [sign, title, to] (sign)}
-        <button tabindex="-1" {title} aria-label={title} aria-pressed={on(to)} onclick={act(() => ed.turn(to))}>{sign}</button>
-      {/each}
-    {/if}
+      {#if !about.empty}
+        {#each MARKS as [mark, sign, title] (mark)}
+          <button tabindex="-1" class={["sign", mark]} {title} aria-label={title} aria-pressed={about.marks.includes(mark)} onclick={act(() => ed.mark(mark))}>{sign}</button>
+        {/each}
+        <button tabindex="-1" title="Link to a page or a note" aria-label="Link to a page or a note" aria-pressed={about.marks.includes("a") || about.marks.includes("w")} onclick={() => (asking = true)}>Link</button>
+      {/if}
+      {#if about.type === "table"}
+        {#each TABLE as [sign, what, add, key] (sign)}
+          <button tabindex="-1" title="{sign} (Ctrl Alt {key})" onclick={act(() => ed.table(what, add))}>{sign}</button>
+        {/each}
+      {:else}
+        <i></i>
+        {#each TURNS as [sign, title, to] (sign)}
+          <button tabindex="-1" {title} aria-label={title} aria-pressed={on(to)} onclick={act(() => ed.turn(to))}>{sign}</button>
+        {/each}
+      {/if}
     {/if}
   </div>
 {/if}
