@@ -25,12 +25,15 @@ interface World extends Demo {
   settings: Record<string, Record<string, Json>>;
   log: Record<string, LogEntry[]>;
   allowed: Record<string, number>;
+  folder: string | null;
 }
 
 const demo_ = json as unknown as Demo;
 const KEY = `minna demo 2 ${JSON.stringify(demo_).length}`; // other example notes begin again
 const store = globalThis.localStorage as Storage | undefined; // not in Node
 
+/** `?first` in the address shows the first start. */
+const first = /[?&]first\b/.test(globalThis.location?.search ?? "");
 function begin(): World {
   const saved = store?.getItem(KEY);
   if (saved) return JSON.parse(saved);
@@ -58,7 +61,7 @@ function begin(): World {
       { t: "col", size: [0.5, 0.5], kids: [{ t: "leaf", id: "lisbon-note", on: 0, tabs: [{ id: "lisbon-note", form: "note", note: lisbon }] }, { ...sheet("news"), id: "lisbon-news" }] },
     ] } },
   ];
-  return { ...d, partsHead: 1, files: {}, sides, oldParts: {}, settings: { app: { arrangement: { pages } as unknown as Json } }, log: {}, allowed: {} };
+  return { ...d, partsHead: 1, files: {}, sides, oldParts: {}, settings: { app: { arrangement: { pages } as unknown as Json } }, log: {}, allowed: {}, folder: first ? null : "Documents/Minna" };
 }
 
 // ------------------------------------------------------------------ notes
@@ -225,11 +228,11 @@ function allow(id: string, since: number) {
 // ------------------------------------------------------------------ the core
 
 const start = (): Start => ({
-  folder: "Documents/Minna",
+  folder: world.folder,
   seq,
   status: { phase: "ready", done: world.notes.length, total: world.notes.length },
-  notes: world.notes,
-  parts: { head: world.partsHead, list: world.parts, bad: [] },
+  notes: world.folder ? world.notes : [],
+  parts: { head: world.partsHead, list: world.folder ? world.parts : [], bad: [] },
   unsaved: [],
   safe: "",
   repaired: "",
@@ -246,7 +249,11 @@ export const demo: Core = {
   colours: async () => {},
   pickFolder: async () => "Documents/Minna",
   inspectFolder: async (path) => ({ path, notes: world.notes.length, more: false, cloud: false, refused: "" }),
-  openFolder: async () => start(),
+  async openFolder(path) {
+    world.folder = path;
+    store?.setItem(KEY, JSON.stringify(world));
+    return start();
+  },
 
   read: async (ids) => ids.map((id) => world.files[id] ?? (noteOf(id) ? { id, head: noteOf(id)!.head, text: world.texts[id]! } : null)),
   pictures: async (of) => of.map(() => null),
