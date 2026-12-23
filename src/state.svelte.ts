@@ -203,7 +203,8 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
       if (busy.length && !done.length) return;
       if (done.length) back.changes = done.map((d) => d.by);
       // What was undone may be the whole note, which should not leave unseen.
-      if (done.length === 1 && !(await core.read([done[0]!.note])).length) gone = ". The note is not in your folder now.";
+      const [one] = done;
+      if (to === "undone" && one && !one.note.startsWith(".minna/") && (await core.read([one.note]).catch(() => []))[0] === null) gone = ". The note is not in your folder now.";
     } catch (e) {
       return trouble(e);
     }
