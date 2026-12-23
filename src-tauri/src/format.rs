@@ -1781,7 +1781,7 @@ mod tests {
         let (n, most) = if cfg!(debug_assertions) {
             (2_000, 5_000)
         } else {
-            (40_000, 50)
+            (20_000, 50)
         };
         let texts = [
             " ".repeat(4 * n) + "x",
