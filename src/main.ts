@@ -30,12 +30,14 @@ add("command", {
   },
 });
 // Every area adds its own, so nobody has to edit a shared list.
-for (const area of Object.values(import.meta.glob<Entry[]>("./*/index.ts", { eager: true, import: "default" })))
-  for (const [kind, entry] of area) add(kind, entry);
+// `start` runs when the notes and the arrangement are here, before the first frame.
+const areas = Object.values(import.meta.glob<{ default: Entry[]; start?(): void }>("./*/index.ts", { eager: true }));
+for (const area of areas) for (const [kind, entry] of area.default) add(kind, entry);
 
 try {
   const start = await folder.open(() => void plugins.refresh().catch(state.trouble));
   await state.open(start.parts.list);
+  for (const area of areas) area.start?.();
   await plugins.open(asked || !!start.safe);
   if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
 } catch (e) {
