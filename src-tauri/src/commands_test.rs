@@ -73,7 +73,7 @@ fn every_call_in_the_contract_exists_and_is_allowed() {
     let page = include_str!("../../src/core.ts");
     let page = &page[page.find("over Tauri").unwrap()..];
     let mut called = BTreeSet::new();
-    for call in ["invoke(\"", "change(\"", "begin(\""] {
+    for call in ["call(\"", "change(\"", "begin(\""] {
         called.extend(
             page.split(call)
                 .skip(1)
