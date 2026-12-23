@@ -181,3 +181,34 @@ test("letting go: everything that was there is still there, once", () => {
     assert.deepEqual(sheets(to), sheets(n));
   }
 });
+
+test("a border follows the hand, and only its two sides change", () => {
+  let borders = 0;
+  for (let i = 0; i < 150; i++) {
+    const page = t.neat(tree());
+    const { at, borders: all, h } = t.layout(page, 1100, 760);
+    for (const b of all) {
+      borders++;
+      const same = t.layout(t.setBorder(page, b, b.px[0]), 1100, 760);
+      for (const id in at) for (const k of ["x", "y", "w", "h"]) assert.ok(Math.abs(same.at[id][k] - at[id][k]) <= 1, "put back where it was");
+      const to = Math.min(b.px[0] + 40, b.px[0] + b.px[1] - b.min[1]);
+      if (to <= b.px[0]) continue;
+      const moved = t.layout(t.setBorder(page, b, to), 1100, 760);
+      // When the page grows with its contents, a row wraps or a column is taller, and everything moves over.
+      if (h !== 760 || moved.h !== h) continue;
+      const now = moved.borders.find((o) => o.a === b.a && o.path.join() === b.path.join());
+      assert.ok(now && Math.abs(now[b.axis] - (b[b.axis] + to - b.px[0])) < 1.5, "it lies where the hand is");
+      const branch = b.path.reduce((n, i) => n.kids[i], page);
+      const two = new Set([b.a, b.b].flatMap((i) => t.leaves(branch.kids[i]).map((l) => l.id)));
+      for (const id in at) if (!two.has(id)) assert.ok(["x", "y", "w", "h"].every((k) => Math.abs(moved.at[id][k] - at[id][k]) <= 1), "the others stay");
+    }
+  }
+  assert.ok(borders > 300);
+});
+
+test("the least of a leaf is asked for once, and what is folded away has no borders", () => {
+  let asked = 0;
+  t.layout(today, 1052, 740, () => (asked++, [260, 200]));
+  assert.equal(asked, t.leaves(today).length);
+  assert.equal(t.layout(today, 1052, 740, undefined, { ids: new Set(["news"]), head: 42 }).borders.length, 0);
+});

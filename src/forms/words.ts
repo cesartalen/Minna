@@ -5,12 +5,12 @@ import type { Day, Note } from "../types.ts";
 const SENTENCE = /(?<=[.?!…])\s+/;
 const first = (n: Note) => n.start.split(SENTENCE)[0]!;
 /** One line about a note. */
-export const said = (n: Note) => n.gist || first(n);
+export const said = (n: Note) => soft(n.gist || first(n));
 /** What there is to say when that line has room below it: whole sentences only, since `start` ends in the middle of one. */
 export function more(n: Note) {
   const all = n.start.split(SENTENCE);
   if (n.start.length >= 198 && !/[.?!…]$/.test(n.start)) all.pop();
-  return (n.gist ? all : all.slice(1)).join(" ");
+  return soft((n.gist ? all : all.slice(1)).join(" "));
 }
 
 /** The paragraphs of a text to be read: no front matter, title, questions, pictures or marks. */
@@ -21,7 +21,7 @@ export function prose(text: string): string[] {
     // A list keeps its lines, other lines belong together.
     const list = lines.some((line) => /^\s*([-*+]|\d+\.) /.test(line));
     const plain = lines.map((line) => bare(line.replace(/^\s*([-*+>] (\[.\] )?)?/, "").trim())).filter(Boolean);
-    return list ? plain : plain.length ? [plain.join(" ")] : [];
+    return (list ? plain : plain.length ? [plain.join(" ")] : []).map((p) => soft(p));
   });
 }
 /** A line without marks for links and weight. */
@@ -52,12 +52,16 @@ export function talks(text: string): Record<string, Line[]> {
   return found;
 }
 
-/** Long words can be broken in the narrow columns of the year. */
-export const soft = (title: string) =>
-  title.replace(/\p{L}{9,}/gu, (word) => {
-    const size = Math.floor(word.length / Math.ceil(word.length / 11 + 0.2)) + 1;
-    return word.match(new RegExp(`.{1,${size}}`, "gsu"))!.join("\u00AD");
-  });
+const VOWEL = "aeiouyàáâãäåæèéêëìíîïòóôõöøœùúûüýаеёиоуыэюяіїєαεηιουωάέήίόύώ";
+/** Up to a vowel, or two consonants that belong together, before the next one. */
+const SYLLABLE = new RegExp(`[^${VOWEL}]*[${VOWEL}]+(?:[^${VOWEL}]*$|[^${VOWEL}]*?(?=(?:sch[lr]?|ck|[cpst]h[lr]?|[bcdfgkptv][lr]|[^${VOWEL}])[${VOWEL}]))`, "giu");
+/** Words with more letters than this can be broken between syllables, with a hyphen and never with less than three letters alone. */
+export const soft = (text: string, letters = 15) =>
+  text.replace(/[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]{8,}/gu, (word) =>
+    word.length > letters ? (word.match(SYLLABLE) ?? [word]).reduce((done, next, i, all) => done + (/(^|\u00AD).{1,2}$/.test(done) || (i === all.length - 1 && next.length < 3) ? "" : "\u00AD") + next) : word,
+  );
+/** A class for headlines: "tall" for letters that need more room above and below than ours, "high" for a capital with something on it. */
+export const reach = (text: string) => (/[\u0590-\u109F\u1100-\u11FF\u2E80-\uFFEF]/.test(text) ? "tall" : /\p{Lu}\p{M}/u.test(text.normalize("NFD")) ? "high" : undefined);
 
 /** The story to lead with: the newest that has enough to say, or a picture. If none has, the one that says most. */
 export function lead(newestFirst: Note[]): Note | undefined {
@@ -110,5 +114,15 @@ export function marks(landmarks: Note[], year: string, today: Day, width: number
     return [{ note, left, width: Math.max(right - left, 0.4), label } satisfies Mark];
   });
 }
-/** The letter a word is found under. */
-export const letter = (term: string) => /\p{L}|\p{N}/u.exec(term.normalize("NFD"))?.[0].toUpperCase() ?? "#";
+/** The letter a word is found under: without its accent, and in Korean the first part of the sign. */
+export function letter(term: string) {
+  const first = /[\p{L}\p{N}]/u.exec(term.normalize("NFC"))?.[0].normalize("NFD")[0]!.toUpperCase() ?? "#";
+  return "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"[first.charCodeAt(0) - 0x1100] ?? first;
+}
+/** By letter first, so that a word that begins with a picture stands among the others. */
+export function alphabetical<T>(list: T[], term: (x: T) => string): [letter: string, list: T[]][] {
+  const order = new Intl.Collator(undefined, { sensitivity: "base", ignorePunctuation: true });
+  const found = list.map((x) => ({ x, by: term(x).replace(/^[^\p{L}\p{N}]+/u, ""), under: letter(term(x)) }));
+  found.sort((a, b) => order.compare(a.under, b.under) || order.compare(a.by, b.by));
+  return group(found, (f) => f.under).map(([c, some]) => [c, some.map((f) => f.x)]);
+}

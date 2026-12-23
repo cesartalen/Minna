@@ -30,38 +30,37 @@ async function start(content = "") {
   await ready();
 }
 
-/** The example folder with other notes: how many in every part, and how long. */
-async function filled([count, length]) {
+/** The example folder with other notes: how many in every part, how long, and with which titles. */
+async function filled([count, length, titles]) {
   minna.remember("x", 1);
   await new Promise((ok) => setTimeout(ok, 500));
   const key = Object.keys(localStorage).find((k) => k.startsWith("minna demo"));
   const world = Object.assign(JSON.parse(localStorage[key]), { notes: [], texts: {}, questions: [], index: [] });
   const SAID = ["The kettle went cold before anyone noticed.", "We walked along the canal until the rain gave up.", "It takes about ten minutes if you know the way.", "Keep the receipt, because the warranty needs it.", "In the end we used the old one after all."];
-  const TITLES = ["Bread", "A long walk", "Notes from the meeting with the landlord about the stairs", "Rain", "Donaudampfschifffahrtsgesellschaftskapitän", "What the electrician said about the cable under the kitchen floor and why it cannot simply be moved"];
+  const TITLES = titles ?? ["Bread", "A long walk", "Notes from the meeting with the landlord about the stairs", "Rain", "Donaudampfschifffahrtsgesellschaftskapitän", "What the electrician said about the cable under the kitchen floor and why it cannot simply be moved"];
   const some = (from, n) => Array.from({ length: n }, (_, i) => SAID[(from + i) % SAID.length]).join(" ");
   const parts = { News: "news", "Learning Italian": "note", Diary: "day", "The house": "note", "The kitchen": "note" };
   for (const [folder, kind] of Object.entries(parts))
     for (let i = 0; i < count; i++) {
       const date = new Date(Date.UTC(2026, 11, 22) - i * (count > 100 ? 1 : 9) * 864e5).toISOString().slice(0, 10);
-      const title = length > 3 ? `The very long story of how ${some(i, 3).toLowerCase()}` : length ? TITLES[i % 6] + (i > 5 ? ` ${i}` : "") : ["Tea", "Ok", "Rain"][i % 3];
+      const title = length > 3 ? `The very long story of how ${some(i, 3).toLowerCase()}` : length ? TITLES[i % TITLES.length] + (i >= TITLES.length ? ` ${i}` : "") : ["Tea", "Ok", "Rain"][i % 3];
       const body = length ? Array.from({ length: Math.ceil(length) }, (_, j) => some(i + j, 3)) : ["It takes about."];
       const id = `${folder}/${i}`;
       const text = body.join(" ");
-      world.notes.push({ id, was: [], head: 1, title, untitled: false, folder, date, kind, span: null, question: "", gist: kind !== "day" && i % 3 ? SAID[i % 5] : "", source: kind === "news" ? "The Post" : "", because: "", near: i % 2 ? ["The house/0"] : [], meta: {}, start: text.slice(0, 200), words: text.split(" ").length, picture: null, problem: "" });
+      world.notes.push({ id, was: [], head: 1, title, untitled: false, folder, date, kind, span: null, question: "", gist: kind !== "day" && i % 3 ? SAID[i % 5] : "", source: kind === "news" ? "The Post" : "", because: "", near: i % 2 ? [`The house/${i}`] : [], meta: {}, start: text.slice(0, 200), words: text.split(" ").length, picture: null, problem: "" });
       if (count < 100) world.texts[id] = `# ${title}\n\n${body.join("\n\n")}\n`;
       const pair = (id, front, when) => world.questions.push({ id: `${id}${i}`, note: `${folder}/${i}`, kind: "pair", front, back: "Where is it?", when, from: "", near: [], at: null });
-      if (folder === "Learning Italian") (pair("p", length > 3 ? some(i, 2) : `Dov'è ${i}?`, i % 2 ? "In town" : "At home"), pair("w", `il pane ${i}`, ""));
+      if (folder === "Learning Italian") (pair("p", titles ? title : length > 3 ? some(i, 2) : `Dov'è ${i}?`, i % 2 ? "In town" : "At home"), pair("w", `il pane ${i}`, ""));
     }
   return [key, JSON.stringify(world)];
 }
 
 const PARTS = { newspaper: "news", phrasebook: "italian", year: "diary", list: "house", index: "rest" };
 /** Puts forms side by side, the way the page does it: a heading of 42 and then the form. */
-async function show(sizes, look = {}, forms = Object.keys(PARTS)) {
+async function show(sizes, look = {}, forms = Object.keys(PARTS), parts = PARTS) {
   await page.evaluate(
     ([sizes, look, forms, PARTS]) => {
       minna.change("A look", (draft) => Object.assign(draft.look, look));
-      // On top of the page but inside it, since that is where what is chosen is lit up.
       document.querySelector("#all")?.remove();
       const page = document.querySelector("#app section").parentElement;
       for (let e = page; e !== document.body; e = e.parentElement) e.style.cssText = "position: static; overflow: visible";
@@ -70,6 +69,10 @@ async function show(sizes, look = {}, forms = Object.keys(PARTS)) {
       all.id = "all";
       all.style.cssText = "position: absolute; z-index: 9; inset: 0 0 auto; display: flex; flex-wrap: wrap; gap: 14px; padding: 14px; background: var(--wall)";
       page.append(all);
+      // As a sheet does it.
+      const mark = () => all.querySelectorAll("[data-note]").forEach((e) => e.toggleAttribute("data-lit", !!minna.app.pick?.notes.includes(e.dataset.note)));
+      minna.watch(() => minna.app.pick, mark);
+      new MutationObserver(mark).observe(all, { childList: true, subtree: true });
       window.mounted = forms.flatMap((form) =>
         sizes.map(([w, h]) => {
           const box = document.createElement("section");
@@ -80,7 +83,7 @@ async function show(sizes, look = {}, forms = Object.keys(PARTS)) {
         }),
       );
     },
-    [sizes, look, forms, PARTS],
+    [sizes, look, forms, parts],
   );
   await page.waitForTimeout(900);
 }
@@ -101,7 +104,7 @@ const cut = () =>
       while (walk.nextNode()) {
         const text = walk.currentNode;
         const parent = text.parentElement;
-        if (!text.data.trim() || parent.closest("textarea") || !parent.checkVisibility({ visibilityProperty: true })) continue;
+        if (!text.data.trim() || parent.closest(".read") /* a note, not a form of this area */ || !parent.checkVisibility({ visibilityProperty: true })) continue;
         let bottom = edge.bottom;
         for (let e = parent; e !== sheet; e = e.parentElement)
           if (e.style.clipPath) bottom = Math.min(bottom, e.getBoundingClientRect().bottom - (parseFloat(e.style.clipPath.split(" ")[2]) * e.getBoundingClientRect().height) / e.offsetHeight);
@@ -117,9 +120,34 @@ const cut = () =>
     return [...new Set(found)];
   });
 
-const TILES = [[140, 110], [200, 180], [300, 240], [420, 273], [520, 260], [440, 480], [631, 429]];
+/** Words that are broken with one or two letters alone on a line. */
+const torn = () =>
+  page.evaluate(() => {
+    const found = [];
+    const range = new Range();
+    const walk = document.createTreeWalker(document.querySelector("#all"), NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const text = walk.currentNode;
+      if (!text.parentElement.checkVisibility({ visibilityProperty: true })) continue;
+      for (const word of text.data.matchAll(/[\p{Script=Latin}\u00AD]{5,}/gu)) {
+        const lines = {};
+        for (let i = 0; i < word[0].length; i++) {
+          if (word[0][i] === "\u00AD") continue;
+          range.setStart(text, word.index + i);
+          range.setEnd(text, word.index + i + 1);
+          const place = [...range.getClientRects()].findLast((r) => r.width); // the first may be the hyphen
+          if (place) lines[Math.round(place.top)] = (lines[Math.round(place.top)] ?? 0) + 1;
+        }
+        if (Object.keys(lines).length > 1 && Object.values(lines).some((n) => n < 3)) found.push(`${text.parentElement.closest("section[id]").id} tears ${word[0].replaceAll("\u00AD", "|")} ${Object.values(lines)}`);
+      }
+    }
+    return found;
+  });
+
+const TILES = [[140, 110], [150, 200], [170, 420], [200, 180], [240, 300], [300, 240], [420, 273], [520, 260], [440, 480], [631, 429]];
 const PAGES = [[1024, 700], [1692, 980], [390, 700]];
-const CONTENTS = { none: [0, 1], one: [1, 1], thin: [3, 0], normal: [12, 1.5], heavy: [40, 3], long: [12, 6] };
+const ODD = ["Die Vaccinationsbescheinigungen, bitte.", "Bostadsrättsföreningens stadgar", "🏡 Tea house", "東京の古い喫茶店で飲んだ珈琲について", "كيف نتذكر ما قرأناه؟", "Åre, Österlen och Ängelholm"];
+const CONTENTS = { odd: [6, 1.5, ODD], none: [0, 1], one: [1, 1], thin: [3, 0], normal: [12, 1.5], heavy: [40, 3], long: [12, 6] };
 for (const [name, content] of [["example", ""], ...Object.entries(CONTENTS)])
   test(`no cut text in any size: ${name}`, async () => {
     await start(content);
@@ -127,6 +155,7 @@ for (const [name, content] of [["example", ""], ...Object.entries(CONTENTS)])
       await show(sizes);
       await picture(`${name}-${size}`);
       assert.deepEqual(await cut(), [], size);
+      assert.deepEqual(await torn(), [], size);
       const blank = await page.evaluate(() => [...document.querySelectorAll("#all > section")].filter((s) => !s.innerText.trim()).map((s) => s.id));
       assert.deepEqual(blank, [], "always something to read");
     }
@@ -165,7 +194,7 @@ for (const [name, look] of Object.entries(LOOKS))
         for (let p = e; p; p = p.parentElement) if (p.getBoundingClientRect().top <= at.top + 2) under.unshift(getComputedStyle(p).backgroundColor);
         const [a, b] = [light(under), light([...under, getComputedStyle(e).color])].sort((x, y) => y - x);
         const ratio = (a + 0.05) / (b + 0.05);
-        if (ratio < 4.5) found.add(`${e.closest("section").id} ${e.tagName}.${e.className}: ${ratio.toFixed(2)}`);
+        if (ratio < 4.5) found.add(`${e.closest("section[id]").id} “${e.innerText.slice(0, 20)}” ${e.tagName}.${e.className}: ${ratio.toFixed(2)}`);
       }
       return [...found];
     });
@@ -209,6 +238,18 @@ test("a day in the year, a phrase and a word light up what belongs to them", asy
   assert.deepEqual(errors, []);
 });
 
+test("the keyboard stays on the button that shows the meaning", async () => {
+  await start();
+  await show([[1024, 700], [300, 240]], {}, ["phrasebook"]);
+  for (const box of ["1024x700", "300x240"]) {
+    await page.locator(`#phrasebook-${box} .acts button`).first().focus();
+    for (const next of ["Another one", "Show the meaning", "Another one"]) {
+      await page.keyboard.press("Enter");
+      assert.equal(await focused(), next);
+    }
+  }
+});
+
 test("the meanings can be hidden, and shown one by one", async () => {
   await start();
   await show([[1024, 700]], {}, ["phrasebook"]);
@@ -237,6 +278,114 @@ test("a month leads to its days, and the place is remembered", async () => {
   assert.deepEqual(await seen(), was);
 });
 
+test("folders far down are fitted like the first one, at any height", async () => {
+  await start();
+  const heights = [420, 470, 530, 590, 650, 710, 770, 830, 900];
+  await show(heights.map((h) => [980, h]), {}, ["list"], { list: "rest" });
+  assert.deepEqual(await cut(), []);
+  await show(heights.map((h) => [400, h]), {}, ["list", "phrasebook"], { ...PARTS, list: "rest" });
+  assert.deepEqual(await cut(), []);
+  const uneven = await page.evaluate(() => [...document.querySelectorAll("#all .scroll")].filter((s) => s.scrollHeight > s.clientHeight + 1 && s.querySelector("[data-more]:not([hidden])")).length);
+  assert.equal(uneven, 0, "notes say more only where all of them have room");
+});
+
+test("months are whole words, and named under the line at every width", async () => {
+  await start();
+  await show([640, 700, 727, 760, 800, 900].map((w) => [w, 372]), {}, ["year"]);
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#all > section")].filter((s) => !s.querySelector(".words")?.offsetHeight).map((s) => s.id)), []);
+  await start([1, 1.5]);
+  await show([[520, 640], [600, 670], [1024, 900]], {}, ["year"]);
+  const broken = await page.evaluate(() => [...document.querySelectorAll("#all .month")].filter((e) => { const range = new Range(); range.selectNodeContents(e); return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1; }).length);
+  assert.equal(broken, 0);
+});
+
+test("with Only these the year marks a month that is there, and a line never begins with a comma", async () => {
+  await start([40, 1.5]);
+  await show([[1024, 700], [390, 700]], {}, ["year"]);
+  const commas = await page.evaluate(() => {
+    const range = new Range();
+    return [...document.querySelectorAll("#all .also")].flatMap((p) => [...p.childNodes].filter((n) => /,/.test(n.data ?? "")).map((n) => (range.selectNodeContents(n), range.getClientRects()[0]?.left - p.getBoundingClientRect().left))).filter((left) => left < 2).length;
+  });
+  assert.equal(commas, 0);
+  await page.evaluate(() => {
+    const some = minna.notes.of("diary").filter((n) => n.date.startsWith("2026-07"));
+    minna.choose({ label: "July", notes: some.map((n) => n.id), from: "", only: true });
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll("#all .month[aria-current]")].map((e) => e.getAttribute("aria-label")).join() === "July,July");
+});
+
+test("small sheets are filled, in any script and with the largest text", async () => {
+  await start([6, 1.5, ODD]);
+  await show([[150, 200], [200, 180]], {}, ["list"]);
+  for (const box of ["150x200", "200x180"]) assert.ok((await page.locator(`#list-${box} button span`).evaluate((e) => parseFloat(getComputedStyle(e).fontSize))) >= 22, "a long word does not make it tiny");
+  await show([[1024, 700]]);
+  const wrong = await page.evaluate(() => {
+    const walk = document.createTreeWalker(document.querySelector("#all"), NodeFilter.SHOW_TEXT);
+    const found = [];
+    while (walk.nextNode()) if (/\p{Script=Arabic}/u.test(walk.currentNode.data) && walk.currentNode.data.length > 1 && !walk.currentNode.parentElement.closest(".read") && getComputedStyle(walk.currentNode.parentElement).direction !== "rtl") found.push(walk.currentNode.parentElement.outerHTML.slice(0, 90));
+    return found;
+  });
+  assert.deepEqual(wrong, []);
+  await start([0, 1]);
+  await show([[149, 200], [149, 330], [225, 180]], { size: 3 });
+  assert.deepEqual(await cut(), []);
+});
+
+test("a phrase that goes leaves the others where they are", async () => {
+  await start([40, 1.5]);
+  await show([[1024, 700]], {}, ["phrasebook"]);
+  const seen = () => page.locator("#all .scroll").evaluate((box) => ({ top: box.scrollTop, first: box.querySelector("section h3").innerText, there: [...box.querySelectorAll(".line")].find((e) => e.getBoundingClientRect().top > box.getBoundingClientRect().top + 60).innerText }));
+  await page.locator("#all .scroll").evaluate((box) => box.scrollTo(0, 900));
+  await page.waitForTimeout(500);
+  const was = await seen();
+  await page.evaluate(async () => {
+    const all = minna.questions.all;
+    minna.core.questions = async () => all.filter((q) => q.when).slice(1);
+    minna.notes.apply({ notes: [], removed: [], renamed: [], files: [], stale: { questions: true } });
+  });
+  await page.waitForTimeout(500);
+  const is = await seen();
+  assert.equal(is.first, was.first);
+  assert.equal(is.there, was.there);
+});
+
+test("the letters of the index are all in reach, in any language", async () => {
+  await start([60, 1.5, [..."東京古喫茶店飲珈琲山川海空雨雪風花鳥月星朝昼夜春夏秋冬赤青白黒大小高低新旧長短男女子犬猫魚肉"].map((sign) => `${sign}について`)]);
+  await show([[320, 362], [376, 376]], {}, ["index"]);
+  for (const box of ["320x362", "376x376"]) {
+    const nav = page.locator(`#index-${box} nav`);
+    const { bottom, scrolls } = await nav.evaluate((e) => ({ bottom: e.getBoundingClientRect().bottom - e.closest("section[id]").getBoundingClientRect().bottom, scrolls: e.scrollHeight > e.clientHeight }));
+    assert.ok(bottom < 1 && scrolls, `the letters end ${bottom} below ${box}`);
+  }
+  await page.locator("#index-320x362 nav button").first().focus();
+  await page.keyboard.press("End");
+  assert.ok(await page.evaluate(() => { const [a, b] = [document.activeElement, document.activeElement.parentElement].map((e) => e.getBoundingClientRect()); return a.bottom <= b.bottom + 1 && a.top > b.top; }));
+});
+
+test("nothing is said to be missing while it is on its way", async () => {
+  context = await app.context();
+  await context.addInitScript(() => {
+    let real;
+    Object.defineProperty(window, "minna", {
+      get: () => real,
+      set(minna) {
+        for (const what of ["questions", "index"]) {
+          const ask = minna.core[what].bind(minna.core);
+          minna.core[what] = async () => (await new Promise((ok) => setTimeout(ok, 2500)), ask());
+        }
+        real = minna;
+      },
+    });
+  });
+  page = await context.newPage();
+  await page.goto(app.url);
+  await page.waitForFunction(() => window.minna && document.querySelector("section"));
+  await show([[440, 480]], {}, ["phrasebook", "index"]);
+  assert.match(await page.locator("#phrasebook-440x480").innerText(), /One moment/);
+  assert.match(await page.locator("#index-440x480").innerText(), /One moment/);
+  await page.waitForFunction(() => document.querySelector("#phrasebook-440x480 .hero") && document.querySelector("#index-440x480 .term"));
+});
+
 test("at rest no line is cut at the top either", async () => {
   await start([12, 6]);
   await show([[390, 700]], {}, ["newspaper"]);
@@ -251,6 +400,27 @@ test("at rest no line is cut at the top either", async () => {
       return [...box.querySelectorAll("p, h2, h3")].flatMap((e) => (range.selectNodeContents(e), [...range.getClientRects()])).filter((r) => r.top + r.height * 0.25 < top && r.bottom - r.height * 0.25 > top).length;
     });
     assert.equal(half, 0);
+  }
+});
+
+test("what is far away is let go, and the place is kept", async () => {
+  await start([400, 1.5]);
+  await show([[1024, 700]], {}, ["year", "list", "phrasebook"]);
+  for (const form of ["year", "list", "phrasebook"]) {
+    const box = page.locator(`#${form}-1024x700 .scroll`).first();
+    const count = () => box.evaluate((e) => e.querySelectorAll("*").length);
+    const few = await count();
+    let most = 0;
+    let end = false;
+    while (!end) {
+      end = await box.evaluate((e) => (e.scrollBy({ top: 1500, behavior: "instant" }), e.scrollTop + e.clientHeight > e.scrollHeight - 3));
+      await page.waitForTimeout(60);
+      most = Math.max(most, await count());
+    }
+    assert.ok(most < few * 4 + 600, `${form}: ${few} elements at first and ${most} after scrolling`);
+    await box.evaluate((e) => e.scrollTo({ top: 0, behavior: "instant" }));
+    await page.waitForTimeout(300);
+    assert.deepEqual(await cut(), []);
   }
 });
 
@@ -291,6 +461,29 @@ test("five thousand notes, and a sheet whose border is pulled", async () => {
     }
     return times;
   }, PARTS);
+  const together = await page.evaluate(async (PARTS) => {
+    const [forms, was] = [Object.entries(PARTS), []];
+    const all = forms.map(([form, part]) => {
+      const box = document.createElement("section");
+      box.style.cssText = "position: fixed; left: 0; top: 0; width: 620px; height: 420px; background: var(--bg)";
+      document.body.append(box);
+      const props = { sheet: { id: `speed-${form}`, part, form }, w: 620, h: 420 };
+      return { box, props, view: minna.get("form", form).mount(box, props) };
+    });
+    await new Promise((ok) => setTimeout(ok, 800));
+    for (let i = 0; i < 40; i++) {
+      await new Promise((ok) => requestAnimationFrame(ok));
+      const at = performance.now();
+      for (const { box, props, view } of all) ((box.style.width = `${620 - i * 5}px`), view.update({ ...props, w: 620 - i * 5 }));
+      await Promise.resolve();
+      void document.body.offsetHeight;
+      was.push(performance.now() - at);
+    }
+    was.sort((a, b) => a - b);
+    for (const { box, view } of all) (view.stop(), box.remove());
+    return { step: +was[20].toFixed(1), slowest: +was[38].toFixed(1) };
+  }, PARTS);
+  console.log("five sheets at once:", together);
   console.log("ms to show, ms for a step of a pulled border (middle and 39th of 40), and elements:", times);
   for (const [form, { elements }] of Object.entries(times)) assert.ok(elements < 1500, `${form} draws only what is near`);
 });

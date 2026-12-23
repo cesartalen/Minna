@@ -79,6 +79,13 @@ class Notes {
     for (const n of this.all) for (const id of n.near) into.set(id, [...(into.get(id) ?? []), n.id]);
     return into;
   });
+  // Asked for many times in each frame while something is moved, so what a part has is worked out once.
+  #within = $derived.by(() => {
+    const within = new Map<Part, Note[]>(this.parts.map((p) => [p, []]));
+    for (const n of this.all) within.get(this.partOf(n)!)?.push(n);
+    return within;
+  });
+  #about = $derived.by(() => (void this.all, new WeakMap<Gathered, Note[]>()));
   /** null: none chosen yet. */
   folder = $state.raw<string | null>(null);
   status = $state.raw<Start["status"]>({ phase: "names", done: 0, total: 0 });
@@ -91,6 +98,10 @@ class Notes {
   }
   get index(): Term[] {
     return terms.get("") ?? [];
+  }
+  /** False while the index is fetched the first time. */
+  get indexed() {
+    return terms.get("") !== undefined;
   }
   /** Also finds a note by an earlier id. */
   get = (id: NoteId): Note | undefined => this.#byId.get(id) ?? this.#earlier.get(id);
@@ -112,9 +123,11 @@ class Notes {
   of = (id: string): Note[] => {
     const part = this.part(id);
     if (!part) return [];
-    if (!part.about) return this.all.filter((n) => this.partOf(n) === part);
+    if (!part.about) return this.#within.get(part) ?? [];
     const about = gathered.get(part.about);
-    return about ? [...about.core, ...about.rest].flatMap((id) => this.get(id) ?? []) : [];
+    if (!about) return [];
+    if (!this.#about.has(about)) this.#about.set(about, [...about.core, ...about.rest].flatMap((id) => this.get(id) ?? []));
+    return this.#about.get(about)!;
   };
   /** The notes it leads to, and those that lead to it. */
   links = (id: NoteId): Note[] => {

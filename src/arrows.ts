@@ -4,10 +4,16 @@
  */
 export function arrows(el: HTMLElement) {
   const all = () => [...el.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")].filter((e) => e.offsetParent && e.closest("[popover]") === el.closest("[popover]"));
-  const stop = (on: HTMLElement | undefined) => all().forEach((e) => (e.tabIndex = e === on ? 0 : -1));
+  let on: HTMLElement | undefined;
+  const stop = (next: HTMLElement | undefined) => {
+    on = next;
+    for (const e of all()) if (e.tabIndex !== (e === on ? 0 : -1)) e.tabIndex = e === on ? 0 : -1;
+  };
+  // Also when something new has come: that is no stop of its own, and does not take the place one had reached.
   const start = () => {
     const some = all();
-    if (!some.some((e) => e === document.activeElement)) stop(some.find((e) => e.matches("[aria-current], [aria-pressed=true], [aria-checked=true]")) ?? some[0]);
+    const chosen = some.find((e) => e.matches("[aria-current], [aria-pressed=true], [aria-checked=true], [aria-selected=true]"));
+    stop(some.find((e) => e === document.activeElement) ?? chosen ?? some.find((e) => e === on) ?? some[0]);
   };
   function nearest(from: HTMLElement, key: string) {
     const a = from.getBoundingClientRect();
@@ -34,7 +40,7 @@ export function arrows(el: HTMLElement) {
   const onfocusin = (e: FocusEvent) => all().includes(e.target as HTMLElement) && stop(e.target as HTMLElement);
   start();
   const observer = new MutationObserver(start);
-  observer.observe(el, { childList: true, subtree: true });
+  observer.observe(el, { childList: true, subtree: true, attributeFilter: ["hidden", "disabled"] });
   el.addEventListener("keydown", onkeydown);
   el.addEventListener("focusin", onfocusin);
   return () => {

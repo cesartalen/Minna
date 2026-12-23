@@ -9,10 +9,10 @@
   import { app, openPage } from "../state.svelte.ts";
   import type { Leaf, Pick } from "../types.ts";
   import { icons } from "../ui.ts";
-  import { answer, bring, lits, whereIs, type Answer } from "./answers.ts";
+  import { answer, bring, goBack, lits, whereIs, type Answer, type Went } from "./answers.ts";
   import { drag } from "./drag.svelte.ts";
   import Forms from "./Forms.svelte";
-  import { back, close, closeNote, fill, keepNote, opened, show, stage } from "./open.svelte.ts";
+  import { back, calm, close, closeNote, fill, keepNote, opened, show, stage } from "./open.svelte.ts";
   import { belonging, formOf, head, hueOf, itself, nameOf, pageName } from "./sheets.ts";
   import SheetMenu from "./SheetMenu.svelte";
   import { soon } from "./soon.ts";
@@ -26,7 +26,7 @@
    * In the page it is `[data-leaf="<id>"]`, its heading `[data-drag="leaf:<id>"]`.
    * A form can put `data-panel` on its outermost element: then the whole sheet, with its heading, is a strong colour with white text.
    */
-  let { leaf, at, beside = false, unseen = false, children }: { leaf: Leaf; at: Rect & { z?: number }; beside?: boolean; unseen?: boolean; children?: Snippet } = $props();
+  let { leaf, at, beside = false, unseen = false, inert = false, children }: { leaf: Leaf; at: Rect & { z?: number }; beside?: boolean; unseen?: boolean; inert?: boolean; children?: Snippet } = $props();
   const sheet = $derived(shown(leaf));
   const form = $derived(formOf(sheet));
   const open = $derived(opened());
@@ -50,10 +50,12 @@
   /** Somebody has just gone to the page that this sheet is, which is told once. */
   const fresh = $derived(app.opened === sheet.id);
   $effect(() => {
-    if (fresh) app.opened = "";
+    if (fresh && drawn) app.opened = "";
   });
+  /** The page shows at once with its headings, and the sheets are filled in while they fade in. */
+  let drawn = $state(false);
+  requestAnimationFrame(() => soon(() => (drawn = true)));
 
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let menu = $state(false);
   let pictures = $state(false);
   let grip: HTMLElement;
@@ -81,11 +83,13 @@
     const { pick } = app;
     if (!pick || pick.from === sheet.id || itself(sheet, pick)) said = { count: 0, more: "" };
     // Measuring waits until everything has found its place.
-    else wait = setTimeout(() => (said = answer(body, belonging(sheet, pick)?.length)), 120);
+    else wait = setTimeout(() => (said = answer(body, belonging(sheet, pick))), 120);
   }
   /** Marks whatever carries data-note, also inside a plugin's own form. */
   function marks(el: HTMLElement) {
     let was: Pick | null = null;
+    /** Where it scrolled by itself to show its answer. */
+    let went: Went | undefined;
     const { id } = leaf;
     const mark = () => {
       const { pick } = app;
@@ -97,8 +101,9 @@
       count();
       if (pick && pick !== was && pick.from !== sheet.id) {
         const all = lits(el);
-        if (all.length && all.every((e) => whereIs(e, el))) bring(all[0]!, el);
+        if (all.length && all.every((e) => whereIs(e, el))) went = bring(all[0]!, el, went);
       }
+      if (!pick && went) went = goBack(went);
       was = pick;
     };
     $effect(mark);
@@ -116,17 +121,26 @@
     count();
   });
   function more() {
-    const out = lits(body).filter((e) => whereIs(e, body));
+    const own = app.pick && belonging(sheet, app.pick);
+    const out = lits(body, own).filter((e) => whereIs(e, body));
     const next = out.find((e) => whereIs(e, body) > 0) ?? out[0];
-    if (next) bring(next, body);
-    else fill(leaf.id);
+    if ((next && bring(next, body)) || filled) return;
+    // There is more than it can show at this size. Filling the page it shows all, and goes to the first when that is drawn.
+    fill(leaf.id);
+    setTimeout(() => {
+      const [first] = lits(body, own);
+      if (first && whereIs(first, body)) bring(first, body);
+    }, 300);
   }
 
+  /** The one that `arrows` lets the keyboard stop at. */
+  const STOP = "button:not([tabindex='-1'])";
   function onkeydown(e: KeyboardEvent) {
     if (e.target !== grip || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-    if (e.key === "Delete" || e.key === "Backspace") close(leaf);
-    else if ((e.key === "Enter" || e.key === " ") && !beside) menu = true;
-    else if (e.key === "ArrowRight") (grip.querySelector<HTMLElement>("button") ?? tools.querySelector<HTMLElement>("button"))?.focus();
+    if (e.key === "Delete" || e.key === "Backspace") {
+      if (!e.repeat) close(leaf); // held down it would take away the next one too
+    } else if ((e.key === "Enter" || e.key === " ") && !beside) menu = true;
+    else if (e.key === "ArrowRight") (grip.querySelector<HTMLElement>(STOP) ?? tools.querySelector<HTMLElement>(STOP))?.focus();
     else return;
     e.preventDefault();
   }
@@ -135,20 +149,21 @@
 <section
   data-leaf={leaf.id}
   aria-label={nameOf(sheet)}
+  {inert}
   class={{ beside, flash: stage.flash === leaf.id, lifted: drag.held?.from === leaf.id && !drag.held.sheet }}
   style:transform="translate({at.x}px, {at.y}px)"
   style:width="{at.w}px"
   style:height="{at.h}px"
   style:z-index={at.z}
-  in:fade={{ duration: calm ? 0 : 300 }}
-  out:fade={{ duration: calm ? 0 : 160 }}
+  in:fade={{ duration: calm.current ? 0 : 300 }}
+  out:fade={{ duration: calm.current ? 0 : 160 }}
 >
   <div class={["paper", { panel: strong, own: strong && hueOf(sheet) !== null, tint: !strong && hueOf(sheet) !== null }]} style:--h={hueOf(sheet)}>
     <header>
       {#if before}
-        <button class="tool sq" aria-label="Back to {notes.get(before)?.title}" title="Back to {notes.get(before)?.title}" onclick={back}><Icon of="left" /></button>
-      {:else if filled || beside}
-        <button class={["tool back", { phone: beside }]} onclick={back}><Icon of="left" />{pageName(page)}</button>
+        <button class="tool sq before" aria-label="Back to {notes.get(before)?.title}" title="Back to {notes.get(before)?.title}" onclick={back}><Icon of="left" /></button>
+      {:else if filled}
+        <button class="tool back" onclick={back}><Icon of="left" />{pageName(page)}</button>
       {/if}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
@@ -162,9 +177,9 @@
         ondblclick={(e) => !(e.target as Element).closest("button") && fill(leaf.id)}
       >
         {#if many}
-          <div class="tabs" role="tablist">
+          <div class="tabs" role="tablist" {@attach arrows}>
             {#each leaf.tabs as tab, i (tab.id)}
-              <button role="tab" tabindex={tab === sheet ? 0 : -1} aria-selected={tab === sheet} data-drag="sheet:{tab.id}" onclick={() => show(leaf, i)}>{nameOf(tab)}</button>
+              <button role="tab" aria-selected={tab === sheet} data-drag="sheet:{tab.id}" onclick={() => show(leaf, i)}>{nameOf(tab)}</button>
             {/each}
           </div>
         {:else if title}
@@ -201,7 +216,7 @@
       </div>
     </header>
     <div class="body" bind:this={body} hidden={at.h <= head() + 1} style:width="{inner.w}px" style:height="{inner.h}px" {@attach marks}>
-      {#key sheet.id}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}
+      {#if drawn}{#key sheet.id}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
     </div>
   </div>
   {@render children?.()}
@@ -219,7 +234,7 @@
   header { height: var(--head); display: flex; align-items: center; padding: 0 6px 0 0; }
   .grip { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; padding-left: var(--p); cursor: grab; touch-action: none; user-select: none; }
   .grip:focus-visible { outline-offset: -2px; }
-  .tool:not(.phone) + .grip { padding-left: 6px; }
+  .tool + .grip { padding-left: 6px; }
   .tools { flex: none; display: flex; gap: 2px; }
   .panel :is(.grip, [role="tab"], .tools :global(.tool)):focus-visible, .panel .body :global(:focus-visible) { outline-color: #fff; }
   h2, [role="tab"] { min-width: 0; font-size: 15px; font-weight: 680; letter-spacing: -.012em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -251,13 +266,12 @@
   @media (hover: none) { .hov { opacity: 1; } }
 
   .body { contain: strict; font-family: var(--face); font-stretch: var(--wide); }
-  header .phone { display: none; }
 
   @media (max-width: 760px) {
     section { scroll-snap-align: start; scroll-snap-stop: always; box-shadow: none; }
     .grip { touch-action: auto; }
-    header .phone { display: inline-flex; }
-    .tool.phone + .grip { padding-left: 6px; }
-    .tools .hov, .beside .tools { display: none; }
+    /* The bar above has the way back. */
+    .before, .back, .tools .hov, .beside .tools { display: none; }
+    .tool + .grip { padding-left: var(--p); }
   }
 </style>

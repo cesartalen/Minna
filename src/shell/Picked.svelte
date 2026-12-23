@@ -73,7 +73,7 @@
   .year i { width: 9px; background: currentColor; }
   .year .some { color: var(--blue); font-weight: 750; }
   .year .some:hover { background: var(--hover); }
-  .only[aria-pressed="true"] { background: var(--blue); color: var(--bg); }
+  .only[aria-pressed="true"], .only[aria-pressed="true"]:hover:not(:disabled) { background: var(--blue); color: var(--bg); }
   /* The months go first, then the count. */
   @container bar (max-width: 1140px) { .year { display: none; } }
   @container bar (max-width: 820px) { .sum { display: none; } }

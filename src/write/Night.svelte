@@ -2,7 +2,7 @@
   import { core, type Change, type Undone } from "../core.ts";
   import { changes, notes } from "../notes.svelte.ts";
   import { run } from "../registry.svelte.ts";
-  import { app, say, trouble } from "../state.svelte.ts";
+  import { say, trouble } from "../state.svelte.ts";
   import { differing, latest, said, when } from "./said.ts";
   import Words from "./Words.svelte";
 

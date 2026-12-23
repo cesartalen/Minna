@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+  import { arrows } from "../arrows.ts";
   import { notes } from "../notes.svelte.ts";
   import { zoom } from "../state.svelte.ts";
   import type { Note, Sheet } from "../types.ts";
@@ -6,12 +8,12 @@
   import { lift, notesOf, picked, placed, to } from "./about.ts";
   import Brief from "./Brief.svelte";
   import Empty from "./Empty.svelte";
-  import { letters, level, rove } from "./fit.ts";
+  import { letters, level } from "./fit.ts";
   import Later from "./Later.svelte";
   import Picture from "./Picture.svelte";
   import Poster from "./Poster.svelte";
   import Scroll from "./Scroll.svelte";
-  import { daysBetween, lead, more, opening, pieces, prose, said, tight } from "./words.ts";
+  import { daysBetween, lead, more, opening, pieces, prose, reach, said, soft, tight } from "./words.ts";
 
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
   const size = $derived(level("newspaper", w, h));
@@ -36,13 +38,21 @@
   interface Laid { for: unknown; places: ("beside" | "under")[]; /** With no more to place, those beside say more. If that is still too little, all of them go below. */ gap: "" | "say more" | "below" }
   let arrived = $state(false);
   letters.finally(() => (arrived = true));
-  const room = $derived({ w, rest, body, arrived });
+  // While a border is pulled they stay where they are.
+  let rested = $state(untrack(() => w));
+  $effect(() => {
+    const now = w;
+    const timer = setTimeout(() => (rested = now), 140);
+    return () => clearTimeout(timer);
+  });
+  const room = $derived({ rested, wide, rest, body, arrived });
   let last = $state.raw<Laid>();
   const laid = $derived<Laid>(last?.for === room ? last : { for: room, places: ["beside"], gap: "" });
   const { places, gap } = $derived(laid);
+  const sides = $derived(wide && gap !== "below");
   let front: HTMLElement | undefined = $state();
   $effect(() => {
-    if (!wide || gap === "below" || !front) return;
+    if (!sides || !front) return;
     const [left, right] = [...front.children].map((column) => column.lastElementChild!.getBoundingClientRect().bottom) as [number, number];
     const next = places.length < 12 ? rest[places.length] : undefined;
     if (left - right > 110) {
@@ -54,30 +64,32 @@
   const at = (n: Note) => places[rest.indexOf(n)];
   const beside = $derived(rest.filter((n) => at(n) === "beside"));
   const under = $derived(rest.filter((n) => at(n) === "under"));
-  const left = $derived(!wide || gap === "below" ? rest : rest.slice(places.length));
+  const left = $derived(sides ? rest.slice(places.length) : rest);
   const earlier = $derived(paper ? left.filter((n) => n.date !== day) : left);
   const old = (n: Note) => paper && n.date !== day && rest[rest.indexOf(n) - 1]?.date === day;
 
+  /** Words longer than a line are broken. */
+  const long = $derived(size === "full" ? 15 : Math.max(7, Math.min(15, Math.floor((w / zoom() - 48) / 17))));
   const COUNT = ["No stories", "One story", "Two stories", "Three stories", "Four stories"];
   const count = $derived((COUNT[edition.length] ?? `${edition.length} stories`) + (day === today() ? " today" : ""));
   const back = $derived(paper ? (daysBetween(day, earlier[0]?.date ?? day) < 7 ? "Earlier this week" : "Earlier") : part?.about ? "More about this" : "Further back");
 </script>
 
-{#snippet title(n: Note, letters = 60)}<button {...to(n)} style:--tight={tight(n.title, letters)}>{n.title}</button>{/snippet}
+{#snippet title(n: Note, many = 60, most = 1)}<button class={reach(n.title)} dir="auto" {...to(n)} style:--tight={tight(n.title, many, most)}>{soft(n.title, long)}</button>{/snippet}
 {#snippet by(n: Note)}
   {#if n.kind === "news"}
     {const own = $derived(notes.links(n.id).find((x) => x.kind !== "news"))}
-    {[n.source, `${Math.max(1, Math.round(n.words / 200))} min`].filter(Boolean).join(", ")}. {n.because} {#if own}<button class="link" {...to(own)}>{own.title}</button>{/if}
+    {[n.source, `${Math.max(1, Math.round(n.words / 200))} min`].filter(Boolean).join(", ")}. {n.because} {#if own}<button class="link" dir="auto" {...to(own)}>{own.title}</button>{/if}
   {:else}
     {const story = $derived(notes.links(n.id).find((x) => x.kind === "news"))}
-    {placed(n) ? `Written ${date(n.date)}.` : "Not placed yet."} {#if story}In the news: <button class="link" {...to(story)}>{story.title}</button>{/if}
+    {placed(n) ? `Written ${date(n.date)}.` : "Not placed yet."} {#if story}In the news: <button class="link" dir="auto" {...to(story)}>{story.title}</button>{/if}
   {/if}
 {/snippet}
 {#snippet small(n: Note, saysMore = false)}
   <article>
-    <h3>{@render title(n)}</h3>
-    {#if said(n)}<p class="gist">{said(n)}</p>{/if}
-    {#if saysMore && more(n)}<p class="says">{more(n)}</p>{/if}
+    <h3 dir="auto">{@render title(n)}</h3>
+    {#if said(n)}<p dir="auto" class="gist">{said(n)}</p>{/if}
+    {#if saysMore && more(n)}<p dir="auto" class="says">{more(n)}</p>{/if}
     <p class="by">{@render by(n)}</p>
   </article>
 {/snippet}
@@ -87,20 +99,20 @@
 {:else if size === "poster"}
   <Poster {sheet} {w} {h} text={top.title} press />
 {:else if size === "brief"}
-  <Brief {sheet} {w} {h} of={[rest, top, body]} ready={text !== undefined} poster={top.title} press filled={!!top.picture} below={top.picture ? drawing : undefined}>
+  <Brief {sheet} {w} {h} of={[rest, top, body]} ready={text !== undefined} poster={top.title} press below={top.picture ? drawing : undefined}>
     <div class="np brief">
       <div>
-        <h2>{@render title(top, 52)}</h2>
-        {#if said(top)}<p class="gist" data-opt>{said(top)}</p>{/if}
+        <h2 dir="auto">{@render title(top, 52)}</h2>
+        {#if said(top)}<p dir="auto" class="gist" data-opt>{said(top)}</p>{/if}
         <p class="by" data-opt>{@render by(top)}</p>
-        {#if !top.picture}{#each body.filter((p) => p !== said(top)) as p}<p class="says" data-opt>{p}</p>{/each}{/if}
+        {#if !top.picture}{#each body.filter((p) => p !== said(top)) as p}<p dir="auto" class="says" data-opt>{p}</p>{/each}{/if}
       </div>
       <div class="two" data-group>
         {#each rest.slice(0, top.picture ? 2 : 7) as n (n.id)}
           <div data-opt data-row>
-            <h3>{@render title(n)}</h3>
-            {#if said(n)}<p class="by" data-opt>{said(n)}</p>{/if}
-            {#if more(n)}<p class="by" data-more>{more(n)}</p>{/if}
+            <h3 dir="auto">{@render title(n)}</h3>
+            {#if said(n)}<p dir="auto" class="by" data-opt>{said(n)}</p>{/if}
+            {#if more(n)}<p dir="auto" class="by" data-more>{more(n)}</p>{/if}
           </div>
         {/each}
       </div>
@@ -108,24 +120,25 @@
   </Brief>
 {:else}
   <Scroll {sheet} name="newspaper" scales={[1.9, 1.7, 1.5, 1.4, 1.3, 1.2, 1.1, 1.05]} {w} {h} of={[all, body, places, gap]} ready={text !== undefined}>
-    <div class="np full" {@attach rove}>
+    <div class="np full" {@attach arrows}>
       <header>
         <h3>{date(day, { weekday: "long", day: "numeric", month: "long" })}</h3>
         <span class="quiet">{paper ? count : part?.about ? `${all.length === 1 ? "1 thing" : `${all.length} things`}, gathered for you` : "Newest first"}</span>
       </header>
-      <div class={["front", { wide: wide && gap !== "below" }]} bind:this={front}>
+      <div class={["front", { wide: sides }]} bind:this={front}>
         <div class="lead" data-column>
-          <h2>{@render title(top, 52)}</h2>
-          {#if top.gist}<p class="gist">{top.gist}</p>{/if}
+          <!-- Alone on its page, it has the page. -->
+          <h2 dir="auto">{@render title(top, 52, rest.length ? 1 : 2)}</h2>
+          {#if top.gist}<p dir="auto" class="gist">{top.gist}</p>{/if}
           <p class="by">{@render by(top)}</p>
           {#if top.picture}<div class="pic"><Picture note={top} words /></div>{/if}
           <div class={["body", { columns: w / zoom() >= 760 && start.some.join("").length > 260 }]}>
-            {#each start.some as p}<p>{p}</p>{/each}
+            {#each start.some as p}<p dir="auto">{p}</p>{/each}
             {#if !start.all}<button class="link" {...to(top)}>Read all of it</button>{/if}
           </div>
-          {#if wide && gap !== "below" && under.length}<div class="under">{#each under as n (n.id)}{@render small(n)}{/each}</div>{/if}
+          {#if sides && under.length}<div class="under">{#each under as n (n.id)}{@render small(n)}{/each}</div>{/if}
         </div>
-        {#if wide && gap !== "below"}
+        {#if sides}
           <div class="side" data-column>
             {#each beside as n (n.id)}
               {#if old(n)}<h3 class="earlier">{back}</h3>{/if}
@@ -137,7 +150,7 @@
       {#each pieces(left.filter((n) => !earlier.includes(n)), 30) as some, i}
         <Later height={some.length * 60} now={!i}><div class="more">{#each some as n (n.id)}{@render small(n)}{/each}</div></Later>
       {/each}
-      {#if earlier.length && (!paper || wide === false || gap === "below" || !beside.some(old))}<h3 class="earlier">{back}</h3>{/if}
+      {#if earlier.length && (!paper || !sides || !beside.some(old))}<h3 class="earlier">{back}</h3>{/if}
       {#each pieces(earlier, 30) as some, i}
         <Later height={some.length * 60} now={!i}><div class="more">{#each some as n (n.id)}{@render small(n)}{/each}</div></Later>
       {/each}
@@ -152,11 +165,14 @@
   h2 button, h3 button { font-size: calc(1em * var(--tight, 1)); border-radius: 0; }
   :is(h2, h3) button:hover { text-decoration: underline; text-decoration-thickness: .05em; text-underline-offset: .08em; }
   p { font: 400 17px/1.5 "Text Serif", Georgia, serif; }
-  .gist { font: 550 17px/1.35 Mona, sans-serif; margin-top: 10px; text-wrap: pretty; }
-  .by { font: 400 14px/20px Mona, sans-serif; color: var(--sub); margin-top: 10px; text-wrap: pretty; }
+  .gist { font: 550 17px/1.35 Mona, sans-serif; margin-top: 10px; text-wrap: var(--wrap, pretty); }
+  .by { font: 400 14px/20px Mona, sans-serif; color: var(--sub); margin-top: 10px; text-wrap: var(--wrap, pretty); }
+  .tall { line-height: 1.3; }
   .says { margin-top: 10px; }
 
-  /* In short */
+  /* In short. Letters get smaller before a word is broken, see `trim`. */
+  .brief :is(h2, h3) { overflow-wrap: normal; }
+  .brief h2 .high { padding-top: .1em; }
   .brief h2 { font-size: clamp(38px, min(10.4cqi, 19cqh), 118px); font-weight: 900; }
   .brief .gist { font-size: 18px; }
   .two { display: flex; flex-wrap: wrap; gap: 14px 24px; border-top: 1px solid var(--ink); margin-top: 14px; padding-top: 11px; }
@@ -167,16 +183,18 @@
   /* A strip of a picture says nothing. */
   @container (max-height: 44px) { .foot > :global(*) { display: none; } }
   @container (min-height: 308px) { .foot { min-height: min(19.5cqi, 34cqh); } }
+  @container (max-width: 224px) { .brief h2 { font-size: 30px; } }
   @container (max-width: 400px) { .two > div { flex-basis: 100%; } }
   @container (min-width: 620px) and (max-height: 300px) {
     .brief { display: grid; grid-template-columns: 1.7fr 1fr; gap: 0 28px; align-content: start; }
-    .brief h2 { font-size: clamp(38px, 7cqi, 90px); }
+    .brief h2 .high { padding-top: .1em; }
+  .brief h2 { font-size: clamp(38px, 7cqi, 90px); }
     .two { flex-direction: column; flex-wrap: nowrap; gap: 12px; margin: 0; padding: 0 0 0 24px; border: 0; border-left: 1px solid var(--ink); }
     .two > div { flex: none; }
   }
 
   /* All of it */
-  .full { padding-bottom: 32px; }
+  .full { min-height: calc(100cqh / var(--fill, 1)); display: flex; flex-direction: column; padding-bottom: 32px; }
   header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 18px 0 10px; border-bottom: 5px solid var(--ink); }
   header h3 { font-size: 34px; font-weight: 800; white-space: nowrap; }
   .front { border-bottom: 1px solid var(--ink); }
@@ -187,9 +205,7 @@
   .body { margin-top: 16px; }
   .body p + p { margin-top: .55em; }
   .columns { columns: 2; column-gap: 28px; }
-  /* Side by side, lines lie at the same height. */
   .columns p { break-inside: avoid; }
-  .columns p + p { text-indent: 1.3em; margin: 0; }
   .wide { display: grid; grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr); gap: 0 28px; }
   .side { min-width: 0; border-left: 1px solid var(--ink); padding-left: 28px; }
   .side article { padding: 16px 0 22px; }
@@ -203,7 +219,7 @@
   .more { display: flex; flex-wrap: wrap; gap: 0 32px; }
   .more article { flex: 1 1 260px; min-width: 0; padding: 14px 0 20px; border-bottom: 1px solid var(--line); }
   .more article h3 { font-size: 31px; }
-  footer { padding-top: 24px; display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; }
+  footer { margin-top: auto; padding-top: 24px; display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; }
   footer h2 { font-size: 46px; }
   footer p { font: 400 16px/24px Mona, sans-serif; }
   @container (max-width: 480px) { header span { display: none; } }
