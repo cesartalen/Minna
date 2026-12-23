@@ -46,7 +46,14 @@ export interface Entries {
   // Each piece has props of its own, so their type is left open.
   piece: View<any>;
   layout: View<{ page: Page }>;
-  form: View<{ sheet: Sheet; w: number; h: number }> & { fits?(notes: Note[]): boolean; least?: [w: number, h: number] };
+  form: View<{ sheet: Sheet; w: number; h: number }> & {
+    fits?(notes: Note[]): boolean;
+    /** The smallest comfortable size, heading included. */
+    least?: [w: number, h: number];
+    /** What it shows at which size, smallest first, by the `w` and `h` it is given: [["Headline", 0, 0], ["Front page", 480, 458]].
+     *  The page tells it while a border is pulled, and lets no sheet fall to a smaller one when a note opens beside it. */
+    sizes?: [title: string, w: number, h: number][];
+  };
   /** `key`: "Ctrl z", "Alt Shift ArrowLeft", "/". */
   command: { id: string; title: string; key?: string; run(arg?: unknown): void };
   look: { id: string; title: string; vars?: Record<string, string>; dark?: Record<string, string>; values?: Partial<LookValues> };
