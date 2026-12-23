@@ -24,14 +24,30 @@
     clearTimeout(rest);
     rest = setTimeout(() => {
       whole(box);
-      if (box.scrollTop !== (app.remembered[key] ?? 0)) remember(key, Math.round(box.scrollTop) || null);
+      const was = app.remembered[key] as Place | undefined;
+      if (Math.abs(box.scrollTop - (was?.[0] ?? 0)) >= 1) remember(key, box.scrollTop ? place(box) : null);
     }, 100);
   }
+  /** How far down, and the first note there with its distance to the top: what is above it is not always drawn, nor as high as before. */
+  type Place = [top: number, note: string, away: number];
+  const away = (box: HTMLElement, e: Element) => (e.getBoundingClientRect().top - box.getBoundingClientRect().top) / (box.getBoundingClientRect().height / box.offsetHeight || 1);
+  const marks = (box: HTMLElement) => [...box.querySelectorAll<HTMLElement>("[data-note]")].filter((e) => !e.closest("[data-over]"));
+  function place(box: HTMLElement): Place {
+    const first = marks(box).find((e) => away(box, e) >= 0);
+    return [Math.round(box.scrollTop), first?.dataset.note ?? "", first ? Math.round(away(box, first)) : 0];
+  }
   function back(box: HTMLElement) {
-    const top = Number(untrack(() => app.remembered[key]) ?? 0);
-    if (top) box.scrollTop = top;
+    const was = untrack(() => app.remembered[key]) as Place | undefined;
+    let drawn: typeof rest;
+    if (was) {
+      box.scrollTop = was[0];
+      drawn = setTimeout(() => {
+        const off = marks(box).filter((e) => e.dataset.note === was[1]).map((e) => away(box, e) - was[2]);
+        if (off.length) box.scrollTop += off.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+      }, 60);
+    }
     untrack(() => onmove?.(box));
-    return () => clearTimeout(rest);
+    return () => (clearTimeout(rest), clearTimeout(drawn));
   }
 </script>
 

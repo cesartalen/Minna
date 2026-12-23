@@ -15,7 +15,6 @@ async function start(options = {}) {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(app.url, { timeout: 30_000 });
   await page.locator("[data-leaf=rest] [data-note]").first().waitFor();
-  await page.evaluate(() => { while (String(minna.get("command", "open").run).includes("Opening ")) minna.drop(minna.get("command", "open")); });
   await rest();
 }
 beforeEach(() => start());
@@ -36,7 +35,7 @@ const shape = () =>
   });
 const TODAY = "row(col(news,diary),col(italian,house,rest))";
 const box = (id) => sheet(id).boundingBox();
-const boxes = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll(".stage > [data-leaf]")].map((e) => [e.dataset.leaf, Object.values(e.getBoundingClientRect().toJSON()).map(Math.round).join()])));
+const boxes = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[aria-label="The page"] > [data-leaf]')].map((e) => [e.dataset.leaf, Object.values(e.getBoundingClientRect().toJSON()).map(Math.round).join()])));
 const steps = () => page.evaluate(() => minna.app.steps.length);
 const undo = async () => { await page.evaluate(() => minna.undo()); await rest(); };
 const focused = () => page.evaluate(() => document.activeElement.closest("[data-leaf]")?.dataset.leaf);
@@ -75,7 +74,7 @@ test("a sheet is dragged to every side, the middle and the heading, and the card
 });
 
 test("along the whole edge of the page", async () => {
-  const s = await page.locator(".stage").boundingBox();
+  const s = await page.getByRole("group", { name: "The page", exact: true }).boundingBox();
   const g = await grip("diary").boundingBox();
   await page.mouse.move(g.x + 60, g.y + 20);
   await page.mouse.down();
@@ -97,15 +96,14 @@ test("Escape puts it back, and a click is still a click", async () => {
   assert.match(await card().innerText(), /Boiler service\nto the right of News/);
   await release();
   assert.equal(await shape(), "row(col(row(news,Boiler service),diary),col(italian,house,rest))");
-  assert.equal(await page.evaluate(() => minna.app.pick), null, "the row was not pressed");
+  assert.equal(await page.locator(".beside").count(), 0, "the row was not pressed");
   await undo();
   await row.click();
-  assert.ok(await page.evaluate(() => minna.app.pick));
+  await page.locator("section.beside").waitFor();
 });
 
 test("a page dropped on a page is copied, and the original stays", async () => {
-  await page.evaluate(() => document.querySelector("nav button:nth-of-type(2)").setAttribute("data-drag", "page:lisbon"));
-  await hold(page.locator("[data-drag='page:lisbon']"), "news", [0.95, 0.5]);
+  await hold(page.locator("[data-drag='page:lisbon']").first(), "news", [0.95, 0.5]);
   assert.equal(await card().innerText(), "Back to Lisbon\na copy of its sheet, to the right of News");
   await release();
   assert.equal(await shape(), "row(col(row(news,A week in Lisbon),diary),col(italian,house,rest))");
@@ -180,13 +178,15 @@ test("the keyboard: to a sheet, moving it, sizing it, filling, taking away", asy
 });
 
 test("a note lies beside the page, a chain of them goes back, and closing restores the page and the focus", async () => {
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await rest();
   const exact = await boxes();
   const row = sheet("house").locator("[data-note]").first();
   await row.focus();
   await page.evaluate(() => minna.run("open", "The house/Boiler service"));
   await rest();
   assert.deepEqual(await boxes(), exact, "the page has not moved");
-  const heading = page.locator(".beside h2");
+  const heading = page.locator("section.beside header h2");
   assert.equal(await heading.innerText(), "Boiler service");
   await page.evaluate(() => minna.run("open", "The house/Paint colours"));
   await rest();
@@ -205,6 +205,7 @@ test("a note lies beside the page, a chain of them goes back, and closing restor
 });
 
 test("a note takes its place beside only when every sheet keeps its size and place", async () => {
+  await page.evaluate(() => minna.changePage("Lists", (p) => p.root.kids.forEach((col) => col.kids.forEach((l) => { l.tabs[0].form = "list"; }))));
   const setup = (x) => page.evaluate((x) => { const { mount } = minna.get("form", "list"); minna.add("form", { id: "list", title: "List", mount, fits: () => true, sizes: [["Few", 0, 0], ["All", x, 100]] }); }, x);
   await page.setViewportSize({ width: 1900, height: 1000 });
   await setup(300);
@@ -237,7 +238,7 @@ test("what is chosen is counted, drawn a thread to, and Only these gives its roo
   assert.equal(await sheet("house").locator(".count").count(), 0, "not where it was chosen");
   await sheet("diary").locator(".count button").or(sheet("diary").locator(".count b")).last().click();
   await rest(800);
-  assert.ok((await page.locator(".stage > svg path").count()) > 0);
+  assert.ok((await page.locator("[aria-label='The page'] > svg path").count()) > 0);
   await page.evaluate(() => { minna.app.pick = { ...minna.app.pick, only: true }; });
   await rest();
   assert.equal((await box("news")).height, 42);
@@ -247,7 +248,7 @@ test("what is chosen is counted, drawn a thread to, and Only these gives its roo
   assert.deepEqual(await boxes(), exact);
   await page.keyboard.press("Escape");
   await rest();
-  assert.equal(await page.locator("[data-lit], .stage > svg path").count(), 0);
+  assert.equal(await page.locator("[data-lit], [aria-label='The page'] > svg path").count(), 0);
 });
 
 test("the sheet's menu: colour, sharing, its own place, a copy, another page", async () => {

@@ -139,7 +139,7 @@ export interface Border {
   px: [number, number];
   min: [number, number];
 }
-export interface Laid { at: Record<string, Rect>; borders: Border[]; h: number }
+export interface Laid { at: Record<string, Rect>; borders: Border[]; w: number; h: number }
 
 const roomy: Least = () => [260, 200];
 
@@ -169,7 +169,7 @@ export function share(space: number, size: number[], min: number[]): number[] {
  * rows wrap and the page grows, so nothing is squeezed. A leaf in `shut` is only its heading, `head` high.
  */
 export function layout(root: Node | null, W: number, H: number, least: Least = roomy, shut?: { ids: Set<string>; head: number }): Laid {
-  const out: Laid = { at: {}, borders: [], h: H };
+  const out: Laid = { at: {}, borders: [], w: W, h: H };
   if (!root) return out;
   const closed = (n: Node): boolean => !!shut && leaves(n).every((l) => shut.ids.has(l.id));
 

@@ -54,6 +54,7 @@ function settle(el: HTMLElement, deps: unknown[], fit: (quick: boolean) => void)
 
 const find = (el: Element, what: string) => [...el.querySelectorAll<HTMLElement>(what)];
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const overflows = (el: Element) => el.scrollHeight > el.clientHeight + 1;
 
 // ------------------------------------------------------------------ brief: whole things only
@@ -153,7 +154,7 @@ export const grow =
         if (fits(middle)) low = middle;
         else high = middle;
       }
-      fits(Math.floor(low));
+      fits(Math.floor(low * 0.98)); // a word that only just fits is broken by the rounding
       // Even the smallest letters may be too many: then as many whole lines as there is room for.
       text.style.overflowWrap = "";
       const line = parseFloat(getComputedStyle(text).lineHeight);
@@ -177,7 +178,8 @@ export const fill =
   (text) => {
     const box = text.parentElement!;
     const extra = find(text, "[data-more]");
-    return settle(text, deps, () => {
+    return settle(text, deps, (quick) => {
+      if (quick) return unclip(box);
       text.style.zoom = "";
       for (const e of extra) e.hidden = true;
       if (!overflows(box)) {
@@ -193,7 +195,7 @@ export const fill =
   };
 
 /**
- * Never half a line at the foot of what scrolls: at rest, a last line that would be cut is left out.
+ * Never half a line where it scrolls: at rest, a line that would be cut at the foot is left out, and one at the top is moved in or out.
  * Text side by side does not share its lines, so each `data-column` ends where it suits it.
  */
 export function whole(box: HTMLElement) {
@@ -206,6 +208,7 @@ export function whole(box: HTMLElement) {
     const scale = r.height / e.offsetHeight || 1;
     if (!box.scrollTop && r.top + 90 * scale < edge.bottom && r.bottom > edge.bottom) e.style.height = `${(edge.bottom - r.top) / scale}px`;
   }
+  if (box.scrollTop && !box.querySelector("[data-over]")) evenTop(box, edge);
   if (box.scrollHeight - box.scrollTop - box.clientHeight < 3) return;
   const columns = find(box, "[data-column]").filter((e) => e.getBoundingClientRect().bottom > edge.bottom);
   for (const area of [...columns, box]) {
@@ -218,28 +221,44 @@ export function whole(box: HTMLElement) {
 export function unclip(box: HTMLElement) {
   for (const e of [box, ...find(box, "[data-column]")]) if (e.style.clipPath) e.style.clipPath = "";
 }
+const evened = new WeakMap<Element, number>();
+/** Moves a line that is cut at the top in or out, whichever is nearer. Once only, since two columns may never agree. */
+function evenTop(box: HTMLElement, edge: DOMRect) {
+  if (Math.abs((evened.get(box) ?? -9) - box.scrollTop) < 2) return;
+  const cut = linesIn(box, edge.top - 90, edge.top + 90).find(([top, bottom]) => top < edge.top - 1 && bottom > edge.top + 1);
+  if (!cut) return;
+  const [above, below] = [cut[0] - edge.top - 4, cut[1] - edge.top + 2];
+  const top = box.scrollTop + (-above < below ? above : below) / (edge.height / box.offsetHeight);
+  evened.set(box, top);
+  box.scrollTo({ top, behavior: calm() ? "instant" : "smooth" });
+}
 /** Where to end so that no line is cut. */
 function lastLine(area: HTMLElement, edge: number, not: HTMLElement[]) {
-  const near = edge - 160;
+  const near = edge - 260;
+  const lines = linesIn(area, near, edge, not);
+  let y = edge;
+  while (y > near) {
+    const cut = lines.filter(([top, bottom]) => top < y && bottom > (y < edge ? y + 1 : y - 6)); // nor one that touches the edge
+    if (!cut.length) return y;
+    y = Math.min(...cut.map(([top]) => top)) - 3;
+  }
+  return edge; // letters larger than this
+}
+/** The lines of text that are seen between two heights, but not those inside `not`. */
+function linesIn(area: HTMLElement, from: number, till: number, not: HTMLElement[] = []) {
   const lines: [top: number, bottom: number][] = [];
-  const add = (r: DOMRect, slack: number) => r.bottom > near && r.top < edge && lines.push([r.top + slack * 2, r.bottom - slack]);
+  const add = (r: DOMRect, slack: number) => r.bottom > from && r.top < till && lines.push([r.top + slack * 2, r.bottom - slack]);
   const walk = document.createTreeWalker(area, NodeFilter.SHOW_TEXT);
   const range = new Range();
   while (walk.nextNode()) {
     const text = walk.currentNode as Text;
     const around = text.parentElement!.getBoundingClientRect();
-    if (!text.data.trim() || around.top > edge || around.bottom < near || not.some((e) => e.contains(text))) continue;
+    if (!text.data.trim() || around.top > till || around.bottom < from || not.some((e) => e.contains(text))) continue;
     range.selectNodeContents(text);
     for (const r of range.getClientRects()) add(r, r.height * 0.08); // lines are taller than their letters
   }
   for (const e of find(area, "[data-whole]")) add(e.getBoundingClientRect(), 0);
-  let y = edge;
-  for (let i = 0; i < 8; i++) {
-    const cut = lines.filter(([top, bottom]) => top < y && bottom > (i ? y + 1 : y - 6)); // nor one that touches the edge
-    if (!cut.length) return y;
-    y = Math.min(...cut.map(([top]) => top)) - 3;
-  }
-  return edge;
+  return lines;
 }
 
 /** Scrolls until `to` is `room` below the top. What is drawn on the way may move it, so it looks again when it is there. */
@@ -249,7 +268,7 @@ export function jump(to: HTMLElement, room = 0) {
     const [a, b] = [to.getBoundingClientRect(), box.getBoundingClientRect()];
     return (a.top - b.top) / (b.height / box.offsetHeight || 1) - room;
   };
-  const near = Math.abs(away()) < 3 * box.clientHeight && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const near = Math.abs(away()) < 3 * box.clientHeight && !calm();
   const again = () => Math.abs(away()) > 2 && box.scrollBy({ top: away(), behavior: "instant" });
   box.addEventListener("scrollend", () => (again(), setTimeout(again, 80)), { once: true });
   box.scrollBy({ top: away(), behavior: near ? "smooth" : "instant" });

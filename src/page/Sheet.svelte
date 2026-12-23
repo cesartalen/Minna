@@ -34,7 +34,12 @@
   const many = $derived(leaf.tabs.length > 1);
   const alone = $derived(!beside && page.root?.t === "leaf");
   const before = $derived(beside ? open.trail?.at(-1) : undefined);
-  const noted = $derived(notes.get(sheet.note ?? ""));
+  /** What sort of thing it is, quieter after its name. */
+  const kin = $derived.by(() => {
+    const note = notes.get(sheet.note ?? "");
+    if (note && form?.id === "note") return notes.partOf(note)?.title ?? "Not placed yet";
+    return !sheet.part && form && form.title !== nameOf(sheet) ? form.title : "";
+  });
 
   // The name comes first. The control beside it gets shorter, then becomes a picture.
   const title = $derived(many ? leaf.tabs.map(nameOf).join("") : alone && nameOf(sheet) === pageName(page) ? "" : nameOf(sheet));
@@ -73,11 +78,14 @@
   /** Marks whatever carries data-note, also inside a plugin's own form. */
   function marks(el: HTMLElement) {
     let was: Pick | null = null;
+    const { id } = leaf;
     const mark = () => {
       const { pick } = app;
       const chosen = new Set(pick && !itself(sheet, pick) ? pick.notes : []);
       for (const e of el.querySelectorAll<HTMLElement>("[data-note]")) e.toggleAttribute("data-lit", chosen.has(e.dataset.note!));
       strong = !!el.querySelector("[data-panel]");
+      if (el.querySelector("[data-lit]")) stage.answering.add(id);
+      else stage.answering.delete(id);
       count();
       if (pick && pick !== was && pick.from !== sheet.id) {
         const all = lits(el);
@@ -90,6 +98,7 @@
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ["data-note", "data-panel"] });
     el.addEventListener("scroll", count, { capture: true, passive: true });
     return () => {
+      stage.answering.delete(id);
       observer.disconnect();
       clearTimeout(wait);
     };
@@ -152,7 +161,7 @@
           </div>
         {:else if title}
           <h2 class={{ slim: at.w - title.length * 8.6 < (sheet.part ? 94 : 62) }}>{title}</h2>
-          {#if noted && at.w - title.length * 8.6 > 260}<span class="part">{notes.partOf(noted)?.title}</span>{/if}
+          {#if kin && at.w - title.length * 8.6 - kin.length * 7.4 > 200}<span class="part">{kin}</span>{/if}
         {/if}
         {#if said.count}
           <span class="count"><b aria-label="{said.count} belong to it">{said.count}</b>{#if said.more}<button class="link" onclick={more}>{said.more}</button>{/if}</span>

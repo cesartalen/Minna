@@ -3,7 +3,7 @@
   import { zoom } from "../state.svelte.ts";
   import type { Note, Sheet } from "../types.ts";
   import { date, today } from "../ui.ts";
-  import { lift, notesOf, placed, to } from "./about.ts";
+  import { lift, notesOf, picked, placed, to } from "./about.ts";
   import Brief from "./Brief.svelte";
   import Empty from "./Empty.svelte";
   import { letters, level, rove } from "./fit.ts";
@@ -21,7 +21,7 @@
   const paper = $derived(all.length > 0 && all.every((n) => n.kind === "news"));
   const day = $derived(paper ? notesOf(sheet)[0]!.date : today());
   const edition = $derived(paper ? all.filter((n) => n.date === day) : all);
-  const top = $derived(lead(edition));
+  const top = $derived(size !== "full" && edition[0] && picked(edition[0]) ? edition[0] : lead(edition));
   const rest = $derived([...edition, ...(paper ? all.filter((n) => n.date !== day) : [])].filter((n) => n !== top));
 
   const text = $derived(top && notes.text(top.id));
@@ -163,7 +163,9 @@
   .two > div { flex: 1 1 calc(50% - 12px); padding-top: var(--air, 0px); }
   .two h3 { font-size: clamp(23px, 4.4cqi, 34px); font-weight: 800; }
   /* The picture takes whatever room is left, out to the edges. */
-  .foot { flex: 1 1 0; min-height: 0; display: flex; margin: 14px calc(-1 * var(--p)) calc(var(--p) * -.7); }
+  .foot { flex: 1 1 0; min-height: 0; display: flex; container-type: size; margin: 14px calc(-1 * var(--p)) calc(var(--p) * -.7); }
+  /* A strip of a picture says nothing. */
+  @container (max-height: 44px) { .foot > :global(*) { display: none; } }
   @container (min-height: 308px) { .foot { min-height: min(19.5cqi, 34cqh); } }
   @container (max-width: 400px) { .two > div { flex-basis: 100%; } }
   @container (min-width: 620px) and (max-height: 300px) {

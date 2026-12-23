@@ -159,3 +159,25 @@ test("ready-made layouts keep every sheet", () => {
   const { at } = t.layout(t.even(today), 1001, 740);
   assert.deepEqual([at.news.w, at.italian.w], [500, 500]);
 });
+
+test("letting go: everything that was there is still there, once", () => {
+  const load = (from, sheet = null) => ({ root: sheet ? leaf("own") : t.find(today, from), from, sheet });
+  assert.equal(shape(t.land(today, load("rest"), { id: "news", at: "swap" })), "row(col(rest,diary),col(italian,house,news))");
+  assert.equal(shape(t.land(today, load("rest"), { at: "top" })), "col(rest,row(col(news,diary),col(italian,house)))");
+  const shared = t.land(today, load("rest"), { id: "news", at: "with" });
+  assert.equal(shape(shared), "row(col(news,diary),col(italian,house))");
+  assert.deepEqual(t.find(shared, "news").tabs.map((s) => s.id), ["news.0", "rest.0"]);
+  assert.equal(shape(t.land(shared, { root: { ...leaf("own"), tabs: [{ id: "rest.0" }] }, from: "news", sheet: "rest.0" }, { id: "house", at: "left" })), "row(col(news,diary),col(italian,row(own,house)))");
+  assert.equal(t.land(null, load("rest"), { at: "all" }).id, "rest");
+  for (let i = 0; i < 300; i++) {
+    const n = t.neat(tree());
+    const all = t.leaves(n);
+    if (all.length < 2) continue;
+    const [a, b] = [one(all), one(all)];
+    if (a === b) continue;
+    const to = t.land(n, { root: a, from: a.id, sheet: null }, { id: b.id, at: one([...SIDES, "swap", "with"]) });
+    valid(to);
+    const sheets = (n) => t.leaves(n).flatMap((l) => l.tabs.map((s) => s.id)).sort();
+    assert.deepEqual(sheets(to), sheets(n));
+  }
+});

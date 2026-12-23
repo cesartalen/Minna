@@ -1,4 +1,5 @@
 import { tick } from "svelte";
+import { SvelteSet } from "svelte/reactivity";
 import type { Json, NoteId } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { run } from "../registry.svelte.ts";
@@ -34,6 +35,8 @@ class Stage {
   size = $state.raw<[w: number, h: number]>([1000, 700]);
   /** The leaf that has just been put down or asked for, which flashes. */
   flash = $state.raw<string | null>(null);
+  /** The sheets with something in them that belongs to what is chosen, by leaf id. Told by the sheets themselves. */
+  answering = new SvelteSet<string>();
 }
 export const stage = new Stage();
 
@@ -109,7 +112,7 @@ export function keepNote() {
   say(`${nameOf(tree.shown(beside))} stays on ${pageName(openPage())}.`, undoing);
   void focus(beside.id);
 }
-const undoing = { title: "Undo", run: () => run("undo") };
+export const undoing = { title: "Undo", run: () => run("undo") };
 
 // ------------------------------------------------------------------ one sheet
 
