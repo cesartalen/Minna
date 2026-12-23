@@ -122,6 +122,17 @@ test("back to the page before, however one came here, and what a page is about g
   assert.deepEqual([sheet().data, app.opened], [{ part: "italian" }, "form:quiz"]);
   go("form:quiz");
   assert.equal(sheet().data, undefined, "asked for again, about nothing");
+  go("form:quiz", { part: "italian" });
+  go("part:news");
+  go(null);
+  assert.deepEqual([app.page, sheet().data], ["form:quiz", { part: "italian" }], "and back again with it");
+  for (const trail of [["today"], "x", 3, [null, { page: "gone" }]]) {
+    state.remember("trail", trail);
+    go(null);
+    assert.equal(app.page, "today");
+    go("part:diary");
+    go("form:quiz", { part: "italian" });
+  }
   go("form:write");
   for (const page of ["form:quiz", "part:diary", "today", "today"]) {
     go(null);

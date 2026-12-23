@@ -15,11 +15,19 @@ const due = new Map<Work, boolean>();
 const waiting = new Set<Work>();
 const took = new WeakMap<Work, number>();
 let rest: ReturnType<typeof setTimeout> | undefined;
+let frame = 0;
+function rested() {
+  for (const work of waiting) {
+    took.delete(work);
+    soon(work, true);
+  }
+  waiting.clear();
+}
 function run() {
   const start = performance.now();
   for (const [work, late] of due) {
     const from = performance.now();
-    const budget = took.has(work) ? BUDGET : FIRST;
+    const budget = late || took.has(work) ? BUDGET : FIRST;
     due.delete(work);
     flushSync(() => work(late));
     void document.body.offsetHeight; // what the browser has to do for it counts too
@@ -32,13 +40,9 @@ export function soon(work: Work, late = false) {
   if (took.get(work)! > LONG) {
     waiting.add(work);
     clearTimeout(rest);
-    rest = setTimeout(() => {
-      for (const work of waiting) {
-        took.delete(work);
-        soon(work, true);
-      }
-      waiting.clear();
-    }, REST);
+    cancelAnimationFrame(frame);
+    // A long frame is no rest: what the hand did meanwhile is told before the next one.
+    rest = setTimeout(() => (frame = requestAnimationFrame(rested)), REST);
     return;
   }
   if (!due.size) requestAnimationFrame(run);

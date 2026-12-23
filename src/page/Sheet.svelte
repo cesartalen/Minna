@@ -1,5 +1,10 @@
+<script module lang="ts">
+  /** Those in sight that are not filled yet. */
+  const first = new Set<object>();
+</script>
+
 <script lang="ts">
-  import { untrack, type Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
   import Slot from "../Slot.svelte";
@@ -21,10 +26,11 @@
    * One leaf of a page, drawn by any layout: its frame, heading, menus, tabs, colour, form, the marks on what belongs to
    * what is chosen, and their number in the heading. It lies at `at` in the nearest positioned box, in pixels, heading included.
    *   <Sheet {leaf} at={{ x, y, w, h, z }}>…</Sheet>   children lie on top, for handles to size it by
+   * `unseen`: nobody can read it now, so its form keeps the size it had until somebody can.
    * In the page it is `[data-leaf="<id>"]`, its heading `[data-drag="leaf:<id>"]`.
    * A form can put `data-panel` on its outermost element: then the whole sheet, with its heading, is a strong colour with white text.
    */
-  let { leaf, at, beside = false, inert = false, children }: { leaf: Leaf; at: Rect & { z?: number }; beside?: boolean; inert?: boolean; children?: Snippet } = $props();
+  let { leaf, at, beside = false, unseen = false, inert = false, children }: { leaf: Leaf; at: Rect & { z?: number }; beside?: boolean; unseen?: boolean; inert?: boolean; children?: Snippet } = $props();
   const sheet = $derived(shown(leaf));
   const form = $derived(formOf(sheet));
   const open = $derived(opened());
@@ -48,14 +54,30 @@
   /** Somebody has just gone to the page that this sheet is, which is told once. */
   const fresh = $derived(app.opened === sheet.id);
   $effect(() => {
-    if (fresh && drawn) app.opened = "";
+    if (fresh && drawn) void tick().then(() => (app.opened = "")); // not before the form has been made
   });
   /** The page shows at once with its headings, and the sheets are filled in while they fade in. */
   let drawn = $state(false);
+  const fillIn = () => soon(make);
+  const make = () => (drawn = true);
+  // What is in sight comes first, and what is not is ready before anybody gets there.
+  $effect(() => {
+    if (drawn) return;
+    if (!unseen) {
+      const me = {};
+      first.add(me);
+      requestAnimationFrame(fillIn);
+      return () => first.delete(me); // filled, or gone
+    }
+    let timer = setTimeout(function later() {
+      if (first.size) timer = setTimeout(later, 100);
+      else fillIn();
+    }, 400);
+    return () => clearTimeout(timer);
+  });
   /** Whoever comes back before it has faded away finds it as new, not as it was left. */
   let visit = $state(0);
   let left = false;
-  requestAnimationFrame(() => soon(() => (drawn = true)));
 
   /** Unlike Svelte's own `fade` it does not ask for the opacity now, which would lay out the whole page once more. */
   const fade = (_: Element, duration: number) => ({ duration: calm.current ? 0 : duration, css: (t: number) => `opacity: ${t}` });
@@ -71,17 +93,18 @@
   let inner = $state.raw(untrack(room_));
   const follow = (late: boolean) => {
     // Its turn may come while the sheet fades away.
-    if (left || at.h <= head() + 1) return;
+    if (left || unseen || at.h <= head() + 1) return;
     inner = room_();
     // Set anew after it has only been scaled, it comes forward instead of jumping.
     if (late && !calm.current) body.animate({ opacity: [0.5, 1] }, { duration: 220, easing: "ease-out" });
   };
   $effect(() => {
     const { w, h } = room_();
+    if (unseen) return;
     untrack(() => (w !== inner.w || h !== inner.h) && soon(follow));
   });
 
-  let strong = $state(false);
+  let strong = $state(untrack(() => !!form?.panel?.(sheet, at.w, at.h - head())));
   let said = $state.raw<Answer>({ count: 0, more: "" });
   let body: HTMLElement;
   let wait: ReturnType<typeof setTimeout> | undefined;
@@ -102,7 +125,7 @@
       const { pick } = app;
       const chosen = new Set(pick && !itself(sheet, pick) ? pick.notes : []);
       for (const e of el.querySelectorAll<HTMLElement>("[data-note], [data-lit]")) e.toggleAttribute("data-lit", chosen.has(e.dataset.note!));
-      strong = !!el.querySelector("[data-panel]");
+      if (drawn) strong = !!el.querySelector("[data-panel]");
       if (el.querySelector("[data-lit]")) stage.answering.add(id);
       else stage.answering.delete(id);
       count();
@@ -171,7 +194,10 @@
   style:z-index={at.z}
   onoutrostart={() => (left = true)}
   onintrostart={() => {
-    if (left) visit++;
+    if (left) {
+      visit++;
+      if (sheet.id === app.page) app.opened = sheet.id; // it was told to the one that has gone
+    }
     left = false;
   }}
   in:fade={300}
@@ -214,7 +240,7 @@
           <button class="tool keep" onclick={keepNote}>Keep it here</button>
           <button class="tool sq" aria-label={open.wide ? "Beside the page" : "Fill the page"} title={open.wide ? "Beside the page (F)" : "Fill the page (F)"} onclick={() => fill(leaf.id)}><Icon of="fill" /></button>
           <button class="tool sq" aria-label="Close this note" title="Close (Escape)" onclick={closeNote}><Icon of="close" /></button>
-        {:else}
+        {:else if drawn}
           {#if !tight && !filled && !(alone && page.layout === "tidy")}
             <button class="tool sq hov" aria-label="Fill the page" title="Fill the page (F)" onclick={() => fill(leaf.id)}><Icon of="fill" /></button>
           {/if}
@@ -286,6 +312,8 @@
 
   /* While something is pulled, what has not been set anew yet follows its frame as a picture of itself. */
   :global(:not(.still)) > section .body { scale: none !important; }
+  /* As a layer of its own it is stretched, not drawn anew in each frame, which takes ten times as long. */
+  :global(.still) > section .body { will-change: scale; }
   .body { contain: strict; transform-origin: 0 0; font-family: var(--face); font-stretch: var(--wide); }
 
   @media (max-width: 760px) {

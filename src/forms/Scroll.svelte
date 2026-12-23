@@ -2,9 +2,9 @@
   import { setContext, untrack, type Snippet } from "svelte";
   import { app, remember } from "../state.svelte.ts";
   import type { Sheet } from "../types.ts";
-  import { now } from "./fit.ts";
+  import { find, now } from "./fit.ts";
   import Form from "./Form.svelte";
-  import { below, fill, unclip, whole } from "./scroll.ts";
+  import { below, evenTop, fill, unclip, whole } from "./scroll.ts";
   /** Everything a form has to say. It remembers where it was, and stops at whole lines. */
   interface Props {
     sheet: Sheet; name: string; w: number; h: number;
@@ -26,43 +26,55 @@
   function onscroll(e: Event) {
     const box = e.currentTarget as HTMLElement;
     unclip(box);
-    hold(box);
+    if (!sought()) hold(box);
     onmove?.(box);
     clearTimeout(rest);
     rest = setTimeout(() => {
       rest = undefined;
+      if (sought()) hold(box); // it is not there any more
       whole(box);
-      if (less) return;
+      evenTop(box);
       const was = app.remembered[key] as Place | undefined;
-      if (Math.abs(box.scrollTop - (was?.[0] ?? 0)) >= 1) remember(key, box.scrollTop ? place(box) : null);
+      if (!less && Math.abs(box.scrollTop - (was?.[0] ?? 0)) >= 1) remember(key, box.scrollTop ? [Math.round(box.scrollTop), held?.note ?? "", held?.away ?? 0] : null);
     }, 100);
   }
   /**
    * What one reads stays where it is when something above it changes. Browsers do that by themselves, but Chromium
-   * does not in what has `container-type`.
+   * does not in what has `container-type`. A note is also found again when it has been drawn anew, or on another visit.
    */
-  let held: { e: HTMLElement; away: number } | undefined;
+  let held: { e?: HTMLElement; note?: string; away: number } | undefined;
+  /** On another visit the note that was held may not be drawn yet. */
+  const sought = () => held?.note && !held.e;
+  /** How far down, and what was held: what is above it is not always drawn, nor as high as before. */
+  type Place = [top: number, note: string, away: number];
   function hold(box: HTMLElement) {
     held = undefined;
     const r = box.getBoundingClientRect();
     if (box.scrollTop)
       // In the first column if there are several, since the others are divided anew at another width.
       for (const [across, share] of [[200, 0.3], [200, 0.45], [r.width * 0.4, 0.3], [r.width * 0.4, 0.45], [r.width * 0.4, 0.6]] as const) {
-        const e = document.elementFromPoint(r.left + across, r.top + r.height * share)?.closest<HTMLElement>("button, p, h3, li");
-        if (e && box.contains(e) && !e.closest("[data-over]")) return void (held = { e, away: below(box, e) });
+        const at = document.elementFromPoint(r.left + across, r.top + r.height * share);
+        const e = at?.closest<HTMLElement>("[data-note]") ?? at?.closest<HTMLElement>("button, p, li");
+        if (e && box.contains(e) && !e.closest("[data-over]")) return void (held = { e, note: e.dataset.note, away: Math.round(below(box, e)) });
       }
   }
   function steady(text: HTMLElement) {
     const box = text.parentElement!;
+    let still: typeof rest;
     const observer = new ResizeObserver(() => {
-      // It may have been drawn anew in another place.
-      const e = held?.e.isConnected ? held.e : held?.e.dataset.note && marks(box).find((m) => m.dataset.note === held!.e.dataset.note);
-      const off = e ? below(box, e) - held!.away : 0;
+      clearTimeout(still);
+      still = setTimeout(() => rest || evenTop(box), 150);
+      const all = held?.e?.isConnected ? [held.e] : held?.note ? find(box, "[data-note]").filter((e) => e.dataset.note === held!.note && !e.closest("[data-over]")) : [];
+      // A note may be in several places.
+      const [off = 0] = all.map((e) => below(box, e) - held!.away).sort((a, b) => Math.abs(a) - Math.abs(b));
       if (Math.abs(off) > 1) box.scrollTop += off;
-      hold(box);
+      if (all.length || !sought()) hold(box);
     });
     observer.observe(text);
-    return () => observer.disconnect();
+    return () => {
+      clearTimeout(still);
+      observer.disconnect();
+    };
   }
   /** Home and End lead to the first and the last of all. The arrow keys' list knows only what is drawn. */
   function onkeydown(e: KeyboardEvent) {
@@ -82,27 +94,13 @@
     };
     go(4);
   }
-  /** How far down, and the first note there with its distance to the top: what is above it is not always drawn, nor as high as before. */
-  type Place = [top: number, note: string, away: number];
-  const marks = (box: HTMLElement) => [...box.querySelectorAll<HTMLElement>("[data-note]")].filter((e) => !e.closest("[data-over]"));
-  function place(box: HTMLElement): Place {
-    const first = marks(box).find((e) => below(box, e) >= 0);
-    return [Math.round(box.scrollTop), first?.dataset.note ?? "", first ? Math.round(below(box, first)) : 0];
-  }
   function back(box: HTMLElement) {
     if (less) return;
-    const was = untrack(() => app.remembered[key]) as Place | undefined;
-    let again: typeof rest;
-    box.scrollTop = was?.[0] ?? 0;
-    if (was) {
-      again = setTimeout(() => {
-        const off = marks(box).filter((e) => e.dataset.note === was[1]).map((e) => below(box, e) - was[2]);
-        if (off.length) box.scrollTop += off.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
-      }, 60);
-    }
+    const [top, note, away] = (untrack(() => app.remembered[key]) as Place | undefined) ?? [0, "", 0];
+    box.scrollTop = top;
+    held = { note, away };
     untrack(() => onmove?.(box));
     return () => {
-      clearTimeout(again);
       clearTimeout(rest);
       rest = undefined;
     };
