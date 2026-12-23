@@ -46,6 +46,8 @@
   const many = $derived(new Set([...LATIN, ...has]).size > 30);
 
   const lit = (e: Entry) => !!app.pick && e.refs.some((r) => app.pick!.notes.includes(r.note));
+  /** Drawn even when far away, so that the sheet can go there. */
+  const first = $derived(entries.find(lit));
   const some = $derived([...entries.filter(lit), ...entries.filter((e) => !lit(e))].filter((e) => e.refs.length).slice(0, 60));
 
   let list: HTMLElement | undefined = $state();
@@ -82,7 +84,7 @@
         {#each letters as [c, words] (c)}
           <section data-letter={c} class={{ hit: c === hit }}>
             <h2>{c}</h2>
-            <div>{#each pieces(words, 60) as some, i}<Later height={some.length * 24} now={(!i && early.has(c)) || (!!app.pick && some.some(lit))}>
+            <div>{#each pieces(words, 60) as some, i}<Later height={some.length * 24} now={(!i && early.has(c)) || some.includes(first!)}>
               <div class={{ columns: words.length > 1 }}>
                 {#each some as e (key(e))}
                   <div class="entry" dir="auto">

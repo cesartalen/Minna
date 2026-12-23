@@ -433,6 +433,32 @@ test("what is far away is let go, and the place is kept", async () => {
   }
 });
 
+test("five thousand notes: only what is near is drawn, whatever is chosen, and End leads to the last", async () => {
+  await start([1000, 1]);
+  await show([[1000, 700]]);
+  for (const form of Object.keys(PARTS)) {
+    const box = page.locator(`#${form}-1000x700 .scroll`).first();
+    const count = () => box.evaluate((e) => e.querySelectorAll("*").length);
+    const few = await count();
+    assert.ok(few < 1000, `${form}: ${few} elements`);
+    await box.evaluate((e) => e.querySelector(".text button[tabindex='0']").focus());
+    await page.keyboard.press("End");
+    await page.waitForTimeout(900);
+    const [left, last] = await box.evaluate((e) => [e.scrollHeight - e.scrollTop - e.clientHeight, [...e.querySelectorAll("button:not(:disabled)")].findLast((b) => b.offsetParent) === document.activeElement]);
+    assert.ok(left < 160 && last, `${form}: End stops ${left} from the end, at the last: ${last}`);
+    await page.keyboard.press("Home");
+    await page.waitForTimeout(700);
+    assert.ok((await box.evaluate((e) => e.scrollTop)) < 5, `${form}: Home`);
+    for (const only of [false, true]) {
+      await page.evaluate((only) => (minna.app.pick = { label: "All", notes: minna.notes.all.map((n) => n.id), from: "elsewhere", only }), only);
+      await page.waitForTimeout(400);
+      assert.ok((await count()) < few * 2 + 600, `${form}: ${few} elements, and ${await count()} with everything chosen`);
+    }
+    await page.evaluate(() => (minna.app.pick = null));
+    await page.waitForTimeout(300);
+  }
+});
+
 test("five thousand notes, and a sheet whose border is pulled", async () => {
   await start([1000, 1]);
   await show([[1024, 700], [631, 429], [300, 240]]);

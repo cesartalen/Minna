@@ -88,6 +88,8 @@
 
   const some = $derived(lifted.slice(0, 16));
   const words = $derived(w / zoom() >= 600);
+  /** Drawn even when far away, so that the sheet can go there. */
+  const first = $derived(app.pick && days.find(picked));
   /** Words longer than a line are broken. */
   const narrow = $derived(Math.max(7, Math.floor(((w / zoom() - 48) / 12 - 13) / 6)));
   const long = $derived(w / zoom() < 260 ? 8 : 15);
@@ -128,7 +130,7 @@
       {#each months as [m, own], i (m)}
         <section data-month={m}>
           {#each pieces(own, PIECE) as some, p}
-            <Later height={some.length * 130 + (p ? 0 : 130)} now={i + p < 2 || (!!app.pick && some.some(picked))}>
+            <Later height={some.length * 130 + (p ? 0 : 130)} now={i + p < 2 || some.includes(first!)}>
               {#if !p}<h2>{date(`${m}-01`, { month: "long" })}{#if !thisYear(m)}{" "}<small>{m.slice(0, 4)}</small>{/if}</h2>{/if}
               {#each some as n, j (n.id)}
                 {const k = $derived(inside.get(n.id))}

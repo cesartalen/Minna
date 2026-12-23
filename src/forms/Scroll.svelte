@@ -58,6 +58,24 @@
     observer.observe(text);
     return () => observer.disconnect();
   }
+  /** Home and End lead to the first and the last of all. The arrow keys' list knows only what is drawn. */
+  function onkeydown(e: KeyboardEvent) {
+    if (!e.defaultPrevented || (e.key !== "Home" && e.key !== "End")) return;
+    const box = e.currentTarget as HTMLElement;
+    const end = e.key === "End";
+    const go = (times: number) => {
+      const at = document.activeElement!;
+      box.scrollTo({ top: end ? box.scrollHeight : 0, behavior: "instant" });
+      if (!end) at.scrollIntoView({ block: "nearest", behavior: "instant" });
+      if (!times) return;
+      setTimeout(() => {
+        if (document.activeElement !== at) return; // one has gone on
+        if (end) [...box.querySelectorAll<HTMLElement>("button:not(:disabled)")].findLast((b) => b.offsetParent)?.focus({ preventScroll: true });
+        go(times - 1);
+      }, 80);
+    };
+    go(4);
+  }
   /** How far down, and the first note there with its distance to the top: what is above it is not always drawn, nor as high as before. */
   type Place = [top: number, note: string, away: number];
   const marks = (box: HTMLElement) => [...box.querySelectorAll<HTMLElement>("[data-note]")].filter((e) => !e.closest("[data-over]"));
@@ -81,7 +99,7 @@
 </script>
 
 <Form {ready}>
-  <div class="scroll" tabindex="-1" {onscroll} {@attach back}>
+  <div class="scroll" role="none" tabindex="-1" {onscroll} {onkeydown} {@attach back}>
     <div class="text" {@attach steady} {@attach fill(now(w, h, ready, drawn, ...of), scales)}>{@render children()}</div>
   </div>
 </Form>

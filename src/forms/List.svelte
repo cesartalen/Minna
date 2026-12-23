@@ -30,6 +30,9 @@
     return some.length > 1 ? some.sort(([a], [b]) => at(a) - at(b)) : some.map(([, list]) => ["", list] as [string, Note[]]);
   });
 
+  /** Drawn even when far away, so that the sheet can go there. The others are drawn when one comes to them. */
+  const first = $derived(app.pick && groups.flatMap(([, list]) => list).find(picked));
+
   /** Words longer than a line are broken. */
   const letters = $derived(Math.min(15, Math.floor((w / zoom() - (w / zoom() < 225 ? 40 : 110)) / 10)));
 
@@ -65,7 +68,7 @@
         {#each groups as [name, list], g (name)}
           {#if name}<h2>{name}</h2>{/if}
           {#each pieces(list, 50) as some, i}
-            <Later height={some.length * 62} now={(!g && !i) || (!!app.pick && some.some(picked))}>
+            <Later height={some.length * 62} now={(!g && !i) || some.includes(first!)}>
               {#each some as n (n.id)}
                 <button class="row" data-note={n.id} aria-current={(reads && n === read) || undefined} onclick={() => show(n)}>{@render inside(n)}</button>
               {/each}
