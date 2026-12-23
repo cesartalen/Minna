@@ -78,6 +78,8 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     return once;
   };
   let bye: (() => void) | void;
+  /** What still runs in a plugin that has stopped can no longer show or keep anything. */
+  const alive = <A extends unknown[]>(act: (...args: A) => void) => (...args: A) => void (abort.signal.aborted || act(...args));
 
   const minna: Minna = {
     api: 1,
@@ -100,13 +102,18 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     redo,
     go,
     choose,
-    remember,
-    say,
+    remember: alive(remember),
+    say: alive(say),
     notes,
-    questions,
+    questions: {
+      get ready() { return questions.ready; },
+      get all() { return questions.all; },
+      get known() { return questions.known; },
+      know: alive((known) => questions.know(known, id)),
+    },
     changes,
     log: {
-      append: async (data) => void (await core.logAppend(id, [data])),
+      append: async (data) => (await core.logAppend(id, [data]))[0]!,
       async read() {
         const all: LogEntry[] = [];
         for (;;) {
@@ -133,6 +140,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       say("A plugin did not stop cleanly.", { title: "Reload", run: () => location.reload() });
     }
     abort.abort();
+    questions.know(null, id);
     link?.remove();
   });
   plugins.running = [...plugins.running, id];
