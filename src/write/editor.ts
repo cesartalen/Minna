@@ -533,7 +533,12 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       });
     return out;
   }
-  const marked = (some: ReturnType<typeof within>, k: Mark) => some.every((x) => cut(read(blocks[x.b]!, x.c), x.from, x.to).every((r) => r[k] || !r.t.trim()));
+  /** Spaces between words count for nothing, unless they are all that is chosen. */
+  function marked(some: ReturnType<typeof within>, k: Mark) {
+    const all = some.flatMap((x) => cut(read(blocks[x.b]!, x.c), x.from, x.to));
+    const words = all.filter((r) => r.t.trim());
+    return (words.length ? words : all).every((r) => r[k]);
+  }
   function mark(k: Mark, as = AS[k]) {
     const s = selection();
     if (!s) return;

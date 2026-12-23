@@ -455,6 +455,12 @@ check("a letter that cannot be seen is taken away too, and the name of a picture
   await type("x");
   await same("![a](b.png)x\n");
 });
+check("a chosen space is not bold", async () => {
+  await mount("a b\n");
+  await caret("a|");
+  await key("Shift+ArrowRight");
+  assert.deepEqual(await page.evaluate(() => E.about().marks), []);
+});
 check("undo with the keys on a box: they still reach the text afterwards", async () => {
   await mount("- [ ] a\n");
   await caret("a|");
