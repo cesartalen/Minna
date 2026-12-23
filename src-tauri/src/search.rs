@@ -221,8 +221,7 @@ impl Words {
     }
 
     /// The words of a text as the database has them, and the bytes they stand at.
-    fn split(&mut self, db: &Connection, t: &str) -> R<Vec<((usize, usize), String)>> {
-        let mut out = vec![];
+    fn each(&mut self, db: &Connection, t: &str, mut f: impl FnMut(usize, usize, &str)) -> R<()> {
         let mut word = String::new();
         let mut from = 0;
         for (i, c) in t.char_indices() {
@@ -237,13 +236,22 @@ impl Words {
                     }
                     word.push(c);
                 }
-                None if !word.is_empty() => out.push(((from, i), std::mem::take(&mut word))),
+                None if !word.is_empty() => {
+                    f(from, i, &word);
+                    word.clear();
+                }
                 None => {}
             }
         }
         if !word.is_empty() {
-            out.push(((from, t.len()), word));
+            f(from, t.len(), &word);
         }
+        Ok(())
+    }
+
+    fn split(&mut self, db: &Connection, t: &str) -> R<Vec<((usize, usize), String)>> {
+        let mut out = vec![];
+        self.each(db, t, |from, to, w| out.push(((from, to), w.to_string())))?;
         Ok(out)
     }
 
@@ -542,10 +550,15 @@ fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Optio
         let score = score(db, words, all, &said)?;
         if score > best.0 {
             let at = format::Finder::new(&text).find(&quote);
+            // As the note has it, with its own capitals.
+            let own = |[a, b]: Range| {
+                let units: Vec<u16> = text.encode_utf16().skip(a).take(b - a).collect();
+                String::from_utf16_lossy(&units)
+            };
             best = (
                 score,
                 Some(Place {
-                    text: quote,
+                    text: at.map_or(quote, own),
                     at,
                     question: None,
                 }),
@@ -573,11 +586,13 @@ fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Optio
 
 /// How many of the words asked for a text has.
 fn score(db: &Connection, words: &mut Words, all: &[Wanted], text: &str) -> R<usize> {
-    let own = words.split(db, text)?;
-    Ok(all
-        .iter()
-        .filter(|w| own.iter().any(|(_, t)| w.is(t)))
-        .count())
+    let mut has = vec![false; all.len()];
+    words.each(db, text, |_, _, word| {
+        for (has, w) in has.iter_mut().zip(all) {
+            *has = *has || w.is(word);
+        }
+    })?;
+    Ok(has.into_iter().filter(|h| *h).count())
 }
 
 /// The sentence to show, at most 300 letters around the first word that matched, and where such words are in it.

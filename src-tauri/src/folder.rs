@@ -286,3 +286,7 @@ pub mod sample {
         all
     }
 }
+
+#[cfg(test)]
+#[path = "demo_test.rs"]
+mod demo;
