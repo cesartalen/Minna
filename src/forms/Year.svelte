@@ -89,6 +89,7 @@
   const some = $derived(lifted.slice(0, 16));
   const words = $derived(w / zoom() >= 600);
   /** Words longer than a line are broken. */
+  const narrow = $derived(Math.max(7, Math.floor(((w / zoom() - 48) / 12 - 13) / 6)));
   const long = $derived(w / zoom() < 260 ? 8 : 15);
 </script>
 
@@ -106,7 +107,7 @@
     {#if words}
       <div class="words" data-opt data-yield>
         {#each { length: 12 }, i}
-          <div>{#each (months.find(([m]) => m === `${year}-${String(i + 1).padStart(2, "0")}`)?.[1] ?? []).slice(0, 2).reverse() as n (n.id)}<button dir="auto" {...to(n)}>{soft(n.title, 8)}</button>{/each}</div>
+          <div>{#each (months.find(([m]) => m === `${year}-${String(i + 1).padStart(2, "0")}`)?.[1] ?? []).slice(0, 2).reverse() as n (n.id)}<button dir="auto" {...to(n)}>{soft(n.title, narrow)}</button>{/each}</div>
         {/each}
       </div>
     {/if}
@@ -120,7 +121,7 @@
     </div>
   </Brief>
 {:else}
-  <Scroll {sheet} name="year" {w} {h} of={[months, year]} {ready} {onmove} scales={[1.4, 1.3, 1.2, 1.1]}>
+  <Scroll {sheet} name="year" {w} {h} of={[months, year]} {ready} {onmove} scales={[1.8, 1.6, 1.4, 1.3, 1.2, 1.1]}>
     <div class="year" bind:this={list} {@attach arrows}>
       <div class="top" data-over>{@render strip()}</div>
       {#if news.length}<p class="also news">In the news: {#each news.slice(0, 6) as n, i (n.id)}{@render named(n, i < Math.min(5, news.length - 1))}{/each}</p>{/if}
@@ -128,7 +129,7 @@
         <section data-month={m}>
           {#each pieces(own, PIECE) as some, p}
             <Later height={some.length * 130 + (p ? 0 : 130)} now={i + p < 2 || (!!app.pick && some.some(picked))}>
-              {#if !p}<h2>{date(`${m}-01`, { month: "long" })}{#if !thisYear(m)} <small>{m.slice(0, 4)}</small>{/if}</h2>{/if}
+              {#if !p}<h2>{date(`${m}-01`, { month: "long" })}{#if !thisYear(m)}{" "}<small>{m.slice(0, 4)}</small>{/if}</h2>{/if}
               {#each some as n, j (n.id)}
                 {const k = $derived(inside.get(n.id))}
                 {const refs = $derived(away(n))}
@@ -142,7 +143,7 @@
                   {#if !text.all}<button class="link" onclick={() => run("open", n.id)}>Read all of it</button>{/if}
                   {#if refs.length}
                     <div class="refs">
-                      {#each refs as x (x.id)}<button data-whole {...to(x)}><b dir="auto">{x.title}</b>{#if notes.partOf(x) && !notes.partOf(x)!.folders.includes("*")} <span>{notes.partOf(x)!.title}</span>{/if}</button>{/each}
+                      {#each refs as x (x.id)}<button data-whole {...to(x)}><b dir="auto">{x.title}</b>{#if notes.partOf(x) && !notes.partOf(x)!.folders.includes("*")}{" "}<span>{notes.partOf(x)!.title}</span>{/if}</button>{/each}
                     </div>
                   {/if}
                 </div>
@@ -211,7 +212,8 @@
   .end { padding: 0 0 8px var(--side); color: var(--sub); font-size: 15px; }
   .end::before { content: ""; display: block; width: 17px; height: 3px; margin: 0 0 12px -38px; background: var(--ink); }
   @container (min-width: 860px) {
-    .day { padding-right: 300px; min-height: calc(var(--refs) * 38px + 12px); }
+    .year:has(.refs) .day { padding-right: 300px; }
+    .day { min-height: calc(var(--refs) * 38px + 12px); }
     .refs { position: absolute; right: 0; top: 4px; width: 264px; margin: 0; flex-direction: column; align-items: flex-start; }
   }
   @container (max-width: 700px) {

@@ -141,7 +141,7 @@
         {#if sides}
           <div class="side" data-column>
             {#each beside as n (n.id)}
-              {#if old(n)}<h3 class="earlier">{back}</h3>{/if}
+              {#if old(n)}<h3 class="earlier" data-whole>{back}</h3>{/if}
               {@render small(n, gap === "say more")}
             {/each}
           </div>

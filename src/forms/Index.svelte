@@ -77,13 +77,13 @@
   </Brief>
 {:else}
   <div class="both">
-    <Scroll {sheet} name="index" {w} {h} of={[letters]} scales={[1.2, 1.1]}>
+    <Scroll {sheet} name="index" {w} {h} of={[letters]} scales={[2, 1.7, 1.5, 1.35, 1.2, 1.1]}>
       <div class="index" bind:this={list} {@attach arrows}>
         {#each letters as [c, words] (c)}
           <section data-letter={c} class={{ hit: c === hit }}>
             <h2>{c}</h2>
             <div>{#each pieces(words, 60) as some, i}<Later height={some.length * 24} now={(!i && early.has(c)) || (!!app.pick && some.some(lit))}>
-              <div class="columns">
+              <div class={{ columns: words.length > 1 }}>
                 {#each some as e (key(e))}
                   <div class="entry" dir="auto">
                     <button class="term" data-drag="find:{e.term}" onclick={() => word(e)}>{soft(e.term, 10)}</button>

@@ -141,7 +141,7 @@
 {:else if size !== "full"}
   <Form panel {ready}><div class="hero brief" {@attach shrink(now(w, h, card, shown))}>{@render hero(card)}</div></Form>
 {:else}
-  <Scroll {sheet} name="phrasebook" {w} {h} of={[mine, own, conversations, shown]} {ready} scales={[]}>
+  <Scroll {sheet} name="phrasebook" {w} {h} of={[mine, own, conversations, shown, questions.known]} {ready} scales={[]}>
     <div class="book">
       <div class="hero panel">{@render hero(card)}</div>
       <div {@attach arrows}>

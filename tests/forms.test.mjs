@@ -227,6 +227,7 @@ test("with keys: one stop in every list, arrows inside it, and letters that lead
 test("a day in the year, a phrase and a word light up what belongs to them", async () => {
   await start();
   await show([[1024, 700]]);
+  await page.locator("#year-1024x700").getByRole("button", { name: "Ordering at a café Italian", exact: true }).first().waitFor();
   await page.locator("#year-1024x700 h3 button", { hasText: "Ordered in Italian" }).click();
   await page.waitForFunction(() => document.querySelector("#phrasebook-1024x700 [data-lit]"));
   await page.locator("#index-1024x700 .term", { hasText: "Bread" }).first().click();
@@ -328,6 +329,14 @@ test("small sheets are filled, in any script and with the largest text", async (
   assert.deepEqual(wrong, []);
   await start([0, 1]);
   await show([[149, 200], [149, 330], [225, 180]], { size: 3 });
+  assert.deepEqual(await cut(), []);
+});
+
+test("letters that get heavier are fitted again", async () => {
+  await start([12, 6]);
+  await show([600, 640, 680, 700].flatMap((h) => [[1024, h], [390, h]]), {}, ["phrasebook"]);
+  await page.evaluate(() => minna.questions.know(Object.fromEntries(minna.questions.all.map((q, i) => [q.id, i % 3 ? 1 : 0.1]))));
+  await page.waitForTimeout(400);
   assert.deepEqual(await cut(), []);
 });
 
