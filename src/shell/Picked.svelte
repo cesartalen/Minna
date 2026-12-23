@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import { notes } from "../notes.svelte.ts";
-  import { find, leaves } from "../page/tree.ts";
+  import { leaves } from "../page/tree.ts";
   import { app, choose, openPage, say } from "../state.svelte.ts";
   import type { Pick } from "../types.ts";
   import { date } from "../ui.ts";
@@ -11,11 +11,13 @@
   /** What is chosen, in words and as a small year, and what can be done with it. */
   let { pick }: { pick: Pick } = $props();
   const others = $derived(pick.notes.flatMap((id) => notes.get(id) ?? []).filter((n) => n.title !== pick.label));
-  const sum = $derived.by(() => {
-    const of = (kind: string) => others.filter((n) => n.kind === kind).length;
-    const some = [of("note") && count(of("note"), "note"), of("day") && count(of("day"), "day"), of("news") && count(of("news"), "story", "stories")];
-    return some.filter(Boolean).join(", ") || "Nothing else belongs to this yet";
-  });
+  const KINDS: [kind: string, one: string, many?: string][] = [["note", "note"], ["day", "day"], ["news", "story", "stories"]];
+  const sum = $derived(
+    KINDS.flatMap(([kind, one, many]) => {
+      const n = others.filter((n) => n.kind === kind).length;
+      return n ? count(n, one, many) : [];
+    }).join(", ") || "Nothing else belongs to this yet",
+  );
   const months = $derived(
     Array.from({ length: 12 }, (_, i) => {
       const some = others.filter((n) => Number(n.date.slice(5, 7)) === i + 1);

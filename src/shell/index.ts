@@ -38,17 +38,7 @@ export default [
   ["command", { id: "help", title: "How this works", key: "?", run: () => void (app.dialog = "help") }],
   ["command", { id: "column", title: "Show or hide the left column", key: "Ctrl b", run: () => change("The left column", (draft) => void (draft.column = !draft.column)) }],
   ["command", { id: "add", title: "Put something on this page", run: (at) => void (shell.adding = (at as typeof shell.adding) ?? {}) }],
-  [
-    "command",
-    {
-      id: "yours",
-      title: "Make it yours",
-      run() {
-        shell.over = false;
-        shell.yours = !shell.yours;
-      },
-    },
-  ],
+  ["command", { id: "yours", title: "Make it yours", run: () => { shell.over = false; shell.yours = !shell.yours; } }],
   ["command", { id: "layout", title: "Tidy or free", run: (id) => changePage(id === "tidy" ? "Making the page tidy" : "Making the page a wall", (p) => void (p.layout = String(id))) }],
   ...looks.map((look): Entry => ["look", look]),
 ] satisfies Entry[];
