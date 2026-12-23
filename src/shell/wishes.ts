@@ -1,6 +1,6 @@
 import type { Arrangement, Gathered, LookValues, Node, Note, Page, Part, Sheet } from "../types.ts";
 import { leaf, uid } from "../state.svelte.ts";
-import { bestSpot, find, grow, insert, leaves, neat, swap, without, type Least, type Side } from "../page/tree.ts";
+import { bestSpot, drop, find, grow, insert, leaves, neat, swap, without, type Least, type Side } from "../page/tree.ts";
 
 /** What a wish can be about. Everything is given, so that wishes can be tested without a window. */
 export interface World {
@@ -32,6 +32,8 @@ export interface Wish {
   say: string;
   /** What the button says, if not "Do it". */
   button?: string;
+  /** Only its button does it. Enter opens what was found, because this may not be what was meant. */
+  mild?: boolean;
   /** The open page as it would be, and the leaves that are new or moved. */
   root?: Node;
   fresh?: string[];
@@ -47,13 +49,16 @@ export interface Wish {
   run?: [command: string, arg?: unknown];
 }
 
+/** Whether there is anything to do. */
+export const acts = (wish: Wish) => Object.keys(wish).some((k) => !["say", "button", "mild"].includes(k));
+
 // ------------------------------------------------------------------ words
 
 export const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
 /** Without what people say but do not mean: "the House page" is "house". */
 export const plain = (s: string) => fold(s).replace(/^(the|my|a|an) /, "").replace(/ (page|part|sheet)$/, "").trim();
 export const cap = (s: string) => s.trim().replace(/^./, (c) => c.toUpperCase());
-export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
 export const size = (g: Gathered) => g.core.length + g.rest.length + g.questions.length;
 
 /** The part that already has this name or is about this. */
@@ -82,6 +87,11 @@ export function newPart(words: string, w: World): Part {
   let id = slug;
   for (let i = 2; w.parts.some((p) => p.id === id); i++) id = `${slug}-${i}`;
   return { id, title: cap(words), folders: [], about: words.trim(), form: form!, why: why!, lang: "" };
+}
+
+export function withoutPart(draft: Arrangement, part: string) {
+  draft.pages = draft.pages.filter((p) => p.id !== `part:${part}`);
+  for (const p of draft.pages) for (const l of leaves(p.root)) for (const s of l.tabs) if (s.part === part) p.root = drop(p.root, s.id);
 }
 
 /** A page for a word: what it gathers, its main note, and the parts it touches most. */
@@ -126,7 +136,7 @@ function meant(words: string, w: World, topics = true): Thing | null {
   if (aside) return { name: aside.title, sheet: { form: aside.id } };
   const note = (w.titles.find((x) => x.plain === t) ?? w.titles.find((x) => t.length > 3 && x.note.kind === "note" && x.plain.startsWith(t)))?.note;
   if (note) return { name: note.title, sheet: { form: "note", note: note.id } };
-  if (!topics || size(about(t, w)) < 2) return null;
+  if (!topics || !size(about(t, w))) return null;
   const made = newPart(t, w);
   return { name: made.title, sheet: { part: made.id }, part: made };
 }
@@ -135,27 +145,38 @@ const pageNamed = (words: string, w: World) => {
   return w.pages.find((p) => plain(p.name) === t) ?? w.pages.find((p) => fold(p.name).split(/\s+/).includes(t));
 };
 
-const unknown = (words: string): Wish => ({ say: `There is nothing called “${words.trim()}” here.` });
+function unknown(words: string, w: World): Wish {
+  const part = newPart(plain(words), w);
+  return { say: `Nothing here is called “${words.trim()}”. Start a part for it?`, button: "Start the part", mild: true, parts: [...w.parts, part], go: `part:${part.id}` };
+}
 const placeOf = (thing: Thing, w: World) => leaves(w.page.root).find((l) => l.tabs.some((s) => same(thing.sheet, s)));
 const made = (w: World, ...things: Thing[]) => {
   const some = things.flatMap((t) => t.part ?? []);
   return some.length ? { parts: [...w.parts, ...some] } : {};
 };
-const tidy = (w: World) => (w.page.layout === "tidy" ? "" : ", on a tidy page");
+const tidy = (w: World) => (w.page.layout === "tidy" ? "" : ", and make the page tidy");
+const token = ({ sheet }: Thing) => (sheet.part ? `part:${sheet.part}` : sheet.note ? `note:${sheet.note}` : `form:${sheet.form}`);
+/** Changes the open page as it is. A wall stays a wall. */
+const onThis = (w: World, change: (page: Page) => void): Partial<Wish> => ({ edit: (draft) => draft.pages.forEach((p) => p.id === w.page.id && change(p)) });
 
-function adding(thing: Thing, w: World, say = `Add ${thing.name} to ${w.name}`): Wish {
+function adding(thing: Thing, w: World, say: string): Wish {
   const l = leaf({ id: uid(), ...thing.sheet });
-  return { say: say + tidy(w), root: bestSpot(w.page.root, l, w.size, undefined, w.least), fresh: [l.id], ...made(w, thing) };
+  const root = bestSpot(w.page.root, l, w.size, undefined, w.least);
+  return { say, ...(w.page.layout === "tidy" ? { root } : onThis(w, (p) => (p.root = root))), fresh: [l.id], ...made(w, thing) };
 }
-const missing = (thing: Thing, w: World): Wish => ({ ...adding(thing, w, `${thing.name} is not on ${w.name}. Add it?`), button: "Add it" });
+const missing = (thing: Thing, w: World): Wish => ({ ...adding(thing, w, `${thing.name} is not on this page. Add it?`), button: "Add it" });
+
+type Places = Record<string, { x: number; y: number; w: number; h: number }>;
+/** Changes only where things lie on a free page. */
+const onWall = (w: World, change: (at: Places) => void) => onThis(w, (p) => change((p.data!.free as unknown as { at: Places }).at));
 
 /** For a wish about something on the page: finds it, or says what is missing. */
 function onPage(words: string, w: World, then: (id: string, name: string, root: Node) => Wish): Wish {
   const thing = meant(words, w);
-  if (!thing) return unknown(words);
+  if (!thing) return unknown(words, w);
   const l = placeOf(thing, w);
   if (!l) return missing(thing, w);
-  if (leaves(w.page.root).length < 2) return { say: `${thing.name} already fills ${w.name}.` };
+  if (leaves(w.page.root).length < 2) return { say: `${thing.name} has the whole page already.` };
   return then(l.id, thing.name, w.page.root!);
 }
 
@@ -170,6 +191,7 @@ const SIDES: Record<string, [side: Side, says: string]> = {
   above: ["top", "above"], over: ["top", "above"], below: ["bottom", "below"], under: ["bottom", "below"],
   "left of": ["left", "to the left of"], beside: ["right", "beside"], "next to": ["right", "beside"], "right of": ["right", "to the right of"],
 };
+const HUES: Record<string, number> = { red: 27, orange: 55, yellow: 92, green: 158, teal: 195, blue: 262, purple: 300, pink: 350 };
 const EDGES: Record<string, Side> = { left: "left", right: "right", top: "top", bottom: "bottom" };
 
 function textSize(bigger: boolean, w: World): Wish {
@@ -178,20 +200,50 @@ function textSize(bigger: boolean, w: World): Wish {
   return { say: `Make the text ${bigger ? "larger" : "smaller"}, everywhere`, edit: (draft) => void (draft.look.size = to) };
 }
 
-/** Opens a page, a part or a note. null: there is no such thing. */
-function opening(words: string, w: World): Wish | null {
+function room(more: boolean, w: World): Wish {
+  const to = w.look.dense + (more ? 1 : -1);
+  if (to < 0 || to > 2) return { say: `There is as ${more ? "much" : "little"} room as there can be.` };
+  return { say: `${more ? "More" : "Less"} room around things`, edit: (draft) => void (draft.look.dense = to) };
+}
+function removePart(part: Part, w: World): Wish {
+  if (!part.about) return { say: `${part.title} is a part of your folder, so it stays. You can take it off a page.` };
+  const go = w.page.id === `part:${part.id}` ? w.pages[0]?.id : undefined;
+  return { say: `Remove the part ${part.title}, and its sheets. Your notes are untouched`, parts: w.parts.filter((p) => p !== part), edit: (draft) => withoutPart(draft, part.id), go };
+}
+
+/** Opens a page, a part or a note, or says what there is instead. */
+function opening(words: string, w: World): Wish {
   const page = pageNamed(words, w);
   if (page) return { say: `Go to ${page.name}`, go: page.id };
-  const thing = meant(words, w, false);
-  if (!thing) return null;
+  const thing = meant(words, w);
+  if (!thing) return unknown(words, w);
+  if (thing.part) return { say: `There is no note called ${thing.name}. Make a part of what mentions it?`, button: "Make the part", mild: true, ...made(w, thing), go: `part:${thing.part.id}` };
   if (thing.sheet.note) return { say: `Open ${thing.name}`, run: ["open", thing.sheet.note] };
   return { say: `Go to ${thing.name}`, go: thing.sheet.part ? `part:${thing.sheet.part}` : `form:${thing.sheet.form}` };
 }
 
-/** In this order: the first that has an answer is what was meant. */
-const WISHES: [RegExp, (m: string[], w: World) => Wish | null][] = [
+/** In this order: the first that has an answer is what was meant. `own` gives words as they were written, with their capitals. */
+const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wish | null][] = [
   [/^(undo|redo)(?: that| it)?$/, ([, what]) => ({ say: `${cap(what!)} the last change`, run: [what!] })],
-  [/^(?:open |show )?(?:the )?(settings|help|make it yours)$/, ([, what]) => ({ say: `Open ${cap(what!)}`, run: [what === "make it yours" ? "yours" : what!] })],
+  [/^(?:open |show )?(?:the )?(settings|help)$/, ([, what]) => ({ say: `Open ${cap(what!)}`, run: [what!] })],
+  [/^(?:(?:change|open|show) )?(?:the |my )?(?:look|colou?rs|fonts?)$|^(?:open )?make it (?:mine|yours)$/, () => ({ say: "Open Make it yours", run: ["yours"] })],
+  [/^(more|less) (?:room|space|air)$/, ([, how], w) => room(how === "more", w)],
+  [/^(?:no|without) colou?rs?$|^black and white$/, () => ({ say: "Use no colour", edit: (draft) => void (draft.look.ink = true) })],
+  [/^(?:use|make it|make everything|colou?r it|paint it|go) (\w+)$|^(\w+) colou?rs?$/, ([, a, b]) => {
+    const hue = HUES[(a ?? b)!];
+    return hue === undefined ? null : { say: `Use ${a ?? b} as the colour`, edit: (draft) => void Object.assign(draft.look, { hue, ink: false }) };
+  }],
+  [/^(hide|show) (?:the )?(?:left )?(?:column|sidebar)$/, ([, how]) => ({ say: `${cap(how!)} the left column`, edit: (draft) => void (draft.column = how === "show") })],
+  [/^(?:use|try|give me) (?:the )?(\w+)$/, ([, name], w) => {
+    const look = w.looks.find((l) => fold(l.title) === name);
+    return look ? { say: `Use the look ${look.title}`, run: ["look", look.id] } : null;
+  }],
+  [/^(?:practi[sc]e|quiz me|test me|five questions)(?: (?:on |in |my )?(.+))?$/, ([, what], w) => {
+    if (!w.asides.some((a) => a.id === "quiz")) return null;
+    const thing = what ? meant(what, w, false) : null;
+    if (what && !thing) return unknown(what, w);
+    return thing?.sheet.part ? { say: `Five questions from ${thing.name}`, run: ["quiz", thing.sheet.part] } : { say: "Five questions", run: ["quiz"] };
+  }],
   [/^(?:use |go |make it )?(dark|light)(?: colou?rs| mode)?$/, ([, mode]) => ({ say: `Use ${mode} colours`, edit: (draft) => void (draft.look.mode = mode as "dark") })],
   [/^(?:make )?(?:the |my )?(bigger|larger|smaller) (?:text|letters)$|^(?:make )?(?:the |my )?(?:text|letters) (bigger|larger|smaller)$/, ([, a, b], w) => textSize((a ?? b) !== "smaller", w)],
   [/^(?:use )?(?:the )?(?:look (\w+)|(\w+) look)$/, ([, a, b], w) => {
@@ -203,33 +255,35 @@ const WISHES: [RegExp, (m: string[], w: World) => Wish | null][] = [
     if (w.page.layout === layout) return { say: `${w.name} is ${layout} already.` };
     return { say: layout === "tidy" ? `Make ${w.name} tidy: everything fits, side by side` : `Make ${w.name} a free wall: things go anywhere`, run: ["layout", layout] };
   }],
-  [/^(?:(?:make|create|start|add|give me) )?(?:a |an )?(?:new )?page (?:for|about|called|named|with|on) (.{2,})$/, ([, words], w) => {
-    const { page, parts } = newPage(words!, w);
+  [/^(?:(?:make|create|start|add|give me) )?(?:a |an )?(?:new )?page (?:for|about|called|named|with|on) (.{2,})$/, ([, words], w, own) => {
+    const { page, parts } = newPage(own(words!), w);
     return { say: `Make a page called ${page.name}${parts ? `, and a part called ${page.name} in the column` : page.root ? "" : ". It starts empty"}`, page, parts };
   }],
-  [/^(?:(?:make|create|start|add|give me) )?(?:a |an )?(?:new )?part (?:for|about|called|named|with|on) (.{2,})$/, ([, words], w) => {
+  [/^(?:(?:make|create|start|add|give me) )?(?:a |an )?(?:new )?part (?:for|about|called|named|with|on) (.{2,})$/, ([, words], w, own) => {
     const had = named(words!, w.parts);
     if (had) return { say: `You have ${had.title} already`, button: "Go there", go: `part:${had.id}` };
-    const part = newPart(words!, w);
+    const part = newPart(own(words!), w);
     return { say: `Make a part of everything about ${part.title}`, parts: [...w.parts, part], go: `part:${part.id}` };
   }],
-  [/^(?:write|make|create|start|add) (?:a |an )?(?:new )?note(?: (?:about|on|for|called) (.+))?$/, ([, words]) => ({ say: words ? `Write a note about ${words}` : "Write a note", button: "Write", run: ["write", words && cap(words)] })],
-  [/^(?:rename|call) (.+?) (?:to|into|as) (.+)$/, ([, from, to], w) => {
-    const name = cap(to!);
+  [/^(?:(?:write|make|create|start|add|new)(?: me)?(?: an?)?(?: new)? ?note(?: (?:about|on|for|called))?(?: (.+))?|write(?: something)? about (.+)|(?:write down|note down|remember|remind me)(?: that| to|:)? (.{3,}))$/, ([, a, b, c], _, own) => {
+    const words = a ?? b ?? c;
+    return { say: words ? `Write a note that begins “${cap(own(words))}”` : "Write a note", button: "Write", run: ["write", words && cap(own(words))] };
+  }],
+  [/^(?:rename|call) (.+?) (?:to|into|as) (.+)$/, ([, from, to], w, own) => {
+    const name = cap(own(to!));
     const page = pageNamed(from!, w);
     if (page) return { say: `Rename ${page.name} to ${name}`, edit: (draft) => void (draft.pages.find((p) => p.id === page.id)!.name = name) };
     const thing = meant(from!, w, false);
-    if (!thing) return unknown(from!);
+    if (!thing) return unknown(from!, w);
     if (thing.sheet.part) return { say: `Rename ${thing.name} to ${name}`, parts: w.parts.map((p) => (p.id === thing.sheet.part ? { ...p, title: name } : p)) };
     if (thing.sheet.note) return { say: `A note takes its name from its first line. Open ${thing.name} to change it.`, button: "Open it", run: ["open", thing.sheet.note] };
     return { say: `${thing.name} cannot have another name.` };
   }],
-  [/^(?:open|go to|jump to|take me to) (.+)$/, ([, words], w) => opening(words!, w) ?? unknown(words!)],
   [/^(?:put |place |move |have )?(.+?) (?:to|on|at|along) the (left|right|top|bottom)(?: side)?$/, ([, what, edge], w) =>
     onPage(what!, w, (id, name, root) => ({ say: `Put ${name} along the ${edge}${tidy(w)}`, root: insert(without(root, id), null, EDGES[edge!]!, find(root, id)!), fresh: [id] }))],
   [/^(?:show |open |put |place |move |have |i want )?(.+?) (?:to the |on the )?(beside|next to|left of|right of|above|over|below|under) (.+)$/, ([, what, where, whom], w) => {
     const [a, b] = [meant(what!, w), meant(whom!, w)];
-    if (!a || !b) return unknown(a ? whom! : what!);
+    if (!a || !b) return unknown(a ? whom! : what!, w);
     if (same(a.sheet, b.sheet)) return { say: `That is ${a.name} twice.` };
     const [side, says] = SIDES[where!]!;
     const [la, lb] = [placeOf(a, w), placeOf(b, w)];
@@ -254,45 +308,62 @@ const WISHES: [RegExp, (m: string[], w: World) => Wish | null][] = [
     return { say, parts: w.parts.map((p) => (p.id === part ? { ...p, form } : p)), go: `part:${part}` };
   }],
   [/^swap (.+?) (?:and|with) (.+)$/, ([, what, whom], w) =>
-    onPage(what!, w, (a, name) => onPage(whom!, w, (b, other, root) => (a === b ? { say: `${name} and ${other} share one place.` } : { say: `Swap ${name} and ${other}${tidy(w)}`, root: swap(root, a, b), fresh: [a, b] })))],
-  [/^(?:remove|delete|close|hide|take away) (.+)$/, ([, words], w) => {
-    const page = pageNamed(words!, w);
-    if (page && plain(page.name) === plain(words!)) {
+    onPage(what!, w, (a, name) => onPage(whom!, w, (b, other, root) => (a === b ? { say: `${name} and ${other} share one place.` } : w.page.layout === "free" ? { say: `Swap ${name} and ${other}`, ...onWall(w, (at) => ([at[a], at[b]] = [{ ...at[a]!, x: at[b]!.x, y: at[b]!.y }, { ...at[b]!, x: at[a]!.x, y: at[a]!.y }])), fresh: [a, b] } : { say: `Swap ${name} and ${other}${tidy(w)}`, root: swap(root, a, b), fresh: [a, b] })))],
+  [/^(remove|delete|erase|throw away|get rid of|close|hide|take away) (?:(?:the |my )?(note|page|part) (?:called )?)?(.+?)(?: (note|page|part))?$/, ([, how, before, words, after], w) => {
+    const kind = before ?? after;
+    const page = !kind || kind === "page" ? pageNamed(words!, w) : undefined;
+    if (page && (kind || plain(page.name) === plain(words!))) {
       if (w.pages.length < 2) return { say: `${page.name} is your only page, so it stays.` };
-      return { say: `Remove the page ${page.name}. Your notes are untouched`, edit: (draft) => void (draft.pages = draft.pages.filter((p) => p.id !== page.id)) };
+      return { say: `Remove the page ${page.name}. Your notes are untouched`, edit: (draft) => void (draft.pages = draft.pages.filter((p) => p.id !== page.id)), go: page.id === w.page.id ? w.pages.find((p) => p !== page)!.id : undefined };
     }
-    const thing = meant(words!, w, false);
-    if (!thing) return unknown(words!);
-    if (placeOf(thing, w)) return onPage(words!, w, (id, name, root) => ({ say: `Take ${name} off ${w.name}${tidy(w)}`, root: without(root, id) ?? undefined }));
-    if (thing.sheet.note) return { say: `Remove the note ${thing.name}. Undo brings it back`, button: "Remove it", remove: thing.sheet.note };
-    return { say: `${thing.name} is not on ${w.name}.` };
+    const thing = meant(words!, w);
+    if (!thing) return { say: `Nothing here is called “${words!.trim()}”.` };
+    if (thing.part) return { say: `${thing.name} is not a part or a note, so there is nothing to remove.` };
+    const here = placeOf(thing, w);
+    const forGood = kind || ["delete", "erase", "throw away", "get rid of"].includes(how!) || (how === "remove" && !here);
+    if (thing.sheet.note && forGood) return { say: `Remove the note ${thing.name}. Undo brings it back`, button: "Remove it", remove: thing.sheet.note };
+    if (thing.sheet.part && forGood && (kind || !here)) return removePart(w.parts.find((p) => p.id === thing.sheet.part)!, w);
+    if (!here) return { say: `${thing.name} is not on this page.` };
+    const sheet = here.tabs.find((s) => same(thing.sheet, s))!.id;
+    const root = drop(w.page.root, sheet);
+    return { say: `Take ${thing.name} off this page`, ...(root && w.page.layout === "tidy" ? { root } : onThis(w, (p) => (p.root = root))) };
   }],
   [/^(?:make )?(.+?) (bigger|larger|smaller)$/, ([, what, how], w) =>
-    onPage(what!, w, (id, name, root) => ({ say: `Make ${name} ${how}${tidy(w)}`, root: grow(root, id, how === "smaller" ? 0.7 : 1.45), fresh: [id] }))],
-  [/^(?:only|just|nothing but|fill the page with) (.+)$/, ([, what], w) => onPage(what!, w, (id, name) => ({ say: `Fill the page with ${name}`, run: ["fill", id] }))],
-  [/^(?:add|show|put) (.+?)(?: here| (?:to|on) this page)?$/, ([, words], w) => {
-    const thing = meant(words!, w, false);
-    if (!thing) return unknown(words!);
-    return placeOf(thing, w) ? { say: `${thing.name} is on ${w.name} already.` } : adding(thing, w);
+    onPage(what!, w, (id, name, root) => w.page.layout === "free" ? { say: `Make ${name} ${how}`, ...onWall(w, (at) => {
+      const by = how === "smaller" ? 0.8 : 1.25;
+      at[id] = { ...at[id]!, w: Math.max(180, Math.round(at[id]!.w * by)), h: Math.max(120, Math.round(at[id]!.h * by)) };
+    }), fresh: [id] } : ({ say: `Make ${name} ${how}`, root: grow(root, id, how === "smaller" ? 0.7 : 1.45), fresh: [id] }))],
+  [/^(?:show |see )?(?:only|just|nothing but|fill the page with) (.+)$/, ([, what], w) => onPage(what!, w, (id, name) => ({ say: `Fill the page with ${name}`, run: ["fill", id] }))],
+  [/^(?:show me|show|see) (.+)$/, ([, words], w) => {
+    const thing = pageNamed(words!, w) ? null : meant(words!, w, false);
+    return thing && placeOf(thing, w) ? { say: `Show where ${thing.name} is`, button: "Show it", run: ["put", token(thing)] } : opening(words!, w);
+  }],
+  [/^(?:open|read|go to|jump to|take me to) (.+)$/, ([, words], w) => opening(words!, w)],
+  [/^(?:add|put|bring|place) (.+?)(?: here| (?:to|on) this page| on the wall)?$/, ([, words], w) => {
+    const thing = meant(words!, w);
+    if (!thing) return unknown(words!, w);
+    if (placeOf(thing, w)) return { say: `${thing.name} is here already. Show where?`, button: "Show it", run: ["put", token(thing)] };
+    return adding(thing, w, `Add ${thing.part ? "everything about " : ""}${thing.name} to this page`);
   }],
 ];
 
 /** Said like a wish, but not one of those above. */
-const LIKE = /\b(beside|next to|side by side|(left|right) of|bigger|larger|smaller)\b|\b(as|into) (a |an |the )?(cards|list|newspaper|year|index|questions|calendar|timeline|phrasebook)$|^(put|move|rename|swap|turn|switch|create) \S/;
+const LIKE = /\b(beside|next to|side by side|(left|right) of|bigger|larger|smaller)\b|\b(as|into) (a |an |the )?(cards|list|newspaper|year|index|questions|calendar|timeline|phrasebook)$|^(put|move|rename|swap|turn|switch|create|make|change|set) \S/;
 
 /** What was wished for. null: these are words to search for. undefined: not known yet, ask again when more is known. */
 export function wish(words: string, w: World): Wish | null | undefined {
-  const said = words
+  const written = words
     .trim()
-    .toLowerCase()
     .replace(/[.!]$/, "")
-    .replace(/^(please|can you|could you) /, "")
-    .replace(/^(?:put |make |show |have )?(.+?) and (.+?) (?:side by side|next to each other|beside each other)$/, "$1 beside $2");
+    .replace(/^(please|can you|could you) /i, "")
+    .replace(/^(?:put |make |show |have )?(.+?) and (.+?) (?:side by side|next to each other|beside each other)$/i, "$1 beside $2");
+  const said = written.toLowerCase();
+  const own = (s: string) => written.slice(said.lastIndexOf(s)).slice(0, s.length);
   const title = () => said.length > 3 && w.titles.some((x) => x.plain.includes(fold(said))); // "Show me the way" may be a note
   try {
     for (const [is, make] of WISHES) {
       const m = is.exec(said);
-      const got = m && make(m, w);
+      const got = m && make(m, w, own);
       if (got) return title() ? null : got;
     }
   } catch (e) {

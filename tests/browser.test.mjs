@@ -21,25 +21,29 @@ afterEach(() => context.close());
 const count = (selector) => page.locator(selector).count();
 const allow = (...ids) => page.evaluate(async (ids) => { for (const id of ids) await minna.allow(id, "1"); }, ids);
 const stop = (id) => page.evaluate((id) => minna.stop(id), id);
-const html = () => page.evaluate(() => document.querySelector("#app").innerHTML.replace(/<!---->/g, ""));
+const html = async () => {
+  await page.waitForTimeout(500); // sheets measure themselves, and glide when they have
+  return page.evaluate(() => document.querySelector("#app").innerHTML.replace(/<!---->/g, ""));
+};
 const style = (selector, name) => page.locator(selector).first().evaluate((e, name) => getComputedStyle(e)[name], name);
 const settled = () => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 30))));
 
 test("pages, a form, a look, commands and undo work through the registry", async () => {
   assert.equal(await count("section"), 5);
-  await page.getByRole("button", { name: "Sardines in Cacilhas" }).click();
+  await page.evaluate(() => minna.choose({ label: "Lisbon", word: "Lisbon", notes: minna.notes.all.filter((n) => /Lisbon|Sardines/.test(n.title)).map((n) => n.id) }));
   await settled();
   assert.ok((await count("[data-lit]")) > 1, "other sheets answer");
-  await page.locator("section").first().getByRole("button", { name: "Close" }).click();
-  assert.equal(await count("section"), 4);
+  await page.locator("[data-drag^=leaf]").first().focus();
+  await page.keyboard.press("Delete");
+  await page.waitForFunction(() => document.querySelectorAll("section").length === 4);
   await page.keyboard.press("Control+z");
   await page.waitForFunction(() => document.querySelectorAll("section").length === 5);
   await page.keyboard.press("Control+y");
   await page.waitForFunction(() => document.querySelectorAll("section").length === 4);
-  await page.getByRole("button", { name: "Evening" }).click();
+  await page.evaluate(() => minna.run("look", "evening"));
   await settled();
   assert.equal(await style("main", "backgroundColor"), "rgb(21, 25, 31)");
-  await page.getByRole("button", { name: "Back to Lisbon" }).click();
+  await page.getByRole("button", { name: "Back to Lisbon", exact: true }).click();
   await page.waitForFunction(() => document.querySelector(".ed")?.textContent.includes("Tram 28"));
   assert.deepEqual(errors, []);
 });
@@ -129,12 +133,13 @@ test("a view that throws is taken out, and the message names the plugin", async 
   await allow("broken");
   await settled();
   assert.equal(await count(".shell"), 1);
-  assert.match(await page.getByRole("status").innerText(), /Broken has a problem: the shell fell over/);
+  assert.match(await page.locator(".message").innerText(), /Broken has a problem: the shell fell over/);
 });
 
 test("turned on by a person in Settings, on after a reload, off in safe mode", async () => {
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.locator("dialog p", { hasText: "The Atlas" }).getByRole("button", { name: "Turn on" }).click();
+  await page.getByRole("button", { name: "Turn on The Atlas" }).click();
+  await page.getByRole("button", { name: "I trust it, turn it on" }).click();
   await page.locator(".atlas").waitFor();
   assert.equal(await count("dialog[open]"), 1, "no shell can lose Settings");
   await page.reload();

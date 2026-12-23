@@ -7,6 +7,7 @@ const app = await open();
 after(() => app.close());
 
 let context, page, errors;
+const stub = () => { while (String(minna.get("command", "open").run).includes("Opening ")) minna.drop(minna.get("command", "open")); };
 async function start(options, query = "") {
   context = await app.context(options);
   page = await context.newPage();
@@ -16,6 +17,7 @@ async function start(options, query = "") {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(app.url + query, { timeout: 30_000 });
   await page.locator("main").waitFor();
+  await page.evaluate(stub);
 }
 afterEach(async () => {
   await context.close();
@@ -32,6 +34,12 @@ const shape = () =>
     const of = (n) => (!n ? "" : n.t === "leaf" ? n.tabs.map((s) => s.part ?? s.note ?? s.form ?? s.query).join("+") : `${n.t}(${n.kids.map(of)})`);
     return of(minna.openPage().root);
   });
+/** Its menu shows when the mouse is over it. */
+const more = async (name) => {
+  const item = page.locator("aside li", { hasText: name });
+  await item.hover();
+  await item.getByRole("button", { name: `More for ${name}` }).click();
+};
 const TODAY = "row(col(news,diary),col(italian,house,rest))";
 const say = async (words) => {
   await page.keyboard.press("/");
@@ -47,6 +55,8 @@ test("finding: why it matches, the page answers, nothing typed is lost", async (
   assert.ok((await page.locator("main [data-lit]").count()) > 1);
   await page.waitForTimeout(500);
   await page.reload();
+  await page.locator("main").waitFor();
+  await page.evaluate(stub);
   await page.locator("#found .row").first().waitFor();
   assert.equal(await page.locator("#find").inputValue(), "boiler");
   await page.locator("#find").press("ArrowDown");
@@ -56,9 +66,16 @@ test("finding: why it matches, the page answers, nothing typed is lost", async (
   await page.keyboard.press("Escape");
   await page.locator("#found").waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => minna.app.pick), null);
+  await say("boiler");
+  await page.locator("#found .row").first().click();
+  await until(() => minna.app.remembered.open?.beside);
+  await page.keyboard.press("Escape");
+  await until(() => !minna.app.remembered.open);
+  assert.equal(await page.locator("#found").count(), 1, "the note closes before the search");
+  await button("Close").first().click();
   await say("zzkite flying");
   await page.getByText("Nothing for “zzkite flying”").waitFor();
-  await button("keep it as a note").click();
+  await button("Keep it as a note").click();
   await until(() => minna.notes.all.some((n) => n.title === "zzkite flying"));
 });
 
@@ -79,8 +96,12 @@ test("a wish is shown first, done on Enter, and one step to undo", async () => {
   await until(() => !minna.notes.parts.some((p) => p.title === "Bread"));
   assert.deepEqual(await names("Pages"), ["Today", "Back to Lisbon"]);
   await say("diary beside xyzzy");
-  await page.getByText("There is nothing called “xyzzy” here.").waitFor();
-  assert.equal(await button("Do it").count(), 0);
+  await page.getByText("Nothing here is called “xyzzy”. Start a part for it?").waitFor();
+  await page.keyboard.press("Enter"); // only its button does it
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => minna.app.page), "today");
+  await button("Start the part").click();
+  await until(() => minna.app.page === "part:xyzzy");
 });
 
 test("a part from any word, renamed, moved and removed", async () => {
@@ -91,15 +112,15 @@ test("a part from any word, renamed, moved and removed", async () => {
   await page.getByText("Nothing about “kites” yet.").waitFor();
   await page.keyboard.press("Enter");
   await until(() => minna.app.page === "part:kites");
-  await button("More for Kites").click();
+  await more("Kites");
   await button("Move up").click();
   await until(() => minna.notes.parts.at(-2).id === "kites");
-  await button("More for Kites").click();
+  await more("Kites");
   await button("Rename").click();
   await page.keyboard.insertText("Wind");
   await page.keyboard.press("Enter");
   await until(() => minna.notes.part("kites").title === "Wind");
-  await button("More for Wind").click();
+  await more("Wind");
   await button("Remove this part").click();
   await until(() => !minna.notes.part("kites"));
   assert.equal(await page.evaluate(() => minna.app.page), "today");
@@ -262,7 +283,7 @@ test("the first start: a folder, what is in it, and then the notes", async () =>
 test("calm words when the folder is away, while reading, and for what was not saved", async () => {
   await start();
   await page.evaluate(() => { minna.notes.status = { phase: "reading", done: 1000, total: 5000 }; });
-  await page.getByText("4000 notes left, newest first.").waitFor();
+  await page.getByText("4,000 notes left, newest first.").waitFor();
   await page.evaluate(() => { minna.notes.status = { phase: "away", done: 0, total: 0 }; });
   await page.getByText("Your notes folder is away.").waitFor();
   await page.evaluate(() => {

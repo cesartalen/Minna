@@ -1,3 +1,4 @@
+import { tick } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import { core } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
@@ -6,8 +7,8 @@ import { fits, least } from "../page/sheets.ts";
 import { bestSpot, copy, drop, leaves, neat, type Side } from "../page/tree.ts";
 import { get, list, run } from "../registry.svelte.ts";
 import { app, change, changePage, go, openPage, remember, say, together, trouble, uid } from "../state.svelte.ts";
-import type { Arrangement, Node, Page, Part, Sheet } from "../types.ts";
-import { fold, named, newPage, newPart, plain, type Wish, type World } from "./wishes.ts";
+import type { Node, Page, Part, Sheet } from "../types.ts";
+import { cap, fold, named, newPage, newPart, plain, withoutPart, type Wish, type World } from "./wishes.ts";
 
 class Shell {
   /** The panel "Make it yours". */
@@ -122,9 +123,12 @@ export async function makePart(words: string) {
   await grant({ say: `Making the part ${part.title}`, parts: [...notes.parts, part], go: `part:${part.id}` });
   say(`${part.title} is a part now.`, { title: "Undo", run: () => run("undo") });
 }
-export async function makePage(words: string) {
-  const made = words.trim() ? newPage(words, await known(words)) : { page: { id: uid(), name: "New page", layout: "tidy", root: null } };
+/** A page for a word, with what is known about it unless it should be `empty`. One without a name waits for it. */
+export async function makePage(words: string, empty = !words) {
+  const made = empty ? { page: { id: uid(), name: cap(words) || "New page", layout: "tidy", root: null } } : newPage(words, await known(words));
   await grant({ say: `Making the page ${made.page.name}`, ...made });
+  await tick();
+  if (!words) document.querySelector<HTMLInputElement>("#page-name")?.select();
 }
 
 /** Puts something on the open page, where the menu "Add" was opened for. The page itself knows what is there already. */
@@ -187,10 +191,11 @@ export function rename(id: string, name: string) {
 export function duplicate(page: Page) {
   const id = uid();
   const name = page.id.includes(":") ? nameOf(page) : `${page.name}, copy`;
+  const root = page.root && copy(page.root, uid);
   // The layouts keep places by leaf id in `data`, so the ids are changed there too.
-  const ids = leaves(page.root).flatMap((l) => [l.id, ...l.tabs.map((s) => s.id)]);
-  const made = [...new Set(ids)].reduce((json, old) => json.replaceAll(`"${old}"`, `"${uid()}"`), JSON.stringify(page));
-  change(`Copying ${nameOf(page)}`, (draft) => void draft.pages.push({ ...JSON.parse(made), id, name }));
+  const fresh = leaves(root).map((l) => l.id);
+  const data = leaves(page.root).reduce((json, l, i) => json.replaceAll(`"${l.id}"`, `"${fresh[i]}"`), JSON.stringify(page.data ?? {}));
+  change(`Copying ${nameOf(page)}`, (draft) => void draft.pages.push({ id, name, layout: page.layout, root, data: JSON.parse(data) }));
   go(id);
 }
 export function removePage(page: Page) {
@@ -200,10 +205,6 @@ export function removePage(page: Page) {
 }
 /** Off every page too. */
 export async function removePart(part: Part) {
-  const off = (draft: Arrangement) => {
-    draft.pages = draft.pages.filter((p) => p.id !== `part:${part.id}`);
-    for (const p of draft.pages) for (const l of leaves(p.root)) for (const s of l.tabs) if (s.part === part.id) p.root = drop(p.root, s.id);
-  };
-  await grant({ say: `Removing ${part.title}`, parts: notes.parts.filter((p) => p !== part), edit: off, go: app.page === `part:${part.id}` ? pages()[0]?.id : undefined });
-  say(`${part.title} is removed. Your notes are untouched.`, { title: "Undo", run: () => run("undo") });
+  await grant({ say: `Removing ${part.title}`, parts: notes.parts.filter((p) => p !== part), edit: (draft) => withoutPart(draft, part.id), go: app.page === `part:${part.id}` ? pages()[0]?.id : undefined });
+  say(`${part.title} is removed, with its sheets. Your notes are untouched.`, { title: "Undo", run: () => run("undo") });
 }

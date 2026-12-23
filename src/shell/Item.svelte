@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
-  import { target, type Over } from "../page/drag.svelte.ts";
+  import { target, type Drop, type Held, type Over } from "../page/drag.svelte.ts";
   import Map from "../page/Map.svelte";
   import { app } from "../state.svelte.ts";
   import type { Page, Part } from "../types.ts";
@@ -27,13 +27,18 @@
     requestAnimationFrame(() => li.querySelector("button")?.focus());
   }
   /** Its own kind is put in order. Anything else goes to the page; a page in the middle of another copies its sheets there. */
+  let last: { held: Held; way: string; drop: Drop | null } | undefined;
   const over: Over = (_, y, held) => {
-    if (held.what === token) return null;
     const r = li.getBoundingClientRect();
     const where = (y - r.top) / r.height;
-    const kin = page ? held.what.startsWith("page:") : held.what.startsWith("part:");
-    const into = page && held.root && (!kin || (where > 0.28 && where < 0.72));
-    if (into) {
+    const kin = held.what.startsWith(page ? "page:" : "part:");
+    const way = page && held.root && (!kin || (where > 0.28 && where < 0.72)) ? "into" : where < 0.5 ? "above" : "below";
+    if (last?.held !== held || last.way !== way) last = { held, way, drop: dropAt(way, held, kin, r) };
+    return last.drop;
+  };
+  function dropAt(way: string, held: Held, kin: boolean, r: DOMRect): Drop | null {
+    if (held.what === token) return null;
+    if (way === "into") {
       const moved = !!held.from && !held.what.startsWith("part:");
       if (here && !kin) return null;
       return {
@@ -43,9 +48,9 @@
       };
     }
     if (!kin) return null;
-    const after = where >= 0.5;
-    return { says: `${after ? "below" : "above"} ${name}`, at: { x: r.x + 4, y: (after ? r.bottom : r.top) - 2, w: r.width - 8, h: 4 }, drop: () => void move(held.what.replace("page:", ""), at + (after ? 1 : 0)) };
-  };
+    const after = way === "below";
+    return { says: `${way} ${name}`, at: { x: r.x + 4, y: (after ? r.bottom : r.top) - 2, w: r.width - 8, h: 4 }, drop: () => void move(held.what.replace("page:", ""), at + (after ? 1 : 0)) };
+  }
 </script>
 
 <li class={{ here }} bind:this={li} {@attach target(over)}>
@@ -83,7 +88,8 @@
   .here > button { font-weight: 680; --map-dim: .85; }
   li > :global(.tool) { opacity: 0; color: var(--sub); }
   li:hover > :global(.tool), li > :global(.tool:is(:focus-visible, [aria-expanded="true"])) { opacity: 1; }
-  @media (min-width: 761px) { li:not(:hover, :focus-within) > :global(.tool) { width: 0; } }
+  @media (hover: none) { li > :global(.tool) { opacity: 1; } }
+  @media (min-width: 761px) and (hover: hover) { li:not(:hover, :focus-within) > :global(.tool) { width: 0; } }
   @media (max-width: 760px) {
     li > button, input { height: 46px; font-size: 18px; }
     li > :global(.tool) { opacity: 1; width: 44px; height: 44px; }

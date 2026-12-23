@@ -1,8 +1,9 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import { notes } from "../notes.svelte.ts";
-  import { makePage, makePart, pages, shell, visit } from "./shell.svelte.ts";
-  import { cap, count, fold, named, size } from "./wishes.ts";
+  import { leaves } from "../page/tree.ts";
+  import { makePage, makePart, pages, shell, visit, world } from "./shell.svelte.ts";
+  import { cap, count, fold, named, newPage, size } from "./wishes.ts";
 
   /** The menu for a new part or page: about any word, also one nobody has written yet. */
   let { page = false, close }: { page?: boolean; close(): void } = $props();
@@ -20,10 +21,13 @@
       .sort((a, b) => b.notes - a.notes)
       .slice(0, 4),
   );
-  function make(what: string) {
+  /** What a page for this would begin with. */
+  const plan = $derived(page && about && size(about) ? newPage(word, { ...world(), gather: () => about }) : undefined);
+  const starts = $derived(plan ? leaves(plan.page.root).map((l) => l.tabs[0]!).map((s) => notes.get(s.note ?? "")?.title ?? (plan.parts ?? notes.parts).find((p) => p.id === s.part)?.title ?? "") : []);
+  function make(what: string, empty?: boolean) {
     close();
     shell.over = false;
-    void (page ? makePage(what) : makePart(what));
+    void (page ? makePage(what, empty) : makePart(what));
   }
 </script>
 
@@ -33,11 +37,13 @@
   <button class="mi" onclick={() => { close(); visit(`part:${had.id}`); }}><span>Open {had.title}, you have it</span></button>
 {:else if word}
   <button class="mi" onclick={() => make(word)}><Icon of="plus" /><span>{page ? `Make the page ${cap(word)}` : `Make ${cap(word)} a part`}</span></button>
+  {#if plan}<button class="mi" onclick={() => make(word, true)}><Icon of="note" /><span>Make it empty</span></button>{/if}
   <p>
     {#if !about}&nbsp;
+    {:else if plan}It starts with {new Intl.ListFormat("en-GB").format(starts)}{plan.parts ? ", and gets a part of its own in the column" : ""}.
     {:else if size(about)}{count(size(about), "thing")}{some.length ? `: ${some.slice(0, 3).join(", ")}` : ""}{size(about) > 3 && some.length ? " and more" : ""}.
     {:else if page}It starts empty, ready to fill.
-    {:else}Nothing about “{word}” yet. What you write about it from now on is gathered here.{/if}
+    {:else}Nothing about “{word}” yet. What you write about it will gather here.{/if}
   </p>
 {:else}
   {#if often.length}<h2>Things you come back to</h2>{/if}

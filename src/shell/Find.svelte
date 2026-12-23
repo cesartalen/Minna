@@ -9,7 +9,7 @@
   import { marked } from "../ui.ts";
   import { finder } from "./finder.svelte.ts";
   import { grant, makePart, put, shell, visit, world } from "./shell.svelte.ts";
-  import { cap, fold, named, size, wish, type Wish } from "./wishes.ts";
+  import { acts, cap, fold, named, size, wish, type Wish } from "./wishes.ts";
 
   // What was written is there again after a reload, or when the column has been away.
   shell.words = String(app.remembered.find ?? "");
@@ -25,6 +25,8 @@
   const about = $derived(hits.length && !asked && !had ? notes.gather(fold(words)) : undefined);
   /** Enter came before the answer: what it stands for is done when the answer is here. */
   let eager = $state("");
+  /** The wish that Enter does. */
+  const ready = $derived(asked && !asked.mild && acts(asked) ? asked : null);
 
   $effect(() => {
     const now = shell.words;
@@ -38,7 +40,7 @@
     else if (app.pick?.from === "find") app.pick = null;
   });
   $effect(() => {
-    if (eager && eager === words && asked !== undefined && (asked || answer?.words === words)) take();
+    if (eager && eager === words && asked !== undefined && (ready || answer?.words === words)) take();
   });
 
   function oninput() {
@@ -58,13 +60,13 @@
   }
   function take() {
     eager = "";
-    if (asked) return perform(asked);
+    if (ready) return perform(ready);
     const first = answer?.hits[0];
     if (first) open(first.note);
   }
   function perform(wish: Wish) {
-    if (Object.keys(wish).every((k) => k === "say" || k === "button")) return;
     shell.leave();
+    field?.blur(); // so that undo is the page's again
     void grant(wish);
   }
   function open(id: string) {
@@ -119,13 +121,13 @@
         <div class="wish">
           <p>{asked.say.replace(/([^.?!”])$/, "$1.")}</p>
           {#if asked.root || asked.page?.root}<Map root={asked.root ?? asked.page!.root} fresh={asked.fresh ?? []} named />{/if}
-          {#if Object.keys(asked).some((k) => k !== "say" && k !== "button")}
-            <div class="do"><button class="btn" onclick={() => perform(asked)}>{asked.button ?? "Do it"}</button><small>or press Enter</small></div>
+          {#if acts(asked)}
+            <div class="do"><button class="btn" onclick={() => perform(asked)}>{asked.button ?? "Do it"}</button>{#if !asked.mild}<small>or press Enter</small>{/if}</div>
           {/if}
         </div>
       {/if}
       {#if answer?.via && !asked}<p class="via">“{answer.via.term}” leads to {answer.via.see.join(" and ")}.</p>{/if}
-      {#if answer?.loose && hits.length && !asked}<p class="via">Nothing is spelled just like that. This is close.</p>{/if}
+      {#if answer?.loose && hits.length && !asked}<p class="via">Nothing has just that. This is close.</p>{/if}
     </div>
     {#if hits.length && !asked}
       <div class="keep">
@@ -139,7 +141,11 @@
       {const l = $derived(lines(hit))}
       {@render row(hit.note, l.title, l.text, l.marks)}
     {/each}
-    {#if answer && !answer.hits.length && !asked}<p class="via">Nothing for “{answer.words}”. Try a name, a place or a single word, or <button class="link" onclick={write}>keep it as a note</button>.</p>{/if}
+    {#if answer && !answer.hits.length && !asked}<p class="via">Nothing for “{answer.words}”. Try a name, a place or a single word.</p>
+      <div class="keep">
+        <button class="tool" onclick={() => { shell.leave(); void makePart(words); }}>Start a part for “{cap(words)}”</button>
+        <button class="tool" onclick={write}>Keep it as a note</button>
+      </div>{/if}
     {#if answer?.may.length && !asked}
       <p class="via">This may belong with</p>
       {#each answer.may as note (note.id)}{@render row(note.id, note.title, note.gist || note.start, [])}{/each}
