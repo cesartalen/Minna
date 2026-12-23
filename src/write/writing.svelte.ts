@@ -328,25 +328,39 @@ async function tidy(w: Writing) {
   w.gone = true;
 }
 
+const found = new Map<string, Promise<Writing>>();
+/** What was taken up of a `Writing` that was made with this key, for whoever wants to go on with it. */
+export const recovered = (key: string) => found.get(key);
+
 /** Takes up what was typed but not saved when Minna was last closed. */
 export function recover() {
   const keys = Object.keys(store ?? {}).filter((key) => key.startsWith(place()));
   return Promise.all(
-    keys.map(async (key) => {
-      const kept = JSON.parse(store!.getItem(key)!) as Kept;
+    keys.map((key) => {
       const own = key.slice(place().length);
-      if (kept.id) return void new Writing(kept.id, kept, own);
-      const w = new Writing(null, kept, own);
-      if (!app.remembered.draft) drafts.now = w;
-      // The window may have closed just after the note was made.
-      const some = notes.all.filter((n) => n.folder === kept.folder && kept.text.includes(n.title));
-      const twin = (await core.read(some.map((n) => n.id))).find((t) => t?.text.endsWith(kept.text));
-      if (!twin) return w.save();
-      store!.removeItem(key);
-      if (drafts.now === w) {
-        drafts.now = writing(twin.id);
-        remember("draft", twin.id);
-      }
+      const one = take(key, own);
+      found.set(own, one);
+      return one;
     }),
   );
+}
+async function take(key: string, own: string): Promise<Writing> {
+  const kept = JSON.parse(store!.getItem(key)!) as Kept;
+  if (kept.id) return new Writing(kept.id, kept, own);
+  const w = new Writing(null, kept, own);
+  if (!app.remembered.draft) drafts.now = w;
+  // The window may have closed just after the note was made.
+  const some = notes.all.filter((n) => n.folder === kept.folder && kept.text.includes(n.title));
+  const twin = (await core.read(some.map((n) => n.id))).find((t) => t?.text.endsWith(kept.text));
+  if (!twin) {
+    await w.save();
+    return w;
+  }
+  store!.removeItem(key);
+  const now = writing(twin.id);
+  if (drafts.now === w) {
+    drafts.now = now;
+    remember("draft", twin.id);
+  }
+  return now;
 }

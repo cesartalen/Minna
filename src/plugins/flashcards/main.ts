@@ -30,10 +30,7 @@ export function start(minna: Minna) {
     title: "Five questions",
     /** About one part, or about everything. */
     run(part) {
-      const { page } = minna.state;
-      if (page !== PAGE) minna.remember("flashcards/from", page);
-      minna.remember("flashcards/part", typeof part === "string" ? part : null);
-      minna.go(PAGE);
+      minna.go(PAGE, typeof part === "string" && part ? { part } : null);
     },
   });
 }

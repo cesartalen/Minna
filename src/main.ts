@@ -34,14 +34,22 @@ add("command", {
 const areas = Object.values(import.meta.glob<{ default: Entry[]; start?(): void }>("./*/index.ts", { eager: true }));
 for (const area of areas) for (const [kind, entry] of area.default) add(kind, entry);
 
-try {
-  const start = await folder.open(() => void plugins.refresh().catch(state.trouble));
-  await state.open(start.parts.list);
-  for (const area of areas) area.start?.();
-  await plugins.open(asked || !!start.safe);
-  if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
-} catch (e) {
-  state.trouble(e);
+const start = await folder
+  .open(() => void plugins.refresh().catch(state.trouble))
+  .then(async (start) => {
+    if (start.status.phase === "away") throw { code: "folder", message: "" };
+    if (start.folder) await state.open(start.parts.list);
+    return start;
+  })
+  .catch(state.halt);
+if (start) {
+  try {
+    for (const area of areas) area.start?.();
+    await plugins.open(asked || !!start.safe);
+    if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
+  } catch (e) {
+    state.trouble(e);
+  }
 }
 mount(App, { target: document.getElementById("app")! });
 

@@ -19,8 +19,12 @@ export const nameOf = (sheet: Sheet): string =>
   (sheet.note && notes.get(sheet.note)?.title) ||
   (sheet.query && `“${sheet.query}”`) ||
   (sheet.note ? "A note" : sheet.part ? "A part that is gone" : (formNamed(sheet.form)?.title ?? "A sheet"));
-/** A part's own page has the part's name. */
-export const pageName = (page: Page) => page.name || (page.root ? nameOf(shown(leaves(page.root)[0]!)) : "This page");
+/** A part's own page has the part's name, whatever else has been put on it. */
+export function pageName(page: Page): string {
+  const [kind, id = ""] = page.id.split(":");
+  if (kind === "part") return notes.part(id)?.title ?? "A part that is gone";
+  return page.name || (formNamed(id)?.title ?? "This page");
+}
 
 /** How high a heading is: `--head` in `App.svelte`. */
 export const head = () => [38, 42, 48][app.look.dense]!;

@@ -34,12 +34,14 @@ test("a round with nothing but the keyboard, and where it leads back to", async 
   await guess().waitFor();
   for (const key of ["2", "1", "2", "Enter", "1"]) {
     await page.waitForFunction(() => document.activeElement.matches(".quiz input"));
+    await page.waitForTimeout(420); // a digit pressed twice is not the beginning of a guess
     const before = await heading();
     await page.keyboard.type("n 1 2");
     assert.equal(await guess().inputValue(), "n 1 2", "letters and digits belong to the guess");
     await page.keyboard.press("Enter");
     await page.getByText("You wrote “n 1 2”").waitFor();
     assert.equal(await focused(), "Knew it");
+    await page.waitForTimeout(260); // two presses in one go do not answer
     await page.keyboard.press(key);
     await page.waitForFunction((before) => document.querySelector(".quiz h1").innerText !== before, before);
   }
@@ -73,6 +75,7 @@ test("what has been answered rests, and is known from the log after a reload", a
   await quiz("house");
   for (let i = 0; i < 4; i++) {
     await guess().waitFor();
+    await page.waitForTimeout(260);
     await page.keyboard.press("Enter");
     await page.getByRole("button", { name: "Knew it" }).click();
   }
@@ -80,6 +83,7 @@ test("what has been answered rests, and is known from the log after a reload", a
   await page.waitForFunction(() => Object.keys(minna.questions.known).length === 4);
   const more = page.getByRole("button", { name: /more$/ });
   while (await guess().isVisible()) {
+    await page.waitForTimeout(260);
     await page.keyboard.press("Enter");
     await page.keyboard.press("2");
     await page.waitForTimeout(80);
@@ -113,4 +117,146 @@ test("turned off it leaves nothing, and turned on again it remembers", async () 
   assert.equal(await page.evaluate(() => minna.get("command", "quiz")), undefined);
   await page.evaluate(() => minna.allow("flashcards", ""));
   await page.getByText("Question 2 of 5").waitFor();
+});
+
+/** A sheet with questions on a page among others. */
+const beside = (...sheets) => page.evaluate((sheets) => {
+  minna.go("lisbon");
+  minna.changePage("Sheets", (p) => {
+    p.layout = "tidy";
+    const kids = sheets.map((s, i) => ({ t: "leaf", id: `q${i}`, on: 0, tabs: [{ id: `s${i}`, form: "quiz", ...s }] }));
+    p.root = { t: "row", size: kids.map(() => 1 / kids.length), kids };
+  });
+}, sheets);
+const nth = (i) => page.locator(`[data-leaf="q${i}"]`);
+const entries = () => page.evaluate(() => JSON.parse(localStorage[Object.keys(localStorage)[0]]).log?.flashcards?.map((e) => e.data) ?? []);
+
+/** As when the note it stands in has been removed. */
+const without = (id) => page.evaluate((id) => {
+  const round = minna.app.remembered["flashcards/rounds"][""];
+  minna.remember("flashcards/rounds", { "": { ...round, ids: round.ids.filter((x) => x !== id) } });
+}, id);
+
+test("a double click turns the question over, and answers nothing", async () => {
+  await quiz();
+  const { x, y, width, height } = await page.getByRole("button", { name: "Show the answer" }).boundingBox();
+  const asked = await heading();
+  await page.mouse.dblclick(x + width / 2, y + height / 2);
+  await page.getByRole("button", { name: "Didn't" }).waitFor();
+  await page.waitForTimeout(300);
+  assert.deepEqual([await heading(), await entries()], [asked, []]);
+  await page.getByRole("button", { name: "Didn't" }).dblclick();
+  await page.getByText("Question 2 of 5").waitFor();
+  await page.waitForTimeout(100);
+  assert.equal(await guess().count(), 1, "nor is the next one turned over");
+  assert.equal((await entries()).length, 1);
+});
+
+test("a wrong press is corrected with a new entry", async () => {
+  await quiz();
+  await guess().waitFor();
+  const first = await heading();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("1");
+  await page.getByText("Question 2 of 5").waitFor();
+  await page.keyboard.press("1"); // twice in one go
+  assert.equal(await guess().inputValue(), "");
+  await page.getByRole("button", { name: "Change the last answer" }).click();
+  assert.equal(await heading(), first);
+  await page.waitForTimeout(260);
+  await page.keyboard.press("2");
+  await page.getByText("Question 2 of 5").waitFor();
+  const [one, two] = await entries();
+  assert.deepEqual([one, two], [{ q: one.q, ok: false }, { q: one.q, ok: true, instead: 1 }]);
+  await page.reload();
+  await page.getByText("Question 2 of 5").waitFor();
+  assert.ok((await page.evaluate(() => Object.values(minna.questions.known)))[0] > 0);
+});
+
+test("a question that goes away takes its guess and its answer along", async () => {
+  await quiz();
+  await guess().waitFor();
+  await page.keyboard.type("mine");
+  await page.keyboard.press("Enter");
+  await page.getByText("You wrote “mine”").waitFor();
+  const asked = await heading();
+  await without(await page.evaluate((front) => minna.questions.all.find((q) => q.front === front).id, asked));
+  await page.waitForFunction((asked) => document.querySelector(".quiz h1").innerText !== asked, asked);
+  assert.deepEqual([await guess().inputValue(), await page.getByRole("button", { name: "Knew it" }).count()], ["", 0]);
+});
+
+test("an answer that is being saved belongs to the question it was given to", async () => {
+  await quiz();
+  await guess().waitFor();
+  await page.keyboard.press("Enter");
+  const [id, next] = await page.evaluate(() => {
+    const { core } = minna, was = core.logAppend;
+    core.logAppend = async (...a) => { await new Promise((ok) => (window.saves = ok)); return was(...a); };
+    return minna.app.remembered["flashcards/rounds"][""].ids;
+  });
+  await page.keyboard.press("2");
+  await page.waitForFunction(() => window.saves);
+  await without(id);
+  await page.evaluate(() => window.saves());
+  await page.getByText("Question 1 of 4").waitFor();
+  await page.waitForTimeout(100);
+  assert.deepEqual([await entries(), await guess().count()], [[{ q: id, ok: true }], 1]);
+  assert.ok(next !== id);
+});
+
+test("two quizzes on a page take turns, and neither takes the focus by itself", async () => {
+  await beside({ part: "italian" }, {});
+  await nth(0).getByRole("textbox").waitFor();
+  await nth(1).getByRole("textbox").waitFor();
+  assert.equal(await page.evaluate(() => !!document.activeElement.closest(".quiz")), false);
+  const all = await page.evaluate(() => minna.app.remembered["flashcards/rounds"] ?? null);
+  assert.equal(all, null, "looking keeps nothing");
+  // Both have begun, and now one answers what the other was going to ask.
+  await nth(1).getByRole("textbox").fill("x");
+  await nth(0).getByRole("textbox").fill("y");
+  const { "": general, italian } = await page.evaluate(() => minna.app.remembered["flashcards/rounds"]);
+  const both = general.ids.filter((id) => italian.ids.includes(id));
+  assert.ok(both.length, "they share a question");
+  const front = await page.evaluate((id) => minna.questions.all.find((q) => q.id === id).front, both[0]);
+  for (let i = 0; i < 5 && (await nth(0).locator("h1").innerText()) !== front; i++) {
+    await nth(0).getByRole("button", { name: "Show the answer" }).click();
+    await page.waitForTimeout(260);
+    await nth(0).getByRole("button", { name: "Knew it" }).click();
+    await page.waitForTimeout(260);
+  }
+  await nth(0).getByRole("button", { name: "Show the answer" }).click();
+  await page.waitForTimeout(260);
+  await nth(0).getByRole("button", { name: "Knew it" }).click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => document.activeElement.closest("[data-leaf]").dataset.leaf), "q0", "the focus stays where one answers");
+  const seen = [];
+  for (let i = 0; i < 5 && (await nth(1).getByRole("textbox").count()); i++) {
+    seen.push(await nth(1).locator("h1").innerText());
+    await nth(1).getByRole("button", { name: "Show the answer" }).click();
+    await page.waitForTimeout(260);
+    await nth(1).getByRole("button", { name: "Knew it" }).click();
+    await page.waitForTimeout(260);
+  }
+  assert.ok(!seen.includes(front), front);
+  const said = (await entries()).map((e) => e.q);
+  assert.equal(new Set(said).size, said.length, "nothing is asked twice");
+});
+
+test("a new day comes also to a window that is never left", async () => {
+  await page.clock.install();
+  await page.reload();
+  await page.locator("[data-leaf]").first().waitFor();
+  await quiz("italian");
+  await page.locator(".quiz h1").waitFor();
+  while (await guess().count()) {
+    await page.keyboard.press("Enter");
+    await page.clock.runFor(300);
+    await page.waitForTimeout(120);
+    await page.keyboard.press("1");
+    await page.clock.runFor(500);
+    await page.waitForTimeout(120);
+  }
+  await page.getByText("That is it for now").waitFor();
+  await page.clock.fastForward("25:00:00");
+  await guess().waitFor();
 });

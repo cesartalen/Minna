@@ -11,6 +11,7 @@ export interface Answer extends Found {
 /** Searches while somebody writes. The last answer stays until the next one comes, and a late one is dropped. */
 export function finder(words: () => string) {
   let answer = $state.raw<Answer | null>(null);
+  let failed = $state("");
   $effect(() => {
     const asked = words().trim();
     void notes.all; // what is new may belong here too
@@ -25,8 +26,12 @@ export function finder(words: () => string) {
         const long = !found.hits.length || asked.split(/\s+/).length > 3;
         const may = long && !late ? await core.related(asked, 3) : [];
         const had = new Set(found.hits.slice(0, 8).map((h) => h.note));
-        if (!late) answer = { ...found, words: asked, may: may.flatMap((id) => (had.has(id) ? [] : (notes.get(id) ?? []))) };
+        if (late) return;
+        failed = "";
+        answer = { ...found, words: asked, may: may.flatMap((id) => (had.has(id) ? [] : (notes.get(id) ?? []))) };
       } catch (e) {
+        if (late) return;
+        failed = asked;
         trouble(e);
       }
     }, 30);
@@ -38,6 +43,10 @@ export function finder(words: () => string) {
   return {
     get answer() {
       return answer;
+    },
+    /** The words of a search that did not work. */
+    get failed() {
+      return failed;
     },
   };
 }

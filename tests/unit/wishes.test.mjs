@@ -163,3 +163,59 @@ test("nothing is changed by asking", async () => {
   await ask("show the diary as a list");
   assert.equal(JSON.stringify([pages, parts]), before);
 });
+
+test("politeness and question marks are not part of a name", async () => {
+  for (const words of ["diary beside italian?", "diary beside italian please", "Could you please put diary beside italian, please?!"]) assert.equal(await said(words), "Put Diary beside Italian", words);
+});
+
+test("it, this and everything are not names", async () => {
+  for (const words of ["make it bigger", "remove everything", "remove it", "rename it to news"]) {
+    const got = await ask(words);
+    assert.match(got.say, /^Say which one, by its name/, words);
+    assert.equal(does(got), false, words);
+  }
+  const lisbon = pages[1];
+  assert.equal(await said("remove this page", lisbon), "Remove the page Back to Lisbon. Your notes are untouched");
+  assert.equal(await said("rename this page to Portugal", lisbon), "Rename Back to Lisbon to Portugal");
+  assert.equal(await said("rename this page to Papers", { ...lisbon, id: "part:news" }), "Rename News to Papers");
+  assert.deepEqual((await ask("close this")).run, ["back"]);
+});
+
+test("a new page, a new part, settings, wider and dark", async () => {
+  assert.equal((await ask("new page")).page.root, null);
+  assert.equal(does(await ask("new part")), false);
+  assert.deepEqual((await ask("go to settings")).run, ["settings"]);
+  assert.equal(await said("make news wider"), "Make News bigger");
+  assert.equal(await said("turn on dark mode"), "Use dark colours");
+  assert.equal(await said("turn off dark mode"), "Use light colours");
+});
+
+test("one word is mostly something to find, so Enter does not do it", async () => {
+  for (const words of ["dark", "wall", "free", "look", "fonts", "undo", "settings"]) assert.equal((await ask(words)).mild, true, words);
+  assert.equal((await ask("use dark colours")).mild, undefined);
+});
+
+test("two parts never get the same name", async () => {
+  const got = await ask("rename news to italian");
+  assert.equal(got.say, "You have a part called Italian already.");
+  assert.equal(does(got), false);
+});
+
+test("a free page changes with and without places", async () => {
+  const wall = (data) => ({ ...pages[0], layout: "free", data });
+  const after = async (words, data) => {
+    const draft = { pages: [structuredClone(wall(data))] };
+    (await ask(words, wall(data))).edit(draft);
+    return draft.pages[0];
+  };
+  const [news, diary] = leaves(pages[0].root).map((l) => l.id);
+  for (const data of [undefined, { free: { at: {}, areas: [] } }]) {
+    const page = await after("make news bigger", data);
+    assert.equal(page.layout, "free");
+    assert.notDeepEqual(page.root, pages[0].root);
+    assert.notDeepEqual((await after("swap news and diary", data)).root, pages[0].root);
+  }
+  const at = { [news]: { x: 0, y: 0, w: 400, h: 400 }, [diary]: { x: 500, y: 0, w: 200, h: 200 } };
+  const swapped = await after("swap news and diary", { free: { at, areas: [] } });
+  assert.deepEqual([swapped.data.free.at[news].x, swapped.data.free.at[diary].x], [500, 0]);
+});

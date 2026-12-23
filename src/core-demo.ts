@@ -60,6 +60,9 @@ const store = globalThis.localStorage as Storage | undefined; // not in Node
 
 /** `?first` in the address shows the first start. */
 const first = /[?&]first\b/.test(globalThis.location?.search ?? "");
+// ?running: Minna has the folder open already. ?away: its drive is not connected until the page gets the event "plugged".
+const running = /[?&]running\b/.test(globalThis.location?.search ?? "");
+let away = /[?&]away\b/.test(globalThis.location?.search ?? "");
 function begin(): World {
   const saved = store?.getItem(KEY);
   if (saved) return JSON.parse(saved);
@@ -268,14 +271,22 @@ const start = (): Start => ({
   unsaved: [],
   safe: "",
   repaired: "",
+  ...(away && { status: { phase: "away", done: 0, total: 0 }, notes: [], parts: { head: 0, list: [], bad: [] }, unsaved: [] }),
 });
+
+if (away)
+  addEventListener("plugged", () => {
+    away = false;
+    history.replaceState(null, "", location.pathname);
+    for (const run of listeners.status) run(start().status);
+  });
 
 export const demo: Core = {
   on(event, run) {
     listeners[event].add(run);
     return () => void listeners[event].delete(run);
   },
-  start: async () => start(),
+  start: async () => (running ? fail("running", "") : start()),
   started: async () => {},
   painted: async () => {},
   colours: async () => {},
@@ -379,7 +390,7 @@ export const demo: Core = {
     world.changes.filter((c) => c.note === id).map((c) => ({ version: Number(c.id), at: c.at, by: c.by, id, gone: c.kind === "removed", size: world.sides[c.id]![1]?.text.length ?? 0 })),
   versionText: async (version) => world.sides[version]?.[1]?.text ?? "",
 
-  settings: async (owner) => world.settings[owner] ?? {},
+  settings: async (owner) => (away ? fail("folder", "") : (world.settings[owner] ?? {})),
   async setSetting(owner, key, value) {
     (world.settings[owner] ??= {})[key] = value;
     store?.setItem(KEY, JSON.stringify(world));

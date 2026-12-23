@@ -3,12 +3,12 @@ import { MediaQuery } from "svelte/reactivity";
 import { core } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { flash, stage } from "../page/open.svelte.ts";
-import { fits, least } from "../page/sheets.ts";
+import { fits, least, pageName } from "../page/sheets.ts";
 import { bestSpot, copy, drop, leaves, neat, type Side } from "../page/tree.ts";
 import { get, list, run } from "../registry.svelte.ts";
 import { app, change, changePage, go, openPage, remember, say, together, trouble, uid } from "../state.svelte.ts";
 import type { Node, Page, Part, Sheet } from "../types.ts";
-import { cap, fold, named, newPage, newPart, plain, withoutPart, type Wish, type World } from "./wishes.ts";
+import { acts, cap, emptyPage, fold, named, newPage, newPart, plain, removePage, removePart, renamePart, type Wish, type World } from "./wishes.ts";
 
 class Shell {
   /** The panel "Make it yours". */
@@ -19,6 +19,7 @@ class Shell {
   finding = $state(false);
   /** Ends the search. The words go with it. */
   leave() {
+    if (app.dialog === "find") app.dialog = null;
     this.finding = false;
     this.words = "";
   }
@@ -34,27 +35,21 @@ class Shell {
 }
 export const shell = new Shell();
 
-const ASIDES = [
-  { id: "quiz", title: "Five questions" },
-  { id: "night", title: "Last night" },
-  { id: "index", title: "Every word" },
-];
 /** What is neither a part nor a note. Those whose form is not there are left out. */
-export const asides = () => ASIDES.filter((a) => get("form", a.id));
+export const asides = () =>
+  ["quiz", "night", "index"].flatMap((id) => {
+    const form = get("form", id);
+    return form ? { id, title: form.title ?? id } : [];
+  });
 
 export const pages = () => app.arrangement.pages.filter((p) => !p.id.includes(":"));
-export function nameOf(page: Page) {
-  const [kind, id = ""] = page.id.split(":");
-  if (kind === "part") return notes.part(id)?.title ?? "A part that is gone";
-  return page.name || ASIDES.find((a) => a.id === id)?.title || get("form", id)?.title || "Page";
-}
 
 const titles = $derived(notes.all.map((note) => ({ plain: plain(note.title), note })));
 export function world(): World {
   const page = openPage();
   return {
     page,
-    name: nameOf(page),
+    name: pageName(page),
     pages: pages(),
     parts: notes.parts,
     titles,
@@ -72,10 +67,19 @@ export function world(): World {
     },
   };
 }
-/** What a word is about, waiting for the core if need be. */
-async function known(words: string) {
-  const [about] = await core.gather([fold(words)]);
-  return { ...world(), gather: () => about };
+/** Makes something of a word, once the core has said what it is about. undefined: it could not, and that has been said. */
+async function made<T>(words: string, make: (words: string, w: World) => T) {
+  try {
+    const [about] = await core.gather([fold(words)]);
+    return make(words, { ...world(), gather: () => about });
+  } catch (e) {
+    trouble(e);
+  }
+}
+/** To the page, when what had the keyboard is gone. */
+export async function toPage() {
+  await tick();
+  if (document.activeElement === document.body) document.querySelector<HTMLElement>(".place")?.focus({ preventScroll: true });
 }
 
 /** Goes to a page from the column. The open one shows itself again, without the note that lies on it. */
@@ -93,11 +97,19 @@ async function setParts(what: string, parts: Part[]) {
   if (!saved.ok) throw { code: "changed", message: "your parts were changed just now, so this was not done." };
 }
 
-/** Does what was wished for, as one undo step. */
-export async function grant(wish: Wish) {
+/** Does what was wished for, as one undo step. Gives whether it was done. If not, that has been said. */
+export async function grant(wish: Wish): Promise<boolean> {
   shell.over = false;
+  if (!acts(wish)) {
+    say(wish.say);
+    return false;
+  }
   const { say: what, root, page, parts, edit, remove, run: command } = wish;
-  if (command) return run(...command);
+  if (command) {
+    run(...command);
+    void toPage();
+    return true;
+  }
   try {
     await together(what, async () => {
       if (parts) await setParts(what, parts);
@@ -112,23 +124,26 @@ export async function grant(wish: Wish) {
     if (wish.fresh) flash(wish.fresh[0]!);
   } catch (e) {
     trouble(e);
+    return false;
   }
+  await toPage();
+  // One without a name waits for it.
+  if (page?.name === "New page") document.querySelector<HTMLInputElement>("#page-name")?.select();
+  return true;
 }
+const undoing = { title: "Undo", run: () => run("undo") };
 
 /** Makes a part about any word, or goes to the one there is. */
 export async function makePart(words: string) {
   const had = named(words, notes.parts);
   if (had) return go(`part:${had.id}`);
-  const part = newPart(words, await known(words));
-  await grant({ say: `Making the part ${part.title}`, parts: [...notes.parts, part], go: `part:${part.id}` });
-  say(`${part.title} is a part now.`, { title: "Undo", run: () => run("undo") });
+  const part = await made(words, newPart);
+  if (part && (await grant({ say: `Making the part ${part.title}`, parts: [...notes.parts, part], go: `part:${part.id}` }))) say(`${part.title} is a part now.`, undoing);
 }
-/** A page for a word, with what is known about it unless it should be `empty`. One without a name waits for it. */
+/** A page for a word, with what is known about it unless it should be `empty`. */
 export async function makePage(words: string, empty = !words) {
-  const made = empty ? { page: { id: uid(), name: cap(words) || "New page", layout: "tidy", root: null } } : newPage(words, await known(words));
-  await grant({ say: `Making the page ${made.page.name}`, ...made });
-  await tick();
-  if (!words) document.querySelector<HTMLInputElement>("#page-name")?.select();
+  const fresh = empty ? { page: emptyPage(cap(words) || undefined) } : await made(words, newPage);
+  if (fresh) await grant({ say: `Making the page ${fresh.page.name}`, ...fresh });
 }
 
 /** Puts something on the open page, where the menu "Add" was opened for. The page itself knows what is there already. */
@@ -140,10 +155,14 @@ export function put(what: string) {
 }
 /** Everything about a word, as a part made for it. */
 export async function putWord(words: string) {
-  const part = newPart(words, await known(words));
+  const at = shell.adding;
+  shell.over = false;
+  shell.adding = null; // at once, so that a second click does not make a second part
+  const part = await made(words, newPart);
+  if (!part) return;
   await together(`Adding ${part.title}`, async () => {
     await setParts(`Making the part ${part.title}`, [...notes.parts, part]);
-    put(`part:${part.id}`);
+    run("put", { what: `part:${part.id}`, ...at });
   }).catch(trouble);
 }
 
@@ -185,26 +204,27 @@ export function rename(id: string, name: string) {
   const title = name.trim();
   if (!title) return;
   const what = `The name ${title}`;
-  if (isPart(id)) return setParts(what, notes.parts.map((p) => (p.id === id.slice(5) ? { ...p, title } : p))).catch(trouble);
+  if (isPart(id)) {
+    const part = notes.part(id.slice(5));
+    return part && grant(renamePart(part, title, world()));
+  }
   change(what, (draft) => draft.pages.forEach((p) => p.id === id && (p.name = title)));
 }
 export function duplicate(page: Page) {
   const id = uid();
-  const name = page.id.includes(":") ? nameOf(page) : `${page.name}, copy`;
+  const name = page.id.includes(":") ? pageName(page) : `${page.name}, copy`;
   const root = page.root && copy(page.root, uid);
   // The layouts keep places by leaf id in `data`, so the ids are changed there too.
   const fresh = leaves(root).map((l) => l.id);
   const data = leaves(page.root).reduce((json, l, i) => json.replaceAll(`"${l.id}"`, `"${fresh[i]}"`), JSON.stringify(page.data ?? {}));
-  change(`Copying ${nameOf(page)}`, (draft) => void draft.pages.push({ id, name, layout: page.layout, root, data: JSON.parse(data) }));
+  change(`Copying ${pageName(page)}`, (draft) => void draft.pages.push({ id, name, layout: page.layout, root, data: JSON.parse(data) }));
   go(id);
 }
-export function removePage(page: Page) {
-  change(`Removing ${page.name}`, (draft) => void (draft.pages = draft.pages.filter((p) => p.id !== page.id)));
-  if (app.page === page.id) go(pages()[0]!.id);
-  say(`${page.name} is removed. Your notes are untouched.`, { title: "Undo", run: () => run("undo") });
-}
-/** Off every page too. */
-export async function removePart(part: Part) {
-  await grant({ say: `Removing ${part.title}`, parts: notes.parts.filter((p) => p !== part), edit: (draft) => withoutPart(draft, part.id), go: app.page === `part:${part.id}` ? pages()[0]?.id : undefined });
-  say(`${part.title} is removed, with its sheets. Your notes are untouched.`, { title: "Undo", run: () => run("undo") });
+/** Says so afterwards, when something was removed. */
+export async function remove(what: Page | Part) {
+  const page = "root" in what;
+  const name = page ? what.name : what.title;
+  const wish = page ? removePage(what, world()) : removePart(what, world());
+  if (acts(wish)) wish.say = `Removing ${name}`;
+  if (await grant(wish)) say(`${name} is removed${page ? "" : ", with its sheets"}. Your notes are untouched.`, undoing);
 }
