@@ -4,7 +4,7 @@
   import { failed } from "./plugins.svelte.ts";
   import { get, list } from "./registry.svelte.ts";
   import Slot from "./Slot.svelte";
-  import { app, trouble } from "./state.svelte.ts";
+  import { app, trouble, zoom } from "./state.svelte.ts";
   import { hex } from "./ui.ts";
 
   const night = new MediaQuery("prefers-color-scheme: dark");
@@ -18,7 +18,7 @@
     const vars: Record<string, string | undefined> = {
       "--h": `${v.hue}`,
       "--c": v.ink ? "0" : "1",
-      "--tz": `${[0.94, 1, 1.08, 1.17][v.size]}`,
+      "--tz": `${zoom()}`,
       "--p": ["18px", undefined, "34px"][v.dense],
       "--head": ["38px", undefined, "48px"][v.dense],
       "--face": v.face === "book" ? serif : undefined,
