@@ -272,7 +272,7 @@ core.on("changed", (c) => {
   for (const n of c.notes) open.get(n.id)?.changed(n.head);
 });
 core.on("status", ({ phase }) => phase !== "away" && all().forEach((w) => w.again()));
-const all = () => new Set([...open.values(), ...(drafts.now ? [drafts.now] : [])]);
+const all = () => [...open.values(), ...(drafts.now && !drafts.now.id ? [drafts.now] : [])];
 globalThis.addEventListener?.("pagehide", () => open.forEach((w) => void w.save()));
 
 export const writing = (id: NoteId) => open.get(id) ?? new Writing(id);
