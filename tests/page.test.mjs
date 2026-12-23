@@ -652,9 +652,20 @@ test("a held note that somebody takes away is let go of", async () => {
 test("after writing the keyboard is on the page, and there is one main", async () => {
   await page.keyboard.press("n");
   await page.locator("[contenteditable=true]").waitFor();
-  assert.equal(await page.locator("main").count(), 1);
+  const mains = await page.locator("main").count();
   await page.keyboard.type("Bread for Saturday");
   await page.keyboard.press("Escape");
   await rest(600);
   assert.ok(await page.evaluate(() => document.activeElement.matches("main *")));
+  assert.equal(mains, 1);
+});
+
+test("back on a page the keyboard is on the sheet one left", async () => {
+  await grip("diary").focus();
+  await page.evaluate(() => minna.go("lisbon"));
+  await rest(500);
+  assert.ok(await page.evaluate(() => document.activeElement.matches("main .place")));
+  await page.evaluate(() => minna.go("today"));
+  await rest(500);
+  assert.equal(await page.evaluate(() => document.activeElement.closest("[data-leaf]")?.dataset.leaf), "diary");
 });
