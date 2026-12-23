@@ -1,9 +1,22 @@
-//! Notes and their versions: recording, saving, recovery, looking at the folder, create, rename, remove.
+//! Notes and their versions: recording, saving, recovery. What the page asks for is in `edit.rs`, what others do in `look.rs`.
 
 use crate::{
-    store::Core,
-    types::{Code, R, fail},
+    files::{self, OnDisk},
+    format,
+    names::{self, Names, id, key},
+    search,
+    store::{self, Core, Row},
+    types::{By, Changed, Code, Note, Problem, Question, R, Rename, Stale, fail},
 };
+use rusqlite::{Connection, OptionalExtension, params};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+/// A run of outside changes, and a sitting of saves, end after 10 minutes of quiet.
+const QUIET: i64 = 10 * 60 * 1000;
 
 /// What a note is, or was, at one version.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,7 +35,19 @@ pub enum Author {
     Found,
 }
 
+impl Author {
+    fn name(self) -> &'static str {
+        match self {
+            Author::User => "user",
+            Author::Outside => "outside",
+            Author::Undo => "undo",
+            Author::Found => "found",
+        }
+    }
+}
+
 /// One change made here.
+#[derive(Clone, Copy)]
 pub struct Put<'a> {
     /// None: a new note.
     pub note: Option<i64>,
@@ -38,7 +63,7 @@ pub struct Put<'a> {
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
-    /// The new head, which is the new version's id.
+    /// The new head, which is the new version's id. The old head if there was nothing to do.
     Done(i64),
     /// The note or the file is not what `base` says. What the disk holds has been recorded.
     Conflict,
@@ -46,21 +71,38 @@ pub enum Outcome {
     Taken,
 }
 
-/// Collected during a change, turned into events by `commands.rs`.
-#[derive(Default)]
-pub struct Delta;
+/// Collected during changes, turned into events by `take_events`.
+#[derive(Clone, Default)]
+pub struct Delta {
+    pub touched: BTreeSet<i64>,
+    pub renamed: Vec<Rename>,
+    pub removed: Vec<String>,
+    pub files: BTreeSet<String>,
+    /// References may lead elsewhere than before.
+    pub names: bool,
+    pub stale: Stale,
+}
+
+/// One text on its way to the disk: a row in `unsaved`.
+struct Pending {
+    row: i64,
+    path: String,
+    base: Option<Vec<u8>>,
+    content: Vec<u8>,
+    /// A note of its own, even if a note with this name was here before and is gone.
+    fresh: bool,
+    author: Author,
+    part_of: Option<i64>,
+    undoes: Option<i64>,
+}
+
+/// Time and size of the file a version came from.
+type Mark = (i64, u64);
+/// "Look at the file again next time."
+const UNSURE: Mark = (-1, 0);
 
 impl Core {
-    /// Edits, moves, removes and brings back. The disk is checked first, and nothing unseen is overwritten.
-    /// Errors (busy, full, readonly, name, folder) mean that nothing has changed.
-    pub fn put(&mut self, _put: Put) -> R<Outcome> {
-        Err(fail(Code::Inside, "not written yet"))
-    }
-
-    /// Records what others have done to the folder, now. Call before deciding on an undo.
-    pub fn look_now(&mut self) -> R<()> {
-        Ok(())
-    }
+    // ---- what is known
 
     /// The state now, and its head. Also for a gone note.
     pub fn state(&self, note: i64) -> R<(State, i64)> {
@@ -85,6 +127,1002 @@ impl Core {
             .prepare_cached("SELECT change FROM version WHERE id=?")?;
         Ok(query.query_row([version], |r| r.get(0))?)
     }
+
+    /// The row of the note that last had this path, if it is gone now.
+    pub(crate) fn gone(&self, path: &str) -> R<Option<i64>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT id FROM note WHERE key=? AND gone=1 AND moved IS NULL ORDER BY head DESC LIMIT 1",
+        )?;
+        Ok(query.query_row([key(path)], |r| r.get(0)).optional()?)
+    }
+
+    /// Is the folder there, and still ours? An unplugged drive, or another folder in its place, must not look like
+    /// "everything was removed".
+    pub fn here(&self) -> R<()> {
+        match store::read_id(&self.root) {
+            Some(id) if id == self.folder_id => return Ok(()),
+            Some(_) => return Err(fail(Code::Folder, "another folder is in its place")),
+            None => {}
+        }
+        let some = |row: &Row| {
+            self.root
+                .join(row.path.replace('/', std::path::MAIN_SEPARATOR_STR))
+                .exists()
+        };
+        let known = self.files.values().filter(|r| !names::own(&r.path));
+        if !self.root.is_dir() || (self.files.len() > 1 && !known.take(200).any(some)) {
+            return Err(fail(Code::Folder, "the folder is away"));
+        }
+        // Somebody removed `.minna`, but the notes are there.
+        fs::create_dir_all(self.root.join(".minna").join("tmp"))?;
+        fs::write(self.root.join(".minna").join("id"), &self.folder_id)?;
+        Ok(())
+    }
+
+    // ---- recording
+
+    /// All or nothing, on disk when it returns.
+    pub(crate) fn within<T>(&mut self, run: impl FnOnce(&mut Core) -> R<T>) -> R<T> {
+        self.db.execute_batch("BEGIN IMMEDIATE")?;
+        let before = self.delta.clone();
+        let result = run(self).and_then(|value| {
+            self.settle()?;
+            self.db.execute_batch("COMMIT")?;
+            Ok(value)
+        });
+        if result.is_err() {
+            if !self.db.is_autocommit() {
+                self.db.execute_batch("ROLLBACK")?;
+            }
+            self.delta = before;
+            self.reload()?;
+        }
+        result
+    }
+
+    /// What follows from the changes of one transaction.
+    fn settle(&mut self) -> R<()> {
+        if self.fresh_names {
+            self.names = Names::of(self.files.values().map(|r| (&*r.path, &*r.was)));
+        }
+        if self.fresh_names || self.fresh_index {
+            search::reindex(self)?;
+        }
+        (self.fresh_names, self.fresh_index) = (false, false);
+        Ok(())
+    }
+
+    /// Writes a new state of a note, with its history, search and questions. Inside `within`. Returns the version.
+    pub(crate) fn record(&mut self, put: Put, mark: Mark) -> R<i64> {
+        let (to, at) = (put.to, self.now());
+        let old = match put.note {
+            Some(note) => Some(self.state(note)?),
+            None => None,
+        };
+        let note = match put.note {
+            Some(note) => note,
+            None => self.new_row(&to.path, &store::day(&self.db, at / 1000)?)?,
+        };
+        let before = old.as_ref().map(|o| &o.0);
+        let version = match self.join_sitting(note, &put, before, at)? {
+            Some(version) => version,
+            None => self.new_version(note, &put, before, at)?,
+        };
+        self.stored(note, to, before, version, mark)?;
+        Ok(version)
+    }
+
+    /// A row for a file that was just listed or is about to be written. Not there until `stored` says so.
+    pub(crate) fn new_row(&mut self, path: &str, born: &str) -> R<i64> {
+        self.db
+            .prepare_cached("INSERT INTO note(path,key,gone,mtime,size,born,info,content) VALUES(?,?,1,0,0,?,'{}',x'')")?
+            .execute(params![path, key(path), born])?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    fn new_version(&self, note: i64, put: &Put, before: Option<&State>, at: i64) -> R<i64> {
+        let old = before.map_or(&[][..], |b| &b.content);
+        let (pre, suf, mid) = patch(old, &put.to.content);
+        self.db
+            .prepare_cached(
+                "INSERT INTO version(note,at,run,change,author,undoes,old_path,old_gone,pre,suf,mid) VALUES(?,?,0,0,?,?,?,?,?,?,?)",
+            )?
+            .execute(params![
+                note,
+                at,
+                put.author.name(),
+                put.undoes,
+                before.map(|b| &b.path),
+                before.is_none_or(|b| b.gone),
+                pre as i64,
+                suf as i64,
+                mid
+            ])?;
+        let version = self.db.last_insert_rowid();
+        let mut change = put.part_of.unwrap_or(version);
+        let mut run = change;
+        if put.author == Author::Outside {
+            let last: Option<(i64, i64)> = self
+                .db
+                .prepare_cached("SELECT run,at FROM version WHERE author='outside' AND id<? ORDER BY id DESC LIMIT 1")?
+                .query_row([version], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            if let Some((last, then)) = last
+                && at - then < QUIET
+            {
+                run = last;
+            }
+            let same: Option<i64> = self
+                .db
+                .prepare_cached("SELECT change FROM version WHERE note=? AND run=? AND author='outside' AND id<? LIMIT 1")?
+                .query_row([note, run, version], |r| r.get(0))
+                .optional()?;
+            change = same.unwrap_or(change);
+        }
+        self.db
+            .prepare_cached("UPDATE version SET run=?, change=? WHERE id=?")?
+            .execute([run, change, version])?;
+        Ok(version)
+    }
+
+    /// One sitting is one version: a save soon after another replaces that one's row, as long as little text goes away.
+    /// The new row has a new id, so a page with the old head meets a conflict, and keeps the `change`.
+    fn join_sitting(
+        &self,
+        note: i64,
+        put: &Put,
+        before: Option<&State>,
+        at: i64,
+    ) -> R<Option<i64>> {
+        let Some(before) = before else {
+            return Ok(None);
+        };
+        let new = &put.to.content;
+        let plain = put.author == Author::User && put.part_of.is_none() && put.undoes.is_none();
+        if !plain || put.to.gone || before.gone || put.to.path != before.path {
+            return Ok(None);
+        }
+        if patch(&before.content, new).2.len() >= 200 {
+            return Ok(None);
+        }
+        type Last = (i64, i64, i64, Option<String>, bool, i64, i64, Vec<u8>);
+        let last: Option<Last> = self
+            .db
+            .prepare_cached(
+                "SELECT id,at,change,old_path,old_gone,pre,suf,mid FROM version v
+                 WHERE id=(SELECT max(id) FROM version WHERE note=?) AND author='user'
+                 AND NOT EXISTS (SELECT 1 FROM version o WHERE o.change=v.change AND o.id<>v.id)",
+            )?
+            .query_row([note], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            })
+            .optional()?;
+        let Some((id, then, change, old_path, old_gone, pre, suf, mid)) = last else {
+            return Ok(None);
+        };
+        let renamed = !old_gone && old_path.as_ref() != Some(&before.path);
+        if renamed || !(0..QUIET).contains(&(at - then)) {
+            return Ok(None);
+        }
+        let Some(first) = unpatch(&before.content, pre as usize, suf as usize, &mid) else {
+            return Ok(None);
+        };
+        let (pre, suf, mid) = patch(&first, new);
+        self.db
+            .prepare_cached("DELETE FROM version WHERE id=?")?
+            .execute([id])?;
+        self.db
+            .prepare_cached(
+                "INSERT INTO version(note,at,run,change,author,old_path,old_gone,pre,suf,mid) VALUES(?,?,?,?,'user',?,?,?,?,?)",
+            )?
+            .execute(params![note, at, change, change, old_path, old_gone, pre as i64, suf as i64, mid])?;
+        Ok(Some(self.db.last_insert_rowid()))
+    }
+
+    /// Updates everything that follows from a note's newest state: the row, memory, questions, search, and what to tell the page.
+    fn stored(
+        &mut self,
+        note: i64,
+        to: &State,
+        before: Option<&State>,
+        head: i64,
+        mark: Mark,
+    ) -> R<()> {
+        // Two saves within one tick of the clock look the same, so a very fresh time is not trusted.
+        let fresh =
+            (files::nanos(std::time::SystemTime::now()).saturating_sub(mark.0)).abs() < 50_000_000;
+        let mtime = if fresh { -1 } else { mark.0 };
+        let new_id = id(&to.path).to_string();
+        let own = names::own(&to.path);
+        let text = files::decode(&to.content).map(|d| d.0);
+        let mut parsed = self.parse(note, &to.path, text.as_deref())?;
+        if text.is_none() {
+            parsed.note.problem = Problem::Binary;
+        }
+        let info = serde_json::to_string(&parsed.note)?;
+        let (new_key, live) = (key(&to.path), before.filter(|b| !b.gone));
+        self.db
+            .prepare_cached("UPDATE note SET path=?,key=?,gone=?,mtime=?,size=?,head=?,info=?,content=?,moved=NULL WHERE id=?")?
+            .execute(params![to.path, new_key, to.gone, mtime, mark.1 as i64, head, info, to.content, note])?;
+
+        let row = live.and_then(|b| self.files.remove(&key(&b.path)));
+        let mut was = match &row {
+            Some(row) => row.was.clone(),
+            None => self.earlier_of(note)?,
+        };
+        let moved = live.filter(|b| key(&b.path) != new_key);
+        // A kept text goes with its note. A new note with that name has nothing to do with it.
+        if let Some(kept) = moved.and_then(|b| self.told.remove(&key(&b.path))) {
+            self.told.insert(new_key.clone(), kept);
+        } else if live.is_none() && !to.gone {
+            self.told.remove(&new_key);
+        }
+        if to.gone {
+            self.earlier.retain(|_, owner| *owner != note);
+            self.delta.removed.push(new_id.clone());
+            self.delta.touched.remove(&note);
+        } else {
+            if live.is_none() || moved.is_some() {
+                self.take_name(&new_key, note, &mut was)?;
+            }
+            if let Some(b) = moved {
+                self.keep_name(&b.path, note, &mut was)?;
+            }
+            if let Some(b) = live
+                && id(&b.path) != new_id
+            {
+                self.delta.renamed.push(Rename {
+                    from: id(&b.path).into(),
+                    to: new_id.clone(),
+                });
+            }
+            self.delta.touched.insert(note);
+            self.save_was(note, &was)?;
+            let row = Row {
+                id: note,
+                path: to.path.clone(),
+                head,
+                mtime,
+                size: mark.1,
+                was,
+                near: parsed.note.near.clone(),
+                problem: parsed.note.problem,
+            };
+            self.files.insert(new_key.clone(), row);
+        }
+        if live.is_none() || to.gone || live.is_some_and(|b| b.path != to.path) {
+            self.fresh_names = true;
+            self.delta.names = true;
+        }
+        self.came_or_went |= live.is_none() || to.gone;
+
+        if own {
+            self.delta.touched.remove(&note);
+            self.delta.removed.retain(|x| *x != new_id);
+            self.delta.files.insert(new_id);
+            self.fresh_index |= new_key.starts_with(".minna/index");
+            return Ok(());
+        }
+        self.keep_questions(note, if to.gone { vec![] } else { parsed.questions })?;
+        match text {
+            Some(text) if !to.gone => search::put(self, note, &parsed.note.title, &text),
+            _ => search::drop_note(self, note),
+        }
+    }
+
+    /// Data files are not Markdown, and are only kept.
+    fn parse(&self, note: i64, path: &str, text: Option<&str>) -> R<format::Parsed> {
+        let born: String = self
+            .db
+            .prepare_cached("SELECT born FROM note WHERE id=?")?
+            .query_row([note], |r| r.get(0))?;
+        let markdown = key(path).ends_with(".md");
+        let text = text.filter(|_| markdown).unwrap_or("");
+        Ok(format::parse(id(path), text, &born))
+    }
+
+    /// A note that is listed but not read: its name is all there is. No version, since no text was met or changed.
+    pub(crate) fn mark_problem(&mut self, note: i64, problem: Problem, mark: Mark) -> R<()> {
+        let (state, head) = self.state(note)?;
+        let text = files::decode(&state.content).map(|d| d.0);
+        let mut parsed = self.parse(note, &state.path, text.as_deref())?;
+        parsed.note.problem = problem;
+        self.db
+            .prepare_cached("UPDATE note SET gone=0,mtime=?,size=?,info=? WHERE id=?")?
+            .execute(params![
+                mark.0,
+                mark.1 as i64,
+                serde_json::to_string(&parsed.note)?,
+                note
+            ])?;
+        let new_key = key(&state.path);
+        let mut was = self.earlier_of(note)?;
+        if !self.files.contains_key(&new_key) {
+            self.take_name(&new_key, note, &mut was)?;
+            self.save_was(note, &was)?;
+            self.fresh_names = true;
+            self.delta.names = true;
+        }
+        let row = Row {
+            id: note,
+            path: state.path,
+            head,
+            mtime: mark.0,
+            size: mark.1,
+            was,
+            near: parsed.note.near,
+            problem,
+        };
+        if !names::own(&row.path) {
+            self.delta.touched.insert(note);
+        }
+        self.files.insert(new_key, row);
+        Ok(())
+    }
+
+    // ---- earlier names: each belongs to one note, the last that had it
+
+    pub(crate) fn earlier_of(&self, note: i64) -> R<Vec<String>> {
+        let mut query = self.db.prepare_cached("SELECT was FROM note WHERE id=?")?;
+        let was: String = query.query_row([note], |r| r.get(0))?;
+        let mut was: Vec<String> = serde_json::from_str(&was)?;
+        // While it was gone, others may have taken some of them.
+        was.retain(|p| {
+            self.earlier.get(&key(p)).is_none_or(|owner| *owner == note)
+                && !self.files.contains_key(&key(p))
+        });
+        Ok(was)
+    }
+
+    fn save_was(&mut self, note: i64, was: &[String]) -> R<()> {
+        for path in was {
+            self.earlier.insert(key(path), note);
+        }
+        self.db
+            .prepare_cached("UPDATE note SET was=? WHERE id=?")?
+            .execute(params![serde_json::to_string(was)?, note])?;
+        Ok(())
+    }
+
+    /// `note` is called this now, so nobody has it as an earlier name any more.
+    fn take_name(&mut self, name: &str, note: i64, was: &mut Vec<String>) -> R<()> {
+        was.retain(|p| key(p) != name);
+        let Some(owner) = self.earlier.remove(name).filter(|o| *o != note) else {
+            return Ok(());
+        };
+        let Some(row) = self.files.values_mut().find(|r| r.id == owner) else {
+            return Ok(());
+        };
+        row.was.retain(|p| key(p) != name);
+        let rest = row.was.clone();
+        self.save_was(owner, &rest)?;
+        self.delta.touched.insert(owner);
+        Ok(())
+    }
+
+    /// `note` was called this until now.
+    pub(crate) fn keep_name(&mut self, path: &str, note: i64, was: &mut Vec<String>) -> R<()> {
+        self.take_name(&key(path), note, was)?;
+        was.push(path.into());
+        Ok(())
+    }
+
+    /// After a note took over from another: its earlier names.
+    pub(crate) fn set_was(&mut self, note: i64, was: Vec<String>) -> R<()> {
+        self.save_was(note, &was)?;
+        if let Some(row) = self.files.values_mut().find(|r| r.id == note) {
+            row.was = was;
+        }
+        self.fresh_names = true;
+        self.delta.names = true;
+        self.delta.touched.insert(note);
+        Ok(())
+    }
+
+    // ---- questions keep their ids, since reviews are logged by them
+
+    fn keep_questions(&mut self, note: i64, new: Vec<Question>) -> R<()> {
+        struct Old {
+            id: i64,
+            gone: bool,
+            info: String,
+            question: Question,
+        }
+        let mut old = vec![];
+        {
+            let mut query = self.db.prepare_cached(
+                "SELECT id,gone,info FROM question WHERE note=? ORDER BY gone,id",
+            )?;
+            let mut rows = query.query([note])?;
+            while let Some(row) = rows.next()? {
+                let info: String = row.get(2)?;
+                old.push(Old {
+                    id: row.get(0)?,
+                    gone: row.get(1)?,
+                    question: serde_json::from_str(&info)?,
+                    info,
+                });
+            }
+        }
+        if old.is_empty() && new.is_empty() {
+            return Ok(());
+        }
+        old.sort_by_key(|o| (o.gone, o.question.at.map(|a| a[0]), o.id));
+        // The same front, those that are there first; then those left over, place by place.
+        let mut by_front: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, o) in old.iter().enumerate().rev() {
+            by_front.entry(&o.question.front).or_default().push(i);
+        }
+        let mut found: Vec<Option<usize>> = new
+            .iter()
+            .map(|q| by_front.get_mut(&*q.front).and_then(Vec::pop))
+            .collect();
+        let used: BTreeSet<usize> = found.iter().flatten().copied().collect();
+        let mut left = (0..old.len()).filter(|i| !old[*i].gone && !used.contains(i));
+        for (q, found) in new.iter().zip(&mut found).filter(|x| x.1.is_none()) {
+            let Some(i) = left.next() else { break };
+            if old[i].question.back == q.back && old[i].question.kind == q.kind {
+                *found = Some(i);
+            }
+        }
+        let used: BTreeSet<usize> = found.iter().flatten().copied().collect();
+        for (q, found) in new.iter().zip(&found) {
+            let info = serde_json::to_string(q)?;
+            match found.map(|i| &old[i]) {
+                Some(o) if !o.gone && o.info == info => continue,
+                Some(o) => self
+                    .db
+                    .prepare_cached("UPDATE question SET gone=0,info=? WHERE id=?")?
+                    .execute(params![info, o.id])?,
+                None => self
+                    .db
+                    .prepare_cached("INSERT INTO question(note,gone,info) VALUES(?,0,?)")?
+                    .execute(params![note, info])?,
+            };
+            self.delta.stale.questions = true;
+        }
+        for (i, o) in old.iter().enumerate() {
+            if !o.gone && !used.contains(&i) {
+                self.db
+                    .prepare_cached("UPDATE question SET gone=1 WHERE id=?")?
+                    .execute([o.id])?;
+                self.delta.stale.questions = true;
+            }
+        }
+        Ok(())
+    }
+
+    // ---- telling the page
+
+    /// What has changed since the last time, in order, at most 500 notes in each. `seq` is 0. Empty: nothing.
+    pub fn take_events(&mut self, by: By) -> R<Vec<Changed>> {
+        let mut delta = std::mem::take(&mut self.delta);
+        let parts_file = delta.files.contains(".minna/parts");
+        if delta.names {
+            // A name that came or went can change where the references of others lead.
+            let (old, new) = (&self.told_names, &self.names);
+            for row in self
+                .files
+                .values()
+                .filter(|r| !r.near.is_empty() && !names::own(&r.path))
+            {
+                let me = id(&row.path);
+                if old.resolve_all(&row.near, me) != new.resolve_all(&row.near, me) {
+                    delta.touched.insert(row.id);
+                }
+            }
+            self.told_names = self.names.clone();
+            delta.stale.questions = true;
+        }
+        let mut parts = None;
+        if delta.names || parts_file {
+            let now = store::parts(&self.db)?;
+            if now != self.parts {
+                self.parts = now.clone();
+                parts = Some(now);
+            }
+        }
+        let index = delta
+            .files
+            .iter()
+            .any(|f| key(f).starts_with(".minna/index"));
+        let any =
+            !delta.touched.is_empty() || !delta.renamed.is_empty() || !delta.removed.is_empty();
+        if !any && delta.files.is_empty() && parts.is_none() && delta.stale == Stale::default() {
+            return Ok(vec![]);
+        }
+        delta.stale.index |=
+            index || (any && self.files.keys().any(|k| k.starts_with(".minna/index")));
+        delta.stale.changes |= by != By::Index;
+
+        let mut notes = vec![];
+        for note in &delta.touched {
+            if let Some(note) = one_note(&self.db, *note, &self.names)? {
+                notes.push(note);
+            }
+        }
+        let mut events = vec![];
+        let mut rest = notes.into_iter().peekable();
+        loop {
+            let first = events.is_empty();
+            if !first && rest.peek().is_none() {
+                return Ok(events);
+            }
+            events.push(Changed {
+                seq: 0,
+                by,
+                renamed: std::mem::take(&mut delta.renamed),
+                removed: std::mem::take(&mut delta.removed),
+                notes: rest.by_ref().take(500).collect(),
+                files: std::mem::take(&mut delta.files).into_iter().collect(),
+                parts: parts.take(),
+                stale: std::mem::take(&mut delta.stale),
+            });
+        }
+    }
+
+    // ---- changing
+
+    /// Edits, moves, removes and brings back. The disk is checked first, and nothing unseen is overwritten.
+    /// Errors (busy, full, readonly, name, folder) mean that nothing has changed.
+    pub fn put(&mut self, put: Put) -> R<Outcome> {
+        self.here()?;
+        let now = match put.note {
+            Some(note) => {
+                let (state, head) = self.state(note)?;
+                if head != put.base {
+                    return Ok(Outcome::Conflict);
+                }
+                Some(state)
+            }
+            None => None,
+        };
+        let live = now.as_ref().filter(|s| !s.gone);
+        if put.to.gone {
+            return match (put.note, live) {
+                (Some(note), Some(live)) => self.put_away(note, live, put),
+                _ => Ok(Outcome::Done(put.base)),
+            };
+        }
+        let Some(live) = live else {
+            return self.bring(put);
+        };
+        let mut put = put;
+        let mut head = put.base;
+        if put.to.path != live.path {
+            match self.put_elsewhere(live, put)? {
+                Outcome::Done(new) => head = new,
+                other => return Ok(other),
+            }
+            if put.to.content == live.content {
+                return Ok(Outcome::Done(head));
+            }
+            if head != put.base {
+                // The move is done. The text is the second half of the same change.
+                put.part_of = Some(self.change_of(head)?);
+            }
+        }
+        if put.to.content == live.content {
+            return Ok(Outcome::Done(head));
+        }
+        let path = match put.note {
+            Some(note) => self.state(note)?.0.path,
+            None => put.to.path.clone(),
+        };
+        self.save(path, Some(live.content.clone()), put)
+    }
+
+    fn put_away(&mut self, note: i64, live: &State, put: Put) -> R<Outcome> {
+        let full = names::inside(&self.root, &live.path)?;
+        if read(&full)?.is_none_or(|d| d.bytes != live.content) {
+            self.look_at(&live.path)?;
+            return Ok(Outcome::Conflict);
+        }
+        discard(&full)?;
+        let to = State {
+            gone: true,
+            ..live.clone()
+        };
+        let put = Put {
+            note: Some(note),
+            to: &to,
+            ..put
+        };
+        self.within(|c| c.record(put, (0, 0))).map(Outcome::Done)
+    }
+
+    /// A new note, or one that was gone.
+    fn bring(&mut self, put: Put) -> R<Outcome> {
+        let path = self.real_path(&put.to.path)?;
+        self.look_at(&path)?;
+        if self.files.contains_key(&key(&path)) {
+            return Ok(Outcome::Taken);
+        }
+        match self.save(path, None, put)? {
+            // Somebody made the file in the same moment.
+            Outcome::Conflict => Ok(Outcome::Taken),
+            done => Ok(done),
+        }
+    }
+
+    fn put_elsewhere(&mut self, live: &State, put: Put) -> R<Outcome> {
+        let path = self.real_path(&put.to.path)?;
+        if path == live.path {
+            return Ok(Outcome::Done(put.base));
+        }
+        let from = names::inside(&self.root, &live.path)?;
+        let to = names::inside(&self.root, &path)?;
+        if key(&path) != key(&live.path) {
+            self.look_at(&path)?;
+            if self.files.contains_key(&key(&path)) || to.exists() {
+                return Ok(Outcome::Taken);
+            }
+        }
+        let Some(disk) = read(&from)?.filter(|d| d.bytes == live.content) else {
+            self.look_at(&live.path)?;
+            return Ok(Outcome::Conflict);
+        };
+        files::patiently(|| files::move_new(&from, &to))?;
+        let to = State {
+            path,
+            ..live.clone()
+        };
+        let put = Put { to: &to, ..put };
+        self.within(|c| c.record(put, (disk.mtime, disk.size)))
+            .map(Outcome::Done)
+    }
+
+    /// The path with its folder made, and written as the disk writes it: "the HOUSE/x" when "The house" is there.
+    fn real_path(&self, path: &str) -> R<String> {
+        let full = names::inside(&self.root, path)?;
+        let (Some(parent), Some(name)) = (full.parent(), path.rsplit('/').next()) else {
+            return Err(fail(Code::Name, format!("no name: {path:?}")));
+        };
+        fs::create_dir_all(parent)?;
+        let parent = fs::canonicalize(parent)?;
+        let folder = parent
+            .strip_prefix(&self.root)
+            .map_err(|_| fail(Code::Name, "leads out of the folder"))?;
+        let mut parts: Vec<_> = folder
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        parts.push(name.into());
+        Ok(parts.join("/"))
+    }
+
+    // ---- saving, see "Saving" in arch-core
+
+    /// Tests stop here, or let another program act.
+    #[cfg(test)]
+    fn step(&mut self, step: u8, path: &str) -> R<()> {
+        self.test.step(step, &self.root, path)
+    }
+    #[cfg(not(test))]
+    fn step(&mut self, _: u8, _: &str) -> R<()> {
+        Ok(())
+    }
+
+    fn save(&mut self, path: String, base: Option<Vec<u8>>, put: Put) -> R<Outcome> {
+        let row = self.hold(&path, base.as_deref(), &put.to.content, false)?;
+        self.step(1, &path)?;
+        self.finish(Pending {
+            row,
+            path,
+            base,
+            content: put.to.content.clone(),
+            fresh: put.note.is_none(),
+            author: put.author,
+            part_of: put.part_of,
+            undoes: put.undoes,
+        })
+    }
+
+    /// Keeps a text in the database until it is safe on the disk. The page has it too, so the next one for this note replaces it;
+    /// but texts from before the page was started stay until the person has said what to do.
+    pub(crate) fn hold(
+        &mut self,
+        path: &str,
+        base: Option<&[u8]>,
+        content: &[u8],
+        stuck: bool,
+    ) -> R<i64> {
+        let at = self.now();
+        // A new note has sent nothing before, even if one with its name has.
+        let mine = base.and_then(|_| self.told.get(&key(path)).copied());
+        let changed = match mine {
+            Some(row) => self
+                .db
+                .prepare_cached(
+                    "UPDATE unsaved SET path=?,base=?,content=?,at=?,stuck=? WHERE id=?",
+                )?
+                .execute(params![path, base, content, at, stuck, row])?,
+            None => 0,
+        };
+        if let (Some(row), 1) = (mine, changed) {
+            return Ok(row);
+        }
+        self.db
+            .prepare_cached("INSERT INTO unsaved(path,base,content,at,stuck) VALUES(?,?,?,?,?)")?
+            .execute(params![path, base, content, at, stuck])?;
+        let row = self.db.last_insert_rowid();
+        if base.is_some() {
+            self.told.insert(key(path), row);
+        }
+        Ok(row)
+    }
+
+    fn tmp(&self, row: i64, kind: &str) -> PathBuf {
+        let tmp = self.root.join(".minna").join("tmp");
+        tmp.join(format!("{row}.{kind}.tmp"))
+    }
+
+    fn finish(&mut self, p: Pending) -> R<Outcome> {
+        let to = names::inside(&self.root, &p.path)?;
+        let (new, old) = (self.tmp(p.row, "new"), self.tmp(p.row, "old"));
+        #[cfg(test)]
+        {
+            fs::write(&new, &p.content[..p.content.len() / 2])?;
+            self.step(2, &p.path)?;
+        }
+        let mark = files::write_flushed(&new, &p.content)?;
+        self.step(3, &p.path)?;
+        if read(&to)?.map(|d| d.bytes) != p.base {
+            return self.stuck(&p);
+        }
+        self.step(4, &p.path)?;
+        #[cfg(test)]
+        if p.base.is_some() && self.test.stop == 5 && fs::rename(&to, &old).is_ok() {
+            return Err(fail(Code::Inside, "stopped in the middle of the swap"));
+        }
+        let swapped = match p.base {
+            Some(_) => files::patiently(|| files::replace(&to, &new, &old)),
+            None => files::patiently(|| files::move_new(&new, &to)),
+        };
+        if let Err(e) = swapped {
+            if p.base.is_some() && !there(&to) && there(&old) {
+                // Error 1177: the swap stopped in the middle and the note has no file.
+                files::patiently(|| files::move_new(&new, &to))?;
+            } else if read(&to)?.map(|d| d.bytes) != p.base {
+                return self.stuck(&p);
+            } else {
+                return Err(e.into());
+            }
+        }
+        self.step(6, &p.path)?;
+        let version = self.commit(&p, &old, mark)?;
+        self.step(7, &p.path)?;
+        let _ = fs::remove_file(&old);
+        Ok(Outcome::Done(version))
+    }
+
+    /// The text is on the disk. Records it, and before it what was there if that is not what we thought.
+    fn commit(&mut self, p: &Pending, old: &Path, mark: Mark) -> R<i64> {
+        let replaced = read(old)?.map(|d| d.bytes);
+        self.within(|c| {
+            let mut note = c.files.get(&key(&p.path)).map(|r| r.id);
+            if note.is_none() && !p.fresh {
+                note = c.gone(&p.path)?;
+            }
+            let known = match note {
+                Some(note) => Some(c.state(note)?.0)
+                    .filter(|s| !s.gone)
+                    .map(|s| s.content),
+                None => None,
+            };
+            let state = |content: &Vec<u8>| State {
+                path: p.path.clone(),
+                gone: false,
+                content: content.clone(),
+            };
+            if let Some(theirs) = replaced.filter(|r| Some(r) != known.as_ref()) {
+                let to = state(&theirs);
+                let put = Put {
+                    note,
+                    base: 0,
+                    to: &to,
+                    author: Author::Outside,
+                    part_of: None,
+                    undoes: None,
+                };
+                c.record(put, UNSURE)?;
+                note = c.files.get(&key(&p.path)).map(|r| r.id);
+            }
+            let to = state(&p.content);
+            let put = Put {
+                note,
+                base: 0,
+                to: &to,
+                author: p.author,
+                part_of: p.part_of,
+                undoes: p.undoes,
+            };
+            let version = c.record(put, mark)?;
+            c.saved(&p.path, p.row, &p.content)?;
+            Ok(version)
+        })
+    }
+
+    /// The text is safe: it and what the page sent before it for this note need not be kept.
+    pub(crate) fn saved(&mut self, path: &str, row: i64, content: &[u8]) -> R<()> {
+        let mine = self.told.remove(&key(path)).unwrap_or(row);
+        self.db
+            .prepare_cached("DELETE FROM unsaved WHERE id IN (?1,?2) OR (content=?3 AND (path=?4 OR base IS NULL))")?
+            .execute(params![row, mine, content, path])?;
+        Ok(())
+    }
+
+    /// Somebody else has written there. Theirs stays, and the person's text is kept to be offered.
+    fn stuck(&mut self, p: &Pending) -> R<Outcome> {
+        self.db
+            .prepare_cached("UPDATE unsaved SET stuck=1 WHERE id=?")?
+            .execute([p.row])?;
+        self.look_at(&p.path)?;
+        Ok(Outcome::Conflict)
+    }
+
+    /// After a stop in the middle of a save. Before the first look at the folder.
+    pub fn recover(&mut self) -> R<()> {
+        self.here()?;
+        let mut all = vec![];
+        {
+            let mut query = self
+                .db
+                .prepare("SELECT id,path,base,content FROM unsaved WHERE stuck=0 ORDER BY id")?;
+            let mut rows = query.query([])?;
+            while let Some(row) = rows.next()? {
+                all.push(Pending {
+                    row: row.get(0)?,
+                    path: row.get(1)?,
+                    base: row.get(2)?,
+                    content: row.get(3)?,
+                    fresh: false,
+                    author: Author::User,
+                    part_of: None,
+                    undoes: None,
+                });
+            }
+        }
+        for p in all {
+            match self.recover_one(p) {
+                // The text stays in `unsaved`, is offered to the person, and is tried again next time.
+                Err(e) if e.code != Code::Inside => {}
+                other => other?,
+            }
+        }
+        self.tidy()
+    }
+
+    fn recover_one(&mut self, p: Pending) -> R<()> {
+        let to = names::inside(&self.root, &p.path)?;
+        let old = self.tmp(p.row, "old");
+        let disk = read(&to)?;
+        let replaced = read(&old)?.map(|d| d.bytes);
+        let bytes = disk.as_ref().map(|d| &d.bytes);
+        if bytes == Some(&p.content) {
+            self.commit(&p, &old, UNSURE)?;
+        } else if bytes.is_none() && replaced.is_some() {
+            let new = self.tmp(p.row, "new");
+            let mark = files::write_flushed(&new, &p.content)?;
+            files::move_new(&new, &to)?;
+            self.commit(&p, &old, mark)?;
+        } else if bytes == p.base.as_ref() {
+            self.finish(p)?;
+        } else {
+            if let Some(theirs) = replaced {
+                self.take_text(&p.path, theirs)?;
+            }
+            self.stuck(&p)?;
+        }
+        Ok(())
+    }
+
+    /// Records a text that somebody else had put there for a moment.
+    fn take_text(&mut self, path: &str, content: Vec<u8>) -> R<()> {
+        let note = self.files.get(&key(path)).map(|r| r.id);
+        let note = match note {
+            Some(note) if self.state(note)?.0.content == content => return Ok(()),
+            Some(note) => Some(note),
+            None => self.gone(path)?,
+        };
+        let to = State {
+            path: path.into(),
+            gone: false,
+            content,
+        };
+        let put = Put {
+            note,
+            base: 0,
+            to: &to,
+            author: Author::Outside,
+            part_of: None,
+            undoes: None,
+        };
+        self.within(|c| c.record(put, UNSURE))?;
+        Ok(())
+    }
+
+    /// Removes our temporary files that no kept text needs. Everything in them is in the history by now.
+    fn tidy(&self) -> R<()> {
+        let mut query = self.db.prepare("SELECT 1 FROM unsaved WHERE id=?")?;
+        for entry in fs::read_dir(self.root.join(".minna").join("tmp"))?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let row = name
+                .strip_suffix(".new.tmp")
+                .or(name.strip_suffix(".old.tmp"));
+            // Not when the database is new: then the history does not have it.
+            if let Some(Ok(row)) = row.map(str::parse::<i64>)
+                && self.indexed
+                && !query.exists([row])?
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn there(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+/// None: no such file. Errors are for files that are there but cannot be read just now.
+pub(crate) fn read(path: &Path) -> io::Result<Option<OnDisk>> {
+    match files::patiently(|| files::read(path)) {
+        Ok(disk) => Ok(Some(disk)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// To the bin. Where there is none (a network drive, a very long path) the file is just removed: the history has its text.
+#[cfg(not(test))]
+fn discard(path: &Path) -> R<()> {
+    if files::bin(path).is_err() && there(path) {
+        files::patiently(|| fs::remove_file(path))?;
+    }
+    Ok(())
+}
+/// Tests remove thousands of files. Only the one in `files.rs` that is about the bin uses it.
+#[cfg(test)]
+fn discard(path: &Path) -> R<()> {
+    Ok(files::patiently(|| fs::remove_file(path))?)
+}
+
+// ---- for the reading side
+
+/// A note for the page, from what `info` holds.
+pub(crate) fn fill(info: &str, path: &str, head: i64, was: &str, names: &Names) -> R<Note> {
+    let mut note: Note = serde_json::from_str(info)?;
+    let was: Vec<String> = serde_json::from_str(was)?;
+    note.id = id(path).into();
+    note.head = head;
+    note.near = names.resolve_all(&note.near, &note.id);
+    note.was = was.iter().map(|p| id(p).to_string()).collect();
+    Ok(note)
+}
+
+fn one_note(db: &Connection, note: i64, names: &Names) -> R<Option<Note>> {
+    let mut query =
+        db.prepare_cached("SELECT info,path,head,was FROM note WHERE id=? AND gone=0")?;
+    let row: Option<(String, String, i64, String)> = query
+        .query_row([note], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .optional()?;
+    match row {
+        Some((info, path, head, was)) if !names::own(&path) => {
+            fill(&info, &path, head, &was, names).map(Some)
+        }
+        _ => Ok(None),
+    }
 }
 
 /// The bytes that `new` replaced: old = new[..pre] + mid + new[len-suf..].
@@ -101,102 +1139,8 @@ pub fn unpatch(new: &[u8], pre: usize, suf: usize, mid: &[u8]) -> Option<Vec<u8>
     Some([new.get(..pre)?, mid, &new[end..]].concat())
 }
 
-/// Things only tests set.
 #[cfg(test)]
-#[derive(Default)]
-pub struct Test {
-    /// Milliseconds since 1970, instead of the real clock.
-    pub clock: Option<i64>,
-}
-
+pub use tests::Test;
 #[cfg(test)]
-pub mod tests {
-    use super::*;
-    use std::{
-        fs,
-        path::{Path, PathBuf},
-    };
-
-    /// A folder of notes and a place for databases, in a new directory under `target/bench` that is removed afterwards.
-    pub struct Bench {
-        pub base: PathBuf,
-    }
-
-    impl Bench {
-        pub fn new(name: &str) -> Bench {
-            use std::sync::atomic::{AtomicU32, Ordering};
-            static NEXT: AtomicU32 = AtomicU32::new(0);
-            let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let base = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(format!("target/bench/{name}-{}-{n}", std::process::id()));
-            fs::create_dir_all(base.join("notes")).unwrap();
-            Bench { base }
-        }
-        pub fn root(&self) -> PathBuf {
-            self.base.join("notes")
-        }
-        pub fn data(&self) -> PathBuf {
-            self.base.join("data")
-        }
-        pub fn open(&self) -> Core {
-            crate::store::open(&self.data(), &self.root()).unwrap()
-        }
-        pub fn write(&self, path: &str, text: impl AsRef<[u8]>) {
-            let full = self.root().join(path);
-            fs::create_dir_all(full.parent().unwrap()).unwrap();
-            fs::write(full, text).unwrap();
-        }
-        pub fn read(&self, path: &str) -> Option<String> {
-            fs::read_to_string(self.root().join(path)).ok()
-        }
-        #[cfg(windows)]
-        pub fn junction(&self, name: &str, target: &Path) {
-            let tidy = |p: &Path| p.to_string_lossy().replace('/', "\\");
-            let made = std::process::Command::new("cmd")
-                .args([
-                    "/c",
-                    "mklink",
-                    "/J",
-                    &tidy(&self.root().join(name)),
-                    &tidy(target),
-                ])
-                .output()
-                .unwrap();
-            assert!(made.status.success(), "{made:?}");
-        }
-        #[cfg(not(windows))]
-        pub fn junction(&self, name: &str, target: &Path) {
-            std::os::unix::fs::symlink(target, self.root().join(name)).unwrap();
-        }
-    }
-
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            // Kept when a test fails, to look at.
-            if !std::thread::panicking() {
-                let _ = fs::remove_dir_all(&self.base);
-            }
-        }
-    }
-
-    #[test]
-    fn patches() {
-        for (old, new) in [
-            ("", ""),
-            ("a", ""),
-            ("", "a"),
-            ("aaa", "aa"),
-            ("abcabc", "abc"),
-            ("one two", "one 2 two"),
-            ("x", "y"),
-        ] {
-            let (pre, suf, mid) = patch(old.as_bytes(), new.as_bytes());
-            assert_eq!(
-                unpatch(new.as_bytes(), pre, suf, mid).unwrap(),
-                old.as_bytes()
-            );
-        }
-        assert_eq!(unpatch(b"ab", 3, 0, b""), None);
-        assert_eq!(unpatch(b"ab", 0, 3, b""), None);
-    }
-}
+#[path = "notes_test.rs"]
+pub mod tests;

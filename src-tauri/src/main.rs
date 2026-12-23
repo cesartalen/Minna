@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod changes;
+mod edit;
 mod files;
 mod folder;
 mod format;
+mod look;
 mod names;
 mod notes;
 mod plugins;
