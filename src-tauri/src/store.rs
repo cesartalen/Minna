@@ -2,6 +2,7 @@
 //! The page's questions are answered over a second connection (`connect`), so they never wait for a save or a first reading.
 
 use crate::{
+    folder,
     names::{self, Names},
     notes::Delta,
     repair, search,
@@ -201,9 +202,9 @@ pub fn connect(path: &Path) -> R<Connection> {
 }
 
 /// Opens a folder and its database. Looks at nothing else in the folder: `recover`, then `look`, come after.
-pub fn open(data: &Path, folder: &Path) -> R<Core> {
-    let away = |e: std::io::Error| fail(Code::Folder, format!("{}: {e}", folder.display()));
-    let root = fs::canonicalize(folder).map_err(away)?;
+pub fn open(data: &Path, path: &Path) -> R<Core> {
+    let away = |e: std::io::Error| fail(Code::Folder, format!("{}: {e}", path.display()));
+    let root = fs::canonicalize(path).map_err(away)?;
     if !root.is_dir() {
         return Err(fail(Code::Folder, "not a folder"));
     }
@@ -229,6 +230,7 @@ pub fn open(data: &Path, folder: &Path) -> R<Core> {
         return Err(fail(Code::Running, "another Minna has this folder open"));
     }
     fs::write(dir.join("folder"), root.to_string_lossy().as_bytes())?;
+    folder::welcome(&root)?;
     let (db, repaired) = repair::open(&dir)?;
     let mut core = Core {
         root,

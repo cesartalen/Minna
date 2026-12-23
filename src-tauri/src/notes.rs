@@ -670,6 +670,14 @@ impl Core {
         }
     }
 
+    /// Everything is told again, for a page that was started without it.
+    pub fn touch_all(&mut self) {
+        let notes = self.files.values().filter(|r| !names::own(&r.path));
+        self.delta.touched.extend(notes.map(|r| r.id));
+        self.delta.names = true;
+        self.parts = Default::default();
+    }
+
     // ---- changing
 
     /// Edits, moves, removes and brings back. The disk is checked first, and nothing unseen is overwritten.
@@ -813,9 +821,14 @@ impl Core {
     }
 
     fn save(&mut self, path: String, base: Option<Vec<u8>>, put: Put) -> R<Outcome> {
-        let row = self.hold(&path, base.as_deref(), &put.to.content, false)?;
+        // A rename's references or an undo, not what the page sent: that may be kept for the same note, and stays.
+        let ours = put.part_of.is_some() || put.undoes.is_some();
+        let row = match ours {
+            true => self.keep(&path, base.as_deref(), &put.to.content, false)?,
+            false => self.hold(&path, base.as_deref(), &put.to.content, false)?,
+        };
         self.step(1, &path)?;
-        self.finish(Pending {
+        let result = self.finish(Pending {
             row,
             path,
             base,
@@ -824,7 +837,18 @@ impl Core {
             author: put.author,
             part_of: put.part_of,
             undoes: put.undoes,
-        })
+        });
+        let failed = match &result {
+            Ok(Outcome::Done(_)) => false,
+            Ok(_) => true,
+            // With an old file set aside, the row is what recovers it.
+            Err(e) => e.code != Code::Inside && !there(&self.tmp(row, "old")),
+        };
+        if ours && failed {
+            // Nothing the person has written, so nothing to offer them.
+            self.db.execute("DELETE FROM unsaved WHERE id=?", [row])?;
+        }
+        result
     }
 
     /// Keeps a text in the database until it is safe on the disk. The page has it too, so the next one for this note replaces it;
@@ -851,14 +875,18 @@ impl Core {
         if let (Some(row), 1) = (mine, changed) {
             return Ok(row);
         }
-        self.db
-            .prepare_cached("INSERT INTO unsaved(path,base,content,at,stuck) VALUES(?,?,?,?,?)")?
-            .execute(params![path, base, content, at, stuck])?;
-        let row = self.db.last_insert_rowid();
+        let row = self.keep(path, base, content, stuck)?;
         if base.is_some() {
             self.told.insert(key(path), row);
         }
         Ok(row)
+    }
+
+    fn keep(&self, path: &str, base: Option<&[u8]>, content: &[u8], stuck: bool) -> R<i64> {
+        self.db
+            .prepare_cached("INSERT INTO unsaved(path,base,content,at,stuck) VALUES(?,?,?,?,?)")?
+            .execute(params![path, base, content, self.now(), stuck])?;
+        Ok(self.db.last_insert_rowid())
     }
 
     fn tmp(&self, row: i64, kind: &str) -> PathBuf {
@@ -947,7 +975,11 @@ impl Core {
                 undoes: p.undoes,
             };
             let version = c.record(put, mark)?;
-            c.saved(&p.path, p.row, &p.content)?;
+            if p.part_of.is_some() || p.undoes.is_some() {
+                c.db.execute("DELETE FROM unsaved WHERE id=?", [p.row])?;
+            } else {
+                c.saved(&p.path, p.row, &p.content)?;
+            }
             Ok(version)
         })
     }

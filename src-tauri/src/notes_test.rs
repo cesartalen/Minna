@@ -456,7 +456,11 @@ fn a_new_note_and_its_first_sitting_are_one_change() {
     assert_eq!(versions.len(), 1);
     let gone: bool = core
         .db
-        .query_row("SELECT old_gone FROM version", [], |r| r.get(0))
+        .query_row(
+            "SELECT old_gone FROM version WHERE author='user'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert!(gone, "before it there was no note");
 }

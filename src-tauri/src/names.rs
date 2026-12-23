@@ -195,11 +195,6 @@ impl Names {
             .map(|id| id.to_string())
             .collect()
     }
-
-    /// Does a note or file with this id exist now?
-    pub fn has(&self, id: &str) -> bool {
-        self.ids.contains_key(&key(id))
-    }
 }
 
 #[cfg(test)]

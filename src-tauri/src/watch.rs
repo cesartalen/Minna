@@ -1,0 +1,437 @@
+//! One open folder: the core behind its lock, the reading side, and the thread that keeps up with what others do.
+
+use crate::{
+    commands::Events,
+    look::{BATCH, is_away},
+    names::key,
+    notes::{Author, Delta},
+    repair,
+    search::Words,
+    store::{self, Core},
+    types::{By, CoreError, Phase, Problem, R, Repaired, Status, Text},
+};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use rusqlite::Connection;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+/// The page's questions, over a connection of its own.
+pub struct Reader {
+    pub db: Connection,
+    pub words: Words,
+}
+
+pub struct Folder {
+    pub root: PathBuf,
+    pub dir: PathBuf,
+    pub repaired: Repaired,
+    core: Mutex<Core>,
+    reader: Mutex<Reader>,
+    status: Mutex<Status>,
+    pub events: Arc<Events>,
+    wake: Sender<Wake>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+enum Wake {
+    File(notify::Result<notify::Event>),
+    Close,
+    #[cfg(test)]
+    Look,
+}
+
+/// A thread that panicked while holding this left nothing half done that matters here.
+pub fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Folder {
+    /// Opens a folder and begins to look at it in the background.
+    pub fn open(data: &Path, folder: &Path, events: Arc<Events>) -> R<Arc<Folder>> {
+        let core = store::open(data, folder)?;
+        let db = store::connect(&core.dir.join("minna.db"))?;
+        let (wake, woken) = mpsc::channel();
+        let folder = Arc::new(Folder {
+            root: core.root.clone(),
+            dir: core.dir.clone(),
+            repaired: core.repaired,
+            status: Mutex::new(count(&core, Phase::Names)),
+            core: Mutex::new(core),
+            reader: Mutex::new(Reader {
+                db,
+                words: Words::default(),
+            }),
+            events,
+            wake,
+            thread: Mutex::new(None),
+        });
+        let mine = folder.clone();
+        let thread = thread::Builder::new()
+            .name("watch".into())
+            .spawn(move || Watching::new(mine, woken).run())?;
+        *lock(&folder.thread) = Some(thread);
+        Ok(folder)
+    }
+
+    /// Stops looking. The folder is let go when the last answer is given.
+    pub fn close(&self) {
+        let _ = self.wake.send(Wake::Close);
+        if let Some(thread) = lock(&self.thread).take() {
+            let _ = thread.join();
+        }
+    }
+
+    /// As when the minute is over.
+    #[cfg(test)]
+    pub fn nudge(&self) {
+        self.wake.send(Wake::Look).unwrap();
+    }
+
+    pub fn core(&self) -> R<MutexGuard<'_, Core>> {
+        match self.core.lock() {
+            Ok(core) => Ok(core),
+            Err(broken) => {
+                // Something panicked in the middle of a change: back to what the database says.
+                let mut core = broken.into_inner();
+                if !core.db.is_autocommit() {
+                    core.db.execute_batch("ROLLBACK")?;
+                }
+                core.delta = Delta::default();
+                core.reload()?;
+                self.core.clear_poison();
+                Ok(core)
+            }
+        }
+    }
+
+    pub fn reader(&self) -> MutexGuard<'_, Reader> {
+        lock(&self.reader)
+    }
+
+    pub fn status(&self) -> Status {
+        *lock(&self.status)
+    }
+
+    /// Tells the page what has changed. While the lock is held, so events come in the order things happened.
+    /// Gives the number of the last event.
+    pub fn tell(&self, core: &mut Core, by: By) -> R<u64> {
+        for event in core.take_events(by)? {
+            self.events.changed(event);
+        }
+        Ok(self.events.seq())
+    }
+
+    fn set_status(&self, status: Status) {
+        let mut now = lock(&self.status);
+        if *now != status {
+            *now = status;
+            self.events.status(status);
+        }
+    }
+
+    /// A fault that nobody waits for the answer of. Damage is remembered, so the next start repairs it.
+    pub fn trouble(&self, error: CoreError) {
+        self.noticed(&error);
+        self.events.trouble(error);
+    }
+
+    pub fn noticed(&self, error: &CoreError) {
+        if repair::is_damage(error) {
+            repair::mark(&self.dir);
+        }
+    }
+
+    /// Texts in the order asked for. Those not read yet are read now, without holding up anybody else.
+    pub fn texts(&self, ids: &[String]) -> R<Vec<Option<Text>>> {
+        let (texts, unread) = crate::edit::texts(&self.reader().db, ids)?;
+        if unread.is_empty() {
+            return Ok(texts);
+        }
+        let plan = self.core()?.plan_unread(&unread);
+        let got = plan.read();
+        {
+            let mut core = self.core()?;
+            core.take_in(plan, got, false)?;
+            self.tell(&mut core, By::Index)?;
+        }
+        Ok(crate::edit::texts(&self.reader().db, ids)?.0)
+    }
+}
+
+fn count(core: &Core, phase: Phase) -> Status {
+    let read = |r: &&store::Row| r.head > 0 || r.problem != Problem::None;
+    Status {
+        phase,
+        done: core.files.values().filter(read).count(),
+        total: core.files.len(),
+    }
+}
+
+/// The thread.
+struct Watching {
+    folder: Arc<Folder>,
+    woken: Receiver<Wake>,
+    watcher: Option<RecommendedWatcher>,
+    /// Files that somebody has done something to.
+    keys: HashSet<String>,
+    plugins: bool,
+    /// Still to be compared letter by letter, a few at a time, since a file can change without its size and time doing so.
+    compare: Vec<String>,
+    told: Instant,
+    copied: Option<Instant>,
+}
+
+impl Watching {
+    fn new(folder: Arc<Folder>, woken: Receiver<Wake>) -> Watching {
+        Watching {
+            folder,
+            woken,
+            watcher: None,
+            keys: HashSet::new(),
+            plugins: false,
+            compare: vec![],
+            told: Instant::now(),
+            copied: None,
+        }
+    }
+
+    fn run(mut self) {
+        let mut recovered = false;
+        let mut ready = false;
+        let mut faults = 0;
+        loop {
+            let looked = self.look(&mut recovered);
+            let wait = match looked {
+                Ok(again) => {
+                    faults = 0;
+                    if !ready {
+                        ready = true;
+                        self.when_ready();
+                    }
+                    self.copy_now_and_then();
+                    match again {
+                        true => Duration::from_millis(250),
+                        false if !self.compare.is_empty() => Duration::from_millis(500),
+                        // Some drives never tell. Listing the folder is quick.
+                        false => Duration::from_secs(60),
+                    }
+                }
+                Err(e) if is_away(&e) => {
+                    self.watcher = None;
+                    let mut status = self.folder.status();
+                    status.phase = Phase::Away;
+                    self.folder.set_status(status);
+                    Duration::from_secs(2)
+                }
+                Err(e) => {
+                    // Told once, not every time it is tried.
+                    faults += 1;
+                    if faults == 1 {
+                        self.folder.trouble(e);
+                    }
+                    Duration::from_secs(5)
+                }
+            };
+            if self.wait(wait) {
+                return;
+            }
+        }
+    }
+
+    /// Records what is new in the folder. True: look again soon.
+    fn look(&mut self, recovered: &mut bool) -> R<bool> {
+        let folder = self.folder.clone();
+        if self.watcher.is_none() {
+            // Before the look, so nothing falls in between.
+            let wake = self.folder.wake.clone();
+            let watcher = notify::recommended_watcher(move |event| {
+                let _ = wake.send(Wake::File(event));
+            });
+            // Without it there is still the look once a minute.
+            if let Ok(mut watcher) = watcher
+                && watcher
+                    .watch(&self.folder.root, RecursiveMode::Recursive)
+                    .is_ok()
+            {
+                self.watcher = Some(watcher);
+            }
+        }
+        if !*recovered {
+            let mut core = folder.core()?;
+            core.recover()?;
+            folder.tell(&mut core, By::App)?;
+            *recovered = true;
+            if core.indexed {
+                self.compare = core.files.keys().cloned().collect();
+            }
+        }
+        let mut force = std::mem::take(&mut self.keys);
+        if force.is_empty() {
+            let rest = self.compare.len().saturating_sub(BATCH);
+            force.extend(self.compare.drain(rest..));
+        }
+        let mut again = false;
+        loop {
+            let plan = {
+                let mut core = folder.core()?;
+                let plan = core.plan(&force, BATCH)?;
+                folder.tell(&mut core, By::Index)?;
+                let phase = if plan.more {
+                    Phase::Reading
+                } else {
+                    folder.status().phase
+                };
+                if folder.status().phase != phase || plan.more {
+                    self.report(count(&core, phase), false);
+                }
+                plan
+            };
+            let more = plan.more;
+            // The slow part, and nobody waits for it.
+            let got = plan.read();
+            let mut core = folder.core()?;
+            let by = if core.author() == Author::Found {
+                By::Index
+            } else {
+                By::Outside
+            };
+            core.delta.stale.plugins |= std::mem::take(&mut self.plugins);
+            again |= core.take_in(plan, got, true)?;
+            folder.tell(&mut core, by)?;
+            if !more {
+                if !core.indexed {
+                    core.set_indexed()?;
+                }
+                self.report(count(&core, Phase::Ready), true);
+                return Ok(again);
+            }
+            force.clear();
+            drop(core);
+            if self.closing() {
+                return Ok(true);
+            }
+        }
+    }
+
+    /// At most five a second, but always the last one.
+    fn report(&mut self, status: Status, last: bool) {
+        let changed = self.folder.status().phase != status.phase;
+        if last || changed || self.told.elapsed() >= Duration::from_millis(200) {
+            self.told = Instant::now();
+            self.folder.set_status(status);
+        }
+    }
+
+    /// The first search should not have to wait for the list of words.
+    fn when_ready(&self) {
+        let mut reader = self.folder.reader();
+        let Reader { db, words } = &mut *reader;
+        if let Err(e) = words.refresh(db) {
+            self.folder.noticed(&e);
+        }
+    }
+
+    fn copy_now_and_then(&mut self) {
+        let hour = Duration::from_secs(3600);
+        if self.copied.is_none_or(|t| t.elapsed() > hour) {
+            self.copied = Some(Instant::now());
+            // Without the folder itself, which must be free to close.
+            let (dir, events) = (self.folder.dir.clone(), self.folder.events.clone());
+            thread::spawn(move || {
+                if let Err(e) = repair::daily(&dir) {
+                    if repair::is_damage(&e) {
+                        repair::mark(&dir);
+                    }
+                    events.trouble(e);
+                }
+            });
+        }
+    }
+
+    fn closing(&mut self) -> bool {
+        while let Ok(wake) = self.woken.try_recv() {
+            if self.take(wake) == Taken::Close {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Until something happens and then is quiet for a moment, or the time is out. True: close.
+    fn wait(&mut self, most: Duration) -> bool {
+        let end = Instant::now() + most;
+        let first = loop {
+            match self
+                .woken
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+            {
+                Ok(wake) => match self.take(wake) {
+                    Taken::Close => return true,
+                    Taken::Look => break Instant::now(),
+                    Taken::Nothing => {}
+                },
+                Err(RecvTimeoutError::Timeout) => return false,
+                Err(RecvTimeoutError::Disconnected) => return true,
+            }
+        };
+        while first.elapsed() < Duration::from_secs(1) {
+            match self.woken.recv_timeout(Duration::from_millis(150)) {
+                Ok(wake) => {
+                    if self.take(wake) == Taken::Close {
+                        return true;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        false
+    }
+
+    fn take(&mut self, wake: Wake) -> Taken {
+        let event = match wake {
+            Wake::Close => return Taken::Close,
+            #[cfg(test)]
+            Wake::Look => return Taken::Look,
+            // Events were lost, or the folder itself went: a look finds out.
+            Wake::File(Err(_)) => return Taken::Look,
+            Wake::File(Ok(event)) => event,
+        };
+        let mut result = if event.need_rescan() {
+            Taken::Look
+        } else {
+            Taken::Nothing
+        };
+        for full in &event.paths {
+            let Ok(rest) = full.strip_prefix(&self.folder.root) else {
+                continue;
+            };
+            let name = key(&rest.to_string_lossy().replace('\\', "/"));
+            if name.is_empty() || name.starts_with(".minna/tmp") || name.starts_with(".git/") {
+                continue;
+            }
+            self.plugins |= name.starts_with(".minna/plugins");
+            self.keys.insert(name);
+            result = Taken::Look;
+        }
+        result
+    }
+}
+
+#[derive(PartialEq)]
+enum Taken {
+    Look,
+    Nothing,
+    Close,
+}
+
+#[cfg(test)]
+#[path = "watch_test.rs"]
+mod tests;

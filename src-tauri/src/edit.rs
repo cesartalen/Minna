@@ -4,6 +4,7 @@
 use crate::{
     files::{self, Encoding},
     format,
+    look::is_away,
     names::{self, Names, id, key},
     notes::{Author, Outcome, Put, State, fill},
     store::{self, Core, Row},
@@ -93,7 +94,10 @@ impl Core {
             self.hold(&row.path, Some(&now.content), &content, true)?;
             return self.conflict(id, &row.path);
         }
-        let to = State { content, ..now };
+        let to = State {
+            content,
+            ..now.clone()
+        };
         let put = Put {
             note: Some(row.id),
             base,
@@ -102,7 +106,12 @@ impl Core {
             part_of: None,
             undoes: None,
         };
-        match self.put(put).map_err(|e| e.about(id))? {
+        let result = self.put(put);
+        if result.as_ref().is_err_and(is_away) {
+            // The page has the text too, but it may not be there when the drive is.
+            self.hold(&row.path, Some(&now.content), &to.content, false)?;
+        }
+        match result.map_err(|e| e.about(id))? {
             Outcome::Done(version) => self.done(row.id, version, head),
             _ => self.conflict(id, &row.path),
         }
@@ -383,12 +392,6 @@ impl Core {
             undoes: None,
         };
         let saved = self.put(put)?;
-        if matches!(saved, Outcome::Conflict) {
-            // This text was ours, not the person's: nothing to offer them.
-            if let Some(row) = self.told.remove(&key(&to.path)) {
-                self.db.execute("DELETE FROM unsaved WHERE id=?", [row])?;
-            }
-        }
         Ok(Some(matches!(saved, Outcome::Done(_))))
     }
 }
