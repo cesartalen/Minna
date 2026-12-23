@@ -507,3 +507,32 @@ fn random(seed: u64, steps: usize) {
     let lost: Vec<_> = lost.map(|t| String::from_utf8_lossy(t)).collect();
     assert!(lost.is_empty(), "seed {seed} lost {lost:?}");
 }
+
+#[test]
+fn a_note_moved_to_the_apps_own_files_is_no_note_any_more() {
+    let bench = Bench::new("to-own");
+    bench.write(
+        "a.md",
+        "# Boiler\n- E4: low pressure\n\nQ: what?\nA: that\n",
+    );
+    let mut core = bench.ready();
+    let count =
+        |core: &Core, sql: &str| -> i64 { core.db.query_row(sql, [], |r| r.get(0)).unwrap() };
+    let live = "SELECT count(*) FROM question WHERE gone=0";
+    assert_eq!(count(&core, live), 1);
+    bench.rename("a.md", ".minna/index.md");
+    core.look_now().unwrap();
+    assert_eq!(crate::edit::notes(&core.db).unwrap(), []);
+    assert_eq!(count(&core, live), 0);
+    let events = core.take_events(By::Outside).unwrap();
+    assert_eq!(
+        (events[0].removed.as_slice(), events[0].renamed.len()),
+        (["a".to_string()].as_slice(), 0)
+    );
+    core.check_all();
+    bench.rename(".minna/index.md", "b.md");
+    core.look_now().unwrap();
+    assert_eq!(crate::edit::notes(&core.db).unwrap().len(), 1);
+    assert_eq!(count(&core, live), 1);
+    core.check_all();
+}

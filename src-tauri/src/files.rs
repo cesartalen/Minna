@@ -206,8 +206,9 @@ use Encoding::*;
 /// None: not a text, since it could not be written back as it was.
 pub fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
     let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|c| unit([c[0], c[1]])).collect();
-        (rest.len() % 2 == 0).then_some(())?;
+        let (pairs, odd) = rest.as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|c| unit(*c)).collect();
+        odd.is_empty().then_some(())?;
         String::from_utf16(&units).ok()
     };
     match bytes {

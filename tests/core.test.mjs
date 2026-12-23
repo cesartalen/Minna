@@ -34,9 +34,12 @@ async function open(data, args = []) {
   const ended = new Promise((ok) => app.once("exit", ok));
   let browser;
   for (let i = 0; !browser && i < 300; i++) browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => sleep(50));
-  assert.ok(browser, "the window answers");
-  const page = browser.contexts()[0].pages()[0];
-  await page.waitForFunction(() => window.__TAURI_INTERNALS__);
+  const page = browser?.contexts()[0].pages()[0];
+  // Asked again and again: waiting inside the page ends with the empty one that is there first.
+  let there = false;
+  for (let i = 0; page && !there && i < 300; i++) there = await page.evaluate(() => !!window.__TAURI_INTERNALS__).catch(() => false) || (await sleep(25), false);
+  if (!there) app.kill();
+  assert.ok(there, "the window answers");
   await page.evaluate(() => {
     const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
     const t = (window.test = {
