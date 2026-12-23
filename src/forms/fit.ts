@@ -35,12 +35,16 @@ letters.finally(() => (here = true));
 export const now = (w: number, h: number, ...more: unknown[]) => [w, h, app.look, ...more];
 const last = new WeakMap<Element, { at: number; deps: unknown[] }>();
 
-/** Fits at once, and again when the letters have arrived. While a border is pulled only the quick part is done, and all of it at rest. */
+/**
+ * Fits at once, and again when the letters have arrived. While a border is pulled only the quick part is done, and all of it at rest.
+ * A small step alone is already the first of a pull.
+ */
 export function settle(el: HTMLElement, deps: unknown[], fit: (quick: boolean) => void) {
   const was = last.get(el);
   const at = performance.now();
   last.set(el, { at, deps });
-  const pulled = !!was && at - was.at < 120 && deps.slice(2).every((d, i) => d === was.deps[i + 2]);
+  const [dw, dh, ...changed] = deps.map((d, i) => (i < 2 ? Math.abs((d as number) - (was?.deps[i] as number)) : d !== was?.deps[i]));
+  const pulled = !!was && (at - was.at < 120 || Math.max(dw as number, dh as number) < 60) && !changed.some(Boolean);
   let gone = false;
   function all() {
     if (gone) return;
@@ -92,7 +96,7 @@ export const trim =
       for (const e of [...some, ...groups]) e.hidden = false;
       for (const e of extra) e.hidden = true;
       if (yields && alone) yields.hidden = true;
-      const wide = find(box, "h2, h3, b, strong, [data-yield] button").filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth + 1);
+      const wide = find(box, "h2, h3, p, b, strong, small, [data-yield] button").filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth + 1);
       if (wide.length) {
         if (scale > 1) return -1;
         if (yields && !alone) return cut(scale, true);

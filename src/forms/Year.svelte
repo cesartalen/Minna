@@ -91,7 +91,7 @@
   /** Drawn even when far away, so that the sheet can go there. */
   const first = $derived(app.pick && days.find(picked));
   /** Words longer than a line are broken. */
-  const narrow = $derived(Math.max(7, Math.floor(((w / zoom() - 48) / 12 - 13) / 6)));
+  const narrow = $derived(Math.max(7, Math.floor(((w / zoom() - 48) / 12 - 9) / 4.9)));
   const long = $derived(w / zoom() < 260 ? 8 : 15);
 </script>
 
@@ -165,7 +165,7 @@
   /* In short: every month has the names of what happened in it. */
   .words { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); margin-bottom: 16px; }
   .words > div + div { border-left: 1px solid var(--line); }
-  .words button { display: block; width: 100%; padding: 3px 9px 3px 5px; font-size: 14px; line-height: 16px; font-weight: 620; font-stretch: 76%; border-radius: 2px; hyphens: manual; }
+  .words button { display: block; width: 100%; padding: 3px 3px 3px 5px; font-size: 14px; line-height: 16px; font-weight: 620; font-stretch: 76%; border-radius: 2px; hyphens: manual; }
   .words button:hover { color: var(--blue); }
   .words button:global([data-lit]) { background: var(--pen); text-decoration: none; }
   .days { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 18px 24px; padding-top: 10px; align-content: start; }
@@ -185,7 +185,7 @@
   .top { position: sticky; top: 0; z-index: 2; background: var(--bg); margin: 0 calc(-1 * var(--p)); padding: 4px var(--p) 6px; }
   section { position: relative; padding-left: var(--side); max-width: 1060px; }
   section::before { content: ""; position: absolute; left: calc(var(--side) - 31px); top: 0; bottom: 0; width: 3px; background: var(--ink); }
-  h2 { font-size: clamp(44px, 8.6cqi, 84px); line-height: 1; font-weight: 750; font-stretch: 112%; letter-spacing: -.05em; padding: 26px 0 14px; }
+  h2 { font-size: clamp(44px, 8.6cqi, 84px); line-height: 1; font-weight: 750; font-stretch: 112%; letter-spacing: -.05em; padding: 26px 0 14px; position: relative; z-index: 1; /* above the colour of a chosen day */ }
   h2 small { font-size: .36em; font-weight: 600; letter-spacing: -.02em; color: var(--sub); margin-left: .6em; }
   .day { position: relative; padding: 4px 0 calc(24px + var(--gap)); }
   time { position: absolute; left: calc(-1 * var(--side)); width: calc(var(--side) - 46px); text-align: right; font-size: 14px; line-height: 18px; color: var(--sub); }

@@ -123,7 +123,7 @@
     <div class="np full" {@attach arrows}>
       <header>
         <h3>{date(day, { weekday: "long", day: "numeric", month: "long" })}</h3>
-        <span class="quiet">{paper ? count : part?.about ? `${all.length === 1 ? "1 thing" : `${all.length} things`}, gathered for you` : "Newest first"}</span>
+        <span class="quiet">{paper ? count : part?.about ? `${all.length === 1 ? "1 thing" : `${all.length} things`}, gathered for you` : rest.length ? "Newest first" : ""}</span>
       </header>
       <div class={["front", { wide: sides }]} bind:this={front}>
         <div class="lead" data-column>
