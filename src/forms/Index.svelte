@@ -11,7 +11,7 @@
   import Later from "./Later.svelte";
   import Poster from "./Poster.svelte";
   import Scroll from "./Scroll.svelte";
-  import { group, letter, said } from "./words.ts";
+  import { group, letter, pieces, said } from "./words.ts";
 
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
   const size = $derived(level("index", w, h));
@@ -33,6 +33,11 @@
   });
   const key = (e: Entry) => `${e.term}/${e.refs[0]?.note}`; // two notes may have the same title
   const letters = $derived(group(entries, (e) => letter(e.term)));
+  /** Only the first are drawn at once. */
+  const early = $derived.by(() => {
+    let room = 80;
+    return new Set(letters.filter(([, words]) => (room > 0 ? (room -= words.length, true) : false)).map(([c]) => c));
+  });
   const has = $derived(new Set(letters.map(([c]) => c)));
 
   const lit = (e: Entry) => !!app.pick && e.refs.some((r) => app.pick!.notes.includes(r.note));
@@ -70,12 +75,12 @@
   <div class="both">
     <Scroll {sheet} name="index" {w} {h} of={[letters]} scales={[1.2, 1.1]}>
       <div class="index" bind:this={list} {@attach rove}>
-        {#each letters as [c, words], i (c)}
+        {#each letters as [c, words] (c)}
           <section data-letter={c} class={{ hit: c === hit }}>
             <h2>{c}</h2>
-            <Later height={words.length * 24} now={i < 4 || (!!app.pick && words.some(lit))}>
+            <div>{#each pieces(words, 60) as some, i}<Later height={some.length * 24} now={(!i && early.has(c)) || (!!app.pick && some.some(lit))}>
               <div class="columns">
-                {#each words as e (key(e))}
+                {#each some as e (key(e))}
                   <div class="entry">
                     <button class="term" data-drag="find:{e.term}" onclick={() => word(e)}>{e.term}</button>
                     {#each e.refs as r}<button data-note={r.note} onclick={() => run("open", r.note)}>{r.label}</button>{/each}
@@ -83,7 +88,7 @@
                   </div>
                 {/each}
               </div>
-            </Later>
+            </Later>{/each}</div>
           </section>
         {/each}
       </div>
@@ -109,9 +114,9 @@
   .entry .term { color: var(--ink); font-size: 17px; font-weight: 680; letter-spacing: -.01em; }
   .entry .see { display: inline; color: var(--blue); margin-right: 8px; }
   nav { display: flex; flex-direction: column; padding: 8px 0; border-left: 1px solid var(--line); }
-  nav button { flex: 1; min-height: 0; text-align: center; font-size: 14px; line-height: 1; font-weight: 600; border-radius: 0; }
+  nav button { flex: 1; min-height: 0; text-align: center; font-size: 14px; line-height: 1; font-weight: 700; border-radius: 0; }
   nav button:is(:hover:not(:disabled), [aria-current]) { color: var(--bg); background: var(--blue); }
-  nav button:disabled { color: var(--sub); opacity: .45; font-weight: 400; }
+  nav button:disabled { color: var(--sub); font-weight: 400; }
   nav :focus-visible { outline-offset: -2px; }
   .some { columns: 170px; column-gap: 24px; column-fill: auto; height: 100%; }
   .some .entry { padding-bottom: calc(12px + 2 * var(--air, 0px)); }

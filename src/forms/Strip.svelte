@@ -40,11 +40,11 @@
   .strip { flex: none; padding: 14px 0 6px; }
   .named { padding-top: 30px; }
   .axis { position: relative; border-top: 3px solid var(--ink); display: grid; grid-template-columns: repeat(12, 1fr); }
-  .month { border-radius: 0; padding: 12px 0 4px 5px; border-left: 1px solid var(--line); font-size: 15px; font-weight: 500; color: var(--sub); }
+  .month { border-radius: 0; padding: 12px 0 4px 5px; border-left: 1px solid var(--line); font-size: 15px; font-weight: 600; }
   .short .month { padding-left: 0; text-align: center; }
   .month:hover:not(:disabled) { color: var(--blue); }
   .month[aria-current] { color: var(--ink); font-weight: 800; box-shadow: inset 0 -4px var(--blue); }
-  .month:disabled { opacity: .6; }
+  .month:disabled { color: var(--sub); font-weight: 400; }
   i { position: absolute; z-index: 1; top: -10px; width: 5px; height: 17px; margin-left: -2px; background: var(--ink); border: solid var(--bg); border-width: 0 1px; pointer-events: none; }
   .thin { width: 1px; margin-left: 0; border: 0; }
   i:global([data-lit]) { background: var(--blue); height: 25px; top: -14px; z-index: 2; }

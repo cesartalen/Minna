@@ -108,7 +108,7 @@
 {:else}
   <Scroll {sheet} name="year" {w} {h} of={[months, year]} {ready} {onmove} scales={[1.4, 1.3, 1.2, 1.1]}>
     <div class="year" bind:this={list} {@attach rove}>
-      <div class="top">{@render strip()}</div>
+      <div class="top" data-over>{@render strip()}</div>
       {#if news.length}<p class="also news">In the news: {#each news.slice(0, 6) as n, i (n.id)}{i ? ", " : ""}<button class="link" {...to(n)}>{n.title}</button>{/each}</p>{/if}
       {#each months as [m, own], i (m)}
         <section data-month={m}>
@@ -145,6 +145,7 @@
 <style>
   /* In short: every month has the names of what happened in it. */
   .words { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); margin-bottom: 16px; }
+  .words > div + div { border-left: 1px solid var(--line); }
   .words button { display: block; width: 100%; padding: 3px 9px 3px 5px; font-size: 14px; line-height: 16px; font-weight: 620; font-stretch: 76%; border-radius: 2px; hyphens: manual; }
   .words button:hover { color: var(--blue); }
   .words button:global([data-lit]) { background: var(--pen); text-decoration: none; }
@@ -160,9 +161,9 @@
   small:global([hidden]) { display: none; }
 
   /* Every day. Never wider than one can read across, with its links in reach. */
-  .year { --side: 128px; max-width: 1120px; margin: 0 auto; padding-bottom: 24px; }
+  .year { --side: 128px; padding-bottom: 24px; overflow-wrap: anywhere; }
   .top { position: sticky; top: 0; z-index: 2; background: var(--bg); margin: 0 calc(-1 * var(--p)); padding: 4px var(--p) 6px; }
-  section { position: relative; padding-left: var(--side); }
+  section { position: relative; padding-left: var(--side); max-width: 1060px; }
   section::before { content: ""; position: absolute; left: calc(var(--side) - 31px); top: 0; bottom: 0; width: 3px; background: var(--ink); }
   h2 { font-size: clamp(44px, 8.6cqi, 84px); line-height: 1; font-weight: 750; font-stretch: 112%; letter-spacing: -.05em; padding: 26px 0 14px; }
   h2 small { font-size: .36em; font-weight: 600; letter-spacing: -.02em; color: var(--sub); margin-left: .6em; }
@@ -184,6 +185,7 @@
   .refs button:hover { background: var(--soft); }
   .refs button:global([data-lit]) { background: var(--pen); text-decoration: none; color: var(--ink); }
   .refs span { margin-left: 5px; color: var(--sub); font-weight: 400; }
+  .refs :global([data-lit]) span { color: var(--ink); }
   .also { font-size: 15px; color: var(--sub); padding: 0 0 26px; max-width: 62ch; }
   .news { padding: 14px 0 0 var(--side); }
   .end { padding: 0 0 8px var(--side); color: var(--sub); font-size: 15px; }

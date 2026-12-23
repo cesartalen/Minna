@@ -64,7 +64,7 @@ export function lead(newestFirst: Note[]): Note | undefined {
   const some = newestFirst.slice(0, 6);
   const weight = (n: Note) => n.words - n.title.split(" ").length + (n.picture ? 200 : 0);
   const most = (list: Note[]) => list.reduce<Note | undefined>((a, b) => (a && weight(a) >= weight(b) ? a : b), undefined);
-  const able = some.filter((n) => weight(n) >= 40);
+  const able = some.filter((n) => weight(n) >= 32);
   return able.length ? most(able.filter((n) => n.date === able[0]!.date)) : most(some);
 }
 
