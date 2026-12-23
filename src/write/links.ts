@@ -1,0 +1,36 @@
+import { core } from "../core.ts";
+import { notes } from "../notes.svelte.ts";
+import type { Note, NoteId } from "../types.ts";
+
+const last = (id: string) => id.slice(id.lastIndexOf("/") + 1).toLowerCase();
+let known: Note[] | undefined;
+let names = new Map<string, NoteId>();
+/** The note that [[link]] leads to: by its place in the folder, its file name or its title. */
+export function find(link: string): NoteId | undefined {
+  const name = link.split(/[#|]/)[0]!.trim();
+  if (known !== notes.all) {
+    known = notes.all;
+    // The newest wins, and a file name wins over a title.
+    names = new Map([...known.map((n) => [n.title.toLowerCase(), n.id] as const).reverse(), ...known.map((n) => [last(n.id), n.id] as const).reverse()]);
+  }
+  return notes.get(name)?.id ?? names.get(last(name));
+}
+
+let wanted: { note: NoteId; link: string; img: HTMLImageElement }[] = [];
+/** Shows a picture of the folder. Those asked for in the same moment are fetched together. */
+export function picture(note: NoteId, written: string, img: HTMLImageElement) {
+  const link = /^!\[\[([^\]|]+)/.exec(written)?.[1] ?? /\]\(\s*(?:<([^>]*)>|([^\s)]+))/.exec(written)?.slice(1).find(Boolean) ?? "";
+  if (!link || /^[a-z]+:/i.test(link)) return; // nothing is fetched from the web
+  if (wanted.push({ note, link: link.replace(/(%[\da-f]{2})+/gi, (s) => { try { return decodeURIComponent(s); } catch { return s; } }), img }) === 1) queueMicrotask(show);
+}
+async function show() {
+  const some = wanted;
+  wanted = [];
+  const got = await core.pictures(some.map(({ note, link }) => ({ note, link }))).catch(() => []); // its name is shown instead
+  some.forEach(({ img }, i) => {
+    if (!got[i]) return;
+    img.src = got[i]!;
+    img.classList.toggle("drawing", got[i]!.startsWith("data:image/svg"));
+    img.hidden = false;
+  });
+}

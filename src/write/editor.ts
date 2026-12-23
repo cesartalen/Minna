@@ -147,6 +147,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   }
   function fill<E extends HTMLElement>(line: E, rs: Run[]): E {
     line.replaceChildren(...rs.map(drawRun));
+    if (rs.length === 1 && rs[0]!.t === PICTURE) (line.firstChild as HTMLElement).classList?.add("alone");
     if (!rs.length || rs.at(-1)!.t.endsWith("\n")) line.append(el("br")); // or the last line has no height
     lines.add(line);
     return line;
