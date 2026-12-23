@@ -81,6 +81,8 @@ export interface Entries {
     /** What it shows at which size, smallest first, by the `w` and `h` it is given: [["Headline", 0, 0], ["Front page", 480, 458]].
      *  The page tells it while a border is pulled, and lets no sheet fall to a smaller one when a note opens beside it. */
     sizes?: [title: string, w: number, h: number][];
+    /** Whether it will have `data-panel`, asked before it is drawn, so that the sheet has its colour from the first frame. */
+    panel?(sheet: Sheet, w: number, h: number): boolean;
   };
   /** `key`: "Ctrl z", "Alt Shift ArrowLeft", "/ or Ctrl f". */
   command: { id: string; title: string; key?: string; run(arg?: unknown): void };
