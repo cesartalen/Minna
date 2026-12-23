@@ -1,0 +1,67 @@
+---
+title:   "Odd   spacing"
+date: 2026-12-22
+near: [ a,b ]   # comment
+---
+
+# Köksön, å ä ö   ##
+
+Setext heading
+===
+
+A paragraph with **bold**, __other bold__, *it*, _under_, ***both***, ~~gone~~ and `code * x`.
+Second line, soft break. snake_case_name and 2 * 3 * 4.  
+Hard break above. See [[house/boiler-service]] and [[Lena|her note]] or [link](https://example.com "Title").
+
+  - odd indent
+  * star marker
+      + deep plus
+-   wide marker
+	- tab indented
+1) paren
+3) skipped number
+- [ ] todo
+- [x] done **now**
+- item with
+  continued line
+
+  second paragraph in item
+
+front :: back
+il conto :: the bill \* not a mark
+
+Q: What?
+A: That. &amp; more
+
+| a|b |  c  |
+|:--|---|--:|
+|1 | `x|y` | [[n|m]] |
+| only one |
+| å | ä | ö | extra |
+
+> quote one
+>quote two
+> > nested
+
+```js
+const a = "**not bold**";
+
+
+x()
+```
+
+***
+<div class="x">
+<b>html</b>
+</div>
+
+[ref]: https://example.com
+
+![photo](img/a.png) text
+
+    indented code
+
+      more
+
+
+Last line without newline
