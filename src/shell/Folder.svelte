@@ -2,11 +2,12 @@
   import Icon from "../Icon.svelte";
   import { core, type Look } from "../core.ts";
   import { notes } from "../notes.svelte.ts";
-  import { keep, trouble } from "../state.svelte.ts";
+  import { app, leaving, trouble } from "../state.svelte.ts";
   import Name from "./Name.svelte";
   import { count } from "./wishes.ts";
 
-  /** Choosing the notes folder: the whole window at the first start, a few lines in Settings. */
+  /** Choosing the notes folder: the `whole` window at the first start and when the folder could not be opened, a few lines in Settings. */
+  let { whole = false }: { whole?: boolean } = $props();
   let look = $state.raw<Look | null>(null);
   let opening = $state(false);
 
@@ -29,8 +30,7 @@
   async function use(path: string) {
     opening = true;
     try {
-      await keep(); // how things lie belongs to the old folder
-      await core.openFolder(path);
+      await leaving(() => core.openFolder(path));
       location.reload();
     } catch (e) {
       opening = false;
@@ -55,14 +55,25 @@
       <button class="btn" disabled={opening} onclick={() => use(look!.path)}>{opening ? "Opening…" : "Use this folder"}</button>
       <button class="btn alt" disabled={opening} onclick={pick}>Choose another</button>
     {:else}
-      <button class={["btn", { alt: notes.folder }]} onclick={pick}>{look ? "Choose another" : first}</button>
+      <button class={["btn", { alt: !whole || app.halted }]} onclick={pick}>{look ? "Choose another" : first}</button>
     {/if}
   </div>
 {/snippet}
 
-{#if notes.folder}
+{#if !whole}
   <p class="path">{notes.folder}</p>
   {@render choice("Use another folder")}
+{:else if app.halted}
+  <section>
+    <Name />
+    <h1>Your notes could not be opened</h1>
+    <p class="why" role="alert">{app.halted.text}
+      {#if app.halted.code === "folder"}Perhaps a drive is not connected. Minna opens your notes by itself as soon as they are back.{/if}</p>
+    {#if notes.folder}<p class="path">{notes.folder}</p>{/if}
+    <p>Nothing has been changed, neither your notes nor how they lie.</p>
+    <div class="row2"><button class="btn" onclick={() => location.reload()}>Try again</button></div>
+    {@render choice("Use another folder")}
+  </section>
 {:else}
   <section>
     <Name />
@@ -80,11 +91,11 @@
 <style>
   section { width: min(560px, 100%); margin: auto; padding: 48px 24px; }
   h1 { margin: 40px 0 14px; font: 900 54px/54px Head, "Arial Narrow", sans-serif; text-wrap: balance; }
-  section > p { font-size: 18px; line-height: 28px; }
+  section > p { margin-bottom: 14px; font-size: 18px; line-height: 28px; }
   p { font-size: 16px; line-height: 25px; }
   .path { font-weight: 600; overflow-wrap: anywhere; }
   .found { margin-top: 14px; padding: 14px 16px; border-radius: 6px; background: var(--soft); }
-  [role="alert"] { margin-top: 14px; padding: 12px 16px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); }
+  [role="alert"]:not(.why) { margin-top: 14px; padding: 12px 16px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); }
   .row2 { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
   section .found { margin-top: 26px; }
   section .row2 { margin-top: 26px; }

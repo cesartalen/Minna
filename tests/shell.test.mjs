@@ -201,10 +201,36 @@ test("looks: the panel makes room, a look and a colour, one step each", async ()
   await button("Night").click();
   await until(() => document.documentElement.dataset.theme === "dark");
   await page.getByRole("radio", { name: "Larger" }).click();
-  await page.getByRole("slider", { name: "Colour" }).fill("100");
+  const slider = page.getByRole("slider", { name: "Colour" });
+  await slider.fill("90");
+  for (let i = 0; i < 10; i++) await slider.press("ArrowRight");
+  await until(() => minna.app.arrangement.look.hue === 100);
   assert.deepEqual(await page.evaluate(() => [minna.app.arrangement.look.size, minna.app.arrangement.look.hue, minna.app.steps.length]), [3, 100, 3]);
-  await page.keyboard.press("Escape");
+  await slider.press("ArrowRight");
+  await page.keyboard.press("Escape"); // at once: the last colour is kept, and the keyboard goes to the page
   assert.equal(await width(), before);
+  await until(() => minna.app.arrangement.look.hue === 101 && document.activeElement.matches(".place"));
+  await page.keyboard.press("Control+z");
+  await until(() => minna.app.arrangement.look.hue === 100);
+  await page.keyboard.press("Control+Shift+z");
+  await until(() => minna.app.arrangement.look.hue === 101);
+});
+
+test("each choice in the panel is one stop, with the arrows inside", async () => {
+  await start();
+  await button("Make it yours").click();
+  await button("Close").focus();
+  const stops = [];
+  for (let i = 0; i < 11; i++) {
+    await page.keyboard.press("Tab");
+    stops.push(await focus());
+  }
+  assert.deepEqual(stops, ["Clear", "Colour", "Use colour", "A colour for every part", "Auto", "Plain", "Book", "Normal", "Normal", "Show the left column", stops[10]]);
+  await page.getByRole("radio", { name: "Auto" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await until(() => minna.app.arrangement.look.mode === "dark");
 });
 
 test("text can be read in every look, light and dark", async () => {
@@ -313,4 +339,246 @@ test("a phone: pages below, the column over the page, menus from below", async (
   await page.locator("#found .row").first().waitFor();
   assert.equal((await page.locator("aside").boundingBox()).width, 390);
   assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 390);
+});
+
+// ------------------------------------------------------------------ when something fails, or is slow
+
+/** Replaces something of the core in the page. `how`: "busy" and "changed" fail, a number is so many milliseconds slower. */
+const having = (name, how) =>
+  page.evaluate(([name, how]) => {
+    const was = minna.core[name];
+    minna.core[name] = async (...args) => {
+      if (typeof how === "string") throw { code: how, message: "" };
+      await new Promise((ok) => setTimeout(ok, how));
+      return was(...args);
+    };
+    window.usual = () => { minna.core[name] = was; };
+  }, [name, how]);
+const usual = () => page.evaluate(() => window.usual());
+/** Holds a key: one press, then what the keyboard repeats. */
+const hold = async (key) => {
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.down(key);
+    await page.waitForTimeout(30);
+  }
+  await page.keyboard.up(key);
+};
+/** Failures are also written in the console. Those that were meant are no errors here. */
+const meant = () => { errors.length = 0; };
+
+test("a start with the folder away keeps every page, and goes on when it is back", async () => {
+  await start();
+  await page.evaluate(() => minna.change("A page", (d) => { d.pages.push({ id: "kept", name: "Kept", layout: "tidy", root: null }); }));
+  await page.waitForTimeout(400);
+  await page.goto(app.url + "?away");
+  await page.getByRole("heading", { name: "Your notes could not be opened" }).waitFor();
+  assert.equal(await page.getByText("Where should your notes live?").count(), 0);
+  await page.keyboard.press("Control+b");
+  await page.keyboard.press("Control+,");
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator("dialog").count(), 0);
+  await page.evaluate(() => dispatchEvent(new Event("plugged")));
+  await page.locator("aside").waitFor();
+  assert.deepEqual(await names("Pages"), ["Today", "Back to Lisbon", "Kept"]);
+  meant();
+});
+
+test("a folder that is open already is no first start, and the reason stays", async () => {
+  await start({}, "?running");
+  await page.waitForTimeout(5500);
+  await page.getByText("Minna already has this folder open.").first().waitFor();
+  assert.equal(await page.getByText("Where should your notes live?").count(), 0);
+  await button("Try again").waitFor();
+  meant();
+});
+
+test("a plugin is turned on by a press of its own, never by a held key or a double click", async () => {
+  await start();
+  await page.evaluate(() => minna.run("settings"));
+  const running = () => page.evaluate(() => minna.plugins.running.includes("clash"));
+  await button("Turn on Another list").focus();
+  await hold("Enter");
+  await button("I trust it, turn it on").waitFor();
+  assert.equal(await focus(), "Not now");
+  assert.equal(await running(), false);
+  await button("I trust it, turn it on").focus();
+  await page.keyboard.down("Enter"); // a new press
+  await page.keyboard.up("Enter");
+  await until(() => minna.plugins.running.includes("clash"));
+  assert.equal(await focus(), "Turn off");
+});
+
+test("yes is only for the code the question was about", async () => {
+  await start();
+  await page.evaluate(() => {
+    minna.run("settings");
+    const { plugins, pluginAllow } = minna.core;
+    window.offer = "1";
+    window.allowed = [];
+    minna.core.plugins = async () => (await plugins()).map((p) => (p.id === "clash" ? { ...p, offer: window.offer } : p));
+    minna.core.pluginAllow = async (id, offer) => {
+      if (offer !== window.offer) throw { code: "changed", message: "" };
+      window.allowed.push(offer);
+      return pluginAllow(id, offer);
+    };
+  });
+  const yes = button("I trust it, turn it on");
+  await button("Turn on Another list").click();
+  await page.evaluate(() => { window.offer = "2"; }); // the window has not been told
+  await yes.click();
+  await page.getByText("were changed while you were being asked").waitFor();
+  assert.equal(await focus(), "Not now");
+  await page.evaluate(() => { window.offer = "3"; return minna.refresh(); }); // the window has been told
+  await page.waitForTimeout(600); // not a double click
+  await yes.click();
+  await page.waitForTimeout(100);
+  assert.deepEqual(await page.evaluate(() => window.allowed), []);
+  await page.waitForTimeout(600);
+  await yes.click();
+  await until(() => minna.plugins.running.includes("clash"));
+  assert.deepEqual(await page.evaluate(() => window.allowed), ["3"]);
+});
+
+test("nothing is said to be done that was not", async () => {
+  await start();
+  const said = () => page.locator(".message span").innerText();
+  const make = async (words) => {
+    await button("New part").click();
+    await page.keyboard.insertText(words);
+    await page.locator(".menu .mi").first().waitFor();
+    await page.keyboard.press("Enter");
+    await page.locator(".message").waitFor();
+  };
+  await having("setParts", "busy");
+  await make("kites");
+  assert.match(await said(), /Another program is using the file/);
+  await more("News");
+  assert.equal(await button("Remove this part").count(), 0);
+  await page.keyboard.press("Escape");
+  await usual();
+  await make("bread");
+  assert.match(await said(), /Bread is a part now/);
+  await having("setParts", "busy");
+  await more("Bread");
+  await button("Remove this part").click();
+  await page.locator(".message", { hasText: "Another program" }).waitFor();
+  assert.ok(await page.evaluate(() => !!minna.notes.part("bread")));
+  assert.equal(await page.locator(".message").getByRole("button", { name: "Undo" }).count(), 0);
+  await usual();
+  await having("gather", "busy");
+  await make("sails");
+  assert.match(await said(), /Another program is using the file/);
+  assert.equal(await page.evaluate(() => minna.notes.parts.some((p) => p.about === "sails")), false);
+  meant();
+});
+
+test("undoing a new part goes back to the page before, with the keyboard on the page", async () => {
+  await start();
+  await button("New part").click();
+  await page.keyboard.insertText("kites");
+  await page.locator(".menu .mi").first().waitFor();
+  await page.keyboard.press("Enter");
+  await until(() => minna.app.page === "part:kites" && document.activeElement !== document.body);
+  await page.keyboard.press("Control+z");
+  await until(() => minna.app.page === "today");
+  await page.getByText("A part that is gone").waitFor({ state: "detached" });
+  await say("diary beside italian");
+  await page.keyboard.press("Enter");
+  await until(() => document.activeElement.matches(".place, main *"));
+});
+
+test("a held Enter and a double click do a thing once", async () => {
+  await start();
+  await button("New part").focus();
+  await hold("Enter");
+  await page.locator(".menu").waitFor();
+  assert.equal(await page.evaluate(() => minna.app.steps.length), 0);
+  await page.keyboard.press("Escape");
+  await having("create", 200);
+  await say("zzkite flying");
+  await button("Keep it as a note").dblclick();
+  await until(() => minna.notes.all.some((n) => n.title === "zzkite flying"));
+  await page.evaluate(() => { minna.notes.unsaved = [{ key: "a", id: null, text: "Bought a red kite", at: 1 }]; });
+  await button("Keep it as a note").dblclick();
+  await until(() => !minna.notes.unsaved.length);
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => minna.notes.all.filter((n) => /zzkite|red kite/.test(n.title)).length), 2);
+});
+
+test("Enter in Add never takes what was found for other words", async () => {
+  await start();
+  await button("Add to this page").click();
+  await page.keyboard.insertText("boiler service");
+  await page.locator(".menu .mi", { hasText: "Boiler service" }).last().waitFor();
+  await having("search", 300);
+  await page.getByLabel("What to add").fill("sardines cac");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
+  assert.equal(await shape(), TODAY);
+});
+
+test("one word and Enter opens what was found, and changes nothing", async () => {
+  await start();
+  await say("light");
+  await page.getByText("Use light colours.").waitFor();
+  await page.locator("#found .row").first().waitFor();
+  await page.keyboard.press("Enter");
+  await until(() => minna.app.remembered.open?.beside);
+  assert.equal(await page.evaluate(() => minna.app.steps.length), 0);
+});
+
+test("a message can be used while a dialog is open, and the dialog has a name", async () => {
+  await start();
+  await page.evaluate(() => { minna.run("settings"); minna.say("Something", { title: "Do", run: () => { window.done = true; } }); });
+  await page.getByRole("dialog", { name: "Settings" }).waitFor();
+  await button("Do").click();
+  assert.equal(await page.evaluate(() => window.done), true);
+});
+
+test("finding works when the column is a plugin's", async () => {
+  await start();
+  await page.evaluate(() => { minna.add("piece", { id: "column", mount() {} }, "test"); });
+  await until(() => !document.querySelector("aside"));
+  await say("boiler");
+  await page.locator("dialog .row").first().waitFor();
+  await page.keyboard.press("Enter");
+  await page.locator("dialog").waitFor({ state: "detached" });
+  await until(() => minna.app.remembered.open?.beside);
+});
+
+test("only one sheet, while another fills the page", async () => {
+  await start();
+  await say("only news");
+  await page.keyboard.press("Enter");
+  await until(() => minna.app.remembered.open?.fill);
+  const first = await page.evaluate(() => minna.app.remembered.open.fill);
+  await say("only diary");
+  await page.keyboard.press("Enter");
+  await until((first) => minna.app.remembered.open?.fill !== first, first);
+  assert.ok(await page.evaluate(() => minna.app.remembered.open?.fill));
+});
+
+test("a failed search says so where the answers would be", async () => {
+  await start();
+  await having("search", "busy");
+  await say("boiler");
+  await page.locator("#found").getByText("The search did not work this time").waitFor();
+  await usual();
+  await page.keyboard.insertText(" service");
+  await page.locator("#found .row").first().waitFor();
+  assert.equal(await page.getByText("The search did not work").count(), 0);
+  meant();
+});
+
+test("on a phone: a wall nobody has seen, and long names", async () => {
+  await start(PHONE);
+  await page.evaluate(() => { minna.run("layout", "free"); });
+  await button("Find").tap();
+  await page.keyboard.insertText("make news bigger");
+  await page.getByText("Make News bigger.").waitFor();
+  await page.keyboard.press("Enter");
+  await until(() => minna.app.steps.at(-1).say === "Make News bigger");
+  await page.evaluate(() => minna.change("Long", (d) => { d.pages[0].name = "A very long name for a page that goes on and on"; }));
+  const lisbon = page.getByRole("navigation", { name: "Pages", exact: true }).getByRole("button", { name: "Back to Lisbon" });
+  assert.ok((await lisbon.boundingBox()).x < 200);
 });
