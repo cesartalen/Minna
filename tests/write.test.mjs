@@ -285,7 +285,8 @@ test("a box ticked while reading is one step at once", async () => {
   await elsewhere("The house/Paint colours", "left", "still left"); // so that the box is a sitting of its own
   await show(boiler);
   await page.locator("section.beside .box").click();
-  await folderHas(boiler, "- [x] ring Lena");
+  await page.waitForTimeout(150); // long before typing would be saved
+  assert.match(await inFolder(), /- \[x\] ring Lena/);
   assert.equal(await steps(), 1);
   await page.keyboard.press("Control+z");
   await folderHas(boiler, "- [ ] ring Lena");
