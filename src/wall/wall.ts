@@ -85,7 +85,7 @@ export function first(root: Node | null, [w, h]: Size): Record<string, Place> {
   const laid = Object.entries(layout(root, space[0] - GAP - 1, space[1] - GAP - 1).at);
   return Object.fromEntries(laid.map(([id, r], i) => [id, { x: r.x + GAP, y: r.y + GAP, w: r.w + 1 - GAP, h: r.h + 1 - GAP, z: i + 1 }]));
 }
-/** A free spot in line with something, as near the middle of `seen` as can be. */
+/** A free spot in line with something, as near the middle of `seen` as can be, and rather after what is there than before it. */
 export function spot(free: Free, [w, h]: Size, seen: Rect): Rect {
   const taken = [...Object.values(free.at), ...free.areas.map(whole)];
   const [x, y] = middle(seen);
@@ -93,7 +93,8 @@ export function spot(free: Free, [w, h]: Size, seen: Rect): Rect {
   const some = taken.flatMap((r) => [
     { x: r.x + r.w + GAP, y: r.y }, { x: r.x, y: r.y + r.h + GAP }, { x: r.x - w - GAP, y: r.y }, { x: r.x, y: r.y - h - GAP },
   ]);
-  const far = (p: { x: number; y: number }) => Math.hypot(p.x - middles.x, p.y - middles.y);
+  const all = around(taken);
+  const far = (p: { x: number; y: number }) => Math.hypot(p.x - middles.x, p.y - middles.y) + (all && (p.x < all.x || p.y < all.y) ? w + h : 0);
   const open = [middles, ...some].map((p) => ({ ...p, w, h })).filter((r) => taken.every((t) => apart(r, t, GAP)));
   return open.sort((a, b) => far(a) - far(b))[0] ?? { ...middles, w, h };
 }

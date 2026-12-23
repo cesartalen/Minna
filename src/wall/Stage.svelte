@@ -226,6 +226,21 @@
     return to.r;
   }
 
+  const outside = (e: PointerEvent) => {
+    const r = box.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  /** A heading pulled off the wall is held like anything else, so that it can be let go of on another page. */
+  let handing = false;
+  function handOver(e: PointerEvent, id: string) {
+    const as: PointerEventInit = { bubbles: true, cancelable: true, pointerId: e.pointerId, pointerType: e.pointerType, isPrimary: true, clientX: e.clientX, clientY: e.clientY };
+    dispatchEvent(new PointerEvent("pointercancel", as));
+    handing = true;
+    // The page's own pull begins a few pixels from here.
+    box.querySelector(`[data-drag="leaf:${CSS.escape(id)}"]`)?.dispatchEvent(new PointerEvent("pointerdown", { ...as, clientX: e.clientX + 9 }));
+    handing = false;
+  }
+
   function pullSheet(e: PointerEvent, id: string, sides: Sides) {
     const start = base.at[id];
     if (!start) return;
@@ -234,6 +249,7 @@
     follow(
       e,
       (dx, dy, now) => {
+        if (sides === wall.ALL && outside(now)) return handOver(now, id);
         active = id;
         const r = lined(wall.pulled(start, sides, dx, dy), others, sides, now);
         hold = wall.put(from, { [id]: r });
@@ -270,6 +286,7 @@
   }
 
   function onpointerdown(e: PointerEvent) {
+    if (handing) return;
     const on = e.target as Element;
     if (e.button === 1 || (!e.button && !placing && (on === box || on === layer))) {
       const from = view;
@@ -415,7 +432,9 @@
     if (pressed || on === box || !on.matches(":focus-visible")) return;
     const p = id && on.matches("[data-drag]") && base.at[id];
     const r = on.getBoundingClientRect();
-    go(wall.shows(view, p || { ...point({ clientX: r.x, clientY: r.y }), w: r.width / view.zoom, h: r.height / view.zoom }, room));
+    const to = p || { ...point({ clientX: r.x, clientY: r.y }), w: r.width / view.zoom, h: r.height / view.zoom };
+    const { x, y, w, h } = window_();
+    if (to.x < x || to.y < y || to.x + to.w > x + w || to.y + to.h > y + h) go(wall.shows(view, to, room));
   }
 
   // ---------------------------------------------------------------- letting go of something from elsewhere
@@ -437,6 +456,8 @@
     if (last?.held === held && last.key === key) return last.drop;
     const into = wall.areaAt(base.areas, r);
     const zero = box.getBoundingClientRect();
+    const left = Math.max(zero.x, zero.x + (r.x - view.x) * view.zoom);
+    const top = Math.max(zero.y, zero.y + (r.y - view.y) * view.zoom);
     const copies = held.what.startsWith("page:") ? (some.length > 1 ? `copies of ${some.length} sheets, ` : "a copy of its sheet, ") : "";
     const places = Object.fromEntries(Object.entries(sizes).map(([id, s]) => [id, { ...s, x: r.x + s.x - all.x, y: r.y + s.y - all.y }]));
     last = {
@@ -444,7 +465,7 @@
       key,
       drop: {
         says: copies + (into ? `in ${into.name || "this place"}` : "anywhere on the wall"),
-        at: { x: zero.x + (r.x - view.x) * view.zoom, y: zero.y + (r.y - view.y) * view.zoom, w: r.w * view.zoom, h: r.h * view.zoom },
+        at: { x: left, y: top, w: Math.min(zero.x + (r.x + r.w - view.x) * view.zoom, zero.right) - left, h: Math.min(zero.y + (r.y + r.h - view.y) * view.zoom, zero.bottom) - top },
         drop() {
           if (open.beside?.id === some[0]!.id) remember("open", null);
           const had = some.every((l) => byId.has(l.id));
@@ -453,6 +474,7 @@
             if (!had) p.root = bestSpot(held.sheet ? drop(p.root, held.sheet) : p.root, root, [W, H], undefined, least);
             (p.data ??= {}).free = to as unknown as Json;
           });
+          go(wall.shows(view, r, room));
           flash(some[0]!.id);
         },
       },
