@@ -7,7 +7,7 @@ interface Step { say: string; page?: string; was?: Arrangement; changes?: string
 export const look: Arrangement["look"] = { id: "clear", mode: "auto", hue: 262, ink: false, face: "plain", read: "book", paint: false, size: 1, dense: 1 };
 
 /** How much larger than usual text is, by `look.size`. The same as --tz, for those that must know which size fits. */
-export const zoom = () => [0.94, 1, 1.08, 1.17][app.arrangement.look.size]!;
+export const zoom = () => [0.94, 1, 1.08, 1.17][app.look.size]!;
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 export const leaf = (...tabs: Sheet[]): Leaf => ({ t: "leaf", id: uid(), on: 0, tabs });
@@ -26,6 +26,8 @@ export function first(parts: Part[]): Arrangement {
 // Always whole new objects, never proxies: undo keeps the old one, and plugins get plain data.
 class State {
   arrangement = $state.raw(first([]));
+  /** Derived, so that moving a sheet does not count as a change of look. */
+  look = $derived(this.arrangement.look);
   remembered = $state.raw<Record<string, Json>>({});
   steps = $state.raw<Step[]>([]);
   undone = $state.raw<Step[]>([]);
@@ -90,13 +92,40 @@ export function step(step: Step) {
   keepSoon();
 }
 
+/** The draft, with everything that has not changed as the very same object, so that only what has changed is drawn again. */
+export function sharing<T>(was: T, draft: T): T {
+  type Part = Record<string, unknown>;
+  const isPart = (x: unknown): x is Part => typeof x === "object" && x !== null;
+  const named = new Map<string, Part>();
+  const name = (x: Part) => `${x.t} ${x.id}`; // a leaf and its sheet may have the same id
+  const read = (x: unknown): void => {
+    if (!isPart(x)) return;
+    if (x.id && !named.has(name(x))) named.set(name(x), x);
+    Object.values(x).forEach(read);
+  };
+  read(was);
+  const keep = (old: unknown, now: unknown): unknown => {
+    if (!isPart(now)) return now;
+    // What has a name is found again wherever it has been moved.
+    const before = now.id ? named.get(name(now)) : old;
+    const keys = Object.keys(now);
+    let same = isPart(before) && Array.isArray(before) === Array.isArray(now) && Object.keys(before).length === keys.length;
+    for (const k of keys) {
+      now[k] = keep((before as Part | undefined)?.[k], now[k]);
+      same &&= now[k] === (before as Part)[k];
+    }
+    return same ? before : now;
+  };
+  return keep(was, draft) as T;
+}
+
 /** The one way to change the arrangement. `say` names the undo step. Empty: not worth one, such as which of two sheets shows. */
 export function change(say: string, edit: (draft: Arrangement) => void) {
   const was = app.arrangement;
   const draft = structuredClone(was);
   edit(draft);
   if (JSON.stringify(draft) === JSON.stringify(was)) return;
-  app.arrangement = draft;
+  app.arrangement = sharing(was, draft);
   if (say) step({ say, page: app.page, was });
   else keepSoon();
 }

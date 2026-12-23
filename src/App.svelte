@@ -12,7 +12,7 @@
 
   // A look is variables on the root, and everything else follows by itself. What is undefined is as in app.css.
   $effect(() => {
-    const v = app.arrangement.look;
+    const v = app.look;
     const look = get("look", v.id) ?? get("look", "clear");
     const dark = v.mode === "dark" || (v.mode === "auto" && night.current);
     const vars: Record<string, string | undefined> = {

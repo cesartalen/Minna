@@ -20,7 +20,7 @@ export const sizes = (form: Name, poster: string, brief: string, full: string): 
 };
 export const level = (form: Name, w: number, h: number) => LEVELS[sizes(form, "", "", "").findLastIndex((s) => w >= s[1] && h >= s[2])] ?? "poster";
 export const least = (form: Name): Size => {
-  const more = zoom() * [0.94, 1, 1.12][app.arrangement.look.dense]!;
+  const more = zoom() * [0.94, 1, 1.12][app.look.dense]!;
   return [LEAST[form][0] * more, LEAST[form][1] * more];
 };
 
@@ -32,7 +32,7 @@ let here = false;
 letters.finally(() => (here = true));
 
 /** What a fitting depends on: the size, the look, and whatever else is in the sheet. */
-export const now = (w: number, h: number, ...more: unknown[]) => [w, h, app.arrangement.look, ...more];
+export const now = (w: number, h: number, ...more: unknown[]) => [w, h, app.look, ...more];
 const last = new WeakMap<Element, { at: number; deps: unknown[] }>();
 
 /** Fits at once, and again when the letters have arrived. While a border is pulled only the quick part is done, and all of it at rest. */
