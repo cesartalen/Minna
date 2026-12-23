@@ -6,7 +6,7 @@
   import { changePage, openPage, remember, uid } from "../state.svelte.ts";
   import type { Sheet } from "../types.ts";
   import { drafts, recovered, type Writing } from "../write/writing.svelte.ts";
-  import { here, take } from "./here.ts";
+  import { here, isNew, take } from "./here.ts";
 
   /** A note begun on the wall. When the person is done the sheet is that note, and an empty one is gone. */
   let { sheet }: { sheet: Sheet } = $props();
@@ -45,7 +45,7 @@
     draft = here.get(id) ?? take(id, w);
   });
   const write = (el: HTMLElement) => {
-    if (here.has(id)) void tick().then(() => el.querySelector<HTMLElement>("[contenteditable]")?.focus({ preventScroll: true }));
+    if (isNew(id)) void tick().then(() => el.querySelector<HTMLElement>("[contenteditable]")?.focus({ preventScroll: true }));
   };
   function onkeydown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.isComposing || e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;

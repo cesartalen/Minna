@@ -254,6 +254,7 @@ export function go(to: string | null, data: Json = null) {
   const kept = app.remembered.trail as unknown;
   const trail = (Array.isArray(kept) ? (kept as Visit[]) : []).filter((v) => v?.page && find(app.arrangement, v.page).id === v.page);
   const here = { page: app.page, data: app.given };
+  const back = to === null;
   if (to === null) ({ page: to, data } = trail.at(-1) ?? { page: "today", data: null });
   app.opened = to;
   if (JSON.stringify(data) !== JSON.stringify(here.data)) remember("given", data);
@@ -261,7 +262,7 @@ export function go(to: string | null, data: Json = null) {
   app.pick = null;
   // Whoever returns to a page has walked back, so that nobody goes round in circles.
   const at = trail.findLastIndex((v) => v.page === to);
-  remember("trail", (at < 0 ? [...trail, here].slice(-9) : trail.slice(0, at)) as unknown as Json);
+  remember("trail", (back || at >= 0 ? trail.slice(0, Math.max(0, at)) : [...trail, here].slice(-9)) as unknown as Json);
   remember("page", to);
 }
 

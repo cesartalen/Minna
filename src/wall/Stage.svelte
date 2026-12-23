@@ -329,7 +329,7 @@
       const side = on.closest<HTMLElement>("[data-side]")?.dataset.side;
       const grip = on.closest<HTMLElement>("[data-drag]");
       if (id && side) pullSheet(e, id, SIDES[side]!);
-      else if (id && on.matches(".whole")) pullSheet(e, id, wall.ALL);
+      else if (id && on.closest(".whole")) pullSheet(e, id, wall.ALL);
       else if (id && grip?.dataset.drag === `leaf:${id}` && !on.closest("button")) {
         // The keys go on from here, but the ring waits for them.
         quiet = true;

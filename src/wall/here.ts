@@ -6,6 +6,9 @@ import { leaves } from "../page/tree.ts";
 
 /** What is being written straight on the wall, by its sheet's id. It is still there after a look at another page. */
 export const here = new Map<string, Writing>();
+/** The one begun last since Minna was opened. It takes the focus, and what is only found again does not. */
+let begun = "";
+export const isNew = (id: string) => begun === id;
 const sheets = (a: Arrangement): Sheet[] => a.pages.flatMap((p) => leaves(p.root)).flatMap((l) => l.tabs).filter((s) => s.form === "here");
 
 /** Goes on with a text in a sheet, and writes down there which note it has become, whatever page is open then. */
@@ -18,7 +21,7 @@ export function take(id: string, w: Writing) {
   });
   return w;
 }
-export const begin = (id: string) => take(id, new Writing(null, { text: "" }, id));
+export const begin = (id: string) => take((begun = id), new Writing(null, { text: "" }, id));
 /** What was being written when Minna was closed finds its sheet also when another page is open. */
 export async function start() {
   await new Promise((ok) => setTimeout(ok)); // the texts are taken up first
