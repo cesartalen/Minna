@@ -3,11 +3,12 @@
  * lists, grids and rows with a button at their end alike. Home and End go to the first and the last. A menu inside is its own.
  */
 export function arrows(el: HTMLElement) {
-  const all = () => [...el.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")].filter((e) => e.offsetParent && e.closest("[popover]") === el.closest("[popover]"));
+  const every = () => [...el.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")].filter((e) => e.closest("[popover]") === el.closest("[popover]"));
+  const all = () => every().filter((e) => e.offsetParent);
   let on: HTMLElement | undefined;
   const stop = (next: HTMLElement | undefined) => {
     on = next;
-    for (const e of all()) if (e.tabIndex !== (e === on ? 0 : -1)) e.tabIndex = e === on ? 0 : -1;
+    for (const e of every()) if (e.getAttribute("tabindex") !== (e === on ? "0" : "-1")) e.tabIndex = e === on ? 0 : -1;
   };
   // Also when something new has come: that is no stop of its own, and does not take the place one had reached.
   const start = () => {
