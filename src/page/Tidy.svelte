@@ -2,7 +2,7 @@
   import { flushSync, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { app, changePage, remember } from "../state.svelte.ts";
-  import type { Node, Page, Pick, Sheet as OneSheet } from "../types.ts";
+  import type { Leaf, Node, Page, Pick } from "../types.ts";
   import Around from "./Around.svelte";
   import { drag, pull, target, type Drop, type Held } from "./drag.svelte.ts";
   import Empty from "./Empty.svelte";
@@ -33,11 +33,11 @@
 
   // ---------------------------------------------------------------- where everything lies
 
-  const empty = (sheet: OneSheet, pick: Pick) => !itself(sheet, pick) && belonging(sheet, pick)?.length === 0;
+  const empty = (l: Leaf, pick: Pick) => !stage.answering.has(l.id) && !itself(tree.shown(l), pick) && belonging(tree.shown(l), pick)?.length === 0;
   /** With "Only these": the sheets without any of them, unless that is all. */
   const shut = $derived.by(() => {
     const { pick } = app;
-    const some = pick?.only ? all.filter((l) => tree.shown(l).id !== pick.from && empty(tree.shown(l), pick)) : [];
+    const some = pick?.only ? all.filter((l) => tree.shown(l).id !== pick.from && empty(l, pick)) : [];
     return some.length && some.length < all.length ? new Set(some.map((l) => l.id)) : undefined;
   });
   const lay = (w: number): Laid => (shut ? tree.layout(tree.aside(root!, shut), w, H, least, { ids: shut, head: head() }) : tree.layout(root, w, H, least));
@@ -50,7 +50,7 @@
       return a.y === b.y && a.h === b.h && size >= 0 && size === sizeOf(tree.shown(l), b.w, b.h);
     });
   const laid = $derived.by((): Laid => {
-    if (narrow.current) return { at: Object.fromEntries(all.map((l, i) => [l.id, { x: i * W, y: 0, w: W, h: H }])), borders: [], h: H };
+    if (narrow.current) return { at: Object.fromEntries(all.map((l, i) => [l.id, { x: i * W, y: 0, w: W, h: H }])), borders: [], w: W, h: H };
     const full = lay(W);
     if (!open.beside || open.wide) return full;
     // Not comfortable: the note lies over the right part of the page, which stays as it is.
@@ -87,7 +87,7 @@
     if (!page.root) return { at: "all" };
     const whole = held.from && !held.sheet;
     const near = (list: [tree.Side, number][]) => list.sort((a, b) => a[1] - b[1])[0]!;
-    const [edge, far] = near([["left", x], ["right", W - x], ["top", y], ["bottom", H - y]]);
+    const [edge, far] = near([["left", x], ["right", laid.w - x], ["top", y], ["bottom", H - y]]);
     if (all.length > 1 && far < 16) return { at: edge };
     const [px, py] = [x, y + box!.scrollTop];
     const [id, r] = Object.entries(laid.at).find(([id, r]) => (!filled || filled.id === id) && (filled || (px >= r.x && px <= r.x + r.w + 1 && py >= r.y && py <= r.y + r.h + 1))) ?? [];
@@ -101,7 +101,7 @@
   }
   /** Where the preview lies on the page. */
   function preview({ id, at: where }: Spot): Rect {
-    const r = id ? at(id) : { x: 0, y: box!.scrollTop, w: W, h: H };
+    const r = id ? at(id) : { x: 0, y: box!.scrollTop, w: laid.w, h: H };
     const part = id ? 0.5 : 0.34;
     if (where === "with") return { ...r, h: head() + 2 };
     if (where === "left") return { ...r, w: r.w * part };
@@ -127,9 +127,7 @@
     const zero = box!.getBoundingClientRect();
     [x, y] = [x - zero.left, y - zero.top];
     // What lies over the page is not the page.
-    if (open.beside && (open.wide || x > W - besideWidth(W)) && laid.at[all.at(-1)?.id ?? ""]) {
-      if (open.wide || Object.values(laid.at).some((r) => r.x + r.w > W - besideWidth(W) + 2)) return null;
-    }
+    if (open.beside && (open.wide || x > W - besideWidth(W))) return null;
     if (!held.root) return (last?.held === held ? last : (last = { key: "", held, drop: { says: held.what.startsWith("page:") ? "All of it is here already" : "" } })).drop;
     // A long page rolls along near its ends.
     if (laid.h > H + 4) box!.scrollTop += y < 40 ? -9 : y > H - 40 ? 9 : 0;
@@ -169,7 +167,7 @@
 
   // ---------------------------------------------------------------- borders
 
-  let sizes = $state.raw<{ x: number; y: number; rows: { names: string[]; now: number }[] } | null>(null);
+  let sizes = $state.raw<{ x: number; y: number; rows: { names: string[]; now: string | undefined }[] } | null>(null);
   let holds = $state(false);
   let active = $state<string | null>(null);
   const keyOf = (b: Border) => `${b.path.join()}/${b.a}`;
@@ -211,7 +209,7 @@
       const l = tree.leaves(kids.kids[i]!)[0]!;
       const r = laid.at[l.id]!;
       const names = formOf(tree.shown(l))?.sizes?.map(([name]) => name) ?? [];
-      return names.length ? [{ names, now: sizeOf(tree.shown(l), r.w, r.h) }] : [];
+      return names.length ? [{ names: [...new Set(names)], now: names[sizeOf(tree.shown(l), r.w, r.h)] }] : [];
     });
   };
   const put = (b: Border, first: number) => changePage("Pulling a border", (p) => void (p.root = tree.setBorder(page.root!, b, first)));
@@ -284,7 +282,7 @@
 {#if sizes?.rows.length}
   <div class="sizes" style:transform="translate({sizes.x}px, {sizes.y}px)">
     {#each sizes.rows as { names, now }, i (i)}
-      <p>{#each names as name, i (i)}<span class={{ now: i === now }}>{name}</span>{/each}</p>
+      <p>{#each names as name (name)}<span class={{ now: name === now }}>{name}</span>{/each}</p>
     {/each}
   </div>
 {/if}

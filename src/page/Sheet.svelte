@@ -73,11 +73,14 @@
   /** Marks whatever carries data-note, also inside a plugin's own form. */
   function marks(el: HTMLElement) {
     let was: Pick | null = null;
+    const { id } = leaf;
     const mark = () => {
       const { pick } = app;
       const chosen = new Set(pick && !itself(sheet, pick) ? pick.notes : []);
       for (const e of el.querySelectorAll<HTMLElement>("[data-note]")) e.toggleAttribute("data-lit", chosen.has(e.dataset.note!));
       strong = !!el.querySelector("[data-panel]");
+      if (el.querySelector("[data-lit]")) stage.answering.add(id);
+      else stage.answering.delete(id);
       count();
       if (pick && pick !== was && pick.from !== sheet.id) {
         const all = lits(el);
@@ -90,6 +93,7 @@
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ["data-note", "data-panel"] });
     el.addEventListener("scroll", count, { capture: true, passive: true });
     return () => {
+      stage.answering.delete(id);
       observer.disconnect();
       clearTimeout(wait);
     };

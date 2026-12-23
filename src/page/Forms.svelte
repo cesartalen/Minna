@@ -12,7 +12,8 @@
   const width = $derived(narrow.current ? Math.floor((innerWidth - 56) / 2) : 156);
   const now = $derived(formOf(sheet)?.id);
   const suggested = $derived(partOf(sheet)?.form);
-  const some = $derived(list("form").filter((f) => f.id === now || (f.fits && fits(f, sheet.part!))));
+  // A list can show anything. Of the others, those for parts say what they need.
+  const some = $derived(list("form").filter((f) => f.id === now || f.id === "list" || (f.fits && fits(f, sheet.part!))));
 </script>
 
 <div class="thumbs">
