@@ -9,7 +9,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "tauri": "tauri",
     "test": "node --test tests/unit",
-    "test:browser": "node --test --test-concurrency=1 tests/browser.test.mjs tests/editor.test.mjs tests/page.test.mjs tests/shell.test.mjs tests/write.test.mjs",
+    "test:browser": "node --test --test-concurrency=1 tests/browser.test.mjs tests/editor.test.mjs tests/page.test.mjs tests/shell.test.mjs tests/write.test.mjs tests/flashcards.test.mjs tests/wall.test.mjs",
     "size": "vite build --logLevel warn && node tests/size.mjs",
     "test:window": "node --test tests/window.test.mjs"
   },
