@@ -186,6 +186,8 @@ impl App {
             }
             Err(e) => return Err(e),
         };
+        // Not done here: a save may hold the core for seconds, and the start waits for nothing.
+        folder.forgot.store(true, Ordering::SeqCst);
         let on = {
             let reader = folder.reader();
             plugins::any_on(&reader.db)?

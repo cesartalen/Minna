@@ -328,3 +328,26 @@ fn a_panic_in_the_middle_of_a_change_is_undone() {
         .unwrap();
     assert!(saved.ok);
 }
+
+#[test]
+fn a_kept_text_survives_that_the_page_is_loaded_again() {
+    let bench = Bench::new("reloaded");
+    bench.write("n.md", "one");
+    let page = Page::open(&bench);
+    let save = |base: i64, text: &str| page.app.save(|c| c.write("n", base, text)).unwrap();
+    let kept =
+        |start: &Start| -> Vec<String> { start.unsaved.iter().map(|u| u.text.clone()).collect() };
+    let head = page
+        .app
+        .change(|c| Ok((c.head_of("n"), By::App)))
+        .unwrap()
+        .0;
+    assert!(!save(head - 1, "never shown again").ok);
+    let start = page.app.start(channel().0).unwrap();
+    assert_eq!(kept(&start), ["never shown again"]);
+    // The new page does not have that text, so its saves do not take the place of it.
+    assert!(!save(head - 1, "a second one").ok);
+    assert!(save(head, "two").ok);
+    let start = page.app.start(channel().0).unwrap();
+    assert_eq!(kept(&start), ["never shown again"]);
+}

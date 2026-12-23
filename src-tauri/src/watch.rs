@@ -17,6 +17,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::{self, JoinHandle},
@@ -34,6 +35,8 @@ pub struct Folder {
     pub dir: PathBuf,
     pub repaired: Repaired,
     core: Mutex<Core>,
+    /// The page was loaded again, so it no longer has the texts it sent.
+    pub forgot: AtomicBool,
     reader: Mutex<Reader>,
     status: Mutex<Status>,
     pub events: Arc<Events>,
@@ -65,6 +68,7 @@ impl Folder {
             repaired: core.repaired,
             status: Mutex::new(count(&core, Phase::Names)),
             core: Mutex::new(core),
+            forgot: AtomicBool::new(false),
             reader: Mutex::new(Reader {
                 db,
                 words: Words::default(),
@@ -96,8 +100,8 @@ impl Folder {
     }
 
     pub fn core(&self) -> R<MutexGuard<'_, Core>> {
-        match self.core.lock() {
-            Ok(core) => Ok(core),
+        let mut core = match self.core.lock() {
+            Ok(core) => core,
             Err(broken) => {
                 // Something panicked in the middle of a change: back to what the database says.
                 let mut core = broken.into_inner();
@@ -107,9 +111,13 @@ impl Folder {
                 core.delta = Delta::default();
                 core.reload()?;
                 self.core.clear_poison();
-                Ok(core)
+                core
             }
+        };
+        if self.forgot.swap(false, Ordering::SeqCst) {
+            core.told.clear();
         }
+        Ok(core)
     }
 
     pub fn reader(&self) -> MutexGuard<'_, Reader> {
