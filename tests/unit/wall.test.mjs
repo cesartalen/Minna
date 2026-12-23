@@ -120,6 +120,22 @@ test("edges hold on to the nearest line, and the guide reaches just between the 
   assert.deepEqual(at({ x: 2, y: 300, w: 295, h: 200 }, { right: true }).r, { x: 2, y: 300, w: 298, h: 200 }, "only the pulled edge");
 });
 
+test("a new frame gets room, and nothing that was apart comes together", () => {
+  const f = wall.parted(wall.frame(free({ news: place(0, 0, 700, 800), italian: place(716, 0, 460, 280), house: place(716, 296, 460, 230), rest: place(716, 542, 460, 258) }), "a", { x: 700, y: 290, w: 500, h: 540 }), "a");
+  const [a] = f.areas;
+  assert.deepEqual([a.x - f.at.news.x - 700, wall.whole(a).y - f.at.italian.y - 280], [GAP, GAP]);
+  assert.deepEqual(rect(f.at.house), { x: 716, y: 296, w: 460, h: 230 });
+  let seed = 3;
+  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let round = 0; round < 200; round++) {
+    const cells = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`s${i}`, place((i % 4) * 340 + random(30), Math.floor(i / 4) * 240 + random(30))]));
+    let g = free(cells);
+    for (const id of ["a", "b"]) g = wall.parted(wall.frame(g, id, { x: random(900), y: random(600), w: 250 + random(500), h: 200 + random(400) }), id);
+    const all = Object.values(g.at);
+    all.forEach((p, i) => all.slice(i + 1).forEach((q) => assert.ok(!over(p, q), `round ${round}`)));
+  }
+});
+
 test("tidying up lines things up where they are, and changes nothing the second time", () => {
   const f = wall.straighten(free({ a: place(10, 5, 400, 610), b: place(431, 0, 300, 290), c: place(440, 320, 310, 300) }));
   const { a, b, c } = f.at;

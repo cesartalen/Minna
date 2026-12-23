@@ -348,7 +348,7 @@
   }
   function newArea(r: Rect) {
     const id = uid();
-    commit("Making a place", wall.frame(base, id, r));
+    commit("Making a place", wall.parted(wall.frame(base, id, r), id));
     naming = id;
     const made = base.areas.find((a) => a.id === id);
     if (made) go(wall.shows(view, wall.whole(made), room));

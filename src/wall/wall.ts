@@ -143,6 +143,31 @@ export function frame(free: Free, id: string, r: Rect): Free {
   return { ...free, areas: [...free.areas, hugged({ x: r.x, y: r.y, w: r.w, h: r.h, id, name: "", has }, free.at)] };
 }
 
+/** Room for a new frame and its name: what lies beside it moves away just enough, and all that lies further out moves along. */
+export function parted(free: Free, id: string): Free {
+  const area = free.areas.find((a) => a.id === id);
+  const core = area && around(area.has.flatMap((id) => free.at[id] ?? []));
+  if (!core) return free;
+  const need = whole(area);
+  const ways = [
+    (r: Rect) => (r.x + r.w <= core.x ? [need.x - GAP - r.x - r.w, 0] : null),
+    (r: Rect) => (r.x >= core.x + core.w ? [need.x + need.w + GAP - r.x, 0] : null),
+    (r: Rect) => (r.y + r.h <= core.y ? [0, need.y - GAP - r.y - r.h] : null),
+    (r: Rect) => (r.y >= core.y + core.h ? [0, need.y + need.h + GAP - r.y] : null),
+  ];
+  for (const way of ways) {
+    const kept = new Set(free.areas.flatMap((a) => a.has));
+    const loose = Object.entries(free.at).filter(([id, p]) => !kept.has(id) && way(p));
+    const others = free.areas.filter((a) => a.id !== id && way(whole(a)));
+    const close = [...loose.map(([, p]) => p), ...others.map(whole)].filter((r) => !apart(r, need, GAP)).map((r) => way(r)!);
+    if (!close.length) continue;
+    const [dx, dy] = close.reduce((a, b) => (Math.hypot(...a) > Math.hypot(...b) ? a : b)) as [number, number];
+    free = { ...free, at: { ...free.at, ...Object.fromEntries(loose.map(([id, p]) => [id, { ...p, x: p.x + dx, y: p.y + dy }])) } };
+    for (const a of others) free = moveArea(free, a.id, dx, dy);
+  }
+  return free;
+}
+
 // ------------------------------------------------------------------ edges that line up
 
 /** Which sides of a sheet are pulled. All four: it moves. */
