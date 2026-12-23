@@ -35,6 +35,8 @@ class State {
   message = $state.raw<Message | null>(null);
   /** The id of the piece shown in the dialog. */
   dialog = $state.raw<string | null>(null);
+  /** Why Minna could not start with the chosen folder. The window then shows this and nothing else. */
+  halted = $state.raw<{ code?: string; text: string } | null>(null);
   /** Derived, so that remembering something else does not count as a change of page. */
   page = $derived(String(this.remembered.page ?? "today"));
 }
@@ -51,16 +53,38 @@ function newest(steps: Step[]) {
 }
 
 let kept: Record<string, unknown> = {};
+/** Nothing is written before it has been read, or the first day would be written over everything the person has made. */
+let ready = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** Writes what is new at once. Wait for it before another folder is opened. */
 export async function keep() {
   clearTimeout(timer);
   timer = undefined;
+  if (!ready) return;
   const { arrangement, remembered, steps, undone } = app;
   const now = { arrangement, remembered, steps, undone };
   const fresh = Object.entries(now).filter(([key, value]) => kept[key] !== value);
   kept = now;
-  await Promise.all(fresh.map(([key, value]) => core.setSetting("app", key, (Array.isArray(value) ? newest(value) : value) as unknown as Json).catch(trouble)));
+  await Promise.all(
+    fresh.map(([key, value]) =>
+      core.setSetting("app", key, (Array.isArray(value) ? newest(value) : value) as unknown as Json).catch((e) => {
+        delete kept[key]; // so the next time tries again
+        trouble(e);
+      }),
+    ),
+  );
+}
+/** `run` opens another folder. From then on nothing is written, since how things lie belongs to the one before. */
+export async function leaving(run: () => Promise<unknown>) {
+  await keep();
+  const was = ready;
+  ready = false;
+  try {
+    await run();
+  } catch (e) {
+    ready = was;
+    throw e;
+  }
 }
 /** Many changes in a row, such as scrolling, are written once. */
 const keepSoon = () => (timer ??= setTimeout(keep, 200));
@@ -72,6 +96,9 @@ export async function open(parts: Part[]) {
   app.remembered = saved.remembered ?? {};
   app.steps = saved.steps ?? [];
   app.undone = saved.undone ?? [];
+  const { arrangement, remembered, steps, undone } = app;
+  kept = { ...(saved.arrangement && { arrangement }), remembered, steps, undone };
+  ready = true;
   addEventListener("pagehide", () => timer && keep());
 }
 type Saved = { arrangement: Arrangement; remembered: Record<string, Json>; steps: Step[]; undone: Step[] };
@@ -150,24 +177,25 @@ export async function together(say: string, run: () => Promise<void>) {
 async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   const s = app[from].at(-1);
   if (!s) return;
-  app[from] = app[from].slice(0, -1);
   app.message = null;
-  const back: Step = { say: s.say };
-  if (s.was) {
-    Object.assign(back, { was: app.arrangement, page: app.page });
-    app.arrangement = s.was;
-    if (s.page) go(s.page);
-  }
+  const back: Step = { say: s.say, page: app.page };
+  // The files first: if they cannot be changed now, nothing else is either, and the step is still there to try again.
   if (s.changes) {
     try {
       const { done, refused } = await core.undo(s.changes);
+      if (!done.length && refused.some((r) => r.why === "busy")) return trouble({ code: "busy" });
       if (done.length) back.changes = done.map((d) => d.by);
       if (refused.length) say(`${refused.map((r) => `“${r.note.split("/").pop()}”`).join(", ")} has been changed since, so it was left as it is.`);
     } catch (e) {
-      app[from] = [...app[from], s];
       return trouble(e);
     }
   }
+  app[from] = app[from].filter((x) => x !== s);
+  if (s.was) {
+    back.was = app.arrangement;
+    app.arrangement = s.was;
+  }
+  if (s.page) go(s.page);
   if (back.was || back.changes) app[to] = [...app[to], back];
   keepSoon();
 }
@@ -225,9 +253,12 @@ const SAID: Partial<Record<CoreError["code"], string>> = {
   taken: "Another note already has that name.",
   name: "That name cannot be used for a file.",
 };
-/** For what failed with nobody else to tell. */
-export function trouble(e: unknown) {
+function told(e: unknown) {
   console.error(e);
   const { code, message } = (e ?? {}) as Partial<CoreError>;
-  say((code && SAID[code]) ?? `Something went wrong: ${message ?? e}`);
+  return { code, text: (code && SAID[code]) ?? `Something went wrong: ${message ?? e}` };
 }
+/** For what failed with nobody else to tell. */
+export const trouble = (e: unknown) => say(told(e).text);
+/** For what failed so early that there is nothing to show. */
+export const halt = (e: unknown) => void (app.halted = told(e));
