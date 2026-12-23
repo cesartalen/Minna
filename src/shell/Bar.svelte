@@ -7,6 +7,7 @@
   import { app, openPage } from "../state.svelte.ts";
   import { date, today } from "../ui.ts";
   import Add from "./Add.svelte";
+  import { opened } from "../page/open.svelte.ts";
   import { pageName } from "../page/sheets.ts";
   import Picked from "./Picked.svelte";
   import { duplicate, pages, remove, rename, shell } from "./shell.svelte.ts";
@@ -18,7 +19,7 @@
   const free = $derived(page.layout === "free");
   const layouts = $derived(list("layout"));
   /** Something lies over or beside the page, so there is a way back. */
-  const back = $derived((app.remembered.open as { page?: string } | null)?.page === page.id);
+  const back = $derived(!!(opened().fill || opened().beside));
   shell.adding = null; // asked for while another bar was here
   let title = $state<HTMLInputElement>();
 
