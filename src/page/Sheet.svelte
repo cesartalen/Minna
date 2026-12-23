@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack, type Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import { fade } from "svelte/transition";
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
@@ -50,7 +50,7 @@
   /** Somebody has just gone to the page that this sheet is, which is told once. */
   const fresh = $derived(app.opened === sheet.id);
   $effect(() => {
-    if (fresh && drawn) app.opened = "";
+    if (fresh && drawn) void tick().then(() => (app.opened = "")); // not before the form has been made
   });
   /** The page shows at once with its headings, and the sheets are filled in while they fade in. */
   let drawn = $state(false);

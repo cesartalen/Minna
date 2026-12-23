@@ -41,7 +41,7 @@ class State {
   page = $derived(String(this.remembered.page ?? "today"));
   /** What `go` gave the open page's own sheet. */
   given = $derived(this.remembered.given ?? null);
-  /** The page a person has just gone to, until its own sheet has been told. */
+  /** The page a person has just gone to, or opened Minna at, until its own sheet has been told. */
   opened = $state.raw("");
 }
 /** Everything the window shows, apart from what is in the folder. Not called `state`, which Svelte would mix up with `$state`. */
@@ -104,6 +104,7 @@ export async function open(parts: Part[]) {
   app.remembered = saved.remembered ?? {};
   app.steps = saved.steps ?? [];
   app.undone = saved.undone ?? [];
+  app.opened = app.page;
   const { arrangement, remembered, steps, undone } = app;
   kept = { ...(saved.arrangement && { arrangement }), remembered, steps, undone };
   ready = true;
@@ -247,18 +248,21 @@ export const changePage = (say: string, edit: (page: Page) => void) =>
     edit(page);
   });
 
-/** `data` is for the sheet that a page such as "form:quiz" is made of. null goes back to the page before. */
+/** `data` is for the sheet that a page such as "form:quiz" is made of. null goes back to the page before, with its data. */
 export function go(to: string | null, data: Json = null) {
-  const trail = (app.remembered.trail ?? []) as string[];
-  const page = to ?? trail.findLast((id) => find(app.arrangement, id).id === id) ?? "today";
-  app.opened = page;
-  if (JSON.stringify(data) !== JSON.stringify(app.given)) remember("given", data);
-  if (page === app.page) return;
+  type Visit = { page: string; data: Json };
+  const kept = app.remembered.trail as unknown;
+  const trail = (Array.isArray(kept) ? (kept as Visit[]) : []).filter((v) => v?.page && find(app.arrangement, v.page).id === v.page);
+  const here = { page: app.page, data: app.given };
+  if (to === null) ({ page: to, data } = trail.at(-1) ?? { page: "today", data: null });
+  app.opened = to;
+  if (JSON.stringify(data) !== JSON.stringify(here.data)) remember("given", data);
+  if (to === here.page) return;
   app.pick = null;
   // Whoever returns to a page has walked back, so that nobody goes round in circles.
-  const at = trail.indexOf(page);
-  remember("trail", to === null || at >= 0 ? trail.slice(0, Math.max(0, at)) : [...trail, app.page].slice(-9));
-  remember("page", page);
+  const at = trail.findLastIndex((v) => v.page === to);
+  remember("trail", (at < 0 ? [...trail, here].slice(-9) : trail.slice(0, at)) as unknown as Json);
+  remember("page", to);
 }
 
 /** Choosing the same thing again lets go of it. */

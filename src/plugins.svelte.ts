@@ -78,7 +78,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     return once;
   };
   let bye: (() => void) | void;
-  /** What still runs in a plugin that has stopped can no longer show or keep anything. */
+  /** What still runs in a plugin that has stopped can no longer change anything. */
   const alive = <A extends unknown[]>(act: (...args: A) => void) => (...args: A) => void (abort.signal.aborted || act(...args));
 
   const minna: Minna = {
@@ -94,14 +94,14 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       const shown = registry.view<object>("slot", "", Slot).mount(el, { kind, id: view, props })!;
       return { update: (next) => shown.update!({ kind, id: view, props: next }), stop: own(() => shown.stop!()) };
     },
-    run: registry.run,
+    run: alive(registry.run),
     watch: (read, then) => own(registry.watch(read, then)),
     state: app,
-    change,
-    undo,
-    redo,
-    go,
-    choose,
+    change: alive(change),
+    undo: alive(undo),
+    redo: alive(redo),
+    go: alive(go),
+    choose: alive(choose),
     remember: alive(remember),
     say: alive(say),
     notes,
@@ -113,7 +113,10 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     },
     changes,
     log: {
-      append: async (data) => (await core.logAppend(id, [data]))[0]!,
+      async append(data) {
+        abort.signal.throwIfAborted();
+        return (await core.logAppend(id, [data]))[0]!;
+      },
       async read() {
         const all: LogEntry[] = [];
         for (;;) {

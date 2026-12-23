@@ -49,6 +49,19 @@ export interface Message { text: string; actions: { title: string; run(): void }
  *   data-note    the note an element stands for. It can be pulled, and gets data-lit when it belongs to what is chosen
  *   data-drag    anything else that can be pulled onto a page: "part:italian", "find:words", "form:quiz"
  *   data-panel   on a form's outermost element: the whole sheet is a strong colour with white text
+ *
+ * A form also has a page of its own, "form:<id>". The sheet on it has the page's id, and what `go` was given is in its `sheet.data`:
+ *   export function start(minna) {
+ *     minna.add("form", {
+ *       id: "hello",
+ *       mount(el, { sheet, opened }) {
+ *         const input = el.appendChild(document.createElement("input"));
+ *         input.value = sheet.data?.name ?? "";
+ *         if (opened) input.focus();
+ *       },
+ *     });
+ *     minna.add("command", { id: "hello", title: "Say hello", run: () => minna.go("form:hello", { name: "Ada" }) });
+ *   }
  */
 export interface Handle<P> { update?(props: P): void; stop?(): void }
 export interface View<P> { id: string; title?: string; mount(el: HTMLElement, props: P): Handle<P> | void }
@@ -56,7 +69,8 @@ export interface Entries {
   // Each piece has props of its own, so their type is left open.
   piece: View<any>;
   layout: View<{ page: Page }>;
-  /** `opened`: a person has just gone to the page this sheet fills. Take the focus then, and not otherwise. */
+  /** `opened`: a person has just gone to the page this sheet fills, or opened Minna there. True in the first props, or in an
+   *  `update` when it was open already. Take the focus then, and not otherwise. */
   form: View<{ sheet: Sheet; w: number; h: number; opened?: boolean }> & {
     fits?(notes: Note[]): boolean;
     /** The smallest comfortable size, heading included. */
@@ -86,7 +100,7 @@ export interface State {
 export interface Minna {
   readonly api: 1;
   readonly id: string;
-  /** Aborted when the plugin has stopped. From then on `remember`, `say` and `know` do nothing. */
+  /** Aborted when the plugin has stopped. From then on nothing below changes anything any more, and `log.append` fails. */
   readonly signal: AbortSignal;
   /** The address of a file in the plugin's own folder. */
   url(file: string): string;
@@ -103,7 +117,7 @@ export interface Minna {
   change(say: string, edit: (draft: Arrangement) => void): void;
   undo(): void;
   redo(): void;
-  /** `data` is given to the sheet that a page such as "form:quiz" is made of. null goes back to the page before. */
+  /** `data` is given to the sheet that a page such as "form:quiz" is made of. null goes back to the page before, with its data. */
   go(page: string | null, data?: Json): void;
   choose(pick: Pick | null): void;
   /** Kept on this device, without undo. Begin the key with the plugin's id. null takes it away. */
