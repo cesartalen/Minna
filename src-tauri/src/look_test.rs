@@ -13,11 +13,12 @@ fn the_first_reading_is_found_and_then_others_are_outside() {
         let sql = "SELECT count(*) FROM version WHERE author=?";
         core.db.query_row(sql, [author], |r| r.get(0)).unwrap()
     };
-    assert_eq!((count(&core, "found"), count(&core, "outside")), (13, 0));
+    // Two of them are the files for agents that every folder gets.
+    assert_eq!((count(&core, "found"), count(&core, "outside")), (15, 0));
     bench.write("a/new.md", "new");
     bench.write("a/1.md", "changed");
     core.look_now().unwrap();
-    assert_eq!((count(&core, "found"), count(&core, "outside")), (13, 2));
+    assert_eq!((count(&core, "found"), count(&core, "outside")), (15, 2));
     core.check_all();
     // Closed, and changed meanwhile: still somebody else.
     drop(core);
@@ -30,7 +31,7 @@ fn the_first_reading_is_found_and_then_others_are_outside() {
     drop(core);
     bench.write("a/3.md", "after the repair");
     let mut core = bench.ready();
-    assert_eq!(count(&core, "found"), 14);
+    assert_eq!(count(&core, "found"), 16);
     core.check_all();
 }
 
@@ -43,7 +44,7 @@ fn a_first_reading_that_was_interrupted_goes_on_as_found() {
     let mut core = bench.open();
     let plan = core.plan(&HashSet::new(), BATCH).unwrap();
     assert!(plan.more);
-    assert_eq!(core.files.len(), 450, "all names are there before any text");
+    assert_eq!(core.files.len(), 452, "all names are there before any text");
     let got = plan.read();
     core.take_in(plan, got, true).unwrap();
     assert!(!core.indexed);
@@ -52,7 +53,7 @@ fn a_first_reading_that_was_interrupted_goes_on_as_found() {
     let sql = "SELECT count(*) FROM version WHERE author='found'";
     assert_eq!(
         core.db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(),
-        450
+        452
     );
 }
 
@@ -74,12 +75,20 @@ fn a_folder_that_is_away_removes_nothing() {
     assert!(is_away(&core.look_now().unwrap_err()));
     let saved = core.write("a", core.head_of("a"), "typed meanwhile");
     assert!(is_away(&saved.unwrap_err()));
-    assert_eq!(core.files.len(), 2);
+    assert_eq!(core.files.len(), 4);
+    // Kept, and saved when it can be.
+    assert_eq!(
+        crate::edit::unsaved(&core.db).unwrap()[0].text,
+        "typed meanwhile"
+    );
     fs::rename(bench.root(), bench.base.join("other")).unwrap();
     fs::rename(&away, bench.root()).unwrap();
     core.look_now().unwrap();
     core.check_all();
     assert_eq!(core.take_events(By::Outside).unwrap(), []);
+    drop(core);
+    bench.ready();
+    assert_eq!(bench.read("a.md").unwrap(), "typed meanwhile");
 }
 
 #[test]
@@ -195,7 +204,7 @@ fn a_file_just_gone_or_just_written_waits() {
     let bench = Bench::new("grace");
     bench.write("a.md", "a");
     let mut core = bench.ready();
-    let mut look = |core: &mut Core| {
+    let look = |core: &mut Core| {
         let plan = core.plan(&HashSet::new(), BATCH).unwrap();
         let got = plan.read();
         core.take_in(plan, got, true).unwrap()

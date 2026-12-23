@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-started"
+description = "Enables the started command without any pre-configured scope."
+commands.allow = ["started"]
+
+[[permission]]
+identifier = "deny-started"
+description = "Denies the started command without any pre-configured scope."
+commands.deny = ["started"]

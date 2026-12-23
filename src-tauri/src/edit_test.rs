@@ -262,7 +262,10 @@ fn removing() {
             .to_string(),
         change
     );
-    assert_eq!((bench.read("a.md"), core.files.len()), (None, 0));
+    assert_eq!(
+        (bench.read("a.md"), core.files.contains_key("a.md")),
+        (None, false)
+    );
     let event = core.take_events(By::App).unwrap().remove(0);
     assert_eq!(
         (event.removed, event.notes.len()),

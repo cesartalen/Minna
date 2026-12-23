@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-colours"
+description = "Enables the colours command without any pre-configured scope."
+commands.allow = ["colours"]
+
+[[permission]]
+identifier = "deny-colours"
+description = "Denies the colours command without any pre-configured scope."
+commands.deny = ["colours"]

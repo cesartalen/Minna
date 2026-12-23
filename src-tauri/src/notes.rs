@@ -670,6 +670,14 @@ impl Core {
         }
     }
 
+    /// Everything is told again, for a page that was started without it.
+    pub fn touch_all(&mut self) {
+        let notes = self.files.values().filter(|r| !names::own(&r.path));
+        self.delta.touched.extend(notes.map(|r| r.id));
+        self.delta.names = true;
+        self.parts = Default::default();
+    }
+
     // ---- changing
 
     /// Edits, moves, removes and brings back. The disk is checked first, and nothing unseen is overwritten.

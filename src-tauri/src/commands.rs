@@ -1,0 +1,495 @@
+//! What the page can call, one command for each call in `src/core.ts`, and the events it hears.
+
+use crate::{
+    changes, edit, files, folder, plugins, search,
+    store::{self, Core},
+    types::*,
+    watch::{Folder, Reader, lock},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+use tauri::{State, WebviewWindow, ipc::Channel};
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "event", content = "value", rename_all = "lowercase")]
+pub enum Event {
+    Changed(Changed),
+    Status(Status),
+    Trouble(CoreError),
+}
+
+/// The way to the page. One counter for the whole program, so numbers never go back when another folder is opened.
+#[derive(Default)]
+pub struct Events(Mutex<(u64, Option<Channel<Event>>)>);
+
+impl Events {
+    pub fn seq(&self) -> u64 {
+        lock(&self.0).0
+    }
+    pub fn changed(&self, mut event: Changed) {
+        let mut to = lock(&self.0);
+        to.0 += 1;
+        event.seq = to.0;
+        send(&to.1, Event::Changed(event));
+    }
+    pub fn status(&self, status: Status) {
+        send(&lock(&self.0).1, Event::Status(status));
+    }
+    pub fn trouble(&self, error: CoreError) {
+        eprintln!("{}", error.message);
+        send(&lock(&self.0).1, Event::Trouble(error));
+    }
+    /// The page is new, or was loaded again. What has happened until now is in what `start` gives.
+    fn listen(&self, page: Channel<Event>) -> u64 {
+        let mut to = lock(&self.0);
+        to.1 = Some(page);
+        to.0
+    }
+}
+
+fn send(page: &Option<Channel<Event>>, event: Event) {
+    if let Some(page) = page {
+        // A page that is gone asks for everything again when it is back.
+        let _ = page.send(event);
+    }
+}
+
+/// Kept between starts, whatever folder is open.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub folder: Option<PathBuf>,
+    pub paper: String,
+    pub ink: String,
+    /// `start` was called and `started` not yet.
+    pub starting: bool,
+}
+
+pub struct App {
+    data: PathBuf,
+    /// "", "failed" or "asked"
+    safe: &'static str,
+    kept: Mutex<Kept>,
+    now: Mutex<Option<Arc<Folder>>>,
+    events: Arc<Events>,
+    /// A thread is waiting for the folder to come back.
+    waiting: AtomicBool,
+}
+
+impl App {
+    pub fn new(data: PathBuf, asked: bool) -> App {
+        let kept = fs::read(data.join("app.json")).ok();
+        let kept: Kept = kept
+            .and_then(|k| serde_json::from_slice(&k).ok())
+            .unwrap_or_default();
+        App {
+            safe: match (asked, kept.starting) {
+                (true, _) => "asked",
+                (_, true) => "failed",
+                _ => "",
+            },
+            data,
+            kept: Mutex::new(kept),
+            now: Mutex::new(None),
+            events: Arc::default(),
+            waiting: AtomicBool::new(false),
+        }
+    }
+
+    pub fn kept(&self) -> Kept {
+        lock(&self.kept).clone()
+    }
+
+    fn keep(&self, change: impl FnOnce(&mut Kept)) -> R<()> {
+        let mut kept = lock(&self.kept);
+        change(&mut kept);
+        fs::create_dir_all(&self.data)?;
+        let new = self.data.join("app.json.tmp");
+        files::write_flushed(&new, &serde_json::to_vec(&*kept)?)?;
+        Ok(fs::rename(new, self.data.join("app.json"))?)
+    }
+
+    /// The folder that is open. The one from last time is opened now if it is not yet. None: never chosen.
+    pub fn folder(&self) -> R<Option<Arc<Folder>>> {
+        let mut now = lock(&self.now);
+        if now.is_none()
+            && let Some(last) = self.kept().folder
+        {
+            *now = Some(Folder::open(&self.data, &last, self.events.clone())?);
+        }
+        Ok(now.clone())
+    }
+
+    fn chosen(&self) -> R<Arc<Folder>> {
+        self.folder()?
+            .ok_or_else(|| fail(Code::Folder, "no folder has been chosen"))
+    }
+
+    pub fn open(&self, path: &Path) -> R<()> {
+        if !folder::refused(path).is_empty() {
+            return Err(fail(
+                Code::Folder,
+                format!("{} cannot be used", path.display()),
+            ));
+        }
+        let real = fs::canonicalize(path)?;
+        {
+            let mut now = lock(&self.now);
+            if now.as_ref().is_some_and(|f| f.root == real) {
+                return Ok(());
+            }
+            // The old one is left only when the new one has opened.
+            let new = Folder::open(&self.data, path, self.events.clone())?;
+            if let Some(old) = now.replace(new) {
+                old.close();
+            }
+        }
+        self.keep(|k| k.folder = Some(path.into()))
+    }
+
+    fn start(self: &Arc<App>, page: Channel<Event>) -> R<Start> {
+        // First the number, then the notes: what happens in between is told again, which does no harm.
+        let seq = self.events.listen(page);
+        let empty = Start {
+            seq,
+            safe: self.safe.into(),
+            ..Start::default()
+        };
+        let folder = match self.folder() {
+            Ok(Some(folder)) => folder,
+            Ok(None) => return Ok(empty),
+            Err(e) if e.code == Code::Folder => {
+                self.wait_for_folder();
+                let folder = self.kept().folder.map(|f| f.to_string_lossy().into_owned());
+                let status = Status {
+                    phase: Phase::Away,
+                    ..Status::default()
+                };
+                return Ok(Start {
+                    folder,
+                    status,
+                    ..empty
+                });
+            }
+            Err(e) => return Err(e),
+        };
+        let on = {
+            let reader = folder.reader();
+            plugins::any_on(&reader.db)?
+        };
+        if self.safe.is_empty() && on && !self.kept().starting {
+            self.keep(|k| k.starting = true)?;
+        }
+        let repaired = folder.repaired;
+        let reader = folder.reader();
+        Ok(Start {
+            folder: Some(shown(&folder.root)),
+            status: folder.status(),
+            notes: edit::notes(&reader.db)?,
+            parts: store::parts(&reader.db)?,
+            unsaved: edit::unsaved(&reader.db)?,
+            repaired,
+            ..empty
+        })
+    }
+
+    /// The drive is not there at the start. When it is, the page is told everything.
+    fn wait_for_folder(self: &Arc<App>) {
+        if self.waiting.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let app = self.clone();
+        thread::spawn(move || {
+            loop {
+                thread::sleep(Duration::from_secs(2));
+                match app.folder() {
+                    Err(e) if e.code == Code::Folder => continue,
+                    Err(e) => app.events.trouble(e),
+                    Ok(None) => {}
+                    Ok(Some(folder)) => {
+                        let told = folder.core().and_then(|mut core| {
+                            core.touch_all();
+                            folder.tell(&mut core, By::Index)
+                        });
+                        if let Err(e) = told {
+                            folder.trouble(e);
+                        }
+                        app.events.status(folder.status());
+                    }
+                }
+                app.waiting.store(false, Ordering::SeqCst);
+                return;
+            }
+        });
+    }
+
+    pub fn stop(&self) {
+        if let Some(folder) = lock(&self.now).take() {
+            folder.close();
+        }
+    }
+
+    /// Answers from what is known. Without a folder there is nothing, which is no error.
+    fn ask<T: Default>(&self, run: impl FnOnce(&Folder, &mut Reader) -> R<T>) -> R<T> {
+        let Some(folder) = self.folder()? else {
+            return Ok(T::default());
+        };
+        let answer = run(&folder, &mut folder.reader());
+        answer.inspect_err(|e| folder.noticed(e))
+    }
+
+    /// Changes something, tells the page, and gives the number of that event with the answer.
+    fn change<T>(&self, run: impl FnOnce(&mut Core) -> R<(T, By)>) -> R<(T, u64)> {
+        let folder = self.chosen()?;
+        let mut core = folder.core()?;
+        let answer = run(&mut core);
+        let by = answer.as_ref().map_or(By::Outside, |a| a.1);
+        // Also after an error: what others had done may have been found on the way.
+        let seq = folder.tell(&mut core, by);
+        let (answer, _) = answer.inspect_err(|e| folder.noticed(e))?;
+        Ok((answer, seq.inspect_err(|e| folder.noticed(e))?))
+    }
+
+    fn save(&self, run: impl FnOnce(&mut Core) -> R<Saved>) -> R<Saved> {
+        let (mut saved, seq) = self.change(|c| {
+            let saved = run(c)?;
+            let by = if saved.ok { By::App } else { By::Outside };
+            Ok((saved, by))
+        })?;
+        if saved.ok {
+            saved.seq = Some(seq);
+        }
+        Ok(saved)
+    }
+
+    /// For the wrapper around the app's own files in `main.rs`.
+    pub fn plugin_file(&self, path: &str) -> Option<Vec<u8>> {
+        let served = self.ask(|_, r| plugins::serve(&r.db, path));
+        Some(served.ok()??.0)
+    }
+}
+
+/// A path as people write it, without `\\?\`.
+fn shown(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(&path).into(),
+    }
+}
+
+type Now<'a> = State<'a, Arc<App>>;
+
+#[tauri::command(async)]
+pub fn start(app: Now, events: Channel<Event>) -> R<Start> {
+    app.start(events)
+}
+
+#[tauri::command(async)]
+pub fn started(app: Now) -> R<()> {
+    if app.kept().starting {
+        app.keep(|k| k.starting = false)?;
+    }
+    Ok(())
+}
+
+/// The page's first frame is ready, so the window never flashes white.
+#[tauri::command(async)]
+pub fn painted(window: WebviewWindow) {
+    crate::show(&window);
+}
+
+#[tauri::command(async)]
+pub fn colours(app: Now, window: WebviewWindow, paper: String, ink: String) -> R<()> {
+    let (Some(p), Some(i)) = (crate::colour(&paper), crate::colour(&ink)) else {
+        return Err(fail(Code::Name, "colours are written #rrggbb"));
+    };
+    crate::paint(&window, p, i);
+    app.keep(|k| (k.paper, k.ink) = (paper, ink))
+}
+
+#[tauri::command(async)]
+pub fn pick_folder(window: WebviewWindow) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let dialog = window.dialog().file().set_parent(&window);
+    let path = dialog.blocking_pick_folder()?.into_path().ok()?;
+    Some(path.to_string_lossy().into())
+}
+
+#[tauri::command(async)]
+pub fn inspect_folder(path: PathBuf) -> R<Look> {
+    folder::inspect(&path)
+}
+
+#[tauri::command(async)]
+pub fn open_folder(app: Now, path: PathBuf, events: Channel<Event>) -> R<Start> {
+    app.open(&path)?;
+    app.start(events)
+}
+
+#[tauri::command(async)]
+pub fn read(app: Now, ids: Vec<String>) -> R<Vec<Option<Text>>> {
+    match app.folder()? {
+        Some(folder) => folder.texts(&ids).inspect_err(|e| folder.noticed(e)),
+        None => Ok(ids.iter().map(|_| None).collect()),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Of {
+    note: String,
+    link: String,
+}
+
+#[tauri::command(async)]
+pub fn pictures(app: Now, of: Vec<Of>) -> R<Vec<Option<String>>> {
+    let Some(folder) = app.folder()? else {
+        return Ok(of.iter().map(|_| None).collect());
+    };
+    let picture = |of: &Of| files::picture(&folder.root, &of.note, &of.link);
+    Ok(of.iter().map(picture).collect())
+}
+
+#[tauri::command(async)]
+pub fn questions(app: Now) -> R<Vec<Question>> {
+    app.ask(|_, r| edit::questions(&r.db))
+}
+
+#[tauri::command(async)]
+pub fn index(app: Now) -> R<Index> {
+    app.ask(|_, r| search::index(&r.db))
+}
+
+#[tauri::command(async)]
+pub fn gather(app: Now, about: Vec<String>) -> R<Vec<Gathered>> {
+    app.ask(|_, r| search::gather(&r.db, &mut r.words, &about))
+}
+
+#[tauri::command(async)]
+pub fn search(app: Now, query: String) -> R<Found> {
+    app.ask(|_, r| search::search(&r.db, &mut r.words, &query))
+}
+
+#[tauri::command(async)]
+pub fn related(app: Now, text: String, count: usize, except: Option<String>) -> R<Vec<String>> {
+    app.ask(|_, r| search::related(&r.db, &mut r.words, &text, count, except.as_deref()))
+}
+
+#[tauri::command(async)]
+pub fn write(app: Now, id: String, base: i64, text: String) -> R<Saved> {
+    app.save(|c| c.write(&id, base, &text))
+}
+
+#[tauri::command(async)]
+pub fn create(app: Now, folder: String, text: String) -> R<Saved> {
+    app.save(|c| c.create(&folder, &text))
+}
+
+#[tauri::command(async)]
+pub fn rename(app: Now, id: String, to: String) -> R<Renamed> {
+    let (mut done, seq) = app.change(|c| Ok((c.rename(&id, &to)?, By::App)))?;
+    done.seq = seq;
+    Ok(done)
+}
+
+#[tauri::command(async)]
+pub fn remove(app: Now, id: String, base: i64) -> R<Removed> {
+    let (done, seq) = app.change(|c| {
+        let done = c.remove(&id, base)?;
+        let by = if done.is_ok() { By::App } else { By::Outside };
+        Ok((done, by))
+    })?;
+    Ok(match done {
+        Ok(change) => Removed::Done {
+            seq,
+            ok: true,
+            change,
+        },
+        Err(saved) => Removed::Not(saved),
+    })
+}
+
+#[tauri::command(async)]
+pub fn set_parts(app: Now, base: i64, list: Vec<Part>) -> R<Saved> {
+    app.save(|c| c.set_parts(base, &list))
+}
+
+#[tauri::command(async)]
+pub fn forget(app: Now, key: String) -> R<()> {
+    app.change(|c| Ok((c.forget(&key)?, By::App))).map(|_| ())
+}
+
+#[tauri::command(async)]
+pub fn changes(app: Now, since: i64, by: Option<String>) -> R<Changes> {
+    app.ask(|_, r| changes::changes(&r.db, since, by.as_deref()))
+}
+
+#[tauri::command(async)]
+pub fn undo(app: Now, changes: Vec<String>) -> R<Undone> {
+    let (mut done, seq) = app.change(|c| Ok((changes::undo(c, &changes)?, By::App)))?;
+    done.seq = seq;
+    Ok(done)
+}
+
+#[tauri::command(async)]
+pub fn history(app: Now, id: String) -> R<Vec<Version>> {
+    app.ask(|_, r| changes::history(&r.db, &id))
+}
+
+#[tauri::command(async)]
+pub fn version_text(app: Now, version: i64) -> R<String> {
+    app.ask(|_, r| changes::version_text(&r.db, version))
+}
+
+#[tauri::command(async)]
+pub fn settings(app: Now, owner: String) -> R<Map<String, Value>> {
+    app.ask(|_, r| store::settings(&r.db, &owner))
+}
+
+#[tauri::command(async)]
+pub fn set_setting(app: Now, owner: String, key: String, value: Value) -> R<()> {
+    let set = |c: &mut Core| Ok((store::set_setting(&c.db, &owner, &key, &value)?, By::App));
+    app.change(set).map(|_| ())
+}
+
+#[tauri::command(async)]
+pub fn log_append(app: Now, owner: String, data: Vec<Value>) -> R<Vec<LogEntry>> {
+    let add = |c: &mut Core| Ok((store::log_append(&c.db, &owner, data)?, By::App));
+    app.change(add).map(|x| x.0)
+}
+
+#[tauri::command(async)]
+pub fn log_read(app: Now, owner: String, after: Option<i64>) -> R<Vec<LogEntry>> {
+    app.ask(|_, r| store::log_read(&r.db, &owner, after.unwrap_or(0)))
+}
+
+#[tauri::command(async)]
+pub fn plugins(app: Now) -> R<Vec<PluginInfo>> {
+    app.ask(|f, r| plugins::list(&r.db, &f.root))
+}
+
+#[tauri::command(async)]
+pub fn plugin_allow(app: Now, id: String, offer: String) -> R<PluginInfo> {
+    let allow = |c: &mut Core| Ok((plugins::allow(&c.db, &c.root, &id, &offer)?, By::App));
+    app.change(allow).map(|x| x.0)
+}
+
+#[tauri::command(async)]
+pub fn plugin_deny(app: Now, id: String) -> R<PluginInfo> {
+    let deny = |c: &mut Core| Ok((plugins::deny(&c.db, &c.root, &id)?, By::App));
+    app.change(deny).map(|x| x.0)
+}
+
+#[cfg(test)]
+#[path = "commands_test.rs"]
+pub mod tests;

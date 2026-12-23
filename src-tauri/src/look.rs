@@ -42,9 +42,6 @@ impl Plan {
         let paths: Vec<PathBuf> = self.want.iter().map(|w| w.full.clone()).collect();
         files::read_all(&paths)
     }
-    pub fn is_empty(&self) -> bool {
-        self.want.is_empty()
-    }
 }
 
 /// A note that was gone after a look, or that came.
@@ -74,7 +71,8 @@ impl Core {
             let same = row.is_some_and(|r| {
                 r.path == entry.path && r.mtime == entry.mtime && r.size == entry.size
             });
-            let forced = force.contains(&key);
+            // Comparing must not fetch what the person has let the cloud keep.
+            let forced = force.contains(&key) && !(same && entry.cloud);
             if !forced && (same || self.refused.contains(&key)) {
                 continue;
             }
@@ -226,7 +224,7 @@ impl Core {
         Ok(again)
     }
 
-    fn author(&self) -> Author {
+    pub fn author(&self) -> Author {
         if self.indexed {
             Author::Outside
         } else {
