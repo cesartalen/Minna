@@ -144,7 +144,7 @@ fn text(state: &State) -> String {
     files::decode(&state.content).map_or(String::new(), |d| d.0)
 }
 
-/// The change that undid this one, unless that was undone in turn.
+/// The undo that holds, if this change is undone now: the one to undo to have it back.
 fn undone(db: &Connection, change: i64) -> R<Option<i64>> {
     let mut query = db.prepare_cached("SELECT max(change) FROM version WHERE undoes=?")?;
     let mut chain = vec![];
@@ -155,7 +155,7 @@ fn undone(db: &Connection, change: i64) -> R<Option<i64>> {
     }
     // Undone, redone, undone again: every other one counts.
     Ok(match chain.len() % 2 {
-        1 => chain.first().copied(),
+        1 => chain.last().copied(),
         _ => None,
     })
 }
@@ -638,3 +638,7 @@ pub fn version_text(db: &Connection, version: i64) -> R<String> {
     })?;
     found.ok_or_else(|| missing("version"))
 }
+
+#[cfg(test)]
+#[path = "changes_test.rs"]
+mod tests;
