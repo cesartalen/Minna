@@ -4,18 +4,14 @@
   import Menu from "../Menu.svelte";
   import { notes } from "../notes.svelte.ts";
   import { run } from "../registry.svelte.ts";
-  import { app, go } from "../state.svelte.ts";
+  import { app } from "../state.svelte.ts";
   import Find from "./Find.svelte";
   import Item from "./Item.svelte";
   import Name from "./Name.svelte";
-  import { asides, pages, shell } from "./shell.svelte.ts";
+  import { asides, pages, shell, visit } from "./shell.svelte.ts";
   import Topic from "./Topic.svelte";
 
   const shows = $derived(shell.phone ? shell.over || shell.finding : app.arrangement.column || shell.finding);
-  const visit = (page: string) => {
-    shell.over = false;
-    go(page);
-  };
 </script>
 
 <aside class={{ finding: shell.finding }} hidden={!shows}>
@@ -54,7 +50,7 @@
 
 <style>
   aside { width: 228px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--col); border-right: 1px solid var(--line); }
-  .finding { width: 344px; }
+  aside.finding { width: 344px; }
   header { flex: none; display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 12px 0 20px; }
   header .tool { color: var(--sub); }
   nav { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 0 12px 12px; overflow: auto; scrollbar-width: none; }
@@ -68,8 +64,8 @@
   .foot :is([aria-current], [aria-expanded="true"]) { color: var(--blue); font-weight: 600; }
   @media (max-width: 1180px) { aside:not(.finding) { width: 206px; } }
   @media (max-width: 760px) {
-    aside, aside:not(.finding) { position: fixed; z-index: 20; inset: 0 0 calc(59px + env(safe-area-inset-bottom)); width: auto; border: 0; }
-    .finding { bottom: 0; z-index: 21; }
+    aside, aside.finding, aside:not(.finding) { position: fixed; z-index: 20; inset: 0 0 calc(59px + env(safe-area-inset-bottom)); width: auto; border: 0; }
+    aside.finding { bottom: 0; z-index: 21; }
     header .tool { width: 44px; height: 44px; }
     .head :global(.tool) { width: 44px; height: 40px; }
     .foot button { height: 44px; font-size: 16px; }

@@ -68,7 +68,7 @@
 {/if}
 {#if app.message}
   {const { text, action } = $derived(app.message)}
-  <div class="message" role="status" popover="manual" {@attach (el) => el.showPopover()}>
+  <div class={["message", { up: app.pick }]} role="status" popover="manual" {@attach (el) => el.showPopover()}>
     <span>{text}</span>
     {#if action}<button onclick={() => { app.message = null; action.run(); }}>{action.title}</button>{/if}
     <button aria-label="Close" onclick={() => (app.message = null)}>×</button>
@@ -82,6 +82,9 @@
   .message { position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 46px; max-width: calc(100vw - 24px); padding: 6px 8px 6px 18px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }
   .message button { padding: 6px 10px; font-weight: 700; }
   .message button:focus-visible { outline-color: var(--bg); }
-  /* Above the bar along the bottom, where the buttons for what is chosen stand. */
-  @media (max-width: 760px) { .message { bottom: calc(74px + env(safe-area-inset-bottom)); width: max-content; } }
+  /* Above the pages along the bottom, and above what is chosen. */
+  @media (max-width: 760px) {
+    .message { bottom: calc(70px + env(safe-area-inset-bottom)); width: max-content; }
+    .up { bottom: calc(122px + env(safe-area-inset-bottom)); }
+  }
 </style>

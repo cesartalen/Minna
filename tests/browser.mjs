@@ -15,7 +15,7 @@ export async function open() {
   const browser = await chromium.connect(address, { timeout: 15_000 });
   return {
     url: `http://127.0.0.1:${server.httpServer.address().port}/`,
-    context: () => browser.newContext({ viewport: { width: 1280, height: 800 } }),
+    context: (options) => browser.newContext({ viewport: { width: 1280, height: 800 }, ...options }),
     async close() {
       await browser.close(); // only our connection to it
       await server.close();
