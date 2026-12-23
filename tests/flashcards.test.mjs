@@ -65,6 +65,7 @@ test("an unfinished round survives a reload, with the guess and the shown answer
   await page.reload();
   await guess().waitFor();
   assert.deepEqual([await heading(), await guess().inputValue(), await focused()], [asked, "perhaps", "Your guess"]);
+  await page.waitForTimeout(260); // a press just after a question has come is not meant for it
   await page.keyboard.press("Enter");
   await page.reload();
   await page.getByText("You wrote “perhaps”").waitFor();
