@@ -291,13 +291,13 @@ export const demo: Core = {
 
   read: async (ids) => ids.map((id) => world.files[id] ?? (noteOf(id) ? { id, head: noteOf(id)!.head, text: world.texts[id]! } : null)),
   pictures: async (of) => of.map(({ link }) => pasted[link] ?? (drawings[`./${link}`] ? `data:image/svg+xml,${encodeURIComponent(drawings[`./${link}`]!)}` : null)),
-  async savePicture(note, picture) {
+  async savePicture(note, bytes) {
     if (!noteOf(note)) fail("missing", note);
-    const [, kind] = /^image\/(png|jpeg|gif|webp)$/.exec(picture.type) ?? fail("name", "not a png, jpg, gif or webp");
-    const link = `pictures/${new Date().toLocaleDateString("sv-SE")}-${Object.keys(pasted).length + 1}.${kind!.replace("e", "")}`;
-    let bytes = "";
-    for (const b of new Uint8Array(await picture.arrayBuffer())) bytes += String.fromCharCode(b);
-    pasted[link] = `data:${picture.type};base64,${btoa(bytes)}`;
+    if (bytes.length > 10 << 20) fail("big", "a picture may be 10 MB");
+    const text = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
+    const kind = /^\x89PNG/.test(text) ? "png" : /^\xff\xd8\xff/.test(text) ? "jpeg" : /^GIF8/.test(text) ? "gif" : /^RIFF[^]{4}WEBP/.test(text) ? "webp" : fail("name", "not a png, jpg, gif or webp");
+    const link = `pictures/${new Date().toLocaleDateString("sv-SE")}-${Object.keys(pasted).length + 1}.${kind === "jpeg" ? "jpg" : kind}`;
+    pasted[link] = `data:image/${kind};base64,${btoa(text)}`;
     return link;
   },
   questions: async () => world.questions,
