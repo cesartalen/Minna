@@ -218,8 +218,8 @@ async function round(seed, { page, cdp, errors }) {
     },
     async correct() {
       const was = now;
-      const { a, b, empty, head, tail } = around(was);
-      if (empty || a[0] !== b[0] || was.chosen >= 0) return;
+      const { empty, head, tail } = around(was);
+      if (empty || was.from[0] !== was.to[0] || was.chosen >= 0) return;
       const word = some(["right", "a\u030a", "it's"]);
       log.push(`correct to ${word}`);
       await page.evaluate((word) => R.correct(word), word);
