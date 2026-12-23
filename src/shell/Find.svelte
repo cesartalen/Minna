@@ -127,7 +127,7 @@
         </div>
       {/if}
       {#if answer?.via && !asked}<p class="via">“{answer.via.term}” leads to {answer.via.see.join(" and ")}.</p>{/if}
-      {#if answer?.loose && hits.length && !asked}<p class="via">Nothing is spelled just like that. This is close.</p>{/if}
+      {#if answer?.loose && hits.length && !asked}<p class="via">Nothing has just that. This is close.</p>{/if}
     </div>
     {#if hits.length && !asked}
       <div class="keep">

@@ -43,7 +43,7 @@ test("pages, a form, a look, commands and undo work through the registry", async
   await page.evaluate(() => minna.run("look", "evening"));
   await settled();
   assert.equal(await style("main", "backgroundColor"), "rgb(21, 25, 31)");
-  await page.getByRole("button", { name: "Back to Lisbon" }).click();
+  await page.getByRole("button", { name: "Back to Lisbon", exact: true }).click();
   await page.waitForFunction(() => document.querySelector("textarea")?.value.includes("Tram 28"));
   assert.deepEqual(errors, []);
 });

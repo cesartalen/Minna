@@ -23,7 +23,7 @@
   );
   /** What a page for this would begin with. */
   const plan = $derived(page && about && size(about) ? newPage(word, { ...world(), gather: () => about }) : undefined);
-  const starts = $derived(plan ? leaves(plan.page.root).map((l) => l.tabs[0]!).map((s) => notes.get(s.note ?? "")?.title ?? (plan.parts ?? notes.parts).find((p) => p.id === s.part)?.title) : []);
+  const starts = $derived(plan ? leaves(plan.page.root).map((l) => l.tabs[0]!).map((s) => notes.get(s.note ?? "")?.title ?? (plan.parts ?? notes.parts).find((p) => p.id === s.part)?.title ?? "") : []);
   function make(what: string, empty?: boolean) {
     close();
     shell.over = false;
@@ -40,7 +40,7 @@
   {#if plan}<button class="mi" onclick={() => make(word, true)}><Icon of="note" /><span>Make it empty</span></button>{/if}
   <p>
     {#if !about}&nbsp;
-    {:else if plan}It starts with {starts.join(" and ")}{plan.parts ? ", and gets a part of its own in the column" : ""}.
+    {:else if plan}It starts with {new Intl.ListFormat("en-GB").format(starts)}{plan.parts ? ", and gets a part of its own in the column" : ""}.
     {:else if size(about)}{count(size(about), "thing")}{some.length ? `: ${some.slice(0, 3).join(", ")}` : ""}{size(about) > 3 && some.length ? " and more" : ""}.
     {:else if page}It starts empty, ready to fill.
     {:else}Nothing about “{word}” yet. What you write about it will gather here.{/if}
