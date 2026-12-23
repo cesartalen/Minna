@@ -20,12 +20,12 @@ const form = (entry: Extract<Entry, ["form", unknown]>[1], also: ReturnType<type
 
 export default [
   form(view("newspaper", "Newspaper", Newspaper), measures("newspaper", "Headline", "In short", "The whole paper"), several),
-  form(view("phrasebook", "Questions", Phrasebook), measures("phrasebook", "One line", "One at a time", "The whole book"), (notes) => {
+  form(view("phrasebook", "Phrasebook", Phrasebook), measures("phrasebook", "One line", "One at a time", "The whole book"), (notes) => {
     // While the questions are on their way nobody knows, and changing form twice would be worse.
     const [all, ids] = [questions.all, new Set(notes.map((n) => n.id))];
     return all.length ? all.filter((q) => ids.has(q.note)).length > 3 : notes.length > 0;
   }),
   form(view("year", "Year", Year), measures("year", "One day", "The year in short", "Every day"), (notes) => several(notes) && new Set(notes.map((n) => month(n.date))).size > 2),
   form(view("list", "List", List), measures("list", "One title", "The newest", "The whole list")),
-  form(view("index", "Index", Index), measures("index", "A to Z", "Some words", "Every word"), several),
+  form(view("index", "Every word", Index), measures("index", "A to Z", "Some words", "Every word"), several),
 ] satisfies Entry[];
