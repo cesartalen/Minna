@@ -185,6 +185,9 @@ export const notes = new Notes();
 class Questions {
   /** From 0 to 1, by the question's id. Told by whoever asks the questions. */
   known = $state.raw<Record<string, number>>({});
+  get ready() {
+    return asked.get("") !== undefined;
+  }
   get all(): Question[] {
     return asked.get("") ?? [];
   }

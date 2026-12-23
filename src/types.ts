@@ -101,6 +101,8 @@ export interface Minna {
     text(id: NoteId): string | undefined;
     /** The notes of a part. */
     of(part: string): Note[];
+    /** The part a note lies in. */
+    partOf(note: Note): Part | undefined;
     /** The notes it leads to, and those that lead to it. */
     links(id: NoteId): Note[];
     readonly index: Term[];
@@ -110,6 +112,8 @@ export interface Minna {
     remove(id: NoteId): Promise<void>;
   };
   readonly questions: {
+    /** False while they are fetched the first time, so that "none" is not said too early. */
+    readonly ready: boolean;
     readonly all: Question[];
     /** How well each is known, from 0 to 1, by the question's id. */
     readonly known: Record<string, number>;
