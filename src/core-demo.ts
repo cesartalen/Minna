@@ -28,7 +28,7 @@ interface World extends Demo {
 }
 
 const demo_ = json as unknown as Demo;
-const KEY = `minna demo ${JSON.stringify(demo_).length}`; // other example notes begin again
+const KEY = `minna demo 2 ${JSON.stringify(demo_).length}`; // other example notes begin again
 const store = globalThis.localStorage as Storage | undefined; // not in Node
 
 function begin(): World {
