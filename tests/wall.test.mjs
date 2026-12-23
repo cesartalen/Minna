@@ -592,3 +592,28 @@ test("a place that grows for a note makes room for itself, and from afar its who
   assert.ok(t.y >= f.y - 1 && t.x + t.width <= f.x + f.width + 1);
   assert.ok(await page.locator(".tab .name").evaluate((e) => e.scrollWidth <= e.clientWidth), "all of the name");
 });
+
+test("the wall shows its headings at once, then what is in sight, and the rest after that", async () => {
+  await many(40);
+  await page.evaluate(() => minna.run("layout", "tidy"));
+  await rest();
+  const seen = await page.evaluate(async () => {
+    const count = () => {
+      const all = [...document.querySelectorAll(".stage [data-leaf]")].map((e) => [e.getBoundingClientRect().y < innerHeight, !!e.querySelector(".body *")]);
+      return [all.length, all.filter(([near, filled]) => near && !filled).length, all.filter(([near, filled]) => !near && filled).length];
+    };
+    minna.run("layout", "free");
+    await new Promise((ok) => requestAnimationFrame(ok));
+    const first = count();
+    let now = first;
+    while (now[1]) {
+      await new Promise((ok) => requestAnimationFrame(ok));
+      now = count();
+    }
+    return [first, now];
+  });
+  assert.equal(seen[0][0], 40);
+  assert.ok(seen[0][1] > 0, "headings first");
+  assert.equal(seen[1][2], 0, "nothing out of sight before what is in sight");
+  await page.waitForFunction(() => [...document.querySelectorAll(".stage [data-leaf]")].every((e) => e.querySelector(".body *")));
+});
