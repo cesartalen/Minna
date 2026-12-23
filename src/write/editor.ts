@@ -671,7 +671,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (type === "insertText") {
       const { anchorNode: n, anchorOffset } = getSelection()!;
       const parent = n!.parentNode!;
-      const easy = n!.nodeType === 3 && anchorOffset > 0 && (lines.has(parent) || /^[bis]$/.test(marks.get(parent)?.mark ?? ""));
+      // After a line break the browser may write in the line above.
+      const easy = n!.nodeType === 3 && anchorOffset > 0 && n!.nodeValue![anchorOffset - 1] !== "\n" && (lines.has(parent) || /^[bis]$/.test(marks.get(parent)?.mark ?? ""));
       if (s.empty && easy && !next) return native();
       e.preventDefault();
       insert([{ t: e.data ?? e.dataTransfer?.getData("text/plain") ?? "" }], s, true);

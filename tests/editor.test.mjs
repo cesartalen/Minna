@@ -461,6 +461,13 @@ check("a chosen space is not bold", async () => {
   await key("Shift+ArrowRight");
   assert.deepEqual(await page.evaluate(() => E.about().marks), []);
 });
+check("typing between a line break and a picture stays there", async () => {
+  await mount("![a](b.png)\n");
+  await key("Home");
+  await key("Shift+Enter");
+  await type("- ");
+  await same("\n\\- ![a](b.png)\n");
+});
 check("undo with the keys on a box: they still reach the text afterwards", async () => {
   await mount("- [ ] a\n");
   await caret("a|");
