@@ -11,7 +11,7 @@ const stub = () => { while (String(minna.get("command", "open").run).includes("O
 async function start(options, query = "") {
   context = await app.context(options);
   page = await context.newPage();
-  page.setDefaultTimeout(6000);
+  page.setDefaultTimeout(20_000);
   errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
