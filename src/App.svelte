@@ -35,10 +35,16 @@
     return () => Object.keys(vars).forEach((name) => root.style.removeProperty(name));
   });
 
+  /** One press is one press: a held Enter would go on to press whatever has focus next. In a text it is new lines. */
+  function onkeydowncapture(e: KeyboardEvent) {
+    if (!e.repeat || e.key !== "Enter" || !(e.target as Element).closest("button, a, input")) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
   function onkeydown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.isComposing) return;
     const ctrl = e.ctrlKey || e.metaKey;
-    const key = `${ctrl ? "Ctrl " : ""}${e.altKey ? "Alt " : ""}${e.shiftKey && e.key.length > 1 ? "Shift " : ""}${e.key}`.toLowerCase();
+    const key = `${ctrl ? "Ctrl " : ""}${e.altKey ? "Alt " : ""}${e.shiftKey && (ctrl || e.key.length > 1) ? "Shift " : ""}${e.key}`.toLowerCase().replace("ctrl shift z", "ctrl y");
     // While somebody writes, plain letters are text, and undo is the field's own.
     const field = (e.target as Element).closest("input, textarea, select, [contenteditable]");
     if (field && (!ctrl || key === "ctrl z" || key === "ctrl y")) return;
@@ -56,24 +62,30 @@
   }
 </script>
 
-<svelte:window {onkeydown} onerror={(e) => onerror((e as unknown as ErrorEvent).error)} onunhandledrejection={(e) => onerror(e.reason)} />
+<svelte:window {onkeydown} {onkeydowncapture} onerror={(e) => onerror((e as unknown as ErrorEvent).error)} onunhandledrejection={(e) => onerror(e.reason)} />
 
 <Slot kind="piece" id="shell" />
 
 <!-- Outside the shell, so that no shell can lose them. -->
 {#if app.dialog}
-  <dialog {@attach (el) => el.showModal()} onclose={() => (app.dialog = null)}>
+  <dialog aria-label={(get("piece", app.dialog) as { title?: string } | undefined)?.title} {@attach (el) => el.showModal()} onclose={() => (app.dialog = null)}>
     <Slot kind="piece" id={app.dialog} />
+    {@render message()}
   </dialog>
 {/if}
+{#if !app.dialog}{@render message()}{/if}
+
+<!-- In the dialog while there is one, since nothing outside it can be pressed then. -->
+{#snippet message()}
 {#if app.message}
   {const { text, actions } = $derived(app.message)}
-  <div class={["message", { up: app.pick }]} role="status" popover="manual" {@attach (el) => el.showPopover()}>
+  <div class={["message", { up: app.pick }]} role="status" popover={app.dialog ? undefined : "manual"} {@attach (el) => { if (el.popover) el.showPopover(); }}>
     <span>{text}</span>
     {#each actions as { title, run } (title)}<button onclick={() => { const go = run; app.message = null; go(); }}>{title}</button>{/each}
     <button aria-label="Close" onclick={() => (app.message = null)}>×</button>
   </div>
 {/if}
+{/snippet}
 
 <style>
   dialog { margin: auto; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 28px 32px; border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 24px 80px #0006; }
