@@ -5,12 +5,19 @@
   import { run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
   import { date, today } from "../ui.ts";
-  import { drafts } from "./writing.svelte.ts";
+  import { app, changePage, go } from "../state.svelte.ts";
+  import type { Node, Sheet } from "../types.ts";
+  import { drafts, kept } from "./writing.svelte.ts";
 
   /** A page to write on. It is a note from the first letter, so nothing waits for a button. */
-  const w = $derived(drafts.now);
+  const PAGE = "form:write";
+  let { sheet }: { sheet: Sheet; w: number; h: number } = $props();
+  /** Fading away, so the next note is not begun here. */
+  const own = $derived(sheet.id === PAGE);
+  const over = $derived(own && app.page !== PAGE);
+  const w = $derived(over ? null : drafts.now);
   $effect.pre(() => {
-    if (!w || w.gone) untrack(() => drafts.current());
+    if (!over && (!w || w.gone)) untrack(() => drafts.current());
   });
 
   let belongs = $state.raw<NoteId[]>([]);
@@ -25,10 +32,20 @@
   const may = $derived(belongs.flatMap((id) => (id !== w?.id && notes.get(id)) || []));
   const folder = $derived(w?.folder);
 
+  /** Back to the page before. A sheet for writing that lies among others becomes the note. */
+  async function done() {
+    if (own) go(String(app.remembered.before ?? "today"));
+    const made = await drafts.done();
+    if (!made) return;
+    if (own) return kept(made);
+    const become = (n: Node): void =>
+      n.t === "leaf" ? n.tabs.forEach((s) => s.id === sheet.id && Object.assign(s, { form: "note", note: made.id })) : n.kids.forEach(become);
+    changePage("Writing here", (page) => page.root && become(page.root));
+  }
   function onkeydown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.isComposing || e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
-    void drafts.done();
+    void done();
   }
 </script>
 
@@ -37,9 +54,9 @@
   <div class="page">
     <main>
       <p class="day">{date(today(), { weekday: "long", day: "numeric", month: "long" })}</p>
-      {#if w}<Slot kind="piece" id="editor" props={{ draft: w, flow: true, onleave: () => drafts.done() }} />{/if}
+      {#if w}<Slot kind="piece" id="editor" props={{ draft: w, flow: true, onleave: done }} />{/if}
       <div class="foot">
-        <button class="btn" title="Done (Escape)" onclick={() => drafts.done()}>Done</button>
+        <button class="btn" title="Done (Escape)" onclick={() => done()}>Done</button>
         <span class="quiet">Kept while you write, {folder === "inbox" ? "in your inbox" : `in ${folder}`}.</span>
       </div>
     </main>

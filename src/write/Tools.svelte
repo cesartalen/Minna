@@ -31,8 +31,7 @@
   };
   $effect(() => () => cancelAnimationFrame(frame));
 
-  const act = (what: () => void) => (e: MouseEvent) => {
-    e.preventDefault(); // the words stay chosen
+  const act = (what: () => void) => () => {
     what();
     soon();
   };
@@ -55,21 +54,22 @@
 <svelte:document onselectionchange={soon} onscrollcapture={() => at && soon()} />
 <svelte:window onpointerdown={() => (held = true)} onpointerup={() => ((held = false), soon())} onpointercancel={() => (held = false)} onresize={soon} />
 
+<!-- A press takes no focus, so the words stay chosen. -->
 {#if about && at}
-  <div class="tools" popover="manual" {@attach above} role="toolbar" aria-label="What to do with these words" style:left="clamp(8px, {at.x - width / 2}px, calc(100vw - {width + 8}px))" style:top="{at.y}px" bind:offsetWidth={width}>
+  <div class="tools" popover="manual" {@attach above} role="toolbar" aria-label="What to do with these words" tabindex="-1" onmousedown={(e) => e.preventDefault()} style:left="clamp(8px, {at.x - width / 2}px, calc(100vw - {width + 8}px))" style:top="{at.y}px" bind:offsetWidth={width}>
     {#if !about.empty}
       {#each MARKS as [mark, sign, title] (mark)}
-        <button tabindex="-1" class={["sign", mark]} {title} aria-label={title} aria-pressed={about.marks.includes(mark)} onpointerdown={(e) => e.preventDefault()} onmousedown={act(() => ed.mark(mark))}>{sign}</button>
+        <button tabindex="-1" class={["sign", mark]} {title} aria-label={title} aria-pressed={about.marks.includes(mark)} onclick={act(() => ed.mark(mark))}>{sign}</button>
       {/each}
     {/if}
     {#if about.type === "table"}
       {#each TABLE as [sign, what, add, key] (sign)}
-        <button tabindex="-1" title="{sign} (Ctrl Alt {key})" onmousedown={act(() => ed.table(what, add))}>{sign}</button>
+        <button tabindex="-1" title="{sign} (Ctrl Alt {key})" onclick={act(() => ed.table(what, add))}>{sign}</button>
       {/each}
     {:else}
       <i></i>
       {#each TURNS as [sign, title, to] (sign)}
-        <button tabindex="-1" {title} aria-label={title} aria-pressed={on(to)} onmousedown={act(() => ed.turn(to))}>{sign}</button>
+        <button tabindex="-1" {title} aria-label={title} aria-pressed={on(to)} onclick={act(() => ed.turn(to))}>{sign}</button>
       {/each}
     {/if}
   </div>
