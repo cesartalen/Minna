@@ -187,6 +187,8 @@ struct Watching {
     compare: Vec<String>,
     told: Instant,
     copied: Option<Instant>,
+    /// Looks more that the first reading has taken for files that were being written.
+    waited: u8,
 }
 
 impl Watching {
@@ -200,6 +202,7 @@ impl Watching {
             compare: vec![],
             told: Instant::now(),
             copied: None,
+            waited: 0,
         }
     }
 
@@ -212,7 +215,7 @@ impl Watching {
             let wait = match looked {
                 Ok(again) => {
                     faults = 0;
-                    if !ready {
+                    if !ready && self.folder.status().phase == Phase::Ready {
                         ready = true;
                         self.when_ready();
                     }
@@ -308,6 +311,12 @@ impl Watching {
             folder.tell(&mut core, by)?;
             if !more {
                 if !core.indexed {
+                    // What was here from the start must not look like somebody's change a moment later. But a file that
+                    // is written all the time does not hold up the rest.
+                    if again && self.waited < 10 {
+                        self.waited += 1;
+                        return Ok(true);
+                    }
                     core.set_indexed()?;
                 }
                 self.report(count(&core, Phase::Ready), true);

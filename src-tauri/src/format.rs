@@ -110,6 +110,9 @@ fn item(l: &str) -> Option<&str> {
 
 // ---------------------------------------------------------------- front matter
 
+/// The page gets all fields of all notes at the start, so a data file must not fill it.
+const MOST_FIELDS: usize = 1000;
+
 /// A value and where it begins in the text.
 type Value<'a> = (usize, &'a str);
 
@@ -828,7 +831,12 @@ pub fn parse(id: &str, t: &str, born: &str) -> Parsed {
         source,
         because: f.one("because"),
         near,
-        meta: f.fields.iter().map(|(k, v)| (k.clone(), meta(v))).collect(),
+        meta: f
+            .fields
+            .iter()
+            .take(MOST_FIELDS)
+            .map(|(k, v)| (k.clone(), meta(v)))
+            .collect(),
         start: cut(&start, 200).trim_end().to_string(),
         words: t[f.body..]
             .split_whitespace()

@@ -258,3 +258,20 @@ fn a_change_that_shows_in_neither_size_nor_time_is_found_after_the_start() {
     let page = Page::open(&bench);
     wait_for("two", || folder(&page).core().unwrap().text("a") == "two");
 }
+
+#[test]
+fn ready_means_that_every_note_was_read_and_none_is_a_change() {
+    for i in 0..5 {
+        let bench = Bench::new("fresh");
+        // Written this very moment, as when a folder is unpacked and opened.
+        for n in 0..20 {
+            bench.write(&format!("{n}.md"), format!("{i} {n}"));
+        }
+        let page = Page::open(&bench);
+        let folder = folder(&page);
+        let core = folder.core().unwrap();
+        assert!(core.files.values().all(|r| r.head > 0));
+        let list = crate::changes::changes(&core.db, 0, None).unwrap().list;
+        assert_eq!(list, []);
+    }
+}
