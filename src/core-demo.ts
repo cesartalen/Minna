@@ -1,0 +1,360 @@
+import type { Change, Core, CoreError, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
+import json from "./demo.json";
+
+/**
+ * The core in memory, with example notes, for an ordinary browser. It never reads Markdown: after a write only the text,
+ * the title and the beginning are new. What is done here is kept in localStorage; `localStorage.clear()` begins again.
+ */
+interface Demo {
+  notes: Note[];
+  /** By id, whole files. Also those of notes that a change has removed. */
+  texts: Record<NoteId, string>;
+  parts: Part[];
+  questions: Question[];
+  index: Term[];
+  changes: Change[];
+}
+/** A note as it was or became. null: there was none. */
+type Side = { note: Note; text: string } | null;
+interface World extends Demo {
+  partsHead: number;
+  files: Record<NoteId, Text>;
+  sides: Record<string, [before: Side, after: Side]>;
+  /** What `setParts` replaced, by the change's id. */
+  oldParts: Record<string, Part[]>;
+  settings: Record<string, Record<string, Json>>;
+  log: Record<string, LogEntry[]>;
+  allowed: Record<string, number>;
+}
+
+const demo_ = json as unknown as Demo;
+const KEY = `minna demo ${JSON.stringify(demo_).length}`; // other example notes begin again
+const store = globalThis.localStorage as Storage | undefined; // not in Node
+
+function begin(): World {
+  const saved = store?.getItem(KEY);
+  if (saved) return JSON.parse(saved);
+  const d = structuredClone(demo_);
+  const side = (note: Note | undefined, text: string): Side => (note ? { note, text } : null);
+  const sides: World["sides"] = {};
+  for (const c of d.changes) {
+    const note = d.notes.find((n) => n.id === c.note);
+    const text = d.texts[c.note]!;
+    let was = text;
+    for (const p of c.pieces) was = p.after === null ? `${was}\n${p.before}\n` : was.replace(p.before === null ? `\n${p.after}\n` : p.after, () => p.before ?? "");
+    const before =
+      c.kind === "edited" ? side(note, was) : c.kind === "moved" ? side(placed({ ...note!, id: c.from! }), text) : c.kind === "removed" ? side(written(blank(c.note), text), text) : null;
+    sides[c.id] = [before, side(note, text)];
+  }
+  const sheet = (part: string) => ({ t: "leaf", id: part, on: 0, tabs: [{ id: part, part }] });
+  const lisbon = "People and places/A week in Lisbon";
+  const pages = [
+    { id: "today", name: "Today", layout: "tidy", root: { t: "row", size: [0.6, 0.4], kids: [
+      { t: "col", size: [0.58, 0.42], kids: [sheet("news"), sheet("diary")] },
+      { t: "col", size: [0.37, 0.315, 0.315], kids: [sheet("italian"), sheet("house"), sheet("rest")] },
+    ] } },
+    { id: "lisbon", name: "Back to Lisbon", layout: "tidy", root: { t: "row", size: [0.6, 0.4], kids: [
+      { ...sheet("diary"), id: "lisbon-diary" },
+      { t: "col", size: [0.5, 0.5], kids: [{ t: "leaf", id: "lisbon-note", on: 0, tabs: [{ id: "lisbon-note", form: "note", note: lisbon }] }, { ...sheet("news"), id: "lisbon-news" }] },
+    ] } },
+  ];
+  return { ...d, partsHead: 1, files: {}, sides, oldParts: {}, settings: { app: { arrangement: { pages } as unknown as Json } }, log: {}, allowed: {} };
+}
+
+// ------------------------------------------------------------------ notes
+
+const blank = (id: NoteId): Note => ({
+  id, was: [], head: 0, title: "", untitled: true, folder: "", date: "", kind: "note", span: null, question: "", gist: "",
+  source: "", because: "", near: [], meta: {}, start: "", words: 0, picture: null, problem: "",
+});
+const placed = (note: Note): Note => ({ ...note, folder: note.id.includes("/") ? note.id.slice(0, note.id.lastIndexOf("/")) : "" });
+const body = (text: string) => text.replace(/^---\n[^]*?\n---\n/, "").trim();
+function written(note: Note, text: string): Note {
+  const all = body(text);
+  const heading = /^# +(.+)/m.exec(all);
+  const title = heading?.[1] ?? all.split("\n")[0]!;
+  const start = all.replace(/^#.*$/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const date = /^date: (.+)$/m.exec(text)?.[1] ?? note.date;
+  return placed({ ...note, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !heading, start, date, words: all.split(/\s+/).length });
+}
+
+const world = begin();
+let seq = 1;
+let count = Math.max(...world.changes.map((c) => Number(c.id)));
+
+const fail = (code: ErrorCode, message: string): never => {
+  throw { code, message } satisfies CoreError;
+};
+const noteOf = (id: NoteId) => world.notes.find((n) => n.id === id);
+const sideOf = (id: NoteId): Side => {
+  const note = noteOf(id);
+  return note ? { note, text: world.texts[id]! } : null;
+};
+function put(side: Side, id: NoteId) {
+  world.notes = world.notes.filter((n) => n.id !== id && n.id !== side?.note.id);
+  if (!side) return;
+  world.notes.push(side.note);
+  world.texts[side.note.id] = side.text;
+}
+
+const listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { changed: new Set(), status: new Set(), trouble: new Set() };
+/** Keeps everything, and tells the page what is new. */
+function emit(more: Partial<Events["changed"]>, stale: Partial<Events["changed"]["stale"]> = {}) {
+  store?.setItem(KEY, JSON.stringify(world));
+  const event = { seq: ++seq, by: "app" as const, renamed: [], removed: [], notes: [], files: [], parts: null, ...more, stale: { questions: false, index: false, changes: true, plugins: false, ...stale } };
+  for (const run of listeners.changed) run(event);
+  return seq;
+}
+
+/** Puts `after` where `before` was, and lists it as a change. */
+function make(before: Side, after: Side, more: Partial<Change> = {}) {
+  const now = (after ?? before)!.note;
+  const kind = !before ? "new" : !after ? "removed" : before.note.id !== after.note.id ? "moved" : "edited";
+  put(after, (before ?? after)!.note.id);
+  const last = world.changes[0];
+  const sitting = last?.by === "app" && last.note === now.id && last.kind !== "removed" && Date.now() - last.at < 600_000;
+  const undo = "undone" in more || world.changes.some((c) => c.undone === last?.id);
+  if (last && sitting && kind === "edited" && !undo) {
+    Object.assign(last, { at: Date.now(), title: now.title });
+    world.sides[last.id]![1] = after;
+    return last;
+  }
+  const change: Change = {
+    id: String(++count), run: count, at: Date.now(), by: "app", note: now.id, title: now.title, kind, from: kind === "moved" ? before!.note.id : null,
+    pieces: kind === "edited" ? [{ before: body(before!.text), after: body(after!.text), at: null, from: null }] : [], cut: false, why: "", undone: null, ...more,
+  };
+  world.changes.unshift(change);
+  world.sides[change.id] = [before, after];
+  return change;
+}
+function tell(before: Side, after: Side) {
+  const [from, to] = [before?.note.id, after?.note.id];
+  return emit({ renamed: from && to && from !== to ? [{ from, to }] : [], removed: from && !to ? [from] : [], notes: after ? [after.note] : [] });
+}
+
+function replaceParts(list: Part[]) {
+  const change = String(++count);
+  world.oldParts[change] = world.parts;
+  world.parts = list;
+  world.partsHead++;
+  return { change, seq: emit({ files: [".minna/parts"], parts: { head: world.partsHead, list, bad: [] } }, { changes: false }) };
+}
+
+// ------------------------------------------------------------------ finding
+
+const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+const words = (s: string) => fold(s).match(/[\p{L}\p{N}]+/gu) ?? [];
+const DULL = new Set("a an the is are was were be of to in on at by from with about as or if so do does did have has had can what when where how why who which i me my we our you your he she it they his her for and that this there".split(" "));
+const wanted = (q: string) => {
+  const all = words(q);
+  const real = all.filter((w) => !DULL.has(w));
+  return real.length ? real : all;
+};
+/** At most one letter wrong, missing, added or swapped with the next. */
+function near(a: string, b: string) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const [x, y] = [a.slice(i), b.slice(i)];
+  return x.slice(1) === y || x === y.slice(1) || x.slice(1) === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+}
+const like = (word: string, want: string, loose: boolean) => word.startsWith(want) || (loose && want.length > 3 && near(word, want));
+
+/** The first sentence with one of the words, and where they are in it. */
+function snippet(text: string, want: string[], loose: boolean) {
+  const sentences = text.split(/(?<=[.?!])\s+|\n+/).filter((s) => s && !s.startsWith("#"));
+  const found = sentences.find((s) => words(s).some((w) => want.some((x) => like(w, x, loose)))) ?? sentences[0] ?? "";
+  const marks = [...found.matchAll(/[\p{L}\p{N}]+/gu)].filter((m) => want.some((x) => like(fold(m[0]), x, loose))).map((m): Range => [m.index, m.index + m[0].length]);
+  return { text: found.slice(0, 300), marks: marks.filter(([, to]) => to <= 300) };
+}
+
+function search(query: string, loose = false): Found {
+  const want = wanted(query);
+  if (!want.length) return { hits: [], via: null, loose: false };
+  const all = (s: string) => want.every((x) => words(s).some((w) => like(w, x, loose)));
+  const score = new Map<NoteId, number>();
+  const add = (id: NoteId, n: number) => score.set(id, (score.get(id) ?? 0) + n);
+  for (const n of world.notes) {
+    const text = body(world.texts[n.id]!);
+    if (all(n.title)) add(n.id, 10);
+    if (all(`${n.question} ${n.gist}`)) add(n.id, 5);
+    if (all(`${n.title} ${n.question} ${n.gist} ${text}`)) add(n.id, 3);
+  }
+  const refs = (t: Term, n: number) => t.refs.forEach((r) => noteOf(r.note) && add(r.note, n));
+  let via: Found["via"] = null;
+  for (const t of world.index.filter((t) => all(t.term))) {
+    refs(t, 14);
+    for (const s of world.index.filter((s) => t.see.includes(s.term))) refs(s, t.refs.length ? 3 : 10);
+    if (!t.refs.length) via = { term: t.term, see: t.see };
+  }
+  if (!score.size && !loose) return search(query, true);
+  const show = via ? via.see.flatMap(words) : want;
+  const hits = [...score].sort((a, b) => b[1] - a[1]).slice(0, 50).map(([note]) => {
+    const phrase = world.questions.find((q) => q.note === note && q.kind === "pair" && all(`${q.front} ${q.back}`));
+    return { note, question: phrase?.id ?? null, at: phrase?.at ?? null, ...snippet(phrase ? `${phrase.front} ${phrase.back}` : body(world.texts[note]!), show, loose) };
+  });
+  return { hits, via, loose };
+}
+
+function gather(about: string) {
+  const want = wanted(about).map((w) => (w.length > 4 ? w.replace(/s$/, "") : w));
+  const on = (s: string) => want.length > 0 && want.every((x) => words(s).some((w) => (x.length > 3 ? w.startsWith(x) : w === x)));
+  const core = world.notes.filter((n) => n.kind === "note" && on(n.title)).map((n) => n.id);
+  const indexed = new Set(world.index.filter((t) => on(t.term)).flatMap((t) => t.refs.map((r) => r.note)));
+  const rest = world.notes.filter((n) => !core.includes(n.id) && (indexed.has(n.id) || on(`${n.title} ${n.question} ${n.gist} ${body(world.texts[n.id]!)}`) || (n.kind !== "note" && n.near.some((id) => core.includes(id)))));
+  return { core, rest: rest.map((n) => n.id), questions: world.questions.filter((q) => on(`${q.front} ${q.back} ${q.when}`)).map((q) => q.id) };
+}
+
+// ------------------------------------------------------------------ plugins
+
+// Those of the app, then the examples that the tests use.
+const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number; css?: boolean }>(["./plugins/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
+const plugins = (): PluginInfo[] =>
+  files.map(([path, p]) => {
+    const bundled = path.startsWith("./");
+    const since = world.allowed[p.id] ?? (bundled ? 0 : -1); // -1: off
+    const on = since >= 0;
+    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled && !!p.css, since: on ? since : null };
+  });
+function allow(id: string, since: number) {
+  world.allowed[id] = since;
+  emit({}, { changes: false, plugins: true });
+  return plugins().find((p) => p.id === id) ?? fail("missing", id);
+}
+
+// ------------------------------------------------------------------ the core
+
+const start = (): Start => ({
+  folder: "Documents/Minna",
+  seq,
+  status: { phase: "ready", done: world.notes.length, total: world.notes.length },
+  notes: world.notes,
+  parts: { head: world.partsHead, list: world.parts, bad: [] },
+  unsaved: [],
+  safe: "",
+  repaired: "",
+});
+
+export const demo: Core = {
+  on(event, run) {
+    listeners[event].add(run);
+    return () => void listeners[event].delete(run);
+  },
+  start: async () => start(),
+  started: async () => {},
+  painted: async () => {},
+  colours: async () => {},
+  pickFolder: async () => "Documents/Minna",
+  inspectFolder: async (path) => ({ path, notes: world.notes.length, more: false, cloud: false, refused: "" }),
+  openFolder: async () => start(),
+
+  read: async (ids) => ids.map((id) => world.files[id] ?? (noteOf(id) ? { id, head: noteOf(id)!.head, text: world.texts[id]! } : null)),
+  pictures: async (of) => of.map(() => null),
+  questions: async () => world.questions,
+  index: async () => ({ list: world.index, bad: [] }),
+  gather: async (about) => about.map(gather),
+  search: async (query) => search(query),
+  async related(text, count, except) {
+    const want = [...new Set(wanted(text).filter((w) => w.length > 3))];
+    const some = world.notes.filter((n) => n.kind !== "news" && n.id !== except).map((n) => {
+      const [title, all] = [words(n.title), words(world.texts[n.id]!)];
+      return { id: n.id, score: want.reduce((sum, x) => sum + (title.some((w) => w.startsWith(x)) ? 4 : all.some((w) => w.startsWith(x)) ? 1 : 0), 0) };
+    });
+    return some.filter((s) => s.score > 2).sort((a, b) => b.score - a.score).slice(0, count).map((s) => s.id);
+  },
+
+  async write(id, base, text) {
+    if (id.startsWith(".minna/")) {
+      const now = world.files[id];
+      if ((now?.head ?? 0) !== base) return { ok: false, id, head: now?.head ?? 0, text: now?.text ?? null };
+      world.files[id] = { id, head: base + 1, text };
+      return { ok: true, id, head: base + 1, change: "", seq: emit({ files: [id] }) };
+    }
+    const before = sideOf(id) ?? fail("missing", id);
+    const { note } = before!;
+    if (note.head !== base) return { ok: false, id, head: note.head, text: before!.text };
+    if (before!.text === text) return { ok: true, id, head: base, change: "", seq };
+    const after = { note: { ...written(note, text), head: base + 1 }, text };
+    const change = make(before, after).id;
+    return { ok: true, id, head: base + 1, change, seq: tell(before, after) };
+  },
+  async create(folder, text) {
+    const day = new Date().toLocaleDateString("sv-SE"); // 2026-12-22
+    const line = body(text).split("\n")[0]!.replace(/^#+ /, "").replace(/[<>:"/\\|?*]/g, "").slice(0, 80).replace(/[. ]+$/, "") || "Note";
+    let id = `${folder}/${line}`;
+    for (let i = 2; noteOf(id); i++) id = `${folder}/${line} ${i}`;
+    const whole = text.startsWith("---\n") ? text : `---\ndate: ${day}\n---\n${text}`;
+    const after = { note: { ...written(blank(id), whole), head: 1 }, text: whole };
+    const change = make(null, after).id;
+    return { ok: true, id, head: 1, change, seq: tell(null, after) };
+  },
+  async rename(id, to) {
+    const before = sideOf(id) ?? fail("missing", id);
+    if (noteOf(to)) fail("taken", to);
+    const { note, text } = before!;
+    const after = { note: placed({ ...note, id: to, was: [...note.was, id], head: note.head + 1 }), text };
+    const change = make(before, after).id;
+    return { id: to, change, updated: [], left: [], seq: tell(before, after) };
+  },
+  async remove(id, base) {
+    const before = sideOf(id) ?? fail("missing", id);
+    if (before!.note.head !== base) return { ok: false, id, head: before!.note.head, text: before!.text };
+    const change = make(before, null).id;
+    return { ok: true, change, seq: tell(before, null) };
+  },
+  async setParts(base, list) {
+    const id = ".minna/parts";
+    if (base !== world.partsHead) return { ok: false, id, head: world.partsHead, text: "" };
+    return { ok: true, id, head: base + 1, ...replaceParts(list) };
+  },
+  forget: async () => {},
+
+  changes: async (since, by) => ({ list: world.changes.filter((c) => c.at >= since && (!by || c.by === by)), more: false }),
+  async undo(ids) {
+    const undone: Awaited<ReturnType<Core["undo"]>> = { done: [], refused: [], seq };
+    for (const id of ids) {
+      if (world.oldParts[id]) {
+        const { change: by, seq } = replaceParts(world.oldParts[id]);
+        undone.done.push({ change: id, by, note: ".minna/parts" });
+        undone.seq = seq;
+        continue;
+      }
+      const c = world.changes.find((c) => c.id === id) ?? fail("missing", id);
+      const [before, after] = world.sides[id]!;
+      const now = sideOf(c.note);
+      if (now?.text !== after?.text) {
+        undone.refused.push({ change: id, note: c.note, why: "touched", before: before?.text ?? null, now: now?.text ?? null });
+        continue;
+      }
+      const back = before && { ...before, note: { ...before.note, head: Math.max(before.note.head, now?.note.head ?? 0) + 1 } };
+      const { id: by } = make(now, back, { undone: null });
+      const undoes = world.changes.find((x) => x.undone === id);
+      if (undoes) undoes.undone = null;
+      else c.undone = by;
+      undone.done.push({ change: id, by, note: (back ?? now)!.note.id });
+      undone.seq = tell(now, back);
+    }
+    return undone;
+  },
+  history: async (id) =>
+    world.changes.filter((c) => c.note === id).map((c) => ({ version: Number(c.id), at: c.at, by: c.by, id, gone: c.kind === "removed", size: world.sides[c.id]![1]?.text.length ?? 0 })),
+  versionText: async (version) => world.sides[version]?.[1]?.text ?? "",
+
+  settings: async (owner) => world.settings[owner] ?? {},
+  async setSetting(owner, key, value) {
+    (world.settings[owner] ??= {})[key] = value;
+    store?.setItem(KEY, JSON.stringify(world));
+  },
+  async logAppend(owner, data) {
+    const log = (world.log[owner] ??= []);
+    const added = data.map((d, i) => ({ id: log.length + i + 1, at: Date.now(), data: d }));
+    log.push(...added);
+    store?.setItem(KEY, JSON.stringify(world));
+    return added;
+  },
+  logRead: async (owner, after = 0) => (world.log[owner] ?? []).filter((e) => e.id > after).slice(0, 20_000),
+
+  plugins: async () => plugins(),
+  pluginAllow: async (id) => allow(id, Date.now()),
+  pluginDeny: async (id) => allow(id, -1),
+};
