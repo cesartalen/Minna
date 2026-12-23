@@ -211,7 +211,6 @@
   };
   /** From afar the wall is a map: papers with their names, and the places as signs over them. */
   const afar = $derived(drawn < 0.45);
-  const placed = $derived(new Set(free.areas.flatMap((a) => a.has)));
   /** How large a name can be there, and in how many lines. None at all rather than a piece of one. */
   const fitted = (text: string, w: number, h: number, most: number) => {
     const long = Math.max(...text.split(/\s+/).map((word) => word.length));
@@ -566,11 +565,12 @@
 
   // The dots keep their distance from each other as one goes further away.
   const dots = $derived(24 * view.zoom * 2 ** Math.max(0, Math.ceil(Math.log2(14 / (24 * view.zoom)))));
-  /** The sign of a place. It stands on the frame, and from afar in it, so that it covers nothing but its own. */
+  /** The sign of a place. It stands on the frame, and from afar in the room between what is above and the first sheet in the place. */
   const sign = (a: Area) => {
     const w = a.w * drawn;
-    const size = afar ? fitted(a.name || "Name this place", w, a.h * drawn, 24).size : Math.max(20, Math.min(28, 28 * drawn));
-    return { size, w, x: a.x * drawn, y: a.y * drawn - (afar ? 0 : size * 1.4) };
+    const free = (wall.GAP + wall.TAB + wall.MARGIN) * drawn;
+    const size = afar ? Math.max(11, Math.min(24, free / 1.15, (w - 8) / ((a.name || "Name this place").length * 0.5))) : Math.max(20, Math.min(28, 28 * drawn));
+    return { size, w, x: a.x * drawn, y: a.y * drawn + (afar ? wall.MARGIN * drawn - size * 1.15 : -size * 1.4) };
   };
 </script>
 
@@ -640,11 +640,12 @@
         <Sheet leaf={l} at={rects[l.id]!} unseen={tiny(l.id) || away(l.id)}>
           {#each Object.keys(SIDES) as side (side)}<i class="side {side}" data-side={side}></i>{/each}
           {#if tiny(l.id)}
-            {const low = $derived(afar && placed.has(l.id))}
-            {const n = $derived(fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h - (low ? 26 : 0), 24))}
-            <span class={["whole", { low }]} title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
+            {const n = $derived(fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h, 24))}
+            <span class="whole" title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
               {#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={n.lines}>{name(l.id)}</b>{/if}<i></i>
             </span>
+          {:else if drawn < 0.75 && formOf(shown(l))?.id === "note"}
+            <i class="named" hidden></i>
           {/if}
         </Sheet>
       {/if}
@@ -694,7 +695,8 @@
   .tab input { field-sizing: content; min-width: 4em; max-width: 100%; }
   .tab input::placeholder { color: var(--bg); opacity: 1; }
   .tab :global(:focus-visible) { outline: 2px solid var(--bg); outline-offset: -4px; }
-  .afar { border-radius: 0 0 6px; }
+  .afar { height: 1.15em; border-radius: 3px; }
+  .afar .name { padding: 0 4px; line-height: 1.15em; }
   .afar .tool { display: none; }
   .tab .tool { width: 1.4em; height: 100%; max-width: 30px; opacity: .8; }
   .tab .tool:hover { opacity: 1; background: #ffffff30; }
@@ -703,7 +705,8 @@
   .whole b { flex: none; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: inherit; }
   /* What is written there, too far away to read. */
   .whole i { flex: 1; min-height: 0; margin-right: 14%; opacity: .16; background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 7px); mask: linear-gradient(90deg, #000 72%, transparent 72%) 0 0 / 100% 21px, linear-gradient(#000 0 14px, transparent 14px) 0 0 / 100% 21px; }
-  .low { flex-direction: column-reverse; }
+  /* A note says its name itself, and once is enough where there is little room. */
+  .layer > :global([data-leaf]:has(.named) .paper > header h2) { visibility: hidden; }
   .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; content-visibility: hidden; }
   .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
   .side { position: absolute; touch-action: none; }

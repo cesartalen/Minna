@@ -585,11 +585,15 @@ test("a place that grows for a note makes room for itself, and from afar its who
   const { at, areas: [a] } = await free();
   assert.ok(a.x + a.w <= at.house.x, JSON.stringify([a, at.house]));
   for (const id of ["news", "house"]) assert.ok(!a.has.includes(id));
-  await set({ news: [0, 0, 592, 300], house: [24, 360, 540, 300], rest: [4000, 3000, 400, 300] }, [place("a", "At home", 0, 336, 592, 348, ["house"])]);
+  await set({ news: [0, 0, 592, 276], house: [24, 360, 540, 300], rest: [4000, 3000, 400, 300] }, [place("a", "At home", 0, 336, 592, 348, ["house"])]);
   await zoom([700, 400], 200, 12);
   assert.equal(await tool(/percent/).innerText(), "15%");
   const [t, f] = [await page.locator(".tab").boundingBox(), await page.locator(".area").boundingBox()];
-  assert.ok(t.y >= f.y - 1 && t.x + t.width <= f.x + f.width + 1);
+  assert.ok(t.x + t.width <= f.x + f.width + 1);
+  for (const id of ["news", "house"]) {
+    const b = await box(id);
+    assert.ok(b.y >= t.y + t.height - 0.6 || b.y + b.h <= t.y + 0.6, `the sign covers nothing of ${id}: ${JSON.stringify([t, b])}`);
+  }
   assert.ok(await page.locator(".tab .name").evaluate((e) => e.scrollWidth <= e.clientWidth), "all of the name");
 });
 
@@ -616,4 +620,18 @@ test("the wall shows its headings at once, then what is in sight, and the rest a
   assert.ok(seen[0][1] > 0, "headings first");
   assert.equal(seen[1][2], 0, "nothing out of sight before what is in sight");
   await page.waitForFunction(() => [...document.querySelectorAll(".stage [data-leaf]")].every((e) => e.querySelector(".body *")));
+});
+
+test("a note says its name once when there is little room", async () => {
+  await many(6, 640, 480);
+  await page.evaluate(() => minna.remember("wall", { today: { x: 0, y: 0, zoom: 0.45 } }));
+  await page.reload();
+  await tool("See all").waitFor();
+  await page.waitForTimeout(1200);
+  const twice = await page.evaluate(() => [...document.querySelectorAll("[data-leaf]")].filter((e) => !e.querySelector(".whole")).map((e) => {
+    const name = e.getAttribute("aria-label");
+    return [...e.querySelectorAll("*")].filter((x) => !x.children.length && x.textContent.trim() === name && x.checkVisibility({ visibilityProperty: true })).length;
+  }));
+  assert.ok(twice.length > 2);
+  assert.ok(twice.every((n) => n === 1), twice.join());
 });
