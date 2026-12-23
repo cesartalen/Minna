@@ -75,8 +75,8 @@
       if (begins) next = { ...base, at: wall.first(page.root, [W, H - 52]) };
       else for (const l of fresh) next = wall.put(next, { [l.id]: wall.spot(next, size(l), window_()) });
       const given = { ...seen.given, ...Object.fromEntries(fresh.map((l) => [l.id, next.at[l.id]!])) };
-      if (begins && !seen.view) view = wall.centred(view, wall.extent(next), room);
-      else if (!begins) go(wall.shows(view, given[fresh[0]!.id]!, room));
+      if (begins) view = wall.centred(view, wall.extent(next), room);
+      else go(wall.shows(view, given[fresh[0]!.id]!, room));
       remember(key, { view, given } as unknown as Json);
     });
   });
@@ -308,10 +308,7 @@
       const side = on.closest<HTMLElement>("[data-side]")?.dataset.side;
       const grip = on.closest<HTMLElement>("[data-drag]");
       if (id && side) pullSheet(e, id, SIDES[side]!);
-      else if (id && grip?.dataset.drag === `leaf:${id}` && !on.closest("button")) {
-        grip.focus({ preventScroll: true });
-        pullSheet(e, id, wall.ALL);
-      }
+      else if (id && grip?.dataset.drag === `leaf:${id}` && !on.closest("button")) pullSheet(e, id, wall.ALL);
     }
   }
   let layer: HTMLElement;
