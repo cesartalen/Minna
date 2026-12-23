@@ -1,55 +1,859 @@
-//! Builder B. Finding: search, the agent's index, gather and related.
-//! Reading functions take the reading connection, so they never wait for a save. `Names::load(db)` resolves references.
+//! Finding: search, the agent's index, gather and related.
+//! Reading functions take the reading connection, so they never wait for a save.
 
 use crate::{
+    files, format,
+    names::{self, Names},
     store::Core,
-    types::{Found, Gathered, Index, R},
+    types::{
+        Code, Found, Gathered, Hit, Index, Kind, Note, Question, R, Range, Ref, Term, Via, fail,
+    },
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension, params};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
-/// Run by `store::prepare` when a database is made. `find` has the note's row id as rowid.
+/// Run by `store::prepare` when a database is made. `find` has the note's row id as rowid, `indexed` what the index says about it.
 pub const SCHEMA: &str =
     "CREATE VIRTUAL TABLE find USING fts5(title, words, body, content='', contentless_delete=1,
   prefix='1 2 3', tokenize='unicode61 remove_diacritics 2');
-CREATE VIRTUAL TABLE vocab USING fts5vocab(find, 'row');";
+CREATE VIRTUAL TABLE vocab USING fts5vocab(find, 'row');
+CREATE TABLE indexed(note INTEGER PRIMARY KEY, words TEXT NOT NULL);";
+
+const HITS: usize = 50;
+
+// ---------------------------------------------------------------- writing
 
 /// Called inside the transaction for every note that was changed or renamed, never for Minna's own files.
-pub fn put(_core: &Core, _note: i64, _title: &str, _text: &str) -> R<()> {
+pub fn put(core: &Core, note: i64, title: &str, text: &str) -> R<()> {
+    let db = &core.db;
+    let said: Option<String> = db
+        .prepare_cached("SELECT words FROM indexed WHERE note=?")?
+        .query_row([note], |r| r.get(0))
+        .optional()?;
+    let path: String = db
+        .prepare_cached("SELECT path FROM note WHERE id=?")?
+        .query_row([note], |r| r.get(0))?;
+    // The folder too: "The kitchen" is what the notes in it are about.
+    let folder = path.rsplit_once('/').map_or("", |p| p.0);
+    let (first, rest) = format::searchable(text);
+    let rest = format!("{folder}\n{rest}");
+    let words = format!("{first}\n{}", said.unwrap_or_default());
+    db.prepare_cached("INSERT OR REPLACE INTO find(rowid,title,words,body) VALUES(?,?,?,?)")?
+        .execute(params![note, title, words, rest])?;
     Ok(())
 }
 
 /// Called inside the transaction when a note is gone.
-pub fn drop_note(_core: &Core, _note: i64) -> R<()> {
+pub fn drop_note(core: &Core, note: i64) -> R<()> {
+    core.db
+        .prepare_cached("DELETE FROM find WHERE rowid=?")?
+        .execute([note])?;
     Ok(())
 }
 
 /// Called inside the transaction, once, when an index file changed or when names changed so that references may lead elsewhere.
-pub fn reindex(_core: &Core) -> R<()> {
+pub fn reindex(core: &Core) -> R<()> {
+    let db = &core.db;
+    let mut new: HashMap<i64, String> = HashMap::new();
+    for (_, text) in index_files(db)? {
+        for word in format::index(&text).0 {
+            for place in word.refs {
+                let id = core.names.resolve(&place.to);
+                let row = id.and_then(|id| core.files.get(&names::key(&names::path(id))));
+                if let Some(row) = row {
+                    let said = new.entry(row.id).or_default();
+                    said.push_str(&format!("{}: {}\n", word.term, place.label));
+                }
+            }
+        }
+    }
+    let mut old: HashMap<i64, String> = HashMap::new();
+    let mut query = db.prepare_cached("SELECT note,words FROM indexed")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        old.insert(row.get(0)?, row.get(1)?);
+    }
+    let all: HashSet<i64> = new.keys().chain(old.keys()).copied().collect();
+    for note in all.into_iter().filter(|n| new.get(n) != old.get(n)) {
+        match new.get(&note) {
+            Some(words) => db
+                .prepare_cached("INSERT OR REPLACE INTO indexed VALUES(?,?)")?
+                .execute(params![note, words])?,
+            None => db
+                .prepare_cached("DELETE FROM indexed WHERE note=?")?
+                .execute([note])?,
+        };
+        let there: Option<(String, Vec<u8>)> = db
+            .prepare_cached("SELECT info,content FROM note WHERE id=? AND gone=0 AND head>0")?
+            .query_row([note], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        if let Some((info, content)) = there {
+            let info: Note = serde_json::from_str(&info)?;
+            put(core, note, &info.title, &text_of(&content))?;
+        }
+    }
     Ok(())
 }
 
-/// What one reading connection keeps in memory, such as the list of all words. One per process, behind the reader's lock.
+fn text_of(content: &[u8]) -> String {
+    files::decode(content).map_or(String::new(), |d| d.0)
+}
+
+/// `.minna/index.md` first, then `index-a.md` and so on.
+fn index_files(db: &Connection) -> R<Vec<(String, String)>> {
+    let mut query = db.prepare_cached(
+        "SELECT key,content FROM note WHERE gone=0 AND key LIKE '.minna/index%.md' AND key NOT LIKE '.minna/%/%'
+         ORDER BY key<>'.minna/index.md', key",
+    )?;
+    let all = query.query_map([], |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+    let read = |file: rusqlite::Result<(String, Vec<u8>)>| {
+        let (key, content) = file?;
+        Ok((key, text_of(&content)))
+    };
+    all.map(read).collect()
+}
+
+// ---------------------------------------------------------------- words
+
+/// What one reading connection keeps in memory. One per process, behind the reader's lock.
 #[derive(Default)]
-pub struct Words;
-
-pub fn index(_db: &Connection) -> R<Index> {
-    Ok(Index::default())
+pub struct Words {
+    /// Every word in the notes: how many notes have it, and which letters it has.
+    all: HashMap<String, (u32, u32)>,
+    /// The newest version these words are from. 0: nothing read yet.
+    newest: i64,
+    /// How the tokenizer of the database sees a letter outside a to z. None: it parts words.
+    letters: HashMap<char, Option<char>>,
+    names: Names,
+    index: Vec<Entry>,
+    /// What the index says about each note, and the words it quotes there.
+    said: HashMap<String, Vec<(String, String)>>,
 }
 
-pub fn search(_db: &Connection, _words: &mut Words, _query: &str) -> R<Found> {
-    Ok(Found::default())
+struct Entry {
+    word: format::Word,
+    tokens: Vec<String>,
 }
 
-pub fn gather(_db: &Connection, _words: &mut Words, about: &[String]) -> R<Vec<Gathered>> {
-    Ok(about.iter().map(|_| Gathered::default()).collect())
+fn letters(w: &str) -> u32 {
+    w.chars().fold(0, |a, c| a | 1 << (c as u32 % 32))
 }
 
+impl Words {
+    /// Takes in what has changed. The first time it reads all words, a quarter of a second for 5,000 notes,
+    /// so call it in the background before anybody searches.
+    pub fn refresh(&mut self, db: &Connection) -> R<()> {
+        let newest: i64 = db
+            .prepare_cached("SELECT coalesce(max(id),0) FROM version")?
+            .query_row([], |r| r.get(0))?;
+        if newest == self.newest {
+            return Ok(());
+        }
+        let changed: Vec<i64> = db
+            .prepare_cached("SELECT DISTINCT note FROM version WHERE id>? LIMIT 501")?
+            .query_map([self.newest], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        if self.newest == 0 || newest < self.newest || changed.len() > 500 {
+            self.all.clear();
+            let mut query = db.prepare_cached("SELECT term,doc FROM vocab")?;
+            let mut rows = query.query([])?;
+            while let Some(row) = rows.next()? {
+                let word: String = row.get(0)?;
+                let mask = letters(&word);
+                self.all.insert(word, (row.get(1)?, mask));
+            }
+        } else {
+            for note in changed {
+                let content: Vec<u8> = db
+                    .prepare_cached("SELECT content FROM note WHERE id=?")?
+                    .query_row([note], |r| r.get(0))?;
+                for (_, word) in self.split(db, &text_of(&content))? {
+                    let mask = letters(&word);
+                    self.all.entry(word).or_insert((1, mask));
+                }
+            }
+        }
+        self.names = Names::load(db)?;
+        self.index.clear();
+        self.said.clear();
+        for (_, text) in index_files(db)? {
+            for word in format::index(&text).0 {
+                let tokens = self.tokens(db, &word.term)?;
+                for r in word.refs.iter().filter(|r| !r.quote.is_empty()) {
+                    if let Some(id) = self.names.resolve(&r.to) {
+                        let said = format!("{} {}", word.term, r.label);
+                        let all = self.said.entry(id.to_string()).or_default();
+                        all.push((said, r.quote.clone()));
+                    }
+                }
+                self.index.push(Entry { word, tokens });
+            }
+        }
+        self.newest = newest;
+        Ok(())
+    }
+
+    /// Asks the database's own tokenizer once per letter, so both always agree.
+    fn letter(&mut self, db: &Connection, c: char) -> R<Option<char>> {
+        if c.is_ascii() {
+            return Ok(c.is_ascii_alphanumeric().then_some(c.to_ascii_lowercase()));
+        }
+        if let Some(known) = self.letters.get(&c) {
+            return Ok(*known);
+        }
+        db.execute_batch(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS temp.letter USING fts5(t, tokenize='unicode61 remove_diacritics 2');
+             CREATE VIRTUAL TABLE IF NOT EXISTS temp.letterv USING fts5vocab(temp, letter, 'instance');
+             DELETE FROM temp.letter;",
+        )?;
+        db.prepare_cached("INSERT INTO temp.letter(rowid,t) VALUES(1,?)")?
+            .execute([c.to_string()])?;
+        let seen: Option<String> = db
+            .prepare_cached("SELECT term FROM temp.letterv")?
+            .query_row([], |r| r.get(0))
+            .optional()?;
+        let seen = seen.and_then(|s| s.chars().next());
+        self.letters.insert(c, seen);
+        Ok(seen)
+    }
+
+    /// The words of a text as the database has them, and the bytes they stand at.
+    fn split(&mut self, db: &Connection, t: &str) -> R<Vec<((usize, usize), String)>> {
+        let mut out = vec![];
+        let mut word = String::new();
+        let mut from = 0;
+        for (i, c) in t.char_indices() {
+            // An accent of its own belongs to the letter before it.
+            if !word.is_empty() && ('\u{300}'..='\u{36f}').contains(&c) {
+                continue;
+            }
+            match self.letter(db, c)? {
+                Some(c) => {
+                    if word.is_empty() {
+                        from = i;
+                    }
+                    word.push(c);
+                }
+                None if !word.is_empty() => out.push(((from, i), std::mem::take(&mut word))),
+                None => {}
+            }
+        }
+        if !word.is_empty() {
+            out.push(((from, t.len()), word));
+        }
+        Ok(out)
+    }
+
+    fn tokens(&mut self, db: &Connection, t: &str) -> R<Vec<String>> {
+        Ok(self.split(db, t)?.into_iter().map(|w| w.1).collect())
+    }
+
+    /// Words that hold this one inside them: "panna" leads to "varmepanna".
+    fn holding(&self, t: &str) -> Vec<String> {
+        let long = t.chars().count() >= if t.is_ascii() { 3 } else { 2 };
+        let mine = letters(t);
+        let mut found: Vec<(Reverse<u32>, &str)> = match long {
+            true => self
+                .all
+                .iter()
+                .filter(|(w, (_, has))| mine & !has == 0 && *w != t && w.contains(t))
+                .map(|(w, (count, _))| (Reverse(*count), w.as_str()))
+                .collect(),
+            false => vec![],
+        };
+        found.sort();
+        found.iter().take(12).map(|x| x.1.to_string()).collect()
+    }
+
+    /// The nearest words by spelling: one mistake from 4 letters, two from 8.
+    fn similar(&self, t: &str, prefix: bool) -> Vec<String> {
+        let q: Vec<char> = t.chars().collect();
+        let most = match q.len() {
+            0..=3 => return vec![],
+            4..=7 => 1,
+            _ => 2,
+        };
+        let mine = letters(t);
+        let mut found: Vec<(usize, bool, Reverse<u32>, &str)> = vec![];
+        let mut chars = vec![];
+        for (w, (count, has)) in &self.all {
+            let missing = (mine & !has).count_ones() as usize;
+            let long = !prefix && w.len() > t.len() + 2 * most + 4;
+            if missing > most || w == t || w.len() + most < t.len() || long {
+                continue;
+            }
+            chars.clear();
+            chars.extend(w.chars());
+            if let Some((mistakes, whole)) = distance(&q, &chars, most, prefix) {
+                found.push((mistakes, !whole, Reverse(*count), w));
+            }
+        }
+        let best = found.iter().map(|x| x.0).min();
+        found.retain(|x| Some(x.0) == best);
+        found.sort();
+        found.iter().take(12).map(|x| x.3.to_string()).collect()
+    }
+}
+
+/// Mistakes between two words (a letter more, less, other, or two swapped), at most `most`, and whether that is for the
+/// whole word. `prefix`: for the best beginning of `w`.
+fn distance(q: &[char], w: &[char], most: usize, prefix: bool) -> Option<(usize, bool)> {
+    const LONGEST: usize = 48;
+    let n = q.len();
+    if n >= LONGEST {
+        return None;
+    }
+    let (mut before, mut last, mut now) = ([0u8; LONGEST], [0u8; LONGEST], [0u8; LONGEST]);
+    for (i, x) in last.iter_mut().enumerate().take(n + 1) {
+        *x = i as u8;
+    }
+    let mut best = if prefix { n } else { usize::MAX };
+    let mut whole = usize::MAX;
+    for j in 1..=w.len() {
+        if j > n + most {
+            whole = usize::MAX;
+            break;
+        }
+        now[0] = j as u8;
+        let mut least = now[0];
+        for i in 1..=n {
+            let other = u8::from(q[i - 1] != w[j - 1]);
+            let mut x = (last[i] + 1).min(now[i - 1] + 1).min(last[i - 1] + other);
+            if i > 1 && j > 1 && q[i - 1] == w[j - 2] && q[i - 2] == w[j - 1] {
+                x = x.min(before[i - 2] + 1);
+            }
+            now[i] = x;
+            least = least.min(x);
+        }
+        if prefix {
+            best = best.min(now[n] as usize);
+        }
+        whole = now[n] as usize;
+        if least as usize > most {
+            whole = usize::MAX;
+            break;
+        }
+        before = last;
+        last = now;
+    }
+    let best = if prefix { best } else { whole };
+    (best <= most).then_some((best, whole <= most))
+}
+
+// ---------------------------------------------------------------- search
+
+/// One word asked for, and what counts as it.
+struct Wanted {
+    word: String,
+    /// The last word may be half typed.
+    prefix: bool,
+    others: Vec<String>,
+}
+
+impl Wanted {
+    fn is(&self, w: &str) -> bool {
+        w == self.word
+            || (self.prefix && w.starts_with(&self.word))
+            || self.others.iter().any(|o| o == w)
+    }
+    fn query(&self) -> String {
+        let star = if self.prefix { "*" } else { "" };
+        let mut any = format!("\"{}\"{star}", self.word);
+        for o in &self.others {
+            any.push_str(&format!(" OR \"{o}\""));
+        }
+        format!("({any})")
+    }
+}
+
+fn wanted(tokens: Vec<String>, open: bool) -> Vec<Wanted> {
+    let last = tokens.len().saturating_sub(1);
+    let one = |(i, word): (usize, String)| Wanted {
+        word,
+        prefix: open && i == last,
+        others: vec![],
+    };
+    tokens.into_iter().enumerate().map(one).collect()
+}
+
+fn matching(db: &Connection, all: &[Wanted], how: &str) -> R<Vec<i64>> {
+    let query = all.iter().map(Wanted::query).collect::<Vec<_>>().join(how);
+    let mut found = db.prepare_cached(
+        "SELECT rowid FROM find WHERE find MATCH ? ORDER BY bm25(find,10,8,1) LIMIT ?",
+    )?;
+    let rows = found.query_map(params![query, HITS as i64], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn search(db: &Connection, words: &mut Words, query: &str) -> R<Found> {
+    let now = db.unchecked_transaction()?;
+    let db: &Connection = &now;
+    words.refresh(db)?;
+    // Nobody types more than this, and a pasted page must not be split.
+    let query = format::cut(query, 500);
+    let mut tokens = words.tokens(db, query)?;
+    tokens.truncate(8);
+    if tokens.is_empty() {
+        return Ok(Found::default());
+    }
+    let open = query.ends_with(char::is_alphanumeric);
+    let mut all = wanted(tokens, open);
+    let mut notes = matching(db, &all, " AND ")?;
+    let mut via = None;
+    if let Some((term, see, ids)) = by_index(db, words, &all, notes.is_empty())? {
+        // What the index leads to comes first, and its words are what to mark.
+        let mut more = wanted(words.tokens(db, &see.join(" "))?, false);
+        notes = ids.into_iter().chain(notes).collect();
+        notes.extend(matching(db, &more, " OR ")?);
+        all.append(&mut more);
+        via = Some(Via { term, see });
+    }
+    let mut loose = false;
+    if notes.len() < 5 {
+        for w in &mut all {
+            w.others = words.holding(&w.word);
+        }
+        notes.extend(matching(db, &all, " AND ")?);
+    }
+    if notes.is_empty() {
+        loose = true;
+        let unknown = all.iter().any(|w| !words.all.contains_key(&w.word));
+        for w in all
+            .iter_mut()
+            .filter(|w| !unknown || !words.all.contains_key(&w.word))
+            .take(4)
+        {
+            w.others.extend(words.similar(&w.word, w.prefix));
+        }
+        notes = matching(db, &all, " AND ")?;
+        if notes.is_empty() && all.len() > 1 {
+            notes = matching(db, &all, " OR ")?;
+        }
+    }
+    let mut seen = HashSet::new();
+    notes.retain(|n| seen.insert(*n));
+    let mut hits = vec![];
+    for note in notes.into_iter().take(HITS) {
+        hits.extend(hit(db, words, &all, note)?);
+    }
+    let loose = loose && !hits.is_empty();
+    Ok(Found { hits, via, loose })
+}
+
+type Led = (String, Vec<String>, Vec<i64>);
+
+/// A word that is in the index only as "see others", asked for as a whole, or when nothing else has it.
+fn by_index(db: &Connection, words: &Words, all: &[Wanted], nothing: bool) -> R<Option<Led>> {
+    let asked = |e: &&Entry| {
+        let every = all.iter().all(|w| e.tokens.iter().any(|t| w.is(t)));
+        let whole = e.tokens.iter().all(|t| all.iter().any(|w| w.word == *t));
+        e.word.refs.is_empty() && every && (whole || nothing)
+    };
+    let Some(entry) = words.index.iter().find(asked) else {
+        return Ok(None);
+    };
+    let see = &entry.word.see;
+    let led = words.index.iter().filter(|e| {
+        see.iter()
+            .any(|s| names::key(s) == names::key(&e.word.term))
+    });
+    let refs = led.flat_map(|e| e.word.refs.iter().map(|r| r.to.as_str()));
+    let mut ids = vec![];
+    for name in refs.chain(see.iter().map(String::as_str)) {
+        if let Some(id) = words.names.resolve(name) {
+            ids.extend(row_of(db, id)?);
+        }
+    }
+    Ok(Some((entry.word.term.clone(), see.clone(), ids)))
+}
+
+fn row_of(db: &Connection, id: &str) -> R<Option<i64>> {
+    let key = names::key(&names::path(id));
+    let mut query = db.prepare_cached("SELECT id FROM note WHERE key=? AND gone=0")?;
+    Ok(query.query_row([key], |r| r.get(0)).optional()?)
+}
+
+/// The place in a note that says most of what was asked for.
+fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Option<Hit>> {
+    let row: Option<(String, String, Vec<u8>)> = db
+        .prepare_cached("SELECT path,info,content FROM note WHERE id=? AND gone=0")?
+        .query_row([note], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+    let Some((path, info, content)) = row else {
+        return Ok(None);
+    };
+    let info: Note = serde_json::from_str(&info)?;
+    let text = text_of(&content);
+    let id = names::id(&path).to_string();
+
+    struct Place {
+        text: String,
+        at: Option<Range>,
+        question: Option<String>,
+    }
+    let mut best: (usize, Option<Place>) = (0, None);
+    let mut asked: Vec<Range> = vec![];
+    let mut query = db.prepare_cached("SELECT id,info FROM question WHERE note=? AND gone=0")?;
+    let mut rows = query.query([note])?;
+    while let Some(row) = rows.next()? {
+        let q: Question = serde_json::from_str(row.get_ref(1)?.as_str().unwrap_or_default())?;
+        asked.extend(q.at);
+        let text = format!("{} {}", q.front, q.back);
+        let score = score(db, words, all, &text)?;
+        if score > best.0 {
+            let question = Some(row.get::<_, i64>(0)?.to_string());
+            best = (
+                score,
+                Some(Place {
+                    text,
+                    at: q.at,
+                    question,
+                }),
+            );
+        }
+    }
+    // The note's own question has no place in the text, so a sentence that says as much is better to show.
+    let own = best.1.as_ref().is_some_and(|p| p.at.is_none());
+    best.0 -= usize::from(own);
+    asked.sort_unstable();
+    for (sentence, at) in format::sentences(&text) {
+        let i = asked.partition_point(|q| q[0] <= at[0]);
+        if i > 0 && at[0] < asked[i - 1][1] {
+            continue;
+        }
+        let score = score(db, words, all, sentence)?;
+        if score > best.0 {
+            let text = sentence.to_string();
+            best = (
+                score,
+                Some(Place {
+                    text,
+                    at: Some(at),
+                    question: None,
+                }),
+            );
+        }
+    }
+    // Found by the agent's words for it: show the place the agent quoted.
+    for (said, quote) in words.said.get(&id).cloned().unwrap_or_default() {
+        let score = score(db, words, all, &said)?;
+        if score > best.0 {
+            let at = format::Finder::new(&text).find(&quote);
+            best = (
+                score,
+                Some(Place {
+                    text: quote,
+                    at,
+                    question: None,
+                }),
+            );
+        }
+    }
+    let place = best.1.unwrap_or(Place {
+        text: if info.gist.is_empty() {
+            info.start
+        } else {
+            info.gist
+        },
+        at: None,
+        question: None,
+    });
+    let (text, marks) = shown(db, words, all, &format::plain(&place.text))?;
+    Ok(Some(Hit {
+        note: id,
+        question: place.question,
+        text,
+        marks,
+        at: place.at,
+    }))
+}
+
+/// How many of the words asked for a text has.
+fn score(db: &Connection, words: &mut Words, all: &[Wanted], text: &str) -> R<usize> {
+    let own = words.split(db, text)?;
+    Ok(all
+        .iter()
+        .filter(|w| own.iter().any(|(_, t)| w.is(t)))
+        .count())
+}
+
+/// The sentence to show, at most 300 letters around the first word that matched, and where such words are in it.
+fn shown(
+    db: &Connection,
+    words: &mut Words,
+    all: &[Wanted],
+    text: &str,
+) -> R<(String, Vec<Range>)> {
+    let mut text = text;
+    let own = words.split(db, text)?;
+    let first = own.iter().find(|(_, t)| all.iter().any(|w| w.is(t)));
+    if let Some(((at, _), _)) = first
+        && text[..*at].chars().count() > 200
+    {
+        let back = text[..*at]
+            .char_indices()
+            .rev()
+            .nth(80)
+            .map_or(0, |(i, _)| i);
+        text = text[back..].split_once(' ').map_or(&text[back..], |x| x.1);
+    }
+    let text = format::cut(text, 300);
+    let mut marks: Vec<Range> = vec![];
+    let (mut byte, mut unit) = (0, 0);
+    for ((from, to), word) in words.split(db, text)? {
+        if all.iter().any(|w| w.is(&word)) {
+            let start = unit + format::units(&text[byte..from]);
+            unit = start + format::units(&text[from..to]);
+            byte = to;
+            marks.push([start, unit]);
+        }
+    }
+    Ok((text.to_string(), marks))
+}
+
+// ---------------------------------------------------------------- the index
+
+/// Every word in the agent's index with its places. Lines that lead nowhere are in `bad`; line numbers are only
+/// given for `index.md` itself.
+pub fn index(db: &Connection) -> R<Index> {
+    let now = db.unchecked_transaction()?;
+    let names = Names::load(&now)?;
+    let mut words = vec![];
+    let mut out = Index::default();
+    for (n, (_, text)) in index_files(&now)?.into_iter().enumerate() {
+        let (list, bad) = format::index(&text);
+        if n == 0 {
+            out.bad = bad;
+        }
+        words.extend(list.into_iter().map(|w| (n, w)));
+    }
+    let mut places: HashMap<String, usize> = HashMap::new();
+    let mut quotes: Vec<(String, String, usize, usize)> = vec![];
+    for (n, word) in words {
+        let i = *places.entry(names::key(&word.term)).or_insert_with(|| {
+            out.list.push(Term {
+                term: word.term.clone(),
+                ..Term::default()
+            });
+            out.list.len() - 1
+        });
+        for r in word.refs {
+            let Some(id) = names.resolve(&r.to) else {
+                if n == 0 {
+                    out.bad.push(r.line);
+                }
+                continue;
+            };
+            let refs = &mut out.list[i].refs;
+            refs.push(Ref {
+                note: id.to_string(),
+                label: r.label,
+                at: None,
+            });
+            quotes.push((id.to_string(), r.quote, i, refs.len() - 1));
+        }
+        out.list[i].see.extend(word.see);
+    }
+    out.bad.sort_unstable();
+    out.bad.dedup();
+    // One note at a time, so its text is made ready once.
+    quotes.sort();
+    for same in quotes.chunk_by(|a, b| a.0 == b.0) {
+        let content: Option<Vec<u8>> = now
+            .prepare_cached("SELECT content FROM note WHERE key=? AND gone=0")?
+            .query_row([names::key(&names::path(&same[0].0))], |r| r.get(0))
+            .optional()?;
+        let text = text_of(&content.unwrap_or_default());
+        let finder = format::Finder::new(&text);
+        for (_, quote, term, place) in same {
+            out.list[*term].refs[*place].at = finder.find(quote);
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- gather and related
+
+/// Everything about some words. The words must all be there, as beginnings when they are longer than three letters.
+pub fn gather(db: &Connection, words: &mut Words, about: &[String]) -> R<Vec<Gathered>> {
+    if about.len() > 100 {
+        return Err(fail(Code::Big, "at most 100 at once"));
+    }
+    let now = db.unchecked_transaction()?;
+    let db: &Connection = &now;
+    words.refresh(db)?;
+    let mut notes: HashMap<i64, Note> = HashMap::new();
+    let mut query = db.prepare_cached("SELECT id,path,info FROM note WHERE gone=0")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let path: String = row.get(1)?;
+        if !names::own(&path) {
+            let mut note: Note = serde_json::from_str(row.get_ref(2)?.as_str().unwrap_or("{}"))?;
+            note.id = names::id(&path).to_string();
+            note.near = words.names.resolve_all(&note.near, &note.id);
+            notes.insert(row.get(0)?, note);
+        }
+    }
+    let mut questions: Vec<(String, Vec<String>)> = vec![];
+    let mut query = db.prepare_cached("SELECT id,info FROM question WHERE gone=0 ORDER BY id")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let q: Question = serde_json::from_str(row.get_ref(1)?.as_str().unwrap_or("{}"))?;
+        let text = format!("{} {} {}", q.front, q.back, q.when);
+        questions.push((row.get::<_, i64>(0)?.to_string(), words.tokens(db, &text)?));
+    }
+    let ids: HashMap<&str, i64> = notes.iter().map(|(row, n)| (n.id.as_str(), *row)).collect();
+    let mut out = vec![];
+    for about in about {
+        let all: Vec<Wanted> = words
+            .tokens(db, format::cut(about, 500))?
+            .into_iter()
+            .take(8)
+            .map(|word| Wanted {
+                prefix: word.chars().count() > 3,
+                word,
+                others: vec![],
+            })
+            .collect();
+        if all.is_empty() {
+            out.push(Gathered::default());
+            continue;
+        }
+        let query = all
+            .iter()
+            .map(Wanted::query)
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        let titled = rows_of(db, &format!("title : ({query})"))?;
+        let core: Vec<i64> = titled
+            .into_iter()
+            .filter(|n| notes.get(n).is_some_and(|n| n.kind == Kind::Note))
+            .collect();
+        let core_ids: HashSet<&str> = core.iter().map(|n| notes[n].id.as_str()).collect();
+        let mut rest: HashSet<i64> = rows_of(db, &query)?.into_iter().collect();
+        let near = notes.iter().filter(|(_, n)| {
+            n.kind != Kind::Note && n.near.iter().any(|id| core_ids.contains(id.as_str()))
+        });
+        rest.extend(near.map(|(row, _)| *row));
+        for id in led_to(words, &all) {
+            rest.extend(ids.get(id.as_str()));
+        }
+        for n in &core {
+            rest.remove(n);
+        }
+        let mut rest: Vec<&Note> = rest.iter().filter_map(|n| notes.get(n)).collect();
+        rest.sort_by(|a, b| {
+            let order = |n: &Note| (n.kind != Kind::Note, Reverse(n.date.clone()));
+            order(a).cmp(&order(b)).then(a.id.cmp(&b.id))
+        });
+        let has = |own: &[String]| all.iter().all(|w| own.iter().any(|t| w.is(t)));
+        out.push(Gathered {
+            core: core.iter().map(|n| notes[n].id.clone()).collect(),
+            rest: rest.iter().map(|n| n.id.clone()).collect(),
+            questions: questions
+                .iter()
+                .filter(|q| has(&q.1))
+                .map(|q| q.0.clone())
+                .collect(),
+        });
+    }
+    Ok(out)
+}
+
+/// The notes an index word leads to, also by way of its "see others".
+fn led_to(words: &Words, all: &[Wanted]) -> Vec<String> {
+    let mut out = vec![];
+    let same = |e: &&Entry| {
+        e.tokens.len() == all.len() && all.iter().all(|w| e.tokens.iter().any(|t| w.is(t)))
+    };
+    for e in words.index.iter().filter(same) {
+        let see = |x: &&Entry| {
+            let key = names::key(&x.word.term);
+            e.word.refs.is_empty() && e.word.see.iter().any(|s| names::key(s) == key)
+        };
+        let others = words.index.iter().filter(see);
+        for r in [e].into_iter().chain(others).flat_map(|e| &e.word.refs) {
+            out.extend(words.names.resolve(&r.to).map(str::to_string));
+        }
+    }
+    out
+}
+
+fn rows_of(db: &Connection, query: &str) -> R<Vec<i64>> {
+    let mut found = db.prepare_cached(
+        "SELECT rowid FROM find WHERE find MATCH ? ORDER BY bm25(find,10,8,1), rowid",
+    )?;
+    let rows = found.query_map([query], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// "This may belong with": notes that share the text's unusual words. A word in the title or the index counts for more,
+/// and one or two in the text alone are chance.
 pub fn related(
-    _db: &Connection,
-    _words: &mut Words,
-    _text: &str,
-    _count: usize,
-    _except: Option<&str>,
+    db: &Connection,
+    words: &mut Words,
+    text: &str,
+    count: usize,
+    except: Option<&str>,
 ) -> R<Vec<String>> {
-    Ok(vec![])
+    let now = db.unchecked_transaction()?;
+    let db: &Connection = &now;
+    words.refresh(db)?;
+    let total: u32 = db
+        .prepare_cached("SELECT count(*) FROM find")?
+        .query_row([], |r| r.get(0))?;
+    let usual = (total / 10).max(4);
+    let own: HashSet<String> = words
+        .tokens(db, format::cut(text, 50_000))?
+        .into_iter()
+        .collect();
+    let mut own: Vec<(u32, String)> = own
+        .into_iter()
+        .filter(|w| w.chars().count() > if w.is_ascii() { 3 } else { 1 })
+        .filter_map(|w| Some((words.all.get(&w)?.0, w)))
+        .filter(|(notes, _)| *notes <= usual)
+        .collect();
+    // The rarest words say most, but the very rarest are often only in the note itself.
+    own.sort();
+    let mut points: HashMap<i64, (f64, usize)> = HashMap::new();
+    for (notes, word) in own.iter().take(60) {
+        let weight = (f64::from(total + 1) / f64::from(*notes)).ln().max(0.1);
+        for (query, times, places) in [
+            (format!("\"{word}\""), 1.0, 1),
+            (format!("{{title words}} : \"{word}\""), 3.0, 2),
+        ] {
+            for row in rows_of(db, &query)? {
+                let p = points.entry(row).or_default();
+                *p = (p.0 + weight * times, p.1 + places);
+            }
+        }
+    }
+    let mut found: Vec<(f64, i64)> = points
+        .into_iter()
+        .filter(|(_, p)| p.1 > 2)
+        .map(|(row, p)| (p.0, row))
+        .collect();
+    found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let except = except.map(names::key);
+    let mut out = vec![];
+    for (_, row) in found {
+        if out.len() >= count {
+            break;
+        }
+        let there: Option<(String, String)> = db
+            .prepare_cached("SELECT path,info FROM note WHERE id=? AND gone=0")?
+            .query_row([row], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((path, info)) = there else { continue };
+        let info: Note = serde_json::from_str(&info)?;
+        let inbox = names::key(&info.folder).split('/').next() == Some("inbox");
+        let id = names::id(&path);
+        if info.kind != Kind::News && !inbox && Some(names::key(id)) != except {
+            out.push(id.to_string());
+        }
+    }
+    Ok(out)
 }
