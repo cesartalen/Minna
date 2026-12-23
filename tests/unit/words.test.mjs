@@ -48,6 +48,22 @@ test("landmarks lie in their year, and their names never on each other", () => {
   assert.equal(w.marks(lands, "2026", "2026-12-22", 300).at(-1).label, "end");
 });
 
+test("a long word is broken between syllables, never with fewer than three letters alone", () => {
+  const parts = (word, letters) => w.soft(word, letters).split("\u00AD");
+  assert.deepEqual(parts("Donaudampfschifffahrt"), ["Donau", "dampf", "schiff", "fahrt"]);
+  for (const word of ["Vaccinationsbescheinigungen", "Bostadsrättsföreningens", "incomprehensibilities", "Straßenbahnhaltestelle"]) assert.ok(parts(word).length > 3 && parts(word).every((p) => p.length > 2), parts(word).join("-"));
+  assert.deepEqual(parts("responsibility"), ["responsibility"]);
+  assert.deepEqual(parts("A sentence of many short words stays"), ["A sentence of many short words stays"]);
+});
+
+test("the index is in order, whatever a title begins with", () => {
+  assert.deepEqual(w.alphabetical(["Tram", "🏡 Tea house", "Bee", "Åre", "“Apple”", "한국"], (x) => x), [["A", ["“Apple”", "Åre"]], ["B", ["Bee"]], ["T", ["🏡 Tea house", "Tram"]], ["ㅎ", ["한국"]]]);
+});
+
+test("headlines get room for what reaches above our letters", () => {
+  assert.deepEqual(["Åre", "Rain in Österlen", "東京", "كيف", "Café", "Rain"].map(w.reach), ["high", "high", "tall", "tall", undefined, undefined]);
+});
+
 test("letters, groups and pieces", () => {
   assert.deepEqual(["Årsta", "¿Qué?", "7 up", "…"].map(w.letter), ["A", "Q", "7", "#"]);
   assert.deepEqual(w.group([1, 2, 3], (n) => (n % 2 ? "odd" : "even")), [["odd", [1, 3]], ["even", [2]]]);
