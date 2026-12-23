@@ -444,6 +444,16 @@ check("composition in a word, an empty note, bold, a link, a cell and a list", a
   assert.match(now, /\*\*bo日\*\* c[^]*k日 \|[^]*- one日/);
   assert.equal(now.replace(/日/g, "").replace("|Lena", ""), file);
 });
+check("undo with the keys on a box: they still reach the text afterwards", async () => {
+  await mount("- [ ] a\n");
+  await caret("a|");
+  await type("b");
+  await page.focus(".box");
+  await key("Control+z");
+  await same("- [ ] a\n");
+  await key("Control+y");
+  await same("- [ ] ab\n");
+});
 check("composition over blocks, over a picture, and one that is cancelled", async () => {
   await mount("![a](b.png)\n\nx\n");
   await key("Shift+End");
@@ -451,6 +461,12 @@ check("composition over blocks, over a picture, and one that is cancelled", asyn
   await same("日\n\nx\n");
   await key("Control+z");
   await same("![a](b.png)\n\nx\n");
+  await mount("![a](b.png) x\n");
+  await key("Home");
+  await key("Shift+Enter");
+  await (await compose("に", "にほ"))("日");
+  await type("y");
+  await same("\n日y![a](b.png) x\n");
   await mount(S);
   await caret("Fir|st", "La|st");
   await (await compose("に", "にほ"))("日");

@@ -61,6 +61,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
   e.append(...kids);
   return e;
 }
+const HOLD = "\u200b";
 const size = (rs: Run[]) => letters(rs).length;
 /** As source: for code, where a picture is what is written. */
 const flat = (rs: Run[]): Run[] => [{ t: rs.map((r) => (r.t === PICTURE && r.e) || r.t).join("") }];
@@ -85,6 +86,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   let composing = false;
   /** This composition has made a step to undo. */
   let composed = false;
+  /** Begins with a letter that is not in the text, to hold a caret between a line break and a picture. */
+  let holder: Text | null = null;
   /** The block the browser is typing in, and the caret before it did. */
   let touched: HTMLElement | null = null;
   let caretBefore: Caret = null;
@@ -141,7 +144,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     for (const n of line.childNodes) {
       const [picture, mark] = [pictures.get(n), marks.get(n)];
       if (picture) out.push({ t: PICTURE, as: `${marked}e${picture.e}` });
-      else if (n.nodeType === 3) out.push({ t: n.nodeValue!, as: marked });
+      else if (n.nodeType === 3) out.push({ t: n === holder ? n.nodeValue!.replace(HOLD, "") : n.nodeValue!, as: marked });
       else if (n.nodeName === "BR") out.push({ t: "", as: "br" });
       else out.push(...leaves(n, marked + (mark ? mark.mark + mark.as : "?")));
     }
@@ -227,6 +230,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
   }
   function swap(i: number, count: number, some: Block[]) {
+    const here = root.contains(document.activeElement);
     for (const e of els.splice(i, count, ...some.map(draw))) {
       const whole = outer(e);
       e.remove();
@@ -234,6 +238,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
     blocks.splice(i, count, ...some);
     attach(i, i + some.length + 1);
+    // A box that had focus may be gone, and the next keys are for this text.
+    if (here && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
   }
 
   // ---------------------------------------------------------------- places
@@ -242,6 +248,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   function measure(line: Node, node: Node, off: number) {
     let n = 0;
     const found = (x: Node): boolean => {
+      if (x === holder && holder.data.startsWith(HOLD) && (x !== node || off)) n--;
       if (x === node && x.nodeType === 3) {
         n += off;
         return true;
@@ -419,6 +426,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     });
     const old = blocks[i]!;
     if (!composing) {
+      holder = null;
       if (on.titled && !i && titled(b) !== b) return change(0, 1, [b], s?.f ?? null, true);
       const wrong = all.filter((line, c) => !whole || !isDrawn(line, read(b, c)));
       if (!whole) swap(i, 1, [b]);
@@ -709,6 +717,15 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     composed = !!s && past.at(-1) !== last;
     if (composed) past.at(-1)!.typing = true;
     caretBefore = caret();
+    // Before a picture that begins a line the browser would write at the end of the line above.
+    const at = selection()?.f;
+    if (!at || !/\n$/.test(letters(cut(read(blocks[at.b]!, at.c), 0, at.o))) || letters(cut(read(blocks[at.b]!, at.c), at.o, at.o + 1)) !== PICTURE) return;
+    const [n, off] = point({ ...at, o: at.o + 1 });
+    const picture = n.nodeType === 3 ? n.previousSibling : n.childNodes[off - 1];
+    if (!picture || !pictures.has(picture)) return;
+    holder = document.createTextNode(HOLD);
+    picture.before(holder);
+    getSelection()!.collapse(holder, 1);
   });
   listen("compositionend", () => {
     composing = false;
@@ -751,7 +768,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         return did(on.onleave?.());
       }
       if (key === "tab" && b.type === "table") return did(tab(e.shiftKey ? -1 : 1));
-      if (key === "tab" && b.type === "li") {
+      if (key === "tab" && blocks.slice(s.from.b, s.to.b + 1).some((x) => x.type === "li")) {
         const some = blocks.slice(s.from.b, s.to.b + 1).map((x) => (x.type === "li" ? shifted(x, e.shiftKey ? -1 : 1) : x));
         change(s.from.b, some.length, some, s.f);
         return did(select(s.a, s.f));
