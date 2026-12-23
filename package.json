@@ -14,7 +14,8 @@
     "test:window": "node --test tests/window.test.mjs"
   },
   "dependencies": {
-    "@tauri-apps/api": "2.13.0"
+    "@tauri-apps/api": "2.13.0",
+    "ts-fsrs": "6.0.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "5.1.1",
