@@ -185,7 +185,7 @@
   .refs button:hover { background: var(--soft); }
   .refs button:global([data-lit]) { background: var(--pen); text-decoration: none; color: var(--ink); }
   .refs span { margin-left: 5px; color: var(--sub); font-weight: 400; }
-  .refs :global([data-lit]) span { color: var(--ink); }
+  .refs button:global([data-lit]) span { color: var(--ink); }
   .also { font-size: 15px; color: var(--sub); padding: 0 0 26px; max-width: 62ch; }
   .news { padding: 14px 0 0 var(--side); }
   .end { padding: 0 0 8px var(--side); color: var(--sub); font-size: 15px; }
