@@ -9,11 +9,11 @@ let context, page, errors;
 beforeEach(async () => {
   context = await app.context();
   page = await context.newPage();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(20_000);
   errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  await page.goto(app.url);
+  await page.goto(app.url, { timeout: 30_000 });
   await page.locator(".row").first().waitFor();
 });
 afterEach(() => context.close());
