@@ -39,6 +39,10 @@ class State {
   halted = $state.raw<{ code?: string; text: string } | null>(null);
   /** Derived, so that remembering something else does not count as a change of page. */
   page = $derived(String(this.remembered.page ?? "today"));
+  /** What `go` gave the open page's own sheet. */
+  given = $derived(this.remembered.given ?? null);
+  /** The page a person has just gone to, until its own sheet has been told. */
+  opened = $state.raw("");
 }
 /** Everything the window shows, apart from what is in the folder. Not called `state`, which Svelte would mix up with `$state`. */
 export const app = new State();
@@ -195,7 +199,7 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
     back.was = app.arrangement;
     app.arrangement = s.was;
   }
-  if (s.page) go(s.page);
+  if (s.page && s.page !== app.page) go(s.page);
   if (back.was || back.changes) app[to] = [...app[to], back];
   keepSoon();
 }
@@ -214,7 +218,12 @@ function made(id: string): Page {
 }
 const find = (a: Arrangement, id: string) => a.pages.find((p) => p.id === id) ?? (/^(part|form):/.test(id) ? made(id) : (a.pages[0] ?? made("form:list")));
 
-export const openPage = () => find(app.arrangement, app.page);
+export function openPage(): Page {
+  const page = find(app.arrangement, app.page);
+  const data = app.given;
+  const give = (n: Node): Node => (n.t === "leaf" ? { ...n, tabs: n.tabs.map((s) => (s.id === page.id ? { ...s, data } : s)) } : { ...n, kids: n.kids.map(give) });
+  return data === null || !page.root ? page : { ...page, root: give(page.root) };
+}
 /** `change` for the open page. */
 export const changePage = (say: string, edit: (page: Page) => void) =>
   change(say, (draft) => {
@@ -223,9 +232,17 @@ export const changePage = (say: string, edit: (page: Page) => void) =>
     edit(page);
   });
 
-export function go(page: string) {
+/** `data` is for the sheet that a page such as "form:quiz" is made of. null goes back to the page before. */
+export function go(to: string | null, data: Json = null) {
+  const trail = (app.remembered.trail ?? []) as string[];
+  const page = to ?? trail.findLast((id) => find(app.arrangement, id).id === id) ?? "today";
+  app.opened = page;
+  if (JSON.stringify(data) !== JSON.stringify(app.given)) remember("given", data);
   if (page === app.page) return;
   app.pick = null;
+  // Whoever returns to a page has walked back, so that nobody goes round in circles.
+  const at = trail.indexOf(page);
+  remember("trail", to === null || at >= 0 ? trail.slice(0, Math.max(0, at)) : [...trail, app.page].slice(-9));
   remember("page", page);
 }
 

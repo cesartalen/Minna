@@ -1,6 +1,6 @@
 import { notes } from "../notes.svelte.ts";
 import { view, watch } from "../registry.svelte.ts";
-import { app, go, remember } from "../state.svelte.ts";
+import { go } from "../state.svelte.ts";
 import type { Entry } from "../types.ts";
 import Editor from "./Editor.svelte";
 import Jot from "./Jot.svelte";
@@ -28,7 +28,6 @@ export default [
         const part = notes.part(String(about ?? ""));
         const folder = part?.folders.find((f) => f !== "*");
         await drafts.begin(part ? part.about : String(about ?? ""), folder);
-        if (app.page !== PAGE) remember("before", app.page);
         go(PAGE);
       },
     },

@@ -10,7 +10,7 @@
 
 <div class="empty">
   <h2>What goes on {page.name && page.name !== "New page" ? `“${page.name}”` : "this page"}?</h2>
-  <p>Drag anything here from the column, or choose something to begin with. You can divide the page as often as you like.</p>
+  <p>Drag anything here from the column, or choose something to begin with. {page.layout === "free" ? "It lies where you put it. Double click anywhere to write a note." : "You can divide the page as often as you like."}</p>
   <div class="thumbs">
     {#each notes.parts as part (part.id)}
       {const sheet = $derived({ id: part.id, part: part.id })}

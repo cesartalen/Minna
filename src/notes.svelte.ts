@@ -193,16 +193,19 @@ class Notes {
 export const notes = new Notes();
 
 class Questions {
+  #told = $state.raw<Record<string, Record<string, number>>>({});
   /** From 0 to 1, by the question's id. Told by whoever asks the questions. */
-  known = $state.raw<Record<string, number>>({});
+  known = $derived<Record<string, number>>(Object.assign({}, ...Object.values(this.#told)));
   get ready() {
     return asked.get("") !== undefined;
   }
   get all(): Question[] {
     return asked.get("") ?? [];
   }
-  know = (known: Record<string, number>) => {
-    this.known = { ...this.known, ...known };
+  /** null: whoever told it is gone, and so is what it knew. */
+  know = (known: Record<string, number> | null, by = "minna") => {
+    const { [by]: before, ...others } = this.#told;
+    this.#told = known ? { ...others, [by]: { ...before, ...known } } : others;
   };
 }
 export const questions = new Questions();

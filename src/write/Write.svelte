@@ -34,7 +34,7 @@
 
   /** Back to the page before. A sheet for writing that lies among others becomes the note. */
   async function done() {
-    if (own) go(String(app.remembered.before ?? "today"));
+    if (own) go(null);
     const made = await drafts.done();
     if (!made) return;
     if (own) return kept(made);

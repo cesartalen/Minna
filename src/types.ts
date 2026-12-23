@@ -41,13 +41,23 @@ export interface Message { text: string; actions: { title: string; run(): void }
 
 // ------------------------------------------------------------------ what a plugin, and the app itself, can add
 
+/**
+ * What a plugin's views can count on in the page, apart from the app's code. Everything else may change.
+ *   classes      .btn   .btn.alt   .link   .tool
+ *   colours      --bg --ink --sub --line --hover   --blue --soft --pen --del   --panel --psub (on it)
+ *   letters      --face (sheets)   --read (notes)   and  --p, the room at the sides
+ *   data-note    the note an element stands for. It can be pulled, and gets data-lit when it belongs to what is chosen
+ *   data-drag    anything else that can be pulled onto a page: "part:italian", "find:words", "form:quiz"
+ *   data-panel   on a form's outermost element: the whole sheet is a strong colour with white text
+ */
 export interface Handle<P> { update?(props: P): void; stop?(): void }
 export interface View<P> { id: string; title?: string; mount(el: HTMLElement, props: P): Handle<P> | void }
 export interface Entries {
   // Each piece has props of its own, so their type is left open.
   piece: View<any>;
   layout: View<{ page: Page }>;
-  form: View<{ sheet: Sheet; w: number; h: number }> & {
+  /** `opened`: a person has just gone to the page this sheet fills. Take the focus then, and not otherwise. */
+  form: View<{ sheet: Sheet; w: number; h: number; opened?: boolean }> & {
     fits?(notes: Note[]): boolean;
     /** The smallest comfortable size, heading included. */
     least?: [w: number, h: number];
@@ -76,7 +86,7 @@ export interface State {
 export interface Minna {
   readonly api: 1;
   readonly id: string;
-  /** Aborted when the plugin stops. */
+  /** Aborted when the plugin has stopped. From then on `remember`, `say` and `know` do nothing. */
   readonly signal: AbortSignal;
   /** The address of a file in the plugin's own folder. */
   url(file: string): string;
@@ -86,14 +96,15 @@ export interface Minna {
   list<K extends Kind>(kind: K): Entries[K][];
   show(kind: ViewKind, id: string, el: HTMLElement, props?: object): Required<Handle<any>>;
   run(command: string, arg?: unknown): void;
-  /** Runs again whenever any state read inside `read` changes. */
+  /** Runs again whenever any state read inside `read` changes. The app's state, that is: signals of a plugin's own are not followed. */
   watch<T>(read: () => T, run: (value: T) => void): () => void;
   readonly state: State;
   /** One undo step. */
   change(say: string, edit: (draft: Arrangement) => void): void;
   undo(): void;
   redo(): void;
-  go(page: string): void;
+  /** `data` is given to the sheet that a page such as "form:quiz" is made of. null goes back to the page before. */
+  go(page: string | null, data?: Json): void;
   choose(pick: Pick | null): void;
   /** Kept on this device, without undo. Begin the key with the plugin's id. null takes it away. */
   remember(key: string, value: Json): void;
@@ -125,6 +136,7 @@ export interface Minna {
     readonly all: Question[];
     /** How well each is known, from 0 to 1, by the question's id. */
     readonly known: Record<string, number>;
+    /** Adds to what this plugin has told. It is gone when the plugin stops. */
     know(known: Record<string, number>): void;
   };
   readonly changes: {
@@ -132,7 +144,11 @@ export interface Minna {
     readonly all: Change[];
     undo(ids: string[]): Promise<Undone>;
   };
-  readonly log: { append(data: Json): Promise<void>; read(): Promise<LogEntry[]> };
+  readonly log: {
+    /** Gives the entry as it was stored, with its id and time. */
+    append(data: Json): Promise<LogEntry>;
+    read(): Promise<LogEntry[]>;
+  };
   /** Everything the app itself can call. */
   readonly core: Core;
 }
