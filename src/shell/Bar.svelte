@@ -1,7 +1,6 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
-  import { notes } from "../notes.svelte.ts";
   import { list, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
   import { app, openPage } from "../state.svelte.ts";
