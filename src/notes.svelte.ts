@@ -87,6 +87,10 @@ class Notes {
   get index(): Term[] {
     return terms.get("") ?? [];
   }
+  /** False while the index is fetched the first time. */
+  get indexed() {
+    return terms.get("") !== undefined;
+  }
   /** Also finds a note by an earlier id. */
   get = (id: NoteId): Note | undefined => this.#byId.get(id) ?? this.#earlier.get(id);
   /** undefined while it is fetched, "" if there is none. */
