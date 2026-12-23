@@ -821,10 +821,11 @@ pub fn related(
     let mut points: HashMap<i64, (f64, usize)> = HashMap::new();
     for (notes, word) in own.iter().take(60) {
         let weight = (f64::from(total + 1) / f64::from(*notes)).ln().max(0.1);
-        for (query, times, places) in [
+        let both: [(String, f64, usize); 2] = [
             (format!("\"{word}\""), 1.0, 1),
             (format!("{{title words}} : \"{word}\""), 3.0, 2),
-        ] {
+        ];
+        for (query, times, places) in both {
             for row in rows_of(db, &query)? {
                 let p = points.entry(row).or_default();
                 *p = (p.0 + weight * times, p.1 + places);
@@ -857,3 +858,7 @@ pub fn related(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "search_test.rs"]
+mod tests;
