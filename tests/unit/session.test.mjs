@@ -95,3 +95,8 @@ test("the quiz uses nothing in the page but what any plugin is promised", () => 
     for (const name of names.split(" ")) assert.ok(new RegExp(`\\.${name}\\b`).test(css) || promised.includes(`.${name}`), name);
   assert.ok(!/Mona|Head\b|from "\.\.\/\.\.\/(?!types)/.test(quiz));
 });
+
+test("the example in types.ts is a plugin that runs in the browser's tests", () => {
+  const example = readFileSync("src/types.ts", "utf8").replaceAll("\r\n", "\n").split("\n").map((line) => line.replace(/^ \*   /, "")).join("\n");
+  assert.ok(example.includes(readFileSync("tests/plugins/hello/main.js", "utf8").replaceAll("\r\n", "\n").trim()));
+});

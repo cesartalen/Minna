@@ -184,3 +184,24 @@ test("fifty rounds of starting and stopping leak nothing", async () => {
   console.log("elements and listeners after 5 and 55 rounds:", before, after);
   assert.ok(after.nodes <= before.nodes + 5 && after.jsEventListeners <= before.jsEventListeners);
 });
+
+test("the example for plugins: the focus and the data come with the first look, and with the way back", async () => {
+  await allow("hello");
+  const hello = page.locator("[data-leaf='form:hello'] input");
+  const focused = () => hello.evaluate((e) => document.activeElement === e);
+  await page.evaluate(() => minna.run("hello"));
+  await hello.waitFor();
+  await settled();
+  assert.deepEqual([await hello.inputValue(), await focused()], ["Ada", true]);
+  await page.evaluate(() => minna.go("lisbon"));
+  await hello.waitFor({ state: "detached" });
+  await page.evaluate(() => minna.go(null));
+  await hello.waitFor();
+  await settled();
+  assert.deepEqual([await hello.inputValue(), await focused()], ["Ada", true]);
+  // On a page among others it is not what somebody asked for.
+  await page.evaluate(() => { minna.go("lisbon"); minna.changePage("Hello", (p) => void (p.root = { t: "row", size: [0.5, 0.5], kids: [p.root, { t: "leaf", id: "one", on: 0, tabs: [{ id: "h", form: "hello" }] }] })); });
+  await page.locator("[data-leaf='one'] input").waitFor();
+  await settled();
+  assert.equal(await page.evaluate(() => document.activeElement.closest("[data-leaf='one']")), null);
+});

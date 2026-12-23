@@ -140,11 +140,28 @@ test("a new frame gets room, and nothing that was apart comes together", () => {
 test("tidying up lines things up where they are, and changes nothing the second time", () => {
   const f = wall.straighten(free({ a: place(10, 5, 400, 610), b: place(431, 0, 300, 290), c: place(440, 320, 310, 300) }));
   const { a, b, c } = f.at;
-  assert.deepEqual([a.y, a.y + a.h], [b.y, c.y + c.h]);
-  assert.deepEqual([b.x, b.x + b.w], [c.x, c.x + c.w]);
+  assert.deepEqual([a.y, b.x], [b.y, c.x]);
   assert.deepEqual([b.x - a.x - a.w, c.y - b.y - b.h], [GAP, GAP]);
-  assert.ok(Math.abs(a.w - 400) < 20 && Math.abs(b.h - 290) < 20, "sizes stay about the same");
+  assert.deepEqual([a.w, a.h, b.w, b.h, c.w, c.h], [400, 610, 300, 290, 310, 300], "sizes are kept");
   assert.deepEqual(wall.straighten(f), f);
+});
+
+test("a grid that is a little off is exactly in line afterwards, and what lies far away stays there", () => {
+  let seed = 3;
+  const off = (by) => ((seed = (seed * 48271) % 2147483647) % (2 * by + 1)) - by;
+  for (let round = 0; round < 300; round++)
+    for (const [cols, rows, by] of [[3, 3, 6], [5, 4, 15]]) {
+      const at = {};
+      for (let i = 0; i < cols * rows; i++) at[i] = place((i % cols) * 420 + off(by), Math.floor(i / cols) * 340 + off(by), 400, 320);
+      at.far = place(6000, 4000, 400, 320);
+      const now = wall.straighten(free(at)).at;
+      for (let i = 0; i < cols * rows; i++) {
+        assert.equal(now[i].x, now[i % cols].x);
+        assert.equal(now[i].y, now[i - (i % cols)].y);
+        assert.ok(Math.abs(now[i].x - at[i].x) < 80 && Math.abs(now[i].y - at[i].y) < 80);
+      }
+      assert.deepEqual([now.far.x, now.far.y], [6000, 4000]);
+    }
 });
 
 test("whatever the wall looks like, tidying leaves nothing on top of anything and every sheet in its own area", () => {
@@ -155,6 +172,8 @@ test("whatever the wall looks like, tidying leaves nothing on top of anything an
     let f = free(at);
     for (let i = 0; i < random(4); i++) f = wall.frame(f, `k${i}`, { x: random(2500), y: random(1500), w: 300 + random(900), h: 300 + random(700) });
     const { at: now, areas } = wall.straighten(f);
+    assert.deepEqual(wall.straighten({ at: now, areas }), { at: now, areas }, `round ${round}: pressed again`);
+    for (const [id, p] of Object.entries(now)) assert.deepEqual([p.w, p.h], [f.at[id].w, f.at[id].h], `round ${round}: ${id} keeps its size`);
     const sheets = Object.values(now);
     sheets.forEach((p, i) => sheets.slice(i + 1).forEach((q) => assert.ok(!over(p, q), `round ${round}`)));
     areas.forEach((a, i) => areas.slice(i + 1).forEach((b) => assert.ok(!over(wall.whole(a), wall.whole(b)), `round ${round}`)));
@@ -164,4 +183,23 @@ test("whatever the wall looks like, tidying leaves nothing on top of anything an
         assert.ok(a.has.includes(id) ? inside : !over(p, wall.whole(a)), `round ${round}: ${id} and ${a.id}`);
       }
   }
+});
+
+test("a note begun in a place belongs there, however small the place is", () => {
+  const f = wall.frame(free({}), "small", { x: 0, y: 0, w: 200, h: 140 });
+  const now = wall.put(f, { n: { x: 150, y: 100, w: 400, h: 340 } }, "small");
+  assert.deepEqual(now.areas[0].has, ["n"]);
+  assert.ok(now.areas[0].w >= 550 + MARGIN);
+});
+
+test("what lies on top is counted from 1 again before it reaches the names", () => {
+  let f = free({ a: place(0, 0, 200, 200), b: place(300, 0, 200, 200), c: place(600, 0, 200, 200) });
+  for (let i = 0; i < 2500; i++) f = i % 2 ? wall.raise(f, "a") : wall.put(f, { b: f.at.b });
+  assert.ok(f.at.a.z < 1010 && f.at.a.z > f.at.b.z && f.at.b.z > f.at.c.z);
+});
+
+test("a new sheet stays in sight if it can", () => {
+  const f = free({ a: place(372, 134, 460, 520) });
+  const at = wall.spot(f, [400, 320], { x: 0, y: 0, w: 1205, h: 788 });
+  assert.deepEqual([at.x, at.y], [372 + 460 + GAP, 134]);
 });

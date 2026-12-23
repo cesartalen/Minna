@@ -1,5 +1,5 @@
 import { layout, type Rect } from "../page/tree.ts";
-import type { Leaf, Node } from "../types.ts";
+import type { Node } from "../types.ts";
 
 /** Where things lie on the wall. Everything here is pure, and in the wall's own measure: pixels at 100%. */
 
@@ -30,6 +30,15 @@ export const grown = (r: Rect, by: number, top = by): Rect => ({ x: r.x - by, y:
 /** With the name on top. */
 export const whole = (a: Area): Rect => ({ x: a.x, y: a.y - TAB, w: a.w, h: a.h + TAB });
 export const top = (at: Record<string, Place>) => Math.max(0, ...Object.values(at).map((p) => p.z));
+/** On top of all others, in the order given. Counted from 1 again now and then, or the sheets would end up over the names. */
+function raised(at: Record<string, Place>, ids: string[]) {
+  const over = { ...at };
+  if (top(at) > 1000) Object.entries(at).sort(([, a], [, b]) => a.z - b.z).forEach(([id, p], i) => (over[id] = { ...p, z: i + 1 }));
+  let z = top(over);
+  for (const id of ids) over[id] = { ...over[id]!, z: ++z };
+  return over;
+}
+export const raise = (free: Free, id: string): Free => ({ ...free, at: raised(free.at, [id]) });
 
 /** The smallest box around all of them. null: there is nothing. */
 export function around(some: Rect[]): Rect | null {
@@ -84,7 +93,7 @@ export function first(root: Node | null, [w, h]: Size): Record<string, Place> {
   const laid = Object.entries(layout(root, w - GAP - 1, h - GAP - 1).at);
   return Object.fromEntries(laid.map(([id, r], i) => [id, { x: r.x + GAP, y: r.y + GAP, w: r.w + 1 - GAP, h: r.h + 1 - GAP, z: i + 1 }]));
 }
-/** A free spot in line with something, as near the middle of `seen` as can be, and rather after what is there than before it. */
+/** A free spot in line with something, as near the middle of `seen` as can be, in sight if there is one, and rather after what is there than before it. */
 export function spot(free: Free, [w, h]: Size, seen: Rect): Rect {
   const taken = [...Object.values(free.at), ...free.areas.map(whole)];
   const [x, y] = middle(seen);
@@ -93,7 +102,9 @@ export function spot(free: Free, [w, h]: Size, seen: Rect): Rect {
     { x: r.x + r.w + GAP, y: r.y }, { x: r.x, y: r.y + r.h + GAP }, { x: r.x - w - GAP, y: r.y }, { x: r.x, y: r.y - h - GAP },
   ]);
   const all = around(taken);
-  const far = (p: { x: number; y: number }) => Math.hypot(p.x - middles.x, p.y - middles.y) + (all && (p.x < all.x || p.y < all.y) ? w + h : 0);
+  const over = (at: number, size: number, from: number, room: number) => Math.max(0, from - at, at + size - from - room);
+  const hidden = (p: { x: number; y: number }) => over(p.x, w, seen.x, seen.w) + over(p.y, h, seen.y, seen.h);
+  const far = (p: { x: number; y: number }) => Math.hypot(p.x - middles.x, p.y - middles.y) + 3 * hidden(p) + (all && (p.x < all.x || p.y < all.y) ? w + h : 0);
   const open = [middles, ...some].map((p) => ({ ...p, w, h })).filter((r) => taken.every((t) => apart(r, t, GAP)));
   return open.sort((a, b) => far(a) - far(b))[0] ?? { ...middles, w, h };
 }
@@ -114,13 +125,13 @@ const hugged = (a: Area, at: Record<string, Place>): Area => {
   const has = around(a.has.flatMap((id) => at[id] ?? []));
   return has ? { ...a, ...around([a, grown(has, MARGIN)])! } : a;
 };
-/** Sheets put down at new places. This is the only way in to an area, and out of it. */
-export function put(free: Free, some: Record<string, Rect>): Free {
-  let z = top(free.at);
+/** Sheets put down at new places. This is the only way in to an area, and out of it. `into` is one it was pointed at, however little room it has. */
+export function put(free: Free, some: Record<string, Rect>, into?: string): Free {
   const over = Object.entries(some).sort(([a], [b]) => (free.at[a]?.z ?? 0) - (free.at[b]?.z ?? 0));
-  const at = { ...free.at, ...Object.fromEntries(over.map(([id, r]) => [id, { x: r.x, y: r.y, w: r.w, h: r.h, z: ++z }])) };
+  const laid = Object.fromEntries(over.map(([id, r]) => [id, { x: r.x, y: r.y, w: r.w, h: r.h, z: 0 }]));
+  const at = raised({ ...free.at, ...laid }, over.map(([id]) => id));
   const areas = free.areas.map((a) => {
-    const has = [...a.has.filter((id) => !some[id]), ...over.flatMap(([id, r]) => (areaAt(free.areas, r, id)?.id === a.id ? [id] : []))];
+    const has = [...a.has.filter((id) => !some[id]), ...over.flatMap(([id, r]) => ((into ?? areaAt(free.areas, r, id)?.id) === a.id ? [id] : []))];
     return hugged({ ...a, has }, at);
   });
   return { at, areas };
@@ -130,9 +141,8 @@ export function moveArea(free: Free, id: string, dx: number, dy: number): Free {
   const area = free.areas.find((a) => a.id === id);
   if (!area) return free;
   const mine = area.has.flatMap((id) => (free.at[id] ? [[id, free.at[id]!] as const] : [])).sort(([, a], [, b]) => a.z - b.z);
-  const z = top(free.at);
-  const moved = mine.map(([id, p], i) => [id, { ...p, x: p.x + dx, y: p.y + dy, z: z + 1 + i }] as const);
-  return { at: { ...free.at, ...Object.fromEntries(moved) }, areas: free.areas.map((a) => (a === area ? { ...a, x: a.x + dx, y: a.y + dy } : a)) };
+  const moved = Object.fromEntries(mine.map(([id, p]) => [id, { ...p, x: p.x + dx, y: p.y + dy }]));
+  return { at: raised({ ...free.at, ...moved }, Object.keys(moved)), areas: free.areas.map((a) => (a === area ? { ...a, x: a.x + dx, y: a.y + dy } : a)) };
 }
 /** A frame can be made larger, and smaller as far as what is in it allows. */
 export const sizeArea = (free: Free, id: string, w: number, h: number): Free => ({
@@ -146,10 +156,10 @@ export function frame(free: Free, id: string, r: Rect): Free {
   return { ...free, areas: [...others, hugged({ x: r.x, y: r.y, w: r.w, h: r.h, id, name: "", has }, free.at)] };
 }
 
-/** Room for a new frame and its name: what lies beside it moves away just enough, and all that lies further out moves along. */
-export function parted(free: Free, id: string): Free {
+/** Room for a new frame and its name: what lies beside it moves away just enough, and all that lies further out moves along. `was` is the frame before it grew. */
+export function parted(free: Free, id: string, was?: Rect): Free {
   const area = free.areas.find((a) => a.id === id);
-  const core = area && around(area.has.flatMap((id) => free.at[id] ?? []));
+  const core = area && (was ?? around(area.has.flatMap((id) => free.at[id] ?? [])));
   if (!core) return free;
   const need = whole(area);
   const ways = [
@@ -216,54 +226,82 @@ export function snap(r: Rect, others: Rect[], sides: Sides, near: number): { r: 
 // ------------------------------------------------------------------ tidying up
 
 interface Block extends Rect { id: string }
-const cell = (id: string): Leaf => ({ t: "leaf", id, on: 0, tabs: [] });
+/** What differs less than this was meant to be in line, or side by side with one gap. */
+const NEARLY = 40;
 
-/** The rows and columns that blocks already lie in, found by cutting where they are furthest apart. */
-function rows(some: Block[]): { node: Node; w: number; h: number } {
-  if (some.length === 1) return { node: cell(some[0]!.id), w: some[0]!.w, h: some[0]!.h };
-  let best = { gap: -Infinity, axis: "x" as "x" | "y", at: 1, order: some };
-  for (const [axis, size] of [["x", "w"], ["y", "h"]] as const) {
-    const order = [...some].sort((a, b) => a[axis] + a[size] / 2 - b[axis] - b[size] / 2);
-    for (let at = 1; at < order.length; at++) {
-      const gap = Math.min(...order.slice(at).map((b) => b[axis])) - Math.max(...order.slice(0, at).map((b) => b[axis] + b[size]));
-      if (gap > best.gap) best = { gap, axis, at, order };
-    }
+/** Groups of those whose edges nearly agree, first one first. */
+function lines(some: Block[], axis: "x" | "y"): Block[][] {
+  const all: Block[][] = [];
+  for (const b of [...some].sort((a, b) => a[axis] - b[axis])) {
+    const last = all.at(-1);
+    if (last && b[axis] - last[0]![axis] <= NEARLY) last.push(b);
+    else all.push([b]);
   }
-  const kids = [rows(best.order.slice(0, best.at)), rows(best.order.slice(best.at))];
-  const [w, h] = [kids.map((k) => k.w), kids.map((k) => k.h)];
-  const sum = (n: number[]) => n[0]! + n[1]! + GAP;
-  const level = best.axis === "x";
-  const size = (level ? w : h).map((s) => s + GAP - 1); // as `lined` lays them out
-  return {
-    node: { t: level ? "row" : "col", size: size.map((s) => s / (size[0]! + size[1]!)), kids: kids.map((k) => k.node) },
-    w: level ? sum(w) : Math.max(...w),
-    h: level ? Math.max(...h) : sum(h),
+  return all;
+}
+/**
+ * Left edges that nearly agree make a column and top edges a row. Each column and row moves as one: exactly in line, after what
+ * comes before it with one gap between them, and nowhere if there is nothing near. Sizes are kept.
+ */
+function lined(some: Block[]): Block[] {
+  const at = new Map(some.map((b) => [b.id, { ...b }]));
+  const cols = lines(some, "x");
+  // Two in the same row and the same column lie on top of each other: the later one gets a row of its own.
+  const rows = lines(some, "y").flatMap((row) => {
+    const own: Block[][] = [];
+    for (const b of row) {
+      const free = own.find((line) => !line.some((o) => cols.some((c) => c.includes(o) && c.includes(b))));
+      if (free) free.push(b);
+      else own.push([b]);
+    }
+    return own;
+  });
+  const overlap = (a: Block, b: Block, axis: "x" | "y", size: "w" | "h") => Math.min(a[axis] + a[size], b[axis] + b[size]) - Math.max(a[axis], b[axis]);
+  const settle = (all: Block[][], axis: "x" | "y", size: "w" | "h", faces: (a: Block, b: Block) => boolean) => {
+    all.forEach((line, i) => {
+      const edges = line.map((b) => b[axis]).sort((a, b) => a - b);
+      const now = edges[edges.length >> 1]!;
+      const least = Math.max(...all.slice(0, i).flat().flatMap((a) => (line.some((b) => faces(a, b)) ? at.get(a.id)![axis] + a[size] + GAP : [])));
+      for (const b of line) at.get(b.id)![axis] = now - least <= NEARLY ? least : now;
+    });
   };
+  // Side by side are those of one row, and those that share more of their height than of their width. The others are above each other.
+  settle(cols, "x", "w", (a, b) => rows.some((row) => row.includes(a) && row.includes(b)) || (overlap(a, b, "y", "h") > 0 && overlap(a, b, "y", "h") >= overlap(a, b, "x", "w")));
+  settle(rows, "y", "h", (a, b) => overlap(at.get(a.id)!, at.get(b.id)!, "x", "w") > -GAP);
+  return some.map((b) => at.get(b.id)!);
 }
-/** Blocks in their rows and columns, edge to edge with one gap between them, in the box `r`. */
-function lined(some: Block[], r?: Rect, least: Record<string, Size> = {}): Record<string, Rect> {
-  if (!some.length) return {};
-  const { node, w, h } = rows(some);
-  const box = r ?? { ...around(some)!, w, h };
-  const { at } = layout(node, box.w + GAP - 1, box.h + GAP - 1, (l) => least[l.id] ?? [LEAST[0] + GAP, LEAST[1] + GAP]);
-  return Object.fromEntries(Object.entries(at).map(([id, c]) => [id, { x: Math.round(box.x + c.x), y: Math.round(box.y + c.y), w: c.w + 1 - GAP, h: c.h + 1 - GAP }]));
-}
-/** Edges in line and nothing on top of anything, with everything about where it was. Areas are in order inside too. */
+const PLACE = "place ";
+/** Edges in line and nothing on top of anything, with everything about where it was and as large as it was. Areas are in order inside too. */
 export function straighten(free: Free): Free {
+  // What has moved may nearly agree with something else, so it goes on until nothing moves. Once or twice is usual.
+  for (let i = 0; i < 20; i++) {
+    const now = straighter(free);
+    if (JSON.stringify(now) === JSON.stringify(free)) break;
+    free = now;
+  }
+  return free;
+}
+function straighter(free: Free): Free {
   const blocks = (ids: string[]): Block[] => ids.flatMap((id) => (free.at[id] ? [{ ...free.at[id]!, id }] : []));
-  const least: Record<string, Size> = {};
-  const outer: Block[] = free.areas.map((a) => {
-    const mine = blocks(a.has);
-    const { w, h } = mine.length ? rows(mine) : { w: a.w - 2 * MARGIN, h: a.h - 2 * MARGIN };
-    least[a.id] = [w + 2 * MARGIN + GAP, h + 2 * MARGIN + TAB + GAP];
-    return { id: a.id, x: a.x, y: a.y - TAB, w: w + 2 * MARGIN, h: h + 2 * MARGIN + TAB };
+  // A frame that is nearly around what is in it is so exactly.
+  const near = (at: number, to: number, out: 1 | -1) => ((to - at) * out > -NEARLY ? to : at);
+  const inner = new Map(free.areas.map((a) => [a.id, lined(blocks(a.has))]));
+  const outer = free.areas.map((a): Block => {
+    const has = around(inner.get(a.id)!);
+    const { x, y, w, h } = has ? grown(has, MARGIN) : a;
+    const [left, top] = [near(a.x, x, -1), near(a.y, y, -1)];
+    return { ...whole({ ...a, x: left, y: top, w: near(a.x + a.w, x + w, 1) - left, h: near(a.y + a.h, y + h, 1) - top }), id: PLACE + a.id };
   });
   const owned = new Set(free.areas.flatMap((a) => a.has));
-  const laid = lined([...outer, ...blocks(Object.keys(free.at).filter((id) => !owned.has(id)))], undefined, least);
+  const laid = new Map(lined([...outer, ...blocks(Object.keys(free.at).filter((id) => !owned.has(id)))]).map((b) => [b.id, b]));
   const areas = free.areas.map((a) => {
-    const r = laid[a.id]!;
+    const r = laid.get(PLACE + a.id)!;
+    const from = outer.find((o) => o.id === r.id)!;
+    for (const b of inner.get(a.id)!) laid.set(b.id, { ...b, x: b.x + r.x - from.x, y: b.y + r.y - from.y });
     return { ...a, x: r.x, y: r.y + TAB, w: r.w, h: r.h - TAB };
   });
-  for (const a of areas) Object.assign(laid, lined(blocks(a.has), grown(a, -MARGIN)));
-  return { at: Object.fromEntries(Object.entries(free.at).map(([id, p]) => [id, { ...p, ...laid[id] }])), areas };
+  return { at: Object.fromEntries(Object.entries(free.at).map(([id, p]) => {
+    const { x, y, w, h } = laid.get(id)!;
+    return [id, { ...p, x, y, w, h }];
+  })), areas };
 }

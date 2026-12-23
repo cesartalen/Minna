@@ -10,10 +10,10 @@
   import { bestSpot, drop, leaves, shown, type Rect } from "../page/tree.ts";
   import { app, changePage, leaf, remember, say, uid } from "../state.svelte.ts";
   import type { Json, Leaf, Page } from "../types.ts";
-  import { Writing } from "../write/writing.svelte.ts";
-  import { here } from "./here.ts";
+  import { begin } from "./here.ts";
   import * as wall from "./wall.ts";
-  import type { Area, Free, Guide, Sides, View } from "./wall.ts";
+  import { Looking, STEPS } from "./view.svelte.ts";
+  import type { Area, Free, Guide, Sides } from "./wall.ts";
 
   let { page }: { page: Page } = $props();
   let W = $state(0);
@@ -26,30 +26,36 @@
   const all = $derived(leaves(page.root));
   const byId = $derived(new Map(all.map((l) => [l.id, l])));
 
+  /** The next press begins the frame of a place. */
+  let placing = $state(false);
+  /** The area whose name is being written. */
+  let naming = $state.raw("");
+
   // ---------------------------------------------------------------- where everything lies
 
-  /** Where one looks, kept without undo. */
-  const key = untrack(() => `wall/${page.id}`);
-  const seen = $derived(app.remembered[key] as unknown as View | undefined);
   const base = $derived(wall.kept((page.data?.free as unknown as Free | undefined) ?? { at: {}, areas: [] }, new Set(byId.keys())));
   /** The wall while something is pulled. It is committed once, on release. */
   let hold = $state.raw<Free | null>(null);
   const free = $derived(hold ?? base);
 
-  let view = $state.raw<View>(untrack(() => seen) ?? { x: 0, y: 0, zoom: 1 });
-  /** How close the sheets are set. While zooming they are only pictures of that, and are set again at rest. */
-  let drawn = $state.raw(untrack(() => view.zoom));
-  const rects = $derived(
-    Object.fromEntries(
-      all.flatMap((l) => {
-        const p = free.at[l.id];
-        if (!p || l.id === open.fill) return [];
-        const [x, y] = [Math.round(p.x * drawn), Math.round(p.y * drawn)];
-        const h = shut.has(l.id) ? head() : Math.round((p.y + p.h) * drawn) - y;
-        return [[l.id, { x, y, w: Math.round((p.x + p.w) * drawn) - x, h, z: p.z }]];
-      }),
-    ),
-  );
+  const look = new Looking(untrack(() => page.id), () => room, () => wall.extent(base));
+  const view = $derived(look.now);
+  const drawn = $derived(look.drawn);
+  /** The same object for a sheet that lies as it did, so that only what moves is drawn again. */
+  let before_: Record<string, Rect & { z: number }> = {};
+  const rects = $derived.by(() => {
+    const now: typeof before_ = {};
+    for (const l of all) {
+      const p = free.at[l.id];
+      if (!p || l.id === open.fill) continue;
+      const [x, y] = [Math.round(p.x * drawn), Math.round(p.y * drawn)];
+      const h = shut.has(l.id) ? head() : Math.round((p.y + p.h) * drawn) - y;
+      const r = { x, y, w: Math.round((p.x + p.w) * drawn) - x, h, z: p.z };
+      const was = before_[l.id];
+      now[l.id] = was && was.x === r.x && was.y === r.y && was.w === r.w && was.h === r.h && was.z === r.z ? was : r;
+    }
+    return (before_ = now);
+  });
   /** With "Only these": the sheets without any of them are just their headings. */
   const shut = $derived.by(() => {
     const { pick } = app;
@@ -57,7 +63,10 @@
     return new Set(pick?.only ? all.filter(none).map((l) => l.id) : []);
   });
 
+  /** What was pulled lies there already, and need not glide. */
+  let lies = false;
   const commit = (what: string, to: Free) => {
+    if (hold) lies = true;
     changePage(what, (p) => void ((p.data ??= {}).free = to as unknown as Json));
     hold = null;
   };
@@ -71,9 +80,9 @@
       const begins = !Object.keys(base.at).length && !base.areas.length;
       let next = base;
       if (begins) next = wall.put(base, all.length === 1 ? { [all[0]!.id]: { x: 0, y: 0, w: size(all[0]!)[0], h: size(all[0]!)[1] } } : wall.first(page.root, [W, H - 52]));
-      else for (const l of fresh) next = wall.put(next, { [l.id]: wall.spot(next, size(l), window_()) });
-      if (begins) view = wall.centred(view, wall.extent(next), room);
-      else go(wall.shows(view, next.at[fresh[0]!.id]!, room));
+      else for (const l of fresh) next = wall.put(next, { [l.id]: wall.spot(next, size(l), look.window) });
+      if (begins) look.now = wall.centred(view, wall.extent(next), room);
+      else look.show(next.at[fresh[0]!.id]!);
       commit("", next);
     });
   });
@@ -84,82 +93,20 @@
 
   // ---------------------------------------------------------------- looking around
 
-  const window_ = (): Rect => ({ x: view.x, y: view.y, w: room[0] / view.zoom, h: room[1] / view.zoom });
-  /** The point on the wall under the pointer. */
-  function point(e: { clientX: number; clientY: number }) {
-    const r = box.getBoundingClientRect();
-    return { x: view.x + (e.clientX - r.x) / view.zoom, y: view.y + (e.clientY - r.y) / view.zoom };
-  }
-  let glides = $state(false);
   let settles = $state(false);
-  let resting: ReturnType<typeof setTimeout> | undefined;
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-  /** Sets the sheets again at the new distance, and remembers where one looks. */
-  function rest() {
-    glides = false;
-    drawn = view.zoom;
-    remember(key, view as unknown as Json);
-  }
-  const soon = (ms: number) => {
-    clearTimeout(resting);
-    resting = setTimeout(rest, ms);
-  };
-  $effect(() => () => {
-    if (untrack(() => view !== seen)) rest();
-    clearTimeout(resting);
-  });
-  function go(to: View) {
-    if (to.x === view.x && to.y === view.y && to.zoom === view.zoom) return;
-    glides = !calm;
-    view = to;
-    soon(calm ? 0 : 300);
-  }
-  const zoomTo = (zoom: number) => go(wall.centred(wall.zoomed(view, zoom, [room[0] / 2, room[1] / 2]), wall.extent(base), room));
-  const STEPS = [0.15, 0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2];
-  const closer = (way: 1 | -1) => zoomTo((way > 0 ? STEPS.find((s) => s > view.zoom + 0.01) : STEPS.findLast((s) => s < view.zoom - 0.01)) ?? view.zoom);
-  function seeAll() {
-    const some = wall.extent(base);
-    if (some) go(wall.seeAll(some, room));
-  }
-
-  /** Something in a sheet that can still roll that way takes the wheel. */
-  function rolls(e: WheelEvent) {
-    for (let el = e.target as Element | null; el && el !== box; el = el.parentElement) {
-      const [x, y] = [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight];
-      if (x < 1 && y < 1) continue;
-      const { overflowX, overflowY } = getComputedStyle(el);
-      if ((e.deltaY && y >= 1 && /auto|scroll/.test(overflowY)) || (e.deltaX && x >= 1 && /auto|scroll/.test(overflowX))) return true;
-    }
-    return false;
-  }
-  function onwheel(e: WheelEvent) {
-    if (!e.ctrlKey && rolls(e)) return;
-    e.preventDefault();
-    glides = false;
-    const everything = wall.extent(base);
-    if (e.ctrlKey) {
-      const r = box.getBoundingClientRect();
-      const to = wall.zoomed(view, view.zoom * Math.exp(-e.deltaY / 500), [e.clientX - r.x, e.clientY - r.y]);
-      view = to.zoom < view.zoom ? wall.centred(to, everything, room) : wall.held(to, everything, room);
-    } else view = wall.held({ ...view, x: view.x + e.deltaX / view.zoom, y: view.y + e.deltaY / view.zoom }, everything, room);
-    soon(140);
-  }
-  const wheel = (el: HTMLElement) => {
-    el.addEventListener("wheel", onwheel, { passive: false });
-    return () => el.removeEventListener("wheel", onwheel);
-  };
+  $effect(() => look.rest);
   let before = "";
   $effect(() => {
     const size = `${W} ${H}`;
-    if (W && H && size !== before) untrack(() => (view = before === "" ? wall.held(view, wall.extent(base), room) : wall.centred(view, wall.extent(base), room)));
+    if (W && H && size !== before) untrack(() => (look.now = (before === "" ? wall.held : wall.centred)(view, wall.extent(base), room)));
     before = size;
   });
   // What changes places by itself, as when tidying up or undoing, glides there.
   let was: Free | undefined;
   $effect.pre(() => {
     const now = base;
-    if (was && was !== now) {
+    if (lies) lies = false;
+    else if (was && was !== now) {
       settles = true;
       const timer = setTimeout(() => (settles = false), 350);
       was = now;
@@ -177,41 +124,65 @@
   /** The area that what is pulled would join. */
   let into = $state.raw("");
 
-  /** Follows a pull in the wall's own measure. Near the edges the wall rolls along. `end` tells whether anything moved. */
-  function follow(e: PointerEvent, move: (dx: number, dy: number, e: PointerEvent) => void, end: (moved: boolean, ok: boolean) => void, rolls = true) {
+  /** Ends the pull that is going on, and nothing has moved. */
+  let letGo: (() => void) | undefined;
+  /** The click that comes after a pull is not a press. */
+  let dragged = false;
+  /** How fast the wall rolls, in pixels a millisecond, when somebody pulls at its very edge, or past it: slowly at first, so that a slip does not lose the place. */
+  const EDGE = 6;
+  const speed = (past: number, since: number) => (past <= 0 ? 0 : Math.min(1.2, 0.15 + past / 80) * Math.min(1, since / 500));
+
+  /** Follows a pull in the wall's own measure. At the edges the wall rolls along. `end` tells whether anything moved. */
+  function follow(e: PointerEvent, move: (dx: number, dy: number, e: PointerEvent) => void, end: (moved: boolean, ok: boolean) => void) {
     e.preventDefault();
-    const from = point(e);
+    const from = look.point(e);
     let last = e;
     let moved = false;
     let frame = 0;
+    let since = 0;
+    let then = 0;
     const step = () => {
-      const to = point(last);
+      const to = look.point(last);
       move(to.x - from.x, to.y - from.y, last);
     };
-    const roll = () => {
-      const r = box.getBoundingClientRect();
-      const by = (at: number, size: number) => (at < 24 ? -10 : at > size - 24 ? 10 : 0) / view.zoom;
-      const [x, y] = [by(last.clientX - r.x, room[0]), by(last.clientY - r.y, H)];
-      if (x || y) {
-        view = { ...view, x: view.x + x, y: view.y + y };
+    /** How far past each edge: left, top, right, bottom. */
+    const past = (e: PointerEvent) => {
+      const [x, y] = look.inside(e);
+      return [EDGE - x, EDGE - y, x - room[0] + EDGE, y - H + EDGE];
+    };
+    // Whoever takes hold of something by the edge is not asking to go there.
+    const near = past(e).map((by) => by > -30);
+    const roll = (now: number) => {
+      const by = past(last).map((d, i) => {
+        if (d < -30) near[i] = false;
+        return near[i] ? 0 : d;
+      });
+      if (by.some((d) => d > 0)) {
+        since ||= now;
+        const [left, top, right, bottom] = by.map((d) => speed(d, now - since) * Math.min(50, now - then)) as [number, number, number, number];
+        look.now = { ...look.now, x: look.now.x + (right - left) / look.now.zoom, y: look.now.y + (bottom - top) / look.now.zoom };
         step();
-      }
+      } else since = 0;
+      then = now;
       frame = requestAnimationFrame(roll);
     };
-    glides = false;
+    look.glides = false;
+    letGo = () => dispatchEvent(new PointerEvent("pointercancel", { pointerId: e.pointerId }));
     pull(
       e,
       (now) => {
         last = now;
         if (!moved && Math.hypot(now.clientX - e.clientX, now.clientY - e.clientY) < 5) return;
-        if (!moved && rolls) frame = requestAnimationFrame(roll);
+        if (!moved) frame = requestAnimationFrame(roll);
         moved = true;
         step();
       },
       (ok) => {
         cancelAnimationFrame(frame);
+        letGo = undefined;
+        dragged = moved;
         [guides, chip, active, into] = [[], null, "", ""];
-        if (moved) soon(0);
+        if (moved) look.soon(0);
         end(moved, ok);
       },
     );
@@ -229,13 +200,31 @@
   }
 
   /** Too small to use: all of it is a handle, and a click comes closer. */
-  const tiny = (r: Rect) => r.w < 110 || r.h < head() + 34;
+  const tiny = (id: string) => {
+    const { w, h } = rects[id]!;
+    return !shut.has(id) && (drawn < 0.75 ? w < 170 || h < 130 : w < 110 || h < head() + 34);
+  };
+  /** So far outside the window that it can wait. */
+  const away = (id: string) => {
+    const { x, y, w, h } = look.window;
+    return !!free.at[id] && wall.apart(free.at[id]!, { x, y, w, h }, 160 / view.zoom);
+  };
+  /** From afar the wall is a map: papers with their names, and the places as signs over them. */
+  const afar = $derived(drawn < 0.45);
+  /** How large a name can be there, and in how many lines. None at all rather than a piece of one. */
+  const fitted = (text: string, w: number, h: number, most: number) => {
+    const long = Math.max(...text.split(/\s+/).map((word) => word.length));
+    const size = Math.round(Math.max(11, Math.min(most, h * 0.36, (w - 12) / (long * 0.48))));
+    return { size, lines: Math.min(4, Math.floor((h - 8) / (size * 1.06))) };
+  };
   const outside = (e: PointerEvent) => {
-    const r = box.getBoundingClientRect();
-    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    const [x, y] = look.inside(e);
+    return x < 0 || x > W || y < 0 || y > H;
   };
   /** A heading pulled off the wall is held like anything else, so that it can be let go of on another page. */
   let handing = false;
+  /** Where in the sheet it was taken hold of, so that it is held there also when it comes back. */
+  let grab = { id: "", x: 120, y: 24 };
   function handOver(e: PointerEvent, id: string) {
     const as: PointerEventInit = { bubbles: true, cancelable: true, pointerId: e.pointerId, pointerType: e.pointerType, isPrimary: true, clientX: e.clientX, clientY: e.clientY };
     dispatchEvent(new PointerEvent("pointercancel", as));
@@ -250,6 +239,8 @@
     if (!start) return;
     const from = base;
     const others = edges(id);
+    const on = look.point(e);
+    grab = { id, x: on.x - start.x, y: on.y - start.y };
     follow(
       e,
       (dx, dy, now) => {
@@ -270,14 +261,15 @@
         chip = { ...at, text: called ?? `${r.w} by ${r.h}` };
       },
       (moved, ok) => {
-        if (!moved && ok && tiny(rects[id] ?? start)) go(wall.centred(wall.zoomed(view, 1, [e.clientX - box.getBoundingClientRect().x, e.clientY - box.getBoundingClientRect().y]), wall.extent(base), room));
-        if (moved && ok && hold) commit(`${sides === wall.ALL ? "Moving" : "Sizing"} ${name(id)}`, hold);
+        if (!moved && ok && rects[id] && tiny(id)) look.zoomTo(1, look.inside(e));
+        if (moved && ok && hold && byId.has(id)) commit(`${sides === wall.ALL ? "Moving" : "Sizing"} ${name(id)}`, hold);
         else hold = null;
       },
     );
   }
-  function pullArea(e: PointerEvent, a: Area, sizes = false) {
-    if (e.button) return;
+  function pullArea(e: PointerEvent, a: Area, by: "tab" | "frame" | "corner") {
+    if (e.button || !e.isPrimary) return;
+    const sizes = by === "corner";
     const from = base;
     const others = edges(a.id, a.has);
     follow(
@@ -291,28 +283,43 @@
       (moved, ok) => {
         if (moved && ok && hold) commit(`${sizes ? "Sizing" : "Moving"} ${a.name || "a place"}`, hold);
         else hold = null;
-        // The whole tab is a handle, and a click on it renames.
-        if (!moved && ok && !sizes) naming = a.id;
+        // The whole tab is a handle, and a click on it renames. A click elsewhere in the place means nothing.
+        if (!moved && ok && by === "tab") naming = a.id;
       },
     );
   }
 
   function onpointerdown(e: PointerEvent) {
     if (handing) return;
+    dragged = false;
     const on = e.target as Element;
+    if (!e.isPrimary) {
+      // A second finger beside one that pulls the wall comes closer. Beside one that holds something it is ignored.
+      e.preventDefault();
+      if (!panned) return;
+      const one = panned;
+      panned = undefined;
+      return look.pinch(one, e, () => (pans = false));
+    }
     if (e.button === 1 || (!e.button && !placing && (on === box || on === layer))) {
       const from = view;
       quiet = true;
       box.focus({ preventScroll: true });
       pans = true;
       e.preventDefault();
-      const all = wall.extent(base);
+      panned = e;
       pull(
         e,
-        (now) => (view = wall.held({ ...from, x: from.x - (now.clientX - e.clientX) / from.zoom, y: from.y - (now.clientY - e.clientY) / from.zoom }, all, room)),
+        (now) => {
+          if (!panned) return;
+          panned = now;
+          look.now = look.roll(e.clientX - now.clientX, e.clientY - now.clientY, from);
+        },
         () => {
+          if (!panned) return;
+          panned = undefined;
           pans = false;
-          soon(0);
+          look.soon(0);
         },
       );
     } else if (placing && !e.button) pullFrame(e);
@@ -321,7 +328,7 @@
       const side = on.closest<HTMLElement>("[data-side]")?.dataset.side;
       const grip = on.closest<HTMLElement>("[data-drag]");
       if (id && side) pullSheet(e, id, SIDES[side]!);
-      else if (id && on.matches(".whole")) pullSheet(e, id, wall.ALL);
+      else if (id && on.closest(".whole")) pullSheet(e, id, wall.ALL);
       else if (id && grip?.dataset.drag === `leaf:${id}` && !on.closest("button")) {
         // The keys go on from here, but the ring waits for them.
         quiet = true;
@@ -330,6 +337,8 @@
       }
     }
   }
+  /** The finger or button that pulls the wall itself. */
+  let panned: PointerEvent | undefined;
   let layer: HTMLElement;
   let pans = $state(false);
   let quiet = $state(false);
@@ -340,54 +349,70 @@
 
   /** A press on a sheet that lies under another brings it up. Not worth an undo step. */
   function onclick(e: MouseEvent) {
-    const id = (e.target as Element).closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
+    const id = !dragged && (e.target as Element).closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
     const p = id && base.at[id];
-    if (p && Object.values(base.at).some((o) => o.z > p.z && !wall.apart(o, p, 0))) commit("", { ...base, at: { ...base.at, [id]: { ...p, z: wall.top(base.at) + 1 } } });
+    if (p && Object.values(base.at).some((o) => o.z > p.z && !wall.apart(o, p, 0))) commit("", wall.raise(base, id));
   }
 
-  /** A double click where nothing lies begins a note there. */
-  function ondblclick(e: MouseEvent) {
-    if (e.target !== box && e.target !== layer && !(e.target as Element).matches(".area, .empty")) return;
-    const { x, y } = point(e);
+  const NOTE: [number, number] = [400, 340];
+  /** A new note at that point on the wall, in the place `into` if there is one there. */
+  function write(x: number, y: number, into?: string) {
     const sheet = { id: uid(), form: "here" };
     const l = leaf(sheet);
-    here.set(sheet.id, new Writing(null, { text: "" }));
-    const at = { x: Math.round(x - 20), y: Math.round(y - 20), w: 400, h: 340 };
+    begin(sheet.id);
+    const at = { x: Math.round(x), y: Math.round(y), w: NOTE[0], h: NOTE[1] };
     changePage("Writing on the wall", (p) => {
       p.root = bestSpot(p.root, l, [W, H], undefined, least);
-      (p.data ??= {}).free = wall.put(base, { [l.id]: at }) as unknown as Json;
+      const next = wall.put(base, { [l.id]: at }, into);
+      (p.data ??= {}).free = (into ? wall.parted(next, into, base.areas.find((a) => a.id === into)) : next) as unknown as Json;
     });
-    go(wall.shows(view.zoom < 0.8 ? wall.zoomed(view, 1, [e.clientX - box.getBoundingClientRect().x, e.clientY - box.getBoundingClientRect().y]) : view, at, room));
+    if (!app.remembered[WROTE]) remember(WROTE, true);
+    // Close enough to read what one writes.
+    if (view.zoom < 0.8) look.set(wall.zoomed(view, 1, [(x - view.x) * view.zoom, (y - view.y) * view.zoom]));
+    look.show(at);
+  }
+  /** Nothing lies where the line is said. */
+  const clear = $derived.by(() => {
+    const line = { x: view.x, y: view.y + (H - 60) / view.zoom, w: 430 / view.zoom, h: 60 / view.zoom };
+    return [...Object.values(free.at), ...free.areas].every((r) => wall.apart(r, line, 0));
+  });
+  /** Said until somebody has done it once, and on a wall that is nearly empty. */
+  const WROTE = "wall wrote";
+  const hint = $derived(!app.message && !naming && !placing && W > 700 && (all.length < 3 || !app.remembered[WROTE]) && clear);
+  /** A double click where nothing lies begins a note there. */
+  function ondblclick(e: MouseEvent) {
+    const on = e.target as HTMLElement;
+    if (e.button || (on !== box && on !== layer && !on.matches(".area") && (!on.closest(".empty") || on.closest("button")))) return;
+    const { x, y } = look.point(e);
+    write(x - 20, y - 20, on.dataset.frame);
   }
 
   // ---------------------------------------------------------------- places with a name
 
-  let placing = $state(false);
-  /** The area whose name is being written. */
-  let naming = $state.raw("");
   /** The sheet the keyboard was in last. */
   let lately = "";
 
   function place(e: MouseEvent) {
     placing = !placing && e.detail > 0;
-    if (placing) say("Pull a frame around the things that belong together.");
+    if (!placing) app.message = null;
+    else say("Pull a frame around the things that belong together.");
     if (e.detail) return;
     // From the keyboard: around the sheet one was in, or in the middle.
     const p = base.at[lately];
     const [w, h] = [720, 460];
-    const { x, y } = wall.spot(base, [w, h], window_());
+    const { x, y } = wall.spot(base, [w, h], look.window);
     newArea(p && !base.areas.some((a) => a.has.includes(lately)) ? p : { x, y, w, h });
   }
   function newArea(r: Rect) {
     const id = uid();
-    commit("Making a place", wall.parted(wall.frame(base, id, r), id));
+    const next = wall.parted(wall.frame(base, id, r), id);
+    commit("Making a place", next);
     naming = id;
-    const made = base.areas.find((a) => a.id === id);
-    if (made) go(wall.shows(view, wall.whole(made), room));
+    look.showAll(wall.whole(next.areas.find((a) => a.id === id)!));
   }
   function pullFrame(e: PointerEvent) {
     const from = base;
-    const { x, y } = point(e);
+    const { x, y } = look.point(e);
     let r: Rect | undefined;
     follow(
       e,
@@ -398,6 +423,7 @@
       (_, ok) => {
         hold = null;
         placing = false;
+        app.message = null;
         // A plain click gives an ordinary size.
         if (ok) newArea(r && r.w > 60 && r.h > 60 ? r : { x: Math.round(x), y: Math.round(y), w: 720, h: 460 });
       },
@@ -418,7 +444,7 @@
     const to = wall.straighten(base);
     commit("Tidying up the wall", to);
     const some = wall.extent(to);
-    if (some) go(wall.centred(view, some, room));
+    if (some) look.go(wall.centred(view, some, room));
   }
 
   // ---------------------------------------------------------------- the keyboard
@@ -440,16 +466,32 @@
       else if (area) hold = moves ? wall.moveArea(free, area.id, dx, dy) : wall.sizeArea(free, area.id, area.w + dx, area.h + dy);
       nudged = `${moves ? "Moving" : "Sizing"} ${id ? name(id) : area!.name || "a place"}`;
       const now = id ? hold?.at[id] : hold?.areas.find((a) => a.id === area!.id);
-      if (now) go(wall.shows(view, now, room));
+      if (now) look.show(now);
     } else if (e.ctrlKey || e.altKey || e.metaKey) return;
-    else if (e.key === "Escape" && placing) placing = false;
-    else if (e.key === "+" || e.key === "=") closer(1);
-    else if (e.key === "-") closer(-1);
-    else if (e.key === "0") zoomTo(1);
+    else if (e.key === "+" || e.key === "=") look.closer(1);
+    else if (e.key === "-") look.closer(-1);
+    else if (e.key === "0") look.zoomTo(1);
+    else if (on === box && e.key === "Enter") {
+      const { x, y } = wall.spot(base, NOTE, look.window);
+      write(x, y);
+    }
     else if (area && (e.key === "Delete" || e.key === "Backspace")) remove(area);
-    else if (on === box && (dx || dy)) go(wall.held({ ...view, x: view.x + (dx * 6) / view.zoom, y: view.y + (dy * 6) / view.zoom }, wall.extent(base), room));
+    else if (on === box && (dx || dy)) look.go(look.roll(dx * 6, dy * 6));
     else return;
     e.preventDefault();
+  }
+  /** Before anybody else hears of it. */
+  function onkey(e: KeyboardEvent) {
+    quiet = false;
+    // While something is held the keyboard could only take it away. Alt keeps edges from holding on, and Escape is heard by the pull.
+    if (letGo && !["Alt", "Shift", "Control", "Meta", "Escape"].includes(e.key)) letGo();
+    else if (e.key === "Escape" && placing && !letGo) {
+      placing = false;
+      app.message = null;
+    }
+    else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
   }
   function settle() {
     if (nudged && hold) commit(nudged, hold);
@@ -462,11 +504,14 @@
     const id = on.closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
     if (id) lately = id;
     if (pressed || on === box || !on.matches(":focus-visible")) return;
-    const p = id && on.matches("[data-drag]") && base.at[id];
-    const r = on.getBoundingClientRect();
-    const to = p || { ...point({ clientX: r.x, clientY: r.y }), w: r.width / view.zoom, h: r.height / view.zoom };
-    const { x, y, w, h } = window_();
-    if (to.x < x || to.y < y || to.x + to.w > x + w || to.y + to.h > y + h) go(wall.shows(view, to, room));
+    // Reckoned from what it is in, whose place is known also while it glides there.
+    const area = base.areas.find((a) => a.id === on.closest<HTMLElement>("[data-area]")?.dataset.area);
+    const p = area ? wall.whole(area) : id && base.at[id];
+    const [r, all] = [on, on.closest("[data-leaf]") ?? on].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
+    if (!p) return;
+    const to = area || on.matches("[data-drag]") ? p : { x: p.x + (r.x - all.x) / view.zoom, y: p.y + (r.y - all.y) / view.zoom, w: r.width / view.zoom, h: r.height / view.zoom };
+    const { x, y, w, h } = look.window;
+    if (to.x < x || to.y < y || to.x + to.w > x + w || to.y + to.h > y + h) look.show(to);
   }
 
   // ---------------------------------------------------------------- letting go of something from elsewhere
@@ -477,13 +522,14 @@
     if (open.fill || (open.beside && x > box.getBoundingClientRect().x + room[0])) return null;
     if (!root) return null;
     const some = leaves(root);
-    const at = point({ clientX: x, clientY: y });
+    const at = look.point({ clientX: x, clientY: y });
     const [w, h] = size(some[0]!);
     // A sheet that is here already keeps its size.
     const sizes: Record<string, Rect> = some.length > 1 ? wall.first(root, [960, 680]) : { [some[0]!.id]: base.at[some[0]!.id] ?? { x: 0, y: 0, w, h } };
     const all = wall.around(Object.values(sizes))!;
     const others = edges(held.sheet ? "" : (held.from ?? ""));
-    const r = lined({ x: Math.round(at.x - 120 / view.zoom), y: Math.round(at.y - 24 / view.zoom), w: all.w, h: all.h }, others, wall.ALL, { altKey: false });
+    const by = held.from && held.from === grab.id && !held.sheet ? grab : { x: 120 / view.zoom, y: 24 / view.zoom };
+    const r = lined({ x: Math.round(at.x - by.x), y: Math.round(at.y - by.y), w: all.w, h: all.h }, others, wall.ALL, { altKey: false });
     const key = [r.x, r.y, view.x, view.y, view.zoom].join();
     if (last?.held === held && last.key === key) return last.drop;
     const into = wall.areaAt(base.areas, r);
@@ -506,7 +552,7 @@
             if (!had) p.root = bestSpot(held.sheet ? drop(p.root, held.sheet) : p.root, root, [W, H], undefined, least);
             (p.data ??= {}).free = to as unknown as Json;
           });
-          go(wall.shows(view, r, room));
+          look.show(r);
           flash(some[0]!.id);
         },
       },
@@ -519,16 +565,22 @@
 
   // The dots keep their distance from each other as one goes further away.
   const dots = $derived(24 * view.zoom * 2 ** Math.max(0, Math.ceil(Math.log2(14 / (24 * view.zoom)))));
-  const tab = $derived(Math.max(15, Math.min(28, 28 * drawn)));
+  /** The sign of a place. It stands on the frame, and from afar in the room between what is above and the first sheet in the place. */
+  const sign = (a: Area) => {
+    const w = a.w * drawn;
+    const free = (wall.GAP + wall.TAB + wall.MARGIN) * drawn;
+    const size = afar ? Math.max(11, Math.min(24, free / 1.15, (w - 8) / ((a.name || "Name this place").length * 0.5))) : Math.max(20, Math.min(28, 28 * drawn));
+    return { size, w, x: a.x * drawn, y: a.y * drawn + (afar ? wall.MARGIN * drawn - size * 1.15 : -size * 1.4) };
+  };
 </script>
 
-<svelte:window onkeydowncapture={() => (quiet = false)} onkeyup={(e) => !e.altKey && settle()} onblur={settle} onpointerdowncapture={() => (pressed = true)} onpointerup={() => setTimeout(() => (pressed = false))} onpointercancel={() => (pressed = false)} />
+<svelte:window onkeydowncapture={onkey} onkeyup={(e) => !e.altKey && settle()} onblur={settle} onpointerdowncapture={() => (pressed = true)} onpointerup={() => setTimeout(() => (pressed = false))} onpointercancel={() => (pressed = false)} />
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
 <div
-  class={["stage", { placing, pans, glides, settles, quiet }]}
+  class={["stage", { placing, pans, glides: look.glides, settles, quiet }]}
   role="group"
-  aria-label="The wall. Arrows move it, plus and minus change how close it is"
+  aria-label="The wall. Arrows move it, plus and minus change how close it is, Enter begins a note"
   tabindex="0"
   bind:this={box}
   bind:clientWidth={W}
@@ -541,24 +593,26 @@
   {onkeydown}
   {onfocusin}
   onfocusout={settle}
-  {@attach wheel}
+  {@attach look.wheel}
   {@attach target(over)}
 >
   {#if W && !page.root && !base.areas.length && !drag.held}<div class="empty"><Empty {page} /></div>{/if}
   <div class="layer" bind:this={layer} style:transform="translate({Math.round(-view.x * view.zoom)}px, {Math.round(-view.y * view.zoom)}px) scale({view.zoom / drawn})">
     <Thread {rects} loose />
     {#each free.areas as a (a.id)}
+      {const s = $derived(sign(a))}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class={["area", { active: active === a.id || a.id === "new", into: into === a.id }]}
         style:transform="translate({a.x * drawn}px, {a.y * drawn}px)" style:width="{a.w * drawn}px" style:height="{a.h * drawn}px"
-        onpointerdown={(e) => !placing && pullArea(e, a)}
+        data-frame={a.id}
+        onpointerdown={(e) => !placing && pullArea(e, a, "frame")}
       >
-        <i class="corner" onpointerdown={(e) => { e.stopPropagation(); pullArea(e, a, true); }}></i>
+        <i class="corner" onpointerdown={(e) => { if (placing) return; e.stopPropagation(); pullArea(e, a, "corner"); }}></i>
       </div>
       <div
-        class="tab" data-area={a.id}
-        style:transform="translate({a.x * drawn}px, {a.y * drawn - tab * 1.4}px)" style:font-size="{tab}px" style:max-width="{a.w * drawn}px"
+        class={["tab", { afar }]} data-area={a.id}
+        style:transform="translate({s.x}px, {s.y}px)" style:font-size="{s.size}px" style:max-width="{s.w}px"
       >
         {#if naming === a.id}
           <input
@@ -576,16 +630,23 @@
             onblur={(e) => rename(a, e.currentTarget.value)}
           />
         {:else}
-          <button class="name" title="Drag to move it with all that is in it. Click to rename" onpointerdown={(e) => pullArea(e, a)} onclick={(e) => { if (!e.detail) naming = a.id; }}>{a.name || "Name this place"}</button>
+          <button class="name" title="Drag to move it with all that is in it. Click to rename" onpointerdown={(e) => pullArea(e, a, "tab")} onclick={(e) => { if (!e.detail) naming = a.id; }}>{a.name || "Name this place"}</button>
           <button class="tool sq" title="Take away the place, keep what is in it" aria-label="Take away the place {a.name}" onclick={() => remove(a)}><Icon of="close" /></button>
         {/if}
       </div>
     {/each}
     {#each all as l (l.id)}
       {#if rects[l.id]}
-        <Sheet leaf={l} at={rects[l.id]!}>
+        <Sheet leaf={l} at={rects[l.id]!} unseen={tiny(l.id) || away(l.id)}>
           {#each Object.keys(SIDES) as side (side)}<i class="side {side}" data-side={side}></i>{/each}
-          {#if tiny(rects[l.id]!)}<span class="whole" title="{name(l.id)}. Click to come closer">{rects[l.id]!.w > 40 ? name(l.id) : ""}</span>{/if}
+          {#if tiny(l.id)}
+            {const n = $derived(fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h, 24))}
+            <span class="whole" title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
+              {#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={n.lines}>{name(l.id)}</b>{/if}<i></i>
+            </span>
+          {:else if drawn < 0.75 && formOf(shown(l))?.id === "note"}
+            <i class="named" hidden></i>
+          {/if}
         </Sheet>
       {/if}
     {/each}
@@ -605,12 +666,13 @@
     <button class="tool" aria-pressed={placing} title="Pull a frame around what belongs together" onclick={place}>Name a place</button>
     <button class="tool" title="Line everything up, about where it is" onclick={tidyUp}>Tidy up</button>
     <i></i>
-    <button class="tool sq" aria-label="Smaller" title="Smaller (Ctrl and wheel, or -)" disabled={view.zoom <= STEPS[0]!} onclick={() => closer(-1)}><Icon of="minus" /></button>
-    <button class="tool percent" aria-label="{Math.round(view.zoom * 100)} percent. Back to full size" title="Back to full size (0)" onclick={() => zoomTo(1)}>{Math.round(view.zoom * 100)}%</button>
-    <button class="tool sq" aria-label="Larger" title="Larger (Ctrl and wheel, or +)" disabled={view.zoom >= STEPS.at(-1)!} onclick={() => closer(1)}><Icon of="plus" /></button>
-    <button class="tool" onclick={seeAll}>See all</button>
+    <button class="tool sq" aria-label="Smaller" title="Smaller (Ctrl and wheel, or -)" disabled={view.zoom <= STEPS[0]!} onclick={() => look.closer(-1)}><Icon of="minus" /></button>
+    <button class="tool percent" aria-label="{Math.round(view.zoom * 100)} percent. Back to full size" title="Back to full size (0)" onclick={() => look.zoomTo(1)}>{Math.round(view.zoom * 100)}%</button>
+    <button class="tool sq" aria-label="Larger" title="Larger (Ctrl and wheel, or +)" disabled={view.zoom >= STEPS.at(-1)!} onclick={() => look.closer(1)}><Icon of="plus" /></button>
+    <button class="tool" onclick={look.seeAll}>See all</button>
   </div>
 {/if}
+{#if hint}<p class="hint">Double click anywhere to write{#if all.length}<span>. Pull the wall to look around</span>{/if}</p>{/if}
 {#if chip}<div class="chip" style:transform="translate({chip.x + 14}px, {chip.y + 14}px)">{chip.text}</div>{/if}
 
 <style>
@@ -633,11 +695,19 @@
   .tab input { field-sizing: content; min-width: 4em; max-width: 100%; }
   .tab input::placeholder { color: var(--bg); opacity: 1; }
   .tab :global(:focus-visible) { outline: 2px solid var(--bg); outline-offset: -4px; }
-  .tab .tool { width: 28px; height: 28px; margin-right: 4px; opacity: 0; }
-  .tab:is(:hover, :focus-within) .tool { opacity: 1; }
+  .afar { height: 1.15em; border-radius: 3px; }
+  .afar .name { padding: 0 4px; line-height: 1.15em; }
+  .afar .tool { display: none; }
+  .tab .tool { width: 1.4em; height: 100%; max-width: 30px; opacity: .8; }
+  .tab .tool:hover { opacity: 1; background: #ffffff30; }
 
-  .whole { position: absolute; inset: 0; padding: 4px 6px; overflow: hidden; font: 650 12.5px/14px var(--face); font-stretch: 75%; cursor: grab; touch-action: none; user-select: none; }
-  .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; }
+  .whole { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 6px; padding: 5px 7px 6px; overflow: hidden; font: 900 12px/1.06 Head, "Arial Narrow", sans-serif; cursor: grab; touch-action: none; user-select: none; }
+  .whole b { flex: none; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: inherit; }
+  /* What is written there, too far away to read. */
+  .whole i { flex: 1; min-height: 0; margin-right: 14%; opacity: .16; background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 7px); mask: linear-gradient(90deg, #000 72%, transparent 72%) 0 0 / 100% 21px, linear-gradient(#000 0 14px, transparent 14px) 0 0 / 100% 21px; }
+  /* A note says its name itself, and once is enough where there is little room. */
+  .layer > :global([data-leaf]:has(.named) .paper > header h2) { visibility: hidden; }
+  .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; content-visibility: hidden; }
   .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
   .side { position: absolute; touch-action: none; }
   .top { top: 0; left: 0; right: 0; height: 5px; cursor: ns-resize; }
@@ -654,10 +724,18 @@
   .corner::after, .side.bottom.right::after { content: ""; position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; opacity: .55; }
   .guide { position: absolute; left: 0; top: 0; z-index: 9001; background: var(--blue); pointer-events: none; }
 
+  @media (pointer: coarse) {
+    .side:is(.left, .right) { width: 14px; }
+    .side:is(.top, .bottom) { height: 14px; }
+    .side.top { height: 6px; }
+    .side.bottom.right, .corner { width: 40px; height: 40px; }
+  }
+  .hint { position: absolute; left: 20px; bottom: 16px; z-index: 0; padding: 8px 0; color: var(--sub); pointer-events: none; }
+
   .near { position: absolute; bottom: 16px; z-index: 3; display: flex; align-items: center; padding: 3px; border-radius: 7px; background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 8px 24px -10px #0a142850; }
   .near i { width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
   .percent { min-width: 52px; padding: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .near [aria-pressed="true"] { background: var(--blue); color: var(--bg); }
+  .near .tool[aria-pressed="true"] { background: var(--blue); color: var(--bg); }
   .chip { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; padding: 7px 14px 8px; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: 14px; font-weight: 600; white-space: nowrap; box-shadow: 0 14px 30px -6px #0a142860; }
 
   @media (prefers-reduced-motion: no-preference) {

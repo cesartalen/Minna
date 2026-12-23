@@ -1,6 +1,7 @@
 import { view } from "../registry.svelte.ts";
 import type { Entry } from "../types.ts";
 import Here from "./Here.svelte";
+export { start } from "./here.ts";
 import Wall from "./Wall.svelte";
 
 export default [
