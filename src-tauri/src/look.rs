@@ -364,32 +364,35 @@ impl Core {
             .map(|f| f.1.bytes.len())
             .filter(|n| *n > 0)
             .collect();
-        let mut by_text: HashMap<Vec<u8>, Vec<i64>> = HashMap::new();
+        // The app's own files are no notes, so nothing goes between them and the notes.
+        let mut by_text: HashMap<(bool, Vec<u8>), Vec<i64>> = HashMap::new();
         for row in lost.iter().filter(|_| !sizes.is_empty()) {
             let (state, head) = self.state(row.id)?;
             if head > 0 && sizes.contains(&state.content.len()) {
-                by_text.entry(state.content).or_default().push(row.id);
+                by_text
+                    .entry((names::own(&row.path), state.content))
+                    .or_default()
+                    .push(row.id);
             }
         }
         let author = self.author();
         for (entry, disk) in fresh {
+            let text = (names::own(&entry.path), disk.bytes);
+            let mut same = by_text.get_mut(&text).filter(|ids| !ids.is_empty());
             let to = State {
                 path: entry.path.clone(),
                 gone: false,
-                content: disk.bytes,
+                content: text.1,
             };
             let mark = (disk.mtime, disk.size);
             let name = |path: &str| key(path.rsplit('/').next().unwrap_or(path));
-            let same = by_text
-                .get_mut(&to.content)
-                .filter(|ids| !ids.is_empty())
-                .map(|ids| {
-                    let named = |note: &i64| {
-                        lost.iter()
-                            .any(|r| r.id == *note && name(&r.path) == name(&to.path))
-                    };
-                    ids.remove(ids.iter().position(named).unwrap_or(0))
-                });
+            let same = same.as_mut().map(|ids| {
+                let named = |note: &i64| {
+                    lost.iter()
+                        .any(|r| r.id == *note && name(&r.path) == name(&to.path))
+                };
+                ids.remove(ids.iter().position(named).unwrap_or(0))
+            });
             if let Some(note) = same {
                 lost.retain(|r| r.id != note);
                 self.record_theirs(Some(note), &to, author, mark)?;
