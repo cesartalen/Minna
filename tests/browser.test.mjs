@@ -23,14 +23,14 @@ const allow = (...ids) => page.evaluate(async (ids) => { for (const id of ids) a
 const stop = (id) => page.evaluate((id) => minna.stop(id), id);
 const html = () => page.evaluate(() => document.querySelector("#app").innerHTML.replace(/<!---->/g, ""));
 const style = (selector, name) => page.locator(selector).first().evaluate((e, name) => getComputedStyle(e)[name], name);
-const settled = () => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 300))));
+const settled = () => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 30))));
 
 test("pages, a form, a look, commands and undo work through the registry", async () => {
   assert.equal(await count("section"), 5);
   await page.getByRole("button", { name: "Sardines in Cacilhas" }).click();
   await settled();
   assert.ok((await count("[data-lit]")) > 1, "other sheets answer");
-  await page.locator("section").first().getByRole("button", { name: "Take away" }).click();
+  await page.locator("section").first().getByRole("button", { name: "Close" }).click();
   assert.equal(await count("section"), 4);
   await page.keyboard.press("Control+z");
   await page.waitForFunction(() => document.querySelectorAll("section").length === 5);
