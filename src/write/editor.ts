@@ -687,10 +687,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         e.preventDefault();
         return join(s.f.b);
       }
-      // At the start of a line inside a paragraph only the break goes. Before a picture the browser would look in the line above.
-      if (s.empty && /Backward/.test(type) && letters(cut(read(blocks[s.f.b]!, s.f.c), s.f.o - 1, s.f.o)) === "\n") {
+      // Beside a line break only the break goes. With a picture after it the browser would take something else, or both.
+      const o = s.f.o - Number(/Backward/.test(type));
+      if (s.empty && letters(cut(read(blocks[s.f.b]!, s.f.c), o, o + 1)) === "\n") {
         e.preventDefault();
-        return remove({ from: { ...s.f, o: s.f.o - 1 }, to: s.f });
+        return remove({ from: { ...s.f, o }, to: { ...s.f, o: o + 1 } });
       }
       const inOne = range && range.startContainer === range.endContainer && range.startContainer.nodeType === 3 && !marks.has(range.startContainer.parentNode!);
       if (s.empty && inOne && range.endOffset - range.startOffset < range.startContainer.nodeValue!.length) return native();

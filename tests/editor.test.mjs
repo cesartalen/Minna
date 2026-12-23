@@ -479,6 +479,10 @@ check("typing between a line break and a picture stays there", async () => {
   await key("Shift+Enter");
   await key("Control+Backspace");
   await same("x\n\n![a](b.png)\n");
+  await mount("x\n![a](b.png)\n");
+  await caret("x|");
+  await key("Delete");
+  await same("x![a](b.png)\n");
 });
 check("undo with the keys on a box: they still reach the text afterwards", async () => {
   await mount("- [ ] a\n");

@@ -159,6 +159,7 @@ export const settled = async () => {
   await w.save();
   await new Promise((go) => setTimeout(go));
   await w.save();
+  texts?.add(shown());
   return ((await core.read([id])) as [{ text: string }])[0].text;
 };
 export const save = () => void w.save();

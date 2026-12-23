@@ -236,7 +236,9 @@ async function round(seed, { page, cdp, errors }) {
       const before = now.text;
       for (let i = 0; i < times; i++) await press(random(2) ? "Control+y" : "Control+Shift+z");
       await look();
-      if (before !== was && now.text !== was && !(behind && (await page.evaluate(() => R.known())))) wrong(`undo and redo made something else than\n${JSON.stringify(was)}`);
+      // Empty lines between paragraphs may be fewer once others have written.
+      const lines = (text) => (others ? text.replace(/(\r?\n)+/g, "\n") : text);
+      if (before !== was && lines(now.text) !== lines(was) && !(behind && (await page.evaluate(() => R.known())))) wrong(`undo and redo made something else than\n${JSON.stringify(was)}`);
       if (behind || random(2)) return;
       behind = true;
       log.push(`undo ${times}`);
