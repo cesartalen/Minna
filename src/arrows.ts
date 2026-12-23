@@ -1,9 +1,9 @@
 /**
  * One tab stop for a whole list, and the arrow keys inside it: to whatever lies nearest on that side, so it works for
- * lists, grids and rows with a button at their end alike. Home and End go to the first and the last.
+ * lists, grids and rows with a button at their end alike. Home and End go to the first and the last. A menu inside is its own.
  */
 export function arrows(el: HTMLElement) {
-  const all = () => [...el.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")].filter((e) => e.offsetParent);
+  const all = () => [...el.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")].filter((e) => e.offsetParent && e.closest("[popover]") === el.closest("[popover]"));
   const stop = (on: HTMLElement | undefined) => all().forEach((e) => (e.tabIndex = e === on ? 0 : -1));
   const start = () => {
     const some = all();
@@ -24,14 +24,14 @@ export function arrows(el: HTMLElement) {
   }
   function onkeydown(e: KeyboardEvent) {
     const at = e.target as HTMLElement;
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || at.matches("input, textarea")) return;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || at.matches("input, textarea")) return;
     const some = all();
     const to = e.key === "Home" ? some[0] : e.key === "End" ? some.at(-1) : e.key.startsWith("Arrow") ? nearest(at, e.key) : undefined;
     if (!to) return;
     e.preventDefault();
     to.focus();
   }
-  const onfocusin = (e: FocusEvent) => (e.target as HTMLElement).matches("button, a") && stop(e.target as HTMLElement);
+  const onfocusin = (e: FocusEvent) => all().includes(e.target as HTMLElement) && stop(e.target as HTMLElement);
   start();
   const observer = new MutationObserver(start);
   observer.observe(el, { childList: true, subtree: true });

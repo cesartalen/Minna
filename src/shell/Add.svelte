@@ -1,0 +1,43 @@
+<script lang="ts">
+  import Icon from "../Icon.svelte";
+  import { notes } from "../notes.svelte.ts";
+  import { formOf } from "../page/sheets.ts";
+  import { leaves } from "../page/tree.ts";
+  import { get } from "../registry.svelte.ts";
+  import { openPage } from "../state.svelte.ts";
+  import type { Part, Sheet } from "../types.ts";
+  import { icons } from "../ui.ts";
+  import { finder } from "./finder.svelte.ts";
+  import { asides, put, putWord, shell } from "./shell.svelte.ts";
+  import { count, fold, named, size } from "./wishes.ts";
+
+  /** What can be put on the page: a part, a note, one of the other things, or everything about a word. */
+  let words = $state("");
+  const word = $derived(words.trim());
+  const search = finder(() => words);
+  const here = $derived(leaves(openPage().root).flatMap((l) => l.tabs));
+  const where = $derived(shell.adding?.beside && { left: "to the left", right: "to the right", top: "above", bottom: "below" }[shell.adding.side ?? "right"]);
+  const parts = $derived(notes.parts.filter((p) => fold(p.title).includes(fold(word))));
+  const about = $derived(word && !named(word, notes.parts) ? notes.gather(fold(word)) : undefined);
+  const found = $derived(word && search.answer ? [...new Set(search.answer.hits.map((h) => h.note))].slice(0, 6).flatMap((id) => notes.get(id) ?? []) : []);
+  const other = $derived([...asides(), ...(get("form", "write") ? [{ id: "write", title: "A place to write" }] : [])]);
+  type Glyph = keyof typeof icons;
+  const glyph = (id = "") => (id in icons ? (id as Glyph) : id === "write" ? "pen" : "list");
+  const glyphOf = (part: Part) => glyph(formOf({ id: "", part: part.id })?.id);
+</script>
+
+{#snippet line(what: string, icon: Glyph, title: string, same: (s: Sheet) => boolean)}
+  <button class="mi" onclick={() => put(what)}><Icon of={icon} /><span>{title}</span>{#if here.some(same)}<small>Here already</small>{/if}</button>
+{/snippet}
+
+<input bind:value={words} placeholder={where ? `What goes ${where}?` : "A part, a note or any word"} aria-label="What to add" autocomplete="off" />
+{#if !word}<h2>Parts</h2>{/if}
+{#each parts as p (p.id)}{@render line(`part:${p.id}`, glyphOf(p), p.title, (s) => s.part === p.id)}{/each}
+{#if word}
+  {#if about && size(about) > 1}<button class="mi" onclick={() => putWord(word)}><Icon of="plus" /><span>Everything about “{word}”</span><small>{count(size(about), "thing")}</small></button>{/if}
+  {#each found as n (n.id)}{@render line(`note:${n.id}`, "note", n.title, (s) => s.note === n.id)}{/each}
+  {#if !parts.length && !found.length && search.answer?.words === word}<p>Nothing for “{word}”.</p>{/if}
+{:else if other.length}
+  <h2>Other things</h2>
+  {#each other as { id, title } (id)}{@render line(`form:${id}`, glyph(id), title, (s) => s.form === id && !s.part)}{/each}
+{/if}
