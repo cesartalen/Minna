@@ -1,6 +1,6 @@
 import type { Arrangement, Gathered, LookValues, Node, Note, Page, Part, Sheet } from "../types.ts";
 import { leaf, uid } from "../state.svelte.ts";
-import { bestSpot, find, grow, insert, leaves, neat, swap, without, type Side } from "../page/tree.ts";
+import { bestSpot, find, grow, insert, leaves, neat, swap, without, type Least, type Side } from "../page/tree.ts";
 
 /** What a wish can be about. Everything is given, so that wishes can be tested without a window. */
 export interface World {
@@ -18,6 +18,8 @@ export interface World {
   asides: { id: string; title: string }[];
   /** How much room the page has. */
   size: [w: number, h: number];
+  /** The least room each sheet is comfortable in. */
+  least?: Least;
   /** undefined: not known yet. */
   gather(about: string): Gathered | undefined;
   note(id: string): Note | undefined;
@@ -143,7 +145,7 @@ const tidy = (w: World) => (w.page.layout === "tidy" ? "" : ", on a tidy page");
 
 function adding(thing: Thing, w: World, say = `Add ${thing.name} to ${w.name}`): Wish {
   const l = leaf({ id: uid(), ...thing.sheet });
-  return { say: say + tidy(w), root: bestSpot(w.page.root, l, w.size), fresh: [l.id], ...made(w, thing) };
+  return { say: say + tidy(w), root: bestSpot(w.page.root, l, w.size, undefined, w.least), fresh: [l.id], ...made(w, thing) };
 }
 const missing = (thing: Thing, w: World): Wish => ({ ...adding(thing, w, `${thing.name} is not on ${w.name}. Add it?`), button: "Add it" });
 
@@ -235,7 +237,7 @@ const WISHES: [RegExp, (m: string[], w: World) => Wish | null][] = [
     const moved = la?.tabs.length === 1 ? la : leaf({ id: uid(), ...a.sheet });
     const beside = lb && lb !== la ? lb : leaf({ id: uid(), ...b.sheet });
     let root = la === moved ? without(w.page.root, moved.id) : w.page.root;
-    if (beside !== lb) root = root ? bestSpot(root, beside, w.size) : beside;
+    if (beside !== lb) root = root ? bestSpot(root, beside, w.size, undefined, w.least) : beside;
     return { say: `Put ${a.name} ${says} ${b.name}${tidy(w)}`, root: insert(root, beside.id, side, moved), fresh: beside === lb ? [moved.id] : [moved.id, beside.id], ...made(w, a, b) };
   }],
   [/^(?:show |make |turn |see )?(.+?) (?:as|like|into) (?:a |an |the )?(\w+)$/, ([, what, as], w) => {
@@ -267,6 +269,7 @@ const WISHES: [RegExp, (m: string[], w: World) => Wish | null][] = [
   }],
   [/^(?:make )?(.+?) (bigger|larger|smaller)$/, ([, what, how], w) =>
     onPage(what!, w, (id, name, root) => ({ say: `Make ${name} ${how}${tidy(w)}`, root: grow(root, id, how === "smaller" ? 0.7 : 1.45), fresh: [id] }))],
+  [/^(?:only|just|nothing but|fill the page with) (.+)$/, ([, what], w) => onPage(what!, w, (id, name) => ({ say: `Fill the page with ${name}`, run: ["fill", id] }))],
   [/^(?:add|show|put) (.+?)(?: here| (?:to|on) this page)?$/, ([, words], w) => {
     const thing = meant(words!, w, false);
     if (!thing) return unknown(words!);

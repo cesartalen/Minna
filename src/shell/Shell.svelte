@@ -10,11 +10,7 @@
   const page = $derived(openPage());
   let stage = $state<HTMLElement>();
 
-  function measure(el: HTMLElement) {
-    const observer = new ResizeObserver(() => (shell.size = [el.clientWidth, el.clientHeight]));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }
+
   /** Escape ends the search or closes the panel, wherever the hand is. After that it is the page's own. */
   function onkeydown(e: KeyboardEvent) {
     if (e.key !== "Escape" || e.defaultPrevented || (e.target as Element).closest("main :is(input, textarea, [contenteditable])")) return;
@@ -37,7 +33,7 @@
     <main>
       <Slot kind="piece" id="bar" />
       <Notice />
-      <div class="stage" tabindex="-1" bind:this={stage} {@attach measure}>
+      <div class="stage" tabindex="-1" bind:this={stage}>
         <Slot kind="layout" id={[shell.phone ? "tidy" : page.layout, "tidy"]} props={{ page }} />
       </div>
       {#if shell.phone}<Phone />{/if}

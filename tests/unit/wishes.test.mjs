@@ -69,6 +69,7 @@ test("opening, adding, taking away", async () => {
   assert.equal((await ask("open the diary")).go, "part:diary");
   assert.equal((await ask("open last night")).go, "form:night");
   assert.match(shape((await ask("add boiler service")).root), /Boiler service/);
+  assert.equal((await ask("only news")).run[0], "fill");
   assert.equal(await said("add news"), "News is on Today already.");
   assert.equal(shape((await ask("remove news")).root), "row(diary col(italian house rest))");
   assert.equal((await ask("delete boiler service")).remove, "The house/Boiler service");

@@ -1,10 +1,11 @@
-import { tick } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import { core } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
+import { flash, stage } from "../page/open.svelte.ts";
+import { fits, least } from "../page/sheets.ts";
 import { bestSpot, copy, drop, leaves, neat, type Side } from "../page/tree.ts";
 import { get, list, run } from "../registry.svelte.ts";
-import { app, change, changePage, go, openPage, say, together, trouble, uid } from "../state.svelte.ts";
+import { app, change, changePage, go, openPage, remember, say, together, trouble, uid } from "../state.svelte.ts";
 import type { Arrangement, Node, Page, Part, Sheet } from "../types.ts";
 import { fold, named, newPage, newPart, plain, type Wish, type World } from "./wishes.ts";
 
@@ -24,9 +25,7 @@ class Shell {
   words = $state("");
   /** The menu "Add", and beside what it adds. */
   adding = $state.raw<{ beside?: string; side?: Side } | null>(null);
-  /** How much room the page has. */
   page = $derived(openPage());
-  size: [w: number, h: number] = [1000, 740];
   #phone = new MediaQuery("max-width: 760px");
   get phone() {
     return this.#phone.current;
@@ -61,11 +60,15 @@ export function world(): World {
     look: app.arrangement.look,
     looks: list("look").map(({ id, title }) => ({ id, title })),
     asides: asides(),
-    size: shell.size,
+    size: stage.size,
+    least,
     gather: notes.gather,
     note: notes.get,
     partOf: notes.partOf,
-    fits: (form, part) => !!get("form", form) && (get("form", form)!.fits?.(notes.of(part)) ?? true),
+    fits: (id, part) => {
+      const form = get("form", id);
+      return !!form && fits(form, part);
+    },
   };
 }
 /** What a word is about, waiting for the core if need be. */
@@ -74,22 +77,19 @@ async function known(words: string) {
   return { ...world(), gather: () => about };
 }
 
+/** Goes to a page from the column. The open one shows itself again, without the note that lies on it. */
+export function visit(page: string) {
+  shell.over = false;
+  if (shell.finding) shell.leave();
+  if (page === app.page) remember("open", null);
+  else go(page);
+}
+
 // ------------------------------------------------------------------ changing
 
 async function setParts(what: string, parts: Part[]) {
   const saved = await notes.setParts(what, parts);
   if (!saved.ok) throw { code: "changed", message: "your parts were changed just now, so this was not done." };
-}
-
-/** Shows for a moment where something is. */
-export async function flash(ids: string[]) {
-  await tick();
-  for (const id of ids) {
-    const el = document.querySelector(`[data-leaf="${id}"]`);
-    el?.scrollIntoView({ block: "nearest", inline: "start" });
-    if (el && !matchMedia("(prefers-reduced-motion: reduce)").matches)
-      el.animate([{ boxShadow: "inset 0 0 0 4px var(--blue)" }, { boxShadow: "inset 0 0 0 4px var(--blue)", offset: 0.4 }, { boxShadow: "inset 0 0 0 4px transparent" }], { duration: 1000, pseudoElement: "::after" });
-  }
 }
 
 /** Does what was wished for, as one undo step. */
@@ -107,7 +107,8 @@ export async function grant(wish: Wish) {
     });
     const to = page?.id ?? wish.go;
     if (to) go(to);
-    if (wish.fresh) await flash(wish.fresh);
+    if (root || page) remember("open", null);
+    if (wish.fresh) flash(wish.fresh[0]!);
   } catch (e) {
     trouble(e);
   }
@@ -154,7 +155,7 @@ export function send(to: string, root: Node, moved: boolean) {
   change(`Putting something on ${page.name}`, (draft) => {
     if (moved) for (const p of draft.pages) if (p.id === app.page) p.root = without(p.root, sheets);
     const target = draft.pages.find((p) => p.id === to)!;
-    target.root = !target.root || fresh.t === "leaf" ? bestSpot(target.root, fresh, shell.size) : neat({ t: "row", size: [0.6, 0.4], kids: [target.root, fresh] });
+    target.root = !target.root || fresh.t === "leaf" ? bestSpot(target.root, fresh, stage.size, undefined, least) : neat({ t: "row", size: [0.6, 0.4], kids: [target.root, fresh] });
   });
   say(`It is on ${page.name} now.`, { title: "Go there", run: () => go(to) });
 }

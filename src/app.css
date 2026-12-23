@@ -44,6 +44,11 @@
   --bg: oklch(.31 .055 var(--h)); --sub: oklch(.83 .04 var(--h)); --line: oklch(.42 .06 var(--h));
   --blue: oklch(.87 .09 var(--h)); --soft: oklch(.4 .07 var(--h)); --pen: oklch(.47 .09 var(--h));
 }
+/* White on the strong colour. Everything inside follows by itself, buttons and links too. */
+.panel {
+  --bg: var(--panel); --ink: #fff; --sub: var(--psub); --blue: #fff; --line: #ffffff80; --hover: #ffffff1c; --soft: #ffffff22; --pen: #ffffff38;
+  background: var(--bg); color: var(--ink);
+}
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 [hidden] { display: none !important; }

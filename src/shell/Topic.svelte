@@ -1,8 +1,7 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import { notes } from "../notes.svelte.ts";
-  import { go } from "../state.svelte.ts";
-  import { makePage, makePart, pages, shell } from "./shell.svelte.ts";
+  import { makePage, makePart, pages, shell, visit } from "./shell.svelte.ts";
   import { cap, count, fold, named, size } from "./wishes.ts";
 
   /** The menu for a new part or page: about any word, also one nobody has written yet. */
@@ -31,7 +30,7 @@
 <h2>{page ? "What is the page for?" : "What is it about?"}</h2>
 <div><input bind:value={words} placeholder={page ? "Lisbon, Sundays, anything" : "Any word: Bread, Giulia"} aria-label={page ? "What is the page for?" : "What is the part about?"} autocomplete="off" /></div>
 {#if had}
-  <button class="mi" onclick={() => { close(); shell.over = false; go(`part:${had.id}`); }}><span>Open {had.title}, you have it</span></button>
+  <button class="mi" onclick={() => { close(); visit(`part:${had.id}`); }}><span>Open {had.title}, you have it</span></button>
 {:else if word}
   <button class="mi" onclick={() => make(word)}><Icon of="plus" /><span>{page ? `Make the page ${cap(word)}` : `Make ${cap(word)} a part`}</span></button>
   <p>
