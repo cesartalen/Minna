@@ -67,8 +67,11 @@
   // the form keeps its last size, so that nothing has to be set again when it comes back.
   const room_ = () => ({ w: at.w, h: at.h - head() });
   let inner = $state.raw(untrack(room_));
-  const follow = () => {
-    if (at.h > head() + 1) inner = room_();
+  const follow = (late: boolean) => {
+    if (at.h <= head() + 1) return;
+    inner = room_();
+    // Set anew after it has only been scaled, it comes forward instead of jumping.
+    if (late && !calm.current) body.animate({ opacity: [0.5, 1] }, { duration: 220, easing: "ease-out" });
   };
   $effect(() => {
     const { w, h } = room_();
@@ -95,7 +98,7 @@
     const mark = () => {
       const { pick } = app;
       const chosen = new Set(pick && !itself(sheet, pick) ? pick.notes : []);
-      for (const e of el.querySelectorAll<HTMLElement>("[data-note]")) e.toggleAttribute("data-lit", chosen.has(e.dataset.note!));
+      for (const e of el.querySelectorAll<HTMLElement>("[data-note], [data-lit]")) e.toggleAttribute("data-lit", chosen.has(e.dataset.note!));
       strong = !!el.querySelector("[data-panel]");
       if (el.querySelector("[data-lit]")) stage.answering.add(id);
       else stage.answering.delete(id);
@@ -225,7 +228,7 @@
         {/if}
       </div>
     </header>
-    <div class="body" bind:this={body} hidden={at.h <= head() + 1} style:width="{inner.w}px" style:height="{inner.h}px" {@attach marks}>
+    <div class="body" bind:this={body} hidden={at.h <= head() + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} {@attach marks}>
       {#if drawn}{#key `${sheet.id} ${visit}`}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
     </div>
   </div>
@@ -275,7 +278,9 @@
   section:is(:hover, :focus-within) .hov { opacity: 1; }
   @media (hover: none) { .hov { opacity: 1; } }
 
-  .body { contain: strict; font-family: var(--face); font-stretch: var(--wide); }
+  /* While something is pulled, what has not been set anew yet follows its frame as a picture of itself. */
+  :global(:not(.still)) > section .body { scale: none !important; }
+  .body { contain: strict; transform-origin: 0 0; font-family: var(--face); font-stretch: var(--wide); }
 
   @media (max-width: 760px) {
     section { scroll-snap-align: start; scroll-snap-stop: always; box-shadow: none; }
