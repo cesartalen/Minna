@@ -5,6 +5,7 @@
 # Builds and dependencies
 node_modules/
 dist/
+dist-demo/
 target/
 src-tauri/gen/
 

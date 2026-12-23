@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { after, afterEach, beforeEach, test } from "node:test";
+import { open } from "./browser.mjs";
+
+const app = await open();
+after(() => app.close());
+
+let context, page, errors;
+beforeEach(async () => {
+  context = await app.context();
+  page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await page.goto(app.url);
+  await page.locator(".row").first().waitFor();
+});
+afterEach(() => context.close());
+
+const count = (selector) => page.locator(selector).count();
+const allow = (...ids) => page.evaluate(async (ids) => { for (const id of ids) await minna.allow(id, "1"); }, ids);
+const stop = (id) => page.evaluate((id) => minna.stop(id), id);
+const html = () => page.evaluate(() => document.querySelector("#app").innerHTML.replace(/<!---->/g, ""));
+const style = (selector, name) => page.locator(selector).first().evaluate((e, name) => getComputedStyle(e)[name], name);
+const settled = () => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 30))));
+
+test("pages, a form, a look, commands and undo work through the registry", async () => {
+  assert.equal(await count("section"), 5);
+  await page.getByRole("button", { name: "Sardines in Cacilhas" }).click();
+  await settled();
+  assert.ok((await count("[data-lit]")) > 1, "other sheets answer");
+  await page.locator("section").first().getByRole("button", { name: "Close" }).click();
+  assert.equal(await count("section"), 4);
+  await page.keyboard.press("Control+z");
+  await page.waitForFunction(() => document.querySelectorAll("section").length === 5);
+  await page.keyboard.press("Control+y");
+  await page.waitForFunction(() => document.querySelectorAll("section").length === 4);
+  await page.getByRole("button", { name: "Evening" }).click();
+  await settled();
+  assert.equal(await style("main", "backgroundColor"), "rgb(21, 25, 31)");
+  await page.getByRole("button", { name: "Back to Lisbon" }).click();
+  await page.waitForFunction(() => document.querySelector("textarea")?.value.includes("Tram 28"));
+  assert.deepEqual(errors, []);
+});
+
+test("everything is there after a reload", async () => {
+  await page.evaluate(() => {
+    minna.change("Another hue", (draft) => { draft.look.hue = 27; });
+    minna.remember("scroll", { news: 120 });
+    minna.go("lisbon");
+  });
+  await page.locator("textarea").fill("# A week in Lisbon\n\nWritten here.\n");
+  await page.locator("textarea").blur();
+  await page.waitForFunction(() => minna.app.steps.length === 2);
+  const kept = () => page.evaluate(() => JSON.stringify([minna.app.arrangement, minna.app.remembered, minna.app.steps]));
+  const before = await kept();
+  await page.reload(); // at once, so that leaving is what saves it
+  await page.waitForFunction(() => document.querySelector("textarea")?.value.includes("Written here."));
+  assert.equal(await kept(), before);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.waitForFunction(() => document.querySelector("textarea").value.includes("Tram 28"));
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.waitForFunction(() => minna.app.arrangement.look.hue === 262);
+});
+
+test("a plugin replaces the whole window, uses our editor, and leaves nothing behind", async () => {
+  const before = await html();
+  await allow("atlas");
+  await settled();
+  assert.deepEqual([await count(".atlas"), await count(".shell")], [1, 0]);
+  await page.getByRole("button", { name: "Boiler service" }).click();
+  await page.waitForFunction(() => document.querySelector(".atlas textarea")?.value.includes("E4"));
+  await stop("atlas");
+  await settled();
+  assert.equal(await html(), before);
+  assert.equal(await count("link[href*=plugins]"), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("a plugin's forms, keys and undo", async () => {
+  await allow("sentence");
+  await settled();
+  assert.ok((await count(".sentence .row")) > 5);
+  await page.keyboard.press("ArrowRight");
+  await page.getByRole("heading", { name: "Show house" }).waitFor();
+  await page.keyboard.press("Control+z");
+  await page.getByRole("heading", { name: "Show diary" }).waitFor();
+});
+
+test("two plugins with the same thing: the newest, unless a person has chosen", async () => {
+  const before = await html();
+  await allow("sentence", "atlas");
+  await settled();
+  assert.deepEqual(await page.evaluate(() => minna.rivals()), { "piece:shell": ["minna", "sentence", "atlas"] });
+  assert.equal(await count(".atlas"), 1);
+  await page.evaluate(() => minna.change("Choose", (draft) => { draft.use["piece:shell"] = "sentence"; }));
+  await settled();
+  assert.equal(await count(".sentence"), 1);
+  await stop("sentence");
+  await settled();
+  assert.equal(await count(".atlas"), 1, "the next in line");
+  await stop("atlas");
+  await page.evaluate(() => minna.undo());
+  await settled();
+  assert.equal((await html()).replace(/ (disabled|title)="[^"]*"/g, ""), before.replace(/ (disabled|title)="[^"]*"/g, ""));
+});
+
+test("a plugin's form inside our window, its CSS and its look", async () => {
+  await allow("clash");
+  await settled();
+  assert.equal(await count(".shell .clash"), 5);
+  assert.equal(await style("nav button", "borderRadius"), "9px", "a plain rule beats our layer");
+  await page.locator(".clash li").first().click();
+  await settled();
+  assert.ok((await count(".clash [data-lit]")) > 0);
+  await page.evaluate(() => minna.run("look", "clash/black"));
+  await settled();
+  assert.equal(await style("body", "backgroundColor"), "rgb(0, 0, 0)");
+  await stop("clash");
+  await settled();
+  assert.equal(await style("body", "backgroundColor"), "rgb(245, 247, 249)");
+});
+
+test("a view that throws is taken out, and the message names the plugin", async () => {
+  await allow("broken");
+  await settled();
+  assert.equal(await count(".shell"), 1);
+  assert.match(await page.getByRole("status").innerText(), /Broken has a problem: the shell fell over/);
+});
+
+test("turned on by a person in Settings, on after a reload, off in safe mode", async () => {
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.locator("dialog p", { hasText: "The Atlas" }).getByRole("button", { name: "Turn on" }).click();
+  await page.locator(".atlas").waitFor();
+  assert.equal(await count("dialog[open]"), 1, "no shell can lose Settings");
+  await page.reload();
+  await page.locator(".atlas").waitFor();
+  await page.keyboard.press("Control+Shift+F12");
+  await page.waitForURL(/\?safe/);
+  await page.locator(".shell").waitFor();
+  assert.equal(await count(".atlas"), 0);
+});
+
+test("fifty rounds of starting and stopping leak nothing", async () => {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("HeapProfiler.enable");
+  const round = (times) =>
+    page.evaluate(async (times) => {
+      const frame = () => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok)));
+      for (let i = 0; i < times; i++) {
+        for (const id of ["atlas", "sentence"]) await minna.allow(id, "1");
+        await frame();
+        for (const id of ["atlas", "sentence"]) minna.stop(id);
+        await frame();
+      }
+    }, times);
+  const read = async () => {
+    for (let i = 0; i < 4; i++) {
+      await cdp.send("HeapProfiler.collectGarbage");
+      await page.waitForTimeout(40);
+    }
+    const { nodes, jsEventListeners } = await cdp.send("Memory.getDOMCounters");
+    return { nodes, jsEventListeners };
+  };
+  await round(5);
+  const before = await read();
+  await round(50);
+  const after = await read();
+  console.log("elements and listeners after 5 and 55 rounds:", before, after);
+  assert.ok(after.nodes <= before.nodes + 5 && after.jsEventListeners <= before.jsEventListeners);
+});
