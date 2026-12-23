@@ -308,11 +308,17 @@
       const side = on.closest<HTMLElement>("[data-side]")?.dataset.side;
       const grip = on.closest<HTMLElement>("[data-drag]");
       if (id && side) pullSheet(e, id, SIDES[side]!);
-      else if (id && grip?.dataset.drag === `leaf:${id}` && !on.closest("button")) pullSheet(e, id, wall.ALL);
+      else if (id && grip?.dataset.drag === `leaf:${id}` && !on.closest("button")) {
+        // The keys go on from here, but the ring waits for them.
+        quiet = true;
+        grip.focus({ preventScroll: true });
+        pullSheet(e, id, wall.ALL);
+      }
     }
   }
   let layer: HTMLElement;
   let pans = $state(false);
+  let quiet = $state(false);
   const SIDES: Record<string, Sides> = {
     top: { top: true }, bottom: { bottom: true }, left: { left: true }, right: { right: true },
     "top left": { top: true, left: true }, "top right": { top: true, right: true }, "bottom left": { bottom: true, left: true }, "bottom right": { bottom: true, right: true },
@@ -487,11 +493,11 @@
   const tab = $derived(Math.max(15, Math.min(28, 28 * drawn)));
 </script>
 
-<svelte:window onkeyup={(e) => !e.altKey && settle()} onblur={settle} onpointerdowncapture={() => (pressed = true)} onpointerup={() => setTimeout(() => (pressed = false))} onpointercancel={() => (pressed = false)} />
+<svelte:window onkeydowncapture={() => (quiet = false)} onkeyup={(e) => !e.altKey && settle()} onblur={settle} onpointerdowncapture={() => (pressed = true)} onpointerup={() => setTimeout(() => (pressed = false))} onpointercancel={() => (pressed = false)} />
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
 <div
-  class={["stage", { placing, pans, glides, settles }]}
+  class={["stage", { placing, pans, glides, settles, quiet }]}
   role="group"
   aria-label="The wall. Arrows move it, plus and minus change how close it is"
   tabindex="0"
@@ -579,6 +585,7 @@
 <style>
   .stage { position: relative; overflow: clip; min-height: 0; background: var(--wall) radial-gradient(color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1.2px); cursor: grab; touch-action: none; }
   .stage:focus-visible { outline-offset: -3px; }
+  .quiet :global([data-drag]:focus-visible) { outline: none; }
   .pans, .pans :global(*) { cursor: grabbing; }
   .placing, .placing :global(*) { cursor: crosshair !important; }
   .empty { position: absolute; inset: 0; overflow: auto; cursor: default; }
