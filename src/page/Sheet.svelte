@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** Those in sight that are not filled yet. */
+  const first = new Set<object>();
+</script>
+
 <script lang="ts">
   import { tick, untrack, type Snippet } from "svelte";
   import Icon from "../Icon.svelte";
@@ -58,8 +63,16 @@
   // What is in sight comes first, and what is not is ready before anybody gets there.
   $effect(() => {
     if (drawn) return;
-    if (!unseen) return void requestAnimationFrame(fillIn);
-    const timer = setTimeout(fillIn, 400);
+    if (!unseen) {
+      const me = {};
+      first.add(me);
+      requestAnimationFrame(fillIn);
+      return () => first.delete(me); // filled, or gone
+    }
+    let timer = setTimeout(function later() {
+      if (first.size) timer = setTimeout(later, 100);
+      else fillIn();
+    }, 400);
     return () => clearTimeout(timer);
   });
   /** Whoever comes back before it has faded away finds it as new, not as it was left. */
@@ -91,7 +104,7 @@
     untrack(() => (w !== inner.w || h !== inner.h) && soon(follow));
   });
 
-  let strong = $state(false);
+  let strong = $state(untrack(() => !!form?.panel?.(sheet, at.w, at.h - head())));
   let said = $state.raw<Answer>({ count: 0, more: "" });
   let body: HTMLElement;
   let wait: ReturnType<typeof setTimeout> | undefined;
@@ -112,7 +125,7 @@
       const { pick } = app;
       const chosen = new Set(pick && !itself(sheet, pick) ? pick.notes : []);
       for (const e of el.querySelectorAll<HTMLElement>("[data-note], [data-lit]")) e.toggleAttribute("data-lit", chosen.has(e.dataset.note!));
-      strong = !!el.querySelector("[data-panel]");
+      if (drawn) strong = !!el.querySelector("[data-panel]");
       if (el.querySelector("[data-lit]")) stage.answering.add(id);
       else stage.answering.delete(id);
       count();
@@ -181,7 +194,10 @@
   style:z-index={at.z}
   onoutrostart={() => (left = true)}
   onintrostart={() => {
-    if (left) visit++;
+    if (left) {
+      visit++;
+      if (sheet.id === app.page) app.opened = sheet.id; // it was told to the one that has gone
+    }
     left = false;
   }}
   in:fade={300}

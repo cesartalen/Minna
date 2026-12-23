@@ -610,6 +610,7 @@ test("the wall shows its headings at once, then what is in sight, and the rest a
     await new Promise((ok) => requestAnimationFrame(ok));
     const first = count();
     let now = first;
+    for (const from = performance.now(); performance.now() < from + 600; ); // as on a slow computer
     while (now[1]) {
       await new Promise((ok) => requestAnimationFrame(ok));
       now = count();
