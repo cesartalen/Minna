@@ -551,6 +551,19 @@ test("the place is kept when notes above go, after Only these, and when the widt
   });
   await page.waitForTimeout(900);
   await same(index, was, "in the index at another width");
+
+  // In the index a note stands under several words.
+  await start();
+  await show([[520, 480]], {}, ["index"]);
+  const words = page.locator("#index-520x480 .scroll");
+  const word = () => words.evaluate((box) => [...box.querySelectorAll(".term")].find((e) => e.getBoundingClientRect().top > box.getBoundingClientRect().top + 100)?.innerText);
+  for (const to of [500, 900, 1300]) {
+    await words.evaluate((box, to) => box.scrollTo({ top: to, behavior: "instant" }), to);
+    await page.waitForTimeout(700);
+    const last = await word();
+    await show([[520, 480]], {}, ["index"]);
+    assert.equal(await word(), last, `back at ${to}`);
+  }
 });
 
 test("one note alone has the whole of a large list", async () => {

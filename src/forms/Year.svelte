@@ -91,7 +91,7 @@
   /** Drawn even when far away, so that the sheet can go there. */
   const first = $derived(app.pick && days.find(picked));
   /** Words longer than a line are broken. */
-  const narrow = $derived(Math.max(7, Math.floor(((w / zoom() - 48) / 12 - 9) / 4.9)));
+  const narrow = $derived(Math.max(7, Math.floor(((w / zoom() - 48) / 12 - 3.8) / 5.6)));
   const long = $derived(w / zoom() < 260 ? 8 : 15);
 </script>
 

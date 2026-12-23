@@ -96,7 +96,7 @@ export const trim =
       for (const e of [...some, ...groups]) e.hidden = false;
       for (const e of extra) e.hidden = true;
       if (yields && alone) yields.hidden = true;
-      const wide = find(box, "h2, h3, p, b, strong, small, [data-yield] button").filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth + 1);
+      const wide = find(box, "h2, h3, p, b, strong, small, [data-yield] button").filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth);
       if (wide.length) {
         if (scale > 1) return -1;
         if (yields && !alone) return cut(scale, true);
