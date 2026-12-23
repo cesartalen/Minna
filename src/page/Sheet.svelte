@@ -53,6 +53,9 @@
   });
   /** The page shows at once with its headings, and the sheets are filled in while they fade in. */
   let drawn = $state(false);
+  /** Whoever comes back before it has faded away finds it as new, not as it was left. */
+  let visit = $state(0);
+  let left = false;
   requestAnimationFrame(() => soon(() => (drawn = true)));
 
   let menu = $state(false);
@@ -153,6 +156,8 @@
   style:width="{at.w}px"
   style:height="{at.h}px"
   style:z-index={at.z}
+  onoutrostart={() => (left = true)}
+  onintrostart={() => left && visit++}
   in:fade={{ duration: calm.current ? 0 : 300 }}
   out:fade={{ duration: calm.current ? 0 : 160 }}
 >
@@ -214,7 +219,7 @@
       </div>
     </header>
     <div class="body" bind:this={body} hidden={at.h <= head() + 1} style:width="{inner.w}px" style:height="{inner.h}px" {@attach marks}>
-      {#if drawn}{#key sheet.id}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
+      {#if drawn}{#key `${sheet.id} ${visit}`}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
     </div>
   </div>
   {@render children?.()}
