@@ -1,18 +1,52 @@
 import { notes } from "../notes.svelte.ts";
 import { get } from "../registry.svelte.ts";
-import type { Entries, Sheet } from "../types.ts";
+import { app } from "../state.svelte.ts";
+import type { Entries, Page, Pick, Sheet } from "../types.ts";
+import { leaves, shown, type Least } from "./tree.ts";
 
+type Form = Entries["form"];
 const formNamed = (id?: string) => (id ? get("form", id) : undefined);
+export const partOf = (sheet: Sheet) => (sheet.part ? notes.part(sheet.part) : undefined);
 
+/** Whether a form has enough of a part to be worth showing. */
+export const fits = (form: Form, part: string) => form.fits?.(notes.of(part)) ?? true;
 /** The form a sheet is shown in: its own, else its part's, else a list. One that is gone or has too little to show is passed over. */
-export function formOf(sheet: Sheet): Entries["form"] | undefined {
-  const some = sheet.part ? notes.of(sheet.part) : [];
-  const fits = (form?: Entries["form"]) => !!form && (!sheet.part || (form.fits?.(some) ?? true));
-  return [formNamed(sheet.form), formNamed(notes.part(sheet.part ?? "")?.form)].find(fits) ?? formNamed("list");
-}
+export const formOf = (sheet: Sheet): Form | undefined =>
+  [formNamed(sheet.form), formNamed(partOf(sheet)?.form)].find((form) => form && (!sheet.part || fits(form, sheet.part))) ?? formNamed("list");
 
 export const nameOf = (sheet: Sheet): string =>
-  (sheet.part && notes.part(sheet.part)?.title) ||
+  partOf(sheet)?.title ||
   (sheet.note && notes.get(sheet.note)?.title) ||
   (sheet.query && `“${sheet.query}”`) ||
-  (sheet.note ? "A note" : (formNamed(sheet.form)?.title ?? ""));
+  (sheet.note ? "A note" : sheet.part ? "A part that is gone" : (formNamed(sheet.form)?.title ?? "A sheet"));
+/** A part's own page has the part's name. */
+export const pageName = (page: Page) => page.name || (page.root ? nameOf(shown(leaves(page.root)[0]!)) : "This page");
+
+/** How high a heading is: `--head` in `App.svelte`. */
+export const head = () => [38, 42, 48][app.arrangement.look.dense]!;
+export const least: Least = (leaf) => {
+  const [w, h] = formOf(shown(leaf))?.least ?? [260, 200];
+  const { dense, size } = app.arrangement.look;
+  const by = [0.94, 1, 1.12][dense]! * [0.95, 1, 1.08, 1.16][size]!;
+  return [w * by, h * by];
+};
+/** Which of its form's sizes a sheet has. -1: the form does not say. */
+export const sizeOf = (sheet: Sheet, w: number, h: number) => (formOf(sheet)?.sizes ?? []).findLastIndex(([, x, y]) => w >= x && h - head() >= y);
+
+/** A colour of its own for any sheet. White is the default, so a page stays calm until somebody wants otherwise. */
+export const hues = { Sun: 92, Peach: 55, Rose: 12, Lilac: 312, Sky: 245, Sea: 195, Leaf: 140 };
+const PAINT = [55, 92, 140, 195, 312, 245, 12];
+export function hueOf(sheet: Sheet): number | null {
+  if (sheet.hue !== undefined || !sheet.part || !app.arrangement.look.paint) return sheet.hue ?? null;
+  return PAINT[notes.parts.findIndex((p) => p.id === sheet.part) % PAINT.length] ?? null;
+}
+
+/** A part made from the chosen word is that word: marking everything in it would say nothing. */
+export const itself = (sheet: Sheet, pick: Pick) => !!pick.word && partOf(sheet)?.about.toLowerCase() === pick.word.toLowerCase();
+/** Which of the chosen notes belong to a sheet. undefined: only its form can know. */
+export function belonging(sheet: Sheet, pick: Pick): string[] | undefined {
+  if (sheet.note) return pick.notes.filter((id) => id === sheet.note);
+  if (!sheet.part) return;
+  const own = new Set(notes.of(sheet.part).map((n) => n.id));
+  return pick.notes.filter((id) => own.has(id));
+}
