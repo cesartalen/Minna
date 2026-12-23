@@ -212,14 +212,14 @@ test("a day in the year, a phrase and a word light up what belongs to them", asy
 test("the meanings can be hidden, and shown one by one", async () => {
   await start();
   await show([[1024, 700]], {}, ["phrasebook"]);
-  const seen = () => page.locator(".line span").evaluateAll((all) => all.filter((e) => e.checkVisibility({ visibilityProperty: true })).length);
+  const seen = () => page.locator("#all .line span").evaluateAll((all) => all.filter((e) => e.checkVisibility({ visibilityProperty: true })).length);
   assert.ok((await seen()) > 2);
-  await page.getByRole("button", { name: "Hide the meanings" }).click();
+  await page.locator("#all").getByRole("button", { name: "Hide the meanings" }).click();
   assert.equal(await seen(), 0);
-  await page.locator(".line").first().click();
+  await page.locator("#all .line").first().click();
   assert.equal(await seen(), 1);
-  await page.getByRole("button", { name: "Show the meaning", exact: true }).first().click();
-  assert.ok((await page.locator(".answer").innerText()).length > 1);
+  await page.locator("#all").getByRole("button", { name: "Show the meaning", exact: true }).first().click();
+  assert.ok((await page.locator("#all .answer").innerText()).length > 1);
 });
 
 test("a month leads to its days, and the place is remembered", async () => {
@@ -229,11 +229,12 @@ test("a month leads to its days, and the place is remembered", async () => {
   const top = () => page.locator("#all .scroll").evaluate((e) => e.scrollTop);
   await page.waitForFunction(() => document.querySelector(".month[aria-current]")?.getAttribute("aria-label") === "July");
   await page.waitForTimeout(1200);
-  const was = await top();
-  assert.ok(was > 300);
+  const seen = () => page.locator("#all .scroll").evaluate((box) => [...box.querySelectorAll("h2, .day")].map((e) => [e.innerText.slice(0, 20), Math.round(e.getBoundingClientRect().top - box.getBoundingClientRect().top)]).find(([, top]) => top > 90));
+  const was = await seen();
+  assert.ok((await top()) > 300);
   assert.deepEqual(await cut(), [], "whole lines where it stopped");
   await show([[1024, 700]], {}, ["year"]);
-  assert.ok(Math.abs((await top()) - was) < 3);
+  assert.deepEqual(await seen(), was);
 });
 
 test("at rest no line is cut at the top either", async () => {

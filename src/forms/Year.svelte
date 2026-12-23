@@ -178,7 +178,7 @@
   .day p { font-size: 17px; line-height: 27px; max-width: 62ch; margin-top: 4px; text-wrap: pretty; overflow-wrap: break-word; }
   .day .mark { color: var(--blue); font-weight: 600; font-size: 15px; margin: 0 0 4px; }
   .day:global([data-lit]) { text-decoration: none; background: var(--pen); box-shadow: 0 0 0 12px var(--pen); border-radius: 2px; padding-bottom: 6px; margin-bottom: calc(18px + var(--gap)); }
-  .day:global([data-lit]) :is(.mark, time) { color: var(--ink); }
+  .day:global([data-lit]) :is(.mark, time, .refs span) { color: var(--ink); }
   .day:global([data-lit])::before { background: var(--blue); }
   .refs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .refs button { padding: 4px 11px; box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; font-weight: 550; color: var(--blue); }
