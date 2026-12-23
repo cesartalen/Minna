@@ -586,9 +586,9 @@ fn five_thousand_notes_within_the_budget() {
         g[1].rest.len()
     );
     let mut v = vec![];
-    for i in 0..50 {
+    for (_, text) in notes.iter().take(50) {
         let at = Instant::now();
-        related(&db, &mut words, &notes[i].1, 3, None).unwrap();
+        related(&db, &mut words, text, 3, None).unwrap();
         v.push(ms(at));
     }
     report("related", &mut v, &mut vec![]);

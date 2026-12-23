@@ -271,12 +271,11 @@ impl World {
     fn recovered(&mut self, core: &Core, before: &[(String, Vec<u8>)]) {
         for r in core.files.values() {
             let text = core.state(r.id).unwrap().0.content;
-            if !before.iter().any(|f| f.1 == text) {
-                if let Some((at, had)) = self.mine.insert(r.id, (self.clock, text))
-                    && self.clock - at < 600_000
-                {
-                    self.must.remove(&had);
-                }
+            if !before.iter().any(|f| f.1 == text)
+                && let Some((at, had)) = self.mine.insert(r.id, (self.clock, text))
+                && self.clock - at < 600_000
+            {
+                self.must.remove(&had);
             }
         }
     }
@@ -427,5 +426,32 @@ fn nothing_is_lost_whatever_happens() {
     let first = from("RANDOM_FROM", 1);
     for seed in first..first + from("RANDOM_ROUNDS", 4) {
         play(seed, 60);
+    }
+}
+
+/// Found by the test above: another note takes the name of one that has a text waiting.
+#[test]
+fn a_waiting_text_is_not_replaced_by_another_note() {
+    for by_app in [false, true] {
+        let bench = Bench::new("waiting");
+        bench.write("b.md", "one");
+        bench.write("c.md", "another note");
+        let mut core = bench.ready();
+        let head = |core: &Core, id: &str| core.files[&names::key(&names::path(id))].head;
+        let base = head(&core, "b");
+        bench.take_out("b.md");
+        assert!(!core.write("b", base, "mine").unwrap().ok);
+        if by_app {
+            let _ = core.rename("c", "b");
+        } else {
+            bench.rename("c.md", "b.md");
+            core.look_now().unwrap();
+        }
+        if core.files.contains_key("b.md") {
+            let base = head(&core, "b");
+            assert!(core.write("b", base, "another text").unwrap().ok);
+        }
+        let waits = edit::unsaved(&core.db).unwrap();
+        assert!(waits.iter().any(|u| u.text == "mine"), "{by_app}");
     }
 }

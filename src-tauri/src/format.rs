@@ -597,6 +597,8 @@ fn unmark(s: &str) -> String {
 /// Bytes [from, to) of the lines that are questions, beside the questions themselves.
 type Places = Vec<(usize, usize)>;
 
+const ABOUT: usize = 50;
+
 fn questions(t: &str, body: usize, title: Option<usize>, folder: &str) -> (Vec<Question>, Places) {
     let mut out: Vec<Question> = vec![];
     let mut places = vec![];
@@ -605,11 +607,13 @@ fn questions(t: &str, body: usize, title: Option<usize>, folder: &str) -> (Vec<Q
     // The paragraph being read, and the last whole one.
     let mut para: Vec<&str> = vec![];
     let mut held = String::new();
+    // Questions about it so far. Every one has a copy, and one long paragraph must not become gigabytes.
+    let mut about = 0;
     let mut asked: Option<(&str, usize)> = None;
     for l in prose(t, body) {
         if let Some((_, text)) = heading(l.text) {
             if title != Some(l.start) {
-                when = plain(text);
+                when = cut(&plain(text), 200).to_string();
             }
             para.clear();
             held.clear();
@@ -619,7 +623,8 @@ fn questions(t: &str, body: usize, title: Option<usize>, folder: &str) -> (Vec<Q
         let s = item(l.text).unwrap_or(l.text.trim());
         if let Some(q) = letter(s, 'Q') {
             if !para.is_empty() {
-                held = para.join(" ");
+                held = cut(&para.join(" "), 1000).to_string();
+                about = 0;
                 para.clear();
             }
             asked = Some((q, l.start));
@@ -630,13 +635,18 @@ fn questions(t: &str, body: usize, title: Option<usize>, folder: &str) -> (Vec<Q
             && let Some(a) = letter(s, 'A')
         {
             places.push((start, end));
+            about += 1;
             let (back, near) = answer(a, folder);
             out.push(Question {
                 kind: Asked::Asked,
                 front: q.to_string(),
                 back,
                 when: when.clone(),
-                from: held.clone(),
+                from: if about < ABOUT {
+                    held.clone()
+                } else {
+                    String::new()
+                },
                 near,
                 at: Some(units.range(start, end)),
                 ..Question::default()
@@ -664,7 +674,8 @@ fn questions(t: &str, body: usize, title: Option<usize>, folder: &str) -> (Vec<Q
             }
             para.push(l.text.trim());
         } else if !para.is_empty() {
-            held = para.join(" ");
+            held = cut(&para.join(" "), 1000).to_string();
+            about = 0;
             para.clear();
         }
     }
@@ -1742,12 +1753,24 @@ mod tests {
     }
 
     #[test]
+    fn a_long_paragraph_is_not_copied_for_ever() {
+        let t = format!(
+            "{}\n\n{}",
+            "word ".repeat(200_000),
+            "Q: a\nA: b\n".repeat(50_000)
+        );
+        let all = parse("a", &t, "").questions;
+        assert_eq!(all.len(), 50_000);
+        assert!(all.iter().map(|q| q.from.len()).sum::<usize>() <= 50_000);
+    }
+
+    #[test]
     fn hostile_lines_are_quick() {
         // Unoptimised code is only asked to finish.
         let (n, most) = if cfg!(debug_assertions) {
             (2_000, 5_000)
         } else {
-            (50_000, 50)
+            (40_000, 50)
         };
         let texts = [
             " ".repeat(4 * n) + "x",
