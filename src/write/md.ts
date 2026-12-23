@@ -42,9 +42,9 @@ export interface File { front: string; blocks: Block[]; end: string; eol: string
 /** What a new block is made from. */
 export interface Plan { type: Type; rs?: Run[]; level?: number; depth?: number; ordered?: boolean; check?: boolean; cells?: Run[][][]; eol?: string }
 
-const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)(\[[ xX]\][ \t]+)?/;
+const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)(\[[ xX]\](?:[ \t]+|$))?/;
 const RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
-const STARTS = /^ {0,3}(#{1,6}[ \t]|>|```|~~~|([-*_])([ \t]*\2){2,}[ \t]*$)/;
+const STARTS = /^ {0,3}(#{1,6}([ \t]|$)|>|```|~~~|([-*_])([ \t]*\3){2,}[ \t]*$)/;
 /** Front matter, and empty lines at the top. */
 const FRONT = /^\uFEFF?(---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*)?(?:[ \t]*\r?\n)*/;
 export const DEEPEST = 5;
@@ -74,7 +74,7 @@ export function parse(src: string): File {
     const b: Block = { type: "p", pre: "", text: "", post: "", sep: "" };
     let m: RegExpExecArray | null;
     let under = false; // a heading with a line under it
-    if ((m = /^ {0,3}(#{1,6})[ \t]+/.exec(line))) {
+    if ((m = /^ {0,3}(#{1,6})(?:[ \t]+|$)/.exec(line))) {
       b.type = "h";
       b.level = m[1]!.length;
       b.pre = m[0];
@@ -414,7 +414,7 @@ function fit(rs: Run[], kind: Kind) {
   return out;
 }
 
-const BLOCKISH = /^( {4}| {0,3}(\t|#{1,6}[ \t]|>|```|~~~|[-*+][ \t]|(\+|\d+[.)])([ \t]|$)|([-*_])([ \t]*\5)*[ \t]*$|=+[ \t]*$|<[a-z!/?]|\$\$|\[[^\]]+\]:|\[[ x]\][ \t]|[-:|][-:| \t]*$))/i;
+const BLOCKISH = /^( {4}| {0,3}(\t|#{1,6}([ \t]|$)|>|```|~~~|[-*+][ \t]|(\+|\d+[.)])([ \t]|$)|([-*_])([ \t]*\6)*[ \t]*$|=+[ \t]*$|<[a-z!/?]|\$\$|\[[^\]]+\]:|\[[ x]\]([ \t]|$)|[-:|][-:| \t]*$))/i;
 const shield = (line: string) =>
   !BLOCKISH.test(line) ? line : /^( {4}| *\t)/.test(line) ? (line[0] === "\t" ? "&#9;" : "&#32;") + line.slice(1) : line.replace(/^( *)(\d+)?/, "$1$2\\");
 /** A line must not become another kind of block, nor a cell end too early. */
@@ -486,7 +486,7 @@ export function withText(b: Block, c: number, some: Run[], eol = "\n"): Block {
     return { ...b, rows: b.rows.map((r) => ({ ...r, cells: r.cells.map((x) => (n++ === c ? { ...x, text, live } : x)) })) };
   }
   const next: Block = { ...b, text, live };
-  if (b.type === "li" && !/\s$/.test(b.pre)) next.pre += " ";
+  if (/^(li|h)$/.test(b.type) && /\S$/.test(b.pre)) next.pre += " "; // others may have taken the last space of an empty line
   if (b.type === "code") {
     if (text && b.post && !/^\r?\n/.test(b.post)) next.post = eol + b.post;
     // The fence is longer than any in the text.

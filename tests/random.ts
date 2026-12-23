@@ -30,7 +30,7 @@ const seen = (at: Element) =>
     .map((line) => leaves(line).map(([t, marks]) => [...t].map((c) => (c === "\n" ? c : `${c}${/\s/.test(c) ? "" : `{${marks}}`}`)).join("")).join(""))
     .join("\n").split("\n").map((l) => l.trim()).filter(Boolean).join("\n").replaceAll("{}", "");
 
-export async function begin(text: string) {
+export async function begin(text: string, titled: boolean) {
   if (w) {
     await w.leave(field);
     if (w.dirty) throw Error("not saved");
@@ -45,9 +45,10 @@ export async function begin(text: string) {
   while (w.text === undefined) await new Promise((go) => setTimeout(go));
   root = document.createElement("div");
   main.replaceChildren(root);
-  ed = mount(root, w.text, { onchange: () => (w.typed(field), texts?.add(shown())), onpicture: async () => "![photo](pictures/a.png)" });
+  ed = mount(root, w.text, { titled, onchange: () => (w.typed(field), texts?.add(shown())), onpicture: async () => "![photo](pictures/a.png)" });
   Object.assign(field, { text: ed.text, outside: ed.outside, composing: ed.composing, editing: () => true });
   w.enter(field);
+  if (titled) w.typed(field);
   root.focus();
   texts = new Set([shown()]);
 }
@@ -119,6 +120,15 @@ export function clip(type: "cut" | "paste", text?: string) {
   (n.nodeType === 3 ? n.parentNode! : n).dispatchEvent(new ClipboardEvent(type, { clipboardData: held, bubbles: true, cancelable: true }));
 }
 let held = new DataTransfer();
+/** As when a misspelt word is put right from the menu. */
+export function correct(text: string) {
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection()!;
+  const [from, to] = [offset(anchorNode, anchorOffset)!, offset(focusNode, focusOffset)!];
+  const ends = [[anchorNode!, anchorOffset], [focusNode!, focusOffset]] as [Node, number][];
+  if (from[1] > to[1]) ends.reverse();
+  const range = new StaticRange({ startContainer: ends[0]![0], startOffset: ends[0]![1], endContainer: ends[1]![0], endOffset: ends[1]![1] });
+  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertReplacementText", data: text, targetRanges: [range], bubbles: true, cancelable: true }));
+}
 export const spot = (line: number) => {
   const l = linesOf(root)[line % linesOf(root).length] ?? root;
   l.scrollIntoView({ block: "center" });

@@ -701,8 +701,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     sync();
     const s = selection();
     const last = past.at(-1);
-    if (s && (s.from.b !== s.to.b || s.from.c !== s.to.c || blocks[s.f.b]!.type === "hr")) remove(s);
-    else if (s && !s.empty) select(s.from, s.to); // the browser would take the beginning of the next paragraph too
+    const { anchorNode, focusNode } = getSelection()!;
+    // The browser replaces only letters in one place well. Beside a picture the new word would be lost.
+    if (s && (blocks[s.f.b]!.type === "hr" || (!s.empty && (anchorNode !== focusNode || anchorNode!.nodeType !== 3)))) remove(s);
     composing = true;
     // What was taken away for it comes back with the same undo.
     composed = !!s && past.at(-1) !== last;

@@ -444,7 +444,13 @@ check("composition in a word, an empty note, bold, a link, a cell and a list", a
   assert.match(now, /\*\*bo日\*\* c[^]*k日 \|[^]*- one日/);
   assert.equal(now.replace(/日/g, "").replace("|Lena", ""), file);
 });
-check("composition over blocks, and one that is cancelled", async () => {
+check("composition over blocks, over a picture, and one that is cancelled", async () => {
+  await mount("![a](b.png)\n\nx\n");
+  await key("Shift+End");
+  await (await compose("に", "にほ"))("日");
+  await same("日\n\nx\n");
+  await key("Control+z");
+  await same("![a](b.png)\n\nx\n");
   await mount(S);
   await caret("Fir|st", "La|st");
   await (await compose("に", "にほ"))("日");
@@ -662,6 +668,15 @@ check("what is typed is still the same kind of block when it is opened again", a
   await page.click(".ed");
   await type("[todo]: call Bo");
   await again("\\[todo]: call Bo");
+  // Others take away the last space of an empty line.
+  await mount("#\n\n- a\n-\n- [ ]\n");
+  assert.equal(await page.locator(".ed").innerText().then((t) => t.trim()), "a");
+  await caret("a|");
+  await key("ArrowDown");
+  await type("b");
+  await key("ArrowDown");
+  await type("c");
+  await again("#\n\n- a\n- b\n- [ ] c\n");
   await mount("Shopping:\n- milk\n");
   await caret("|milk");
   await key("Shift+End", "Backspace");

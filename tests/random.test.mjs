@@ -12,7 +12,7 @@ const ROUNDS = Number(process.env.ROUNDS ?? 60);
 const ACTIONS = 25;
 
 /** A key press waits for the screen, so several pages take turns. */
-const PAGES = 6;
+const PAGES = 4;
 
 let browser;
 const pages = [];
@@ -79,9 +79,12 @@ async function round(seed, { page, cdp, errors }) {
   const eol = random(3) ? "\n" : "\r\n";
   const front = random(3) ? "" : "---\ndate: 2026-12-22\n---\n";
   const first = `${front}${Array.from({ length: 1 + random(6) }, () => some(BLOCKS)).join("\n\n")}${random(4) ? "\n" : ""}`.replace(/\n/g, eol);
-  await page.evaluate((text) => R.begin(text), first);
+  const titled = random(4) === 0; // a note that is being begun
+  await page.evaluate(([text, titled]) => R.begin(text, titled), [first, titled]);
   const log = [];
   let now = await page.evaluate(() => R.state());
+  const began = now.text;
+  if (!titled) assert.equal(began, first, "opening changes nothing");
   let others = false;
   let words = 0;
   const moved = new Set();
@@ -167,6 +170,16 @@ async function round(seed, { page, cdp, errors }) {
       await look();
       expect(was, [head + data + tail], (l) => none(letters(l)));
     },
+    async correct() {
+      const was = now;
+      const { a, b, empty, head, tail } = around(was);
+      if (empty || a[0] !== b[0]) return;
+      const word = some(["right", "a\u030a", "it's"]);
+      log.push(`correct to ${word}`);
+      await page.evaluate((word) => R.correct(word), word);
+      await look();
+      expect(was, [head + word + tail]);
+    },
     async cut() {
       const was = now;
       const { a, b, empty, head, tail } = around(was);
@@ -248,6 +261,7 @@ async function round(seed, { page, cdp, errors }) {
     },
   };
   const move = async () => {
+    if (!now.lines.length) return; // nothing but a line across the page
     const kind = random(10);
     if (kind < 4) {
       const at = [random(99), random(101) / 100];
@@ -272,7 +286,7 @@ async function round(seed, { page, cdp, errors }) {
       now = await page.evaluate(() => R.state());
     }
   };
-  const often = ["type", "type", "type", "type", "type", "erase", "erase", "erase", "enter", "enter", "paste", "cut", "compose", "outside", "undo", "look", "save"];
+  const often = ["type", "type", "type", "type", "type", "erase", "erase", "erase", "enter", "enter", "paste", "cut", "correct", "compose", "outside", "undo", "look", "save"];
   for (let i = 0; i < ACTIONS; i++) {
     await move();
     if (!now.from || !now.to) break; // nothing but a line
@@ -291,7 +305,7 @@ async function round(seed, { page, cdp, errors }) {
   const file = await page.evaluate(() => R.settled());
   await look();
   if (file.replace(/(\r?\n)+/g, "\n") !== now.text.replace(/(\r?\n)+/g, "\n")) wrong(`the file is ${JSON.stringify(file)}`);
-  if (!others) assert.equal(await page.evaluate(() => R.undoAll()), first, `round ${seed}: undoing it all\n${log.join("\n")}`);
+  if (!others) assert.equal(await page.evaluate(() => R.undoAll()), began, `round ${seed}: undoing it all\n${log.join("\n")}`);
 }
 
 test(`${ROUNDS} rounds of random writing, seed ${SEED}`, async () => {
