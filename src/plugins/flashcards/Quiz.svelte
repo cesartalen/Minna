@@ -64,7 +64,9 @@
   const right = $derived(asked.filter((q) => session.done[q.id]?.ok).length);
   const soon = $derived(memory.cards && next(own, memory.cards, now));
 
+  /** Question and answer side by side. */
   const beside = $derived(w >= 720);
+  const letters = $derived(Math.max(20, Math.min(30, (beside ? w * 0.45 : w) * 0.064)));
   const small = $derived(w < 280 || h < 280);
   const NUMBERS = ["None", "One", "Two", "Three", "Four", "Five"];
   const spoken = $derived(at < 0 && right === asked.length ? "All of them." : right ? `${NUMBERS[right]} of ${NUMBERS[asked.length]!.toLowerCase()}.` : "All to meet again.");
@@ -115,6 +117,7 @@
         else high = size;
       }
       el.style.fontSize = `${Math.floor(low)}px`;
+      box.style.overflow = low < 14 ? "auto" : ""; // only a text too long for any size scrolls
     };
     measure();
     if (document.fonts.status !== "loaded") void document.fonts.ready.then(measure);
@@ -178,7 +181,7 @@
         {:else}
           <form onsubmit={(e) => { e.preventDefault(); save({ shown: true }); }}>
             <input
-              value={session.guess} placeholder="Write a guess, or just think" aria-label="Your guess" autocomplete="off" spellcheck="false"
+              value={session.guess} placeholder="Write a guess, or just think" aria-label="Your guess" autocomplete="off" spellcheck="false" style:font-size="{letters}px"
               oninput={(e) => save({ guess: e.currentTarget.value })} {@attach focus}
             />
             <div class="acts"><button class="btn">Show the answer</button></div>
@@ -216,12 +219,13 @@
   .quiz.beside { grid-template: minmax(0, 1fr) / minmax(0, 1.2fr) minmax(0, 1fr); }
   .quiz.small { grid-template-rows: minmax(0, 1fr); }
   .ask, .reply { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; padding: 20px var(--p) calc(var(--p) * .9); }
-  .ask { padding-top: 8px; color: #fff; }
+  .ask { padding-top: 8px; background: var(--panel); color: #fff; }
   .ask :focus-visible { outline-color: #fff; }
   .reply { background: var(--bg); color: var(--ink); }
+  .beside .reply { padding-top: 8px; }
   .when { flex: none; font-size: 16px; color: var(--psub); }
   .reply .when { color: var(--sub); }
-  .box { flex: 1; min-height: 0; overflow: hidden; }
+  .box { flex: 1; min-height: 0; }
   .big { font-weight: 720; line-height: 1.02; letter-spacing: -.045em; text-wrap: balance; }
   .answer { color: var(--blue); animation: born .16s ease-out; }
   @keyframes born { from { opacity: 0; } }
@@ -230,12 +234,12 @@
   .dots .on { height: 12px; background: #fff; }
   .dots .now { height: 6px; background: #fff; }
   form { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  input { width: 100%; margin: auto 0; padding: 8px 0 10px; border-bottom: 3px solid var(--blue); border-radius: 0; font-size: 28px; line-height: 1.2; font-weight: 550; letter-spacing: -.03em; }
+  input { width: 100%; margin: auto 0; padding: 8px 0 10px; border-bottom: 3px solid var(--blue); border-radius: 0; line-height: 1.2; font-weight: 550; letter-spacing: -.03em; }
   input::placeholder { color: var(--sub); opacity: 1; }
   input:focus { outline: 0; border-bottom-width: 5px; padding-bottom: 8px; }
   .source { flex: none; font: 400 18px/27px var(--read); }
   .source .link { font: 600 16px/26px Mona, sans-serif; }
-  .acts { flex: none; display: flex; gap: 10px; }
+  .acts { flex: none; display: flex; gap: 10px; margin-top: auto; }
   .acts .btn { flex: 1 1 0; max-width: 240px; height: 52px; padding: 0 10px; font-size: 17px; text-align: center; }
   .btn.light { background: #fff; color: var(--panel); }
   .reply > p:not(.when, .example) { font-size: 18px; line-height: 27px; }
@@ -251,5 +255,4 @@
   .short .ask { padding-top: 0; }
   .short .acts .btn { height: 40px; }
   .small .big { line-height: 1.1; letter-spacing: -.03em; }
-  @media (max-width: 760px) { input { font-size: 22px; } }
 </style>

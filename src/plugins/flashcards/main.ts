@@ -13,6 +13,7 @@ export function start(minna: Minna) {
     id: "quiz",
     title: "Five questions",
     least: [320, 330],
+    sizes: [["One question", 0, 0], ["Five questions", 280, 280]],
     fits(notes) {
       if (!minna.questions.ready) return true;
       const asked = new Set(minna.questions.all.map((q) => q.note));
