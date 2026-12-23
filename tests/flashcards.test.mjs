@@ -332,18 +332,34 @@ test("a quiz that has been written in and grows again leaves the focus where it 
   assert.equal(await page.evaluate(() => document.activeElement.dataset.drag), "leaf:q0");
 });
 
-test("a plugin that has stopped changes nothing", async () => {
-  await page.route("**/plugins/hello/*/main.js", (route) => route.fulfill({ contentType: "text/javascript", body: "export const start = (minna) => { window.own = minna; };" }));
+test("a plugin that has stopped can read, and nothing else that it was given works", async () => {
+  await page.route("**/plugins/hello/*/main.js", (route) => route.fulfill({ contentType: "text/javascript", body: "export const start = (minna) => { window.own = minna; return () => { minna.add('command', { id: 'late', title: 'Late', run() {} }); }; };" }));
   const said = await page.evaluate(async () => {
     await minna.allow("hello", "1");
+    // Every function there is, so that one that is added later is tried too.
+    const all = [];
+    const look = (of, name, deep) => {
+      for (let o = of; o && o !== Object.prototype; o = Object.getPrototypeOf(o))
+        for (const key of Object.getOwnPropertyNames(o)) {
+          if (key === "constructor" || ["state", "signal"].includes(key)) continue;
+          const value = of[key];
+          if (typeof value === "function") all.push([name + key, value]);
+          else if (deep && value && typeof value === "object") look(value, `${name}${key}.`, false);
+        }
+    };
+    look(own, "", true);
     minna.stop("hello");
-    const before = JSON.stringify([minna.app.arrangement, minna.app.remembered]);
-    own.go("lisbon");
-    own.change("Late", (draft) => { draft.column = !draft.column; });
-    own.remember("late", 1);
-    own.undo();
-    const log = await own.log.append(1).then(() => "kept", () => "refused");
-    return [before === JSON.stringify([minna.app.arrangement, minna.app.remembered]), log];
+    const now = () => JSON.stringify([minna.app.arrangement, minna.app.remembered, minna.app.page, own.list("command").map((c) => c.id), minna.notes.all.length, { ...localStorage }]);
+    const before = now();
+    const works = [];
+    for (const [name, call] of all) {
+      try {
+        if (await Promise.race([Promise.resolve(call("command", () => {})).then(() => true, (e) => e?.name !== "AbortError"), new Promise((ok) => setTimeout(ok, 1000, true))])) works.push(name);
+      } catch { works.push(name); }
+    }
+    return { works: works.sort(), count: all.length, same: before === now(), late: !!own.get("command", "late") };
   });
-  assert.deepEqual(said, [true, "refused"]);
+  assert.deepEqual(said.works, ["core.read", "core.search", "get", "list", "log.read", "notes.get", "notes.links", "notes.of", "notes.partOf", "notes.search", "notes.text", "url"]);
+  assert.ok(said.count > 40, String(said.count));
+  assert.deepEqual([said.same, said.late], [true, false]);
 });
