@@ -31,6 +31,7 @@
     const others = own.filter((n) => !led.has(n.id)).map((n): Entry => ({ term: n.title, refs: [{ note: n.id, label: placed(n) ? said(n) || "The note" : "Not placed yet" }], see: [] }));
     return [...words, ...others].sort((a, b) => order.compare(a.term, b.term));
   });
+  const key = (e: Entry) => `${e.term}/${e.refs[0]?.note}`; // two notes may have the same title
   const letters = $derived(group(entries, (e) => letter(e.term)));
   const has = $derived(new Set(letters.map(([c]) => c)));
 
@@ -44,11 +45,10 @@
     const section = list?.querySelector<HTMLElement>(`[data-letter="${c}"]`);
     if (section) jump(section, 4);
   }
-  async function word(term: string) {
+  async function word({ term, refs }: Entry) {
     try {
       const [about] = await core.gather([term]);
-      const refs = entries.find((e) => e.term === term)?.refs.map((r) => r.note) ?? [];
-      choose({ label: term, word: term, notes: [...new Set([...refs, ...(about ? [...about.core, ...about.rest] : [])])], from: sheet.id });
+      choose({ label: term, word: term, notes: [...new Set([...refs.map((r) => r.note), ...(about ? [...about.core, ...about.rest] : [])])], from: sheet.id });
     } catch (e) {
       trouble(e);
     }
@@ -62,7 +62,7 @@
 {:else if size === "brief"}
   <Brief {sheet} {w} {h} of={[some]} poster="A to Z">
     <div class="some">
-      {#each some as e (e.term)}<div class="entry" data-opt data-row><button class="term" onclick={() => word(e.term)}>{e.term}</button><button data-note={e.refs[0]!.note} onclick={() => run("open", e.refs[0]!.note)}>{e.refs[0]!.label}</button></div>{/each}
+      {#each some as e (key(e))}<div class="entry" data-opt data-row><button class="term" onclick={() => word(e)}>{e.term}</button><button data-note={e.refs[0]!.note} onclick={() => run("open", e.refs[0]!.note)}>{e.refs[0]!.label}</button></div>{/each}
     </div>
     {#snippet below()}<p class="all" data-count={entries.length}><button class="link" onclick={() => run("fill", sheet.id)}>See {entries.length > 1 ? `all ${entries.length} words` : "it"}</button></p>{/snippet}
   </Brief>
@@ -75,9 +75,9 @@
             <h2>{c}</h2>
             <Later height={words.length * 24} now={i < 4 || (!!app.pick && words.some(lit))}>
               <div class="columns">
-                {#each words as e (e.term)}
+                {#each words as e (key(e))}
                   <div class="entry">
-                    <button class="term" data-drag="find:{e.term}" onclick={() => word(e.term)}>{e.term}</button>
+                    <button class="term" data-drag="find:{e.term}" onclick={() => word(e)}>{e.term}</button>
                     {#each e.refs as r}<button data-note={r.note} onclick={() => run("open", r.note)}>{r.label}</button>{/each}
                     {#if e.see.length}<div class="quiet">see {#each e.see as s}<button class="see" onclick={() => run("find", s)}>{s}</button>{/each}</div>{/if}
                   </div>

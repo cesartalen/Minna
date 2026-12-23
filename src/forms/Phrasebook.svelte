@@ -185,7 +185,7 @@
 
   /* First in the book */
   .book { min-height: 100cqh; display: flex; flex-direction: column; padding-bottom: 56px; }
-  .book .hero { --big: clamp(36px, 7.6cqi, 96px); flex: 1 0 auto; min-height: 300px; max-height: 620px; margin: 0 calc(-1 * var(--p)); padding: 26px var(--p) 28px; }
+  .book .hero { --big: clamp(36px, min(7.6cqi, 14cqh), 128px); flex: 1 0 auto; min-height: clamp(210px, 46cqh, 300px); max-height: 540px; margin: 0 calc(-1 * var(--p)); padding: 26px var(--p) 28px; }
   .bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 16px; padding: 28px 0 0; }
   h2 { font-size: 24px; line-height: 30px; font-weight: 650; letter-spacing: -.02em; }
   section { padding-top: 26px; display: grid; gap: 4px 32px; }
