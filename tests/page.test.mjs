@@ -15,7 +15,6 @@ async function start(options = {}) {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(app.url, { timeout: 30_000 });
   await page.locator("[data-leaf=rest] [data-note]").first().waitFor();
-  await page.evaluate(() => { while (String(minna.get("command", "open").run).includes("Opening ")) minna.drop(minna.get("command", "open")); });
   await rest();
 }
 beforeEach(() => start());
@@ -100,7 +99,7 @@ test("Escape puts it back, and a click is still a click", async () => {
   assert.equal(await page.locator(".beside").count(), 0, "the row was not pressed");
   await undo();
   await row.click();
-  await page.locator(".beside").waitFor();
+  await page.locator("section.beside").waitFor();
 });
 
 test("a page dropped on a page is copied, and the original stays", async () => {
@@ -187,7 +186,7 @@ test("a note lies beside the page, a chain of them goes back, and closing restor
   await page.evaluate(() => minna.run("open", "The house/Boiler service"));
   await rest();
   assert.deepEqual(await boxes(), exact, "the page has not moved");
-  const heading = page.locator(".beside h2");
+  const heading = page.locator("section.beside header h2");
   assert.equal(await heading.innerText(), "Boiler service");
   await page.evaluate(() => minna.run("open", "The house/Paint colours"));
   await rest();

@@ -1,13 +1,13 @@
 <script lang="ts">
   import { flushSync, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { app, changePage, remember } from "../state.svelte.ts";
+  import { app, changePage, remember, say } from "../state.svelte.ts";
   import type { Leaf, Node, Page, Pick } from "../types.ts";
   import Around from "./Around.svelte";
   import { drag, pull, target, type Drop, type Held } from "./drag.svelte.ts";
   import Empty from "./Empty.svelte";
   import Icon from "../Icon.svelte";
-  import { besideWidth, focus, frame, opened, stage } from "./open.svelte.ts";
+  import { besideWidth, focus, frame, opened, stage, undoing } from "./open.svelte.ts";
   import Sheet from "./Sheet.svelte";
   import { belonging, formOf, head, itself, least, nameOf, sizeOf } from "./sheets.ts";
   import Thread from "./Thread.svelte";
@@ -65,6 +65,14 @@
     still = true;
     const timer = setTimeout(() => (still = false), 150);
     return () => clearTimeout(timer);
+  });
+
+  // The page is shorter with "Only these", and comes back as it was scrolled.
+  const some = $derived(!!shut);
+  $effect.pre(() => {
+    if (!some) return;
+    const above = untrack(() => box?.scrollTop ?? 0);
+    return () => void tick().then(() => box && (box.scrollTop = above));
   });
 
   // Moving an element in the page loses what was scrolled in it, so it is put back.
@@ -160,6 +168,7 @@
         }
         if (open.fill || open.beside?.id === id) remember("open", null);
         changePage(`${held.from ? "Moving" : "Adding"} ${held.name}`, (p) => void (p.root = tree.land(p.root, load, to)));
+        if (held.what.startsWith("page:")) say(`Copied from ${held.name}. That page is as it was.`, undoing);
         void focus(id);
       },
     };

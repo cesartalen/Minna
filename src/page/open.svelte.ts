@@ -112,7 +112,7 @@ export function keepNote() {
   say(`${nameOf(tree.shown(beside))} stays on ${pageName(openPage())}.`, undoing);
   void focus(beside.id);
 }
-const undoing = { title: "Undo", run: () => run("undo") };
+export const undoing = { title: "Undo", run: () => run("undo") };
 
 // ------------------------------------------------------------------ one sheet
 
