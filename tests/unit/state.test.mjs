@@ -80,6 +80,23 @@ test("undo of a removal, a new name and parts", async () => {
   assert.equal(notes.parts[0].title, "News");
 });
 
+test("a new part and the page it is put on are one step", async () => {
+  const steps = app.steps.length;
+  const parts = notes.parts.length;
+  await state.together("Making it", async () => {
+    await notes.setParts("a part", [...notes.parts, { ...notes.parts[0], id: "new", title: "New" }]);
+    change("a page", (draft) => void draft.pages.push({ id: "new", name: "New", layout: "tidy", root: null }));
+  });
+  assert.equal(app.steps.length, steps + 1);
+  const all = () => [notes.parts.length - parts, app.arrangement.pages.some((p) => p.id === "new")];
+  assert.deepEqual(all(), [1, true]);
+  await undo();
+  assert.deepEqual(all(), [0, false]);
+  await redo();
+  assert.deepEqual(all(), [1, true]);
+  await undo();
+});
+
 test("a change made elsewhere is a conflict, not lost", async () => {
   notes.text(boiler);
   await settled();

@@ -1,26 +1,107 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
+  import Menu from "../Menu.svelte";
   import { notes } from "../notes.svelte.ts";
   import { list, run } from "../registry.svelte.ts";
-  import { choose, openPage, app } from "../state.svelte.ts";
+  import Slot from "../Slot.svelte";
+  import { app, openPage } from "../state.svelte.ts";
+  import { date, today } from "../ui.ts";
+  import Add from "./Add.svelte";
+  import Picked from "./Picked.svelte";
+  import { duplicate, nameOf, pages, removePage, rename, shell } from "./shell.svelte.ts";
+
   const page = $derived(openPage());
+  const name = $derived(nameOf(page));
+  const own = $derived(!page.id.includes(":"));
+  const named = $derived(own || page.id.startsWith("part:"));
+  const free = $derived(page.layout === "free");
+  const layouts = $derived(list("layout"));
+  /** Something lies over or beside the page, so there is a way back. */
+  const back = $derived((app.remembered.open as { page?: string } | null)?.page === page.id);
+  let title = $state<HTMLInputElement>();
+
+  function done() {
+    const now = title!.value.trim();
+    title!.value = name;
+    if (now && now !== name) rename(page.id, now);
+  }
+  function onkeydown(e: KeyboardEvent) {
+    if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
+    e.preventDefault();
+    if (e.key === "Escape") title!.value = name;
+    title!.blur();
+  }
 </script>
 
-<div class="bar">
-  <h2>{page.name || notes.part(page.id.slice(5))?.title}</h2>
-  {#if app.pick}<button class="tool" onclick={() => choose(null)}>{app.pick.label} <Icon of="close" /></button>{/if}
-  <i></i>
-  <div class="seg">
-    {#each list("look") as look (look.id)}
-      <button aria-pressed={app.arrangement.look.id === look.id} onclick={() => run("look", look.id)}>{look.title}</button>
-    {/each}
-  </div>
-  <button class="tool sq" aria-label="Undo" title={app.steps.at(-1)?.say} disabled={!app.steps.length} onclick={() => run("undo")}><Icon of="undo" /></button>
-  <button class="tool sq" aria-label="Redo" title={app.undone.at(-1)?.say} disabled={!app.undone.length} onclick={() => run("redo")}><Icon of="redo" /></button>
+<div class={["bar", { picked: app.pick }]}>
+  {#if back && shell.phone}<button class="tool sq" aria-label="Back" onclick={() => run("back")}><Icon of="left" /></button>{/if}
+  {#if !app.arrangement.column && !shell.finding && !shell.phone}<button class="tool sq" title="Show the column" aria-label="Show the column" onclick={() => run("column")}><Icon of="column" /></button>{/if}
+  {#if named}
+    <div class="title"><input bind:this={title} value={name} aria-label="Name of this page" title="Click to rename" spellcheck="false" autocomplete="off" onblur={done} {onkeydown} /></div>
+  {:else}<h1>{name}</h1>{/if}
+  {#if page.id === "today"}<span class="date">{date(today(), { weekday: "long", day: "numeric", month: "long" })}</span>{/if}
+  {#if app.pick}<Picked pick={app.pick} />{:else}<div class="jot"><Slot kind="piece" id="jot" /></div>{/if}
+  {#if shell.phone}
+    <button class="tool sq" aria-label="Find" onclick={() => run("find")}><Icon of="find" /></button>
+    <button class="tool sq" aria-label="Write" onclick={() => run("write")}><Icon of="pen" /></button>
+  {:else}
+    <button class="tool sq" aria-label="Undo" title={app.steps.length ? `Undo: ${app.steps.at(-1)!.say} (Ctrl Z)` : "Nothing to undo"} disabled={!app.steps.length} onclick={() => run("undo")}><Icon of="undo" /></button>
+    <button class="tool sq" aria-label="Redo" title={app.undone.length ? `Redo: ${app.undone.at(-1)!.say} (Ctrl Y)` : "Nothing to redo"} disabled={!app.undone.length} onclick={() => run("redo")}><Icon of="redo" /></button>
+    {#if layouts.length > 1}
+      <div class="seg" role="group" aria-label="How this page is laid out">
+        {#each layouts as l (l.id)}<button aria-pressed={page.layout === l.id} onclick={() => run("layout", l.id)}>{l.title}</button>{/each}
+      </div>
+    {/if}
+  {/if}
+  <Menu title="Add to this page" kind="add" bind:open={() => !!shell.adding, (open) => (shell.adding = open ? (shell.adding ?? {}) : null)}>
+    {#snippet button()}<Icon of="plus" /><span>Add</span>{/snippet}
+    {#snippet children()}<Add />{/snippet}
+  </Menu>
+  <Menu title="More for this page" kind="sq">
+    {#snippet button()}<Icon of="dots" />{/snippet}
+    {#snippet children(close)}
+      {#if shell.phone}
+        <button class="mi" disabled={!app.steps.length} onclick={() => { close(); run("undo"); }}><Icon of="undo" /><span>Undo</span><small>{app.steps.at(-1)?.say}</small></button>
+        <button class="mi" disabled={!app.undone.length} onclick={() => { close(); run("redo"); }}><Icon of="redo" /><span>Redo</span><small>{app.undone.at(-1)?.say}</small></button>
+        <hr />
+      {:else}
+        <Slot kind="piece" id="layouts" />
+        {#if layouts.some((l) => l.id === "free")}
+          <button class="mi" onclick={() => { close(); run("layout", free ? "tidy" : "free"); }}><Icon of={free ? "tidy" : "free"} /><span>{free ? "Tidy: everything fits" : "Free: put things anywhere"}</span></button>
+          <hr />
+        {/if}
+      {/if}
+      <button class="mi" onclick={() => { close(); duplicate(page); }}><Icon of={own ? "copy" : "plus"} /><span>{own ? "Make a copy of this page" : "Keep this as a page"}</span></button>
+      {#if named}<button class="mi" onclick={() => { close(); requestAnimationFrame(() => title?.select()); }}><Icon of="pen" /><span>Rename</span></button>{/if}
+      {#if own && pages().length > 1}<hr /><button class="mi del" onclick={() => { close(); removePage(page); }}><Icon of="close" /><span>Remove this page</span></button>{/if}
+    {/snippet}
+  </Menu>
 </div>
 
 <style>
-  .bar { height: 60px; display: flex; align-items: center; gap: 4px; padding: 0 14px 0 var(--p); border-bottom: 1px solid var(--line); }
-  h2 { margin-right: 12px; font: 900 33px/38px Head, "Arial Narrow", sans-serif; white-space: nowrap; }
-  i { flex: 1; }
+  .bar { container: bar / inline-size; position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; height: 60px; padding: 0 14px 0 var(--p); border-bottom: 1px solid var(--line); }
+  h1, .title { flex: 0 1 auto; min-width: 40px; font: 900 33px/38px Head, "Arial Narrow", sans-serif; white-space: nowrap; }
+  h1 { padding-right: 8px; overflow: hidden; text-overflow: ellipsis; }
+  .title input { height: 40px; min-width: 40px; max-width: 300px; margin-left: -8px; padding: 0 8px; field-sizing: content; letter-spacing: 0; text-overflow: ellipsis; }
+  .title input:hover { background: var(--hover); }
+  .title input:focus { outline: 2px solid var(--blue); }
+  .date { margin-right: 12px; font-size: 16px; color: var(--sub); white-space: nowrap; }
+  .jot { flex: 1; min-width: 90px; margin: 0 14px; }
+  .jot > :global(.slot) { max-width: 420px; margin: auto; }
+  .seg { margin: 0 4px; }
+  .bar > :global(.add) { margin: 0 2px 0 4px; padding: 0 12px 0 9px; background: var(--ink); color: var(--bg); font-weight: 600; }
+  .bar > :global(.add:hover), .bar > :global(.add[aria-expanded="true"]) { background: var(--ink); opacity: .86; }
+  .picked :is(.date, .seg) { display: none; }
+  @media (max-width: 1180px) { .date { display: none; } .jot { margin: 0 8px; } }
+  @media (max-width: 760px) {
+    .bar { height: 54px; padding: 0 6px 0 var(--p); gap: 0; border: 0; background: var(--col); }
+    .bar > .tool:first-child { margin-left: -14px; }
+    h1, .title { margin-right: auto; font-size: 24px; }
+    .title input { max-width: 48vw; }
+    .jot { display: none; }
+    .bar > :global(.tool) { width: 44px; height: 44px; padding: 0; margin: 0; }
+    .bar > :global(.tool .i) { width: 20px; height: 20px; }
+    .bar > :global(.add), .bar > :global(.add:hover) { margin: 0; padding: 0; background: none; color: var(--ink); }
+    .bar > :global(.add span) { display: none; }
+  }
 </style>

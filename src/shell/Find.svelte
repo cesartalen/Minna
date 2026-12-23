@@ -1,0 +1,174 @@
+<script lang="ts">
+  import { arrows } from "../arrows.ts";
+  import Icon from "../Icon.svelte";
+  import { notes, questions } from "../notes.svelte.ts";
+  import Map from "../page/Map.svelte";
+  import { run } from "../registry.svelte.ts";
+  import { app, go, remember, trouble } from "../state.svelte.ts";
+  import type { Hit, Note, Range } from "../types.ts";
+  import { marked } from "../ui.ts";
+  import { finder } from "./finder.svelte.ts";
+  import { grant, makePart, put, shell, world } from "./shell.svelte.ts";
+  import { cap, fold, named, size, wish, type Wish } from "./wishes.ts";
+
+  // What was written is there again after a reload, or when the column has been away.
+  shell.words = String(app.remembered.find ?? "");
+  shell.finding = !!shell.words;
+
+  let field: HTMLInputElement;
+  const words = $derived(shell.words.trim());
+  const search = finder(() => shell.words);
+  const answer = $derived(words ? search.answer : null);
+  const asked = $derived(words ? wish(words, world()) : null);
+  const hits = $derived(answer?.hits.slice(0, asked ? 4 : 40) ?? []);
+  const had = $derived(named(words, notes.parts));
+  const about = $derived(hits.length && !asked && !had ? notes.gather(fold(words)) : undefined);
+  /** Enter came before the answer: what it stands for is done when the answer is here. */
+  let eager = $state("");
+
+  $effect(() => {
+    const now = shell.words;
+    const timer = setTimeout(() => (app.remembered.find ?? "") !== now && remember("find", now || null), 200);
+    return () => clearTimeout(timer);
+  });
+  // The page answers while you search, as it does when something is chosen.
+  $effect(() => {
+    const found = shell.finding && !asked && words.length > 2 && answer?.words === words ? answer.hits.slice(0, 8).map((h) => h.note) : [];
+    if (found.length) app.pick = { label: words, word: words, notes: [...new Set(found)], from: "find" };
+    else if (app.pick?.from === "find") app.pick = null;
+  });
+  $effect(() => {
+    if (eager && eager === words && asked !== undefined && (asked || answer?.words === words)) take();
+  });
+
+  function oninput() {
+    eager = "";
+    if (shell.words) shell.finding = true;
+    else if (!shell.phone) shell.finding = false;
+  }
+  function onkeydown(e: KeyboardEvent) {
+    if (e.isComposing) return;
+    if (e.key === "Escape") {
+      shell.leave();
+      field.blur();
+    } else if (e.key === "Enter") eager = words;
+    else if (e.key === "ArrowDown") document.querySelector<HTMLElement>("#found :is(.btn, .row)")?.focus();
+    else return;
+    e.preventDefault();
+  }
+  function take() {
+    eager = "";
+    if (asked) return perform(asked);
+    const first = answer?.hits[0];
+    if (first) open(first.note);
+  }
+  function perform(wish: Wish) {
+    if (Object.keys(wish).every((k) => k === "say" || k === "button")) return;
+    shell.leave();
+    void grant(wish);
+  }
+  function open(id: string) {
+    shell.over = false;
+    if (shell.phone) shell.leave();
+    run("open", id);
+  }
+  async function write() {
+    try {
+      const saved = await notes.create(shell.words);
+      if (!saved.ok) return;
+      shell.leave();
+      run("open", saved.id);
+    } catch (e) {
+      trouble(e);
+    }
+  }
+  /** A hit in a question is shown as that question, with the same words marked. */
+  function lines(hit: Hit) {
+    const q = hit.question && questions.all.find((q) => q.id === hit.question);
+    if (!q) return { title: notes.get(hit.note)?.title ?? "", text: hit.text, marks: hit.marks };
+    const marks = hit.marks.flatMap(([from, to]): Range[] => {
+      const at = q.back.indexOf(hit.text.slice(from, to));
+      return at < 0 ? [] : [[at, at + to - from]];
+    });
+    return { title: q.front, text: q.back, marks };
+  }
+  const home = (id: string) => {
+    const note = notes.get(id);
+    return note && notes.partOf(note)?.title;
+  };
+</script>
+
+{#snippet row(id: string, title: string, text: string, marks: Range[])}
+  <button class="row" data-note={id} data-drag="note:{id}" onclick={() => open(id)}>
+    <b>{title}</b><time>{home(id)}</time>
+    <span>{#each marked(text, marks) as run}{#if run.on}<mark>{run.text}</mark>{:else}{run.text}{/if}{/each}</span>
+  </button>
+{/snippet}
+
+<div class="find" role="search">
+  <Icon of="find" />
+  <input id="find" type="search" bind:this={field} bind:value={shell.words} {oninput} {onkeydown} placeholder="Find, or say it" title="Find anything, or say what you want: diary beside Italian (/)" aria-label="Find anything, or say what you want" autocomplete="off" spellcheck="false" />
+  {#if shell.finding}<button class="tool" onclick={() => shell.leave()}>Close</button>{/if}
+</div>
+{#if shell.finding}
+  <div id="found" {@attach arrows}>
+    <div aria-live="polite">
+      {#if !words}
+        <p class="via">Try a name, a place, or “diary beside Italian”.</p>
+      {:else if asked}
+        <div class="wish">
+          <p>{asked.say.replace(/([^.?!”])$/, "$1.")}</p>
+          {#if asked.root || asked.page?.root}<Map root={asked.root ?? asked.page!.root} fresh={asked.fresh ?? []} named />{/if}
+          {#if Object.keys(asked).some((k) => k !== "say" && k !== "button")}
+            <div class="do"><button class="btn" onclick={() => perform(asked)}>{asked.button ?? "Do it"}</button><small>or press Enter</small></div>
+          {/if}
+        </div>
+      {/if}
+      {#if answer?.via && !asked}<p class="via">“{answer.via.term}” leads to {answer.via.see.join(" and ")}.</p>{/if}
+      {#if answer?.loose && hits.length && !asked}<p class="via">Nothing is spelled just like that. This is close.</p>{/if}
+    </div>
+    {#if hits.length && !asked}
+      <div class="keep">
+        {#if had}<button class="tool" data-drag="part:{had.id}" onclick={() => { shell.leave(); shell.over = false; go(`part:${had.id}`); }}>Open {had.title}</button>
+        {:else if about && size(about) > 1}<button class="tool" onclick={() => { shell.leave(); void makePart(words); }}>Keep “{cap(words)}” as a part</button>{/if}
+        <button class="tool" data-drag="find:{words}" onclick={() => { shell.leave(); put(`find:${words}`); }}>Keep this search here</button>
+      </div>
+    {/if}
+    {#if hits.length && asked}<p class="via">Or did you mean to find</p>{/if}
+    {#each hits as hit (hit.note + hit.question)}
+      {const l = $derived(lines(hit))}
+      {@render row(hit.note, l.title, l.text, l.marks)}
+    {/each}
+    {#if answer && !answer.hits.length && !asked}<p class="via">Nothing for “{answer.words}”. Try a name, a place or a single word, or <button class="link" onclick={write}>keep it as a note</button>.</p>{/if}
+    {#if answer?.may.length && !asked}
+      <p class="via">This may belong with</p>
+      {#each answer.may as note (note.id)}{@render row(note.id, note.title, note.gist || note.start, [])}{/each}
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .find { position: relative; flex: none; display: flex; margin: 0 12px 14px; }
+  .find > :global(svg) { position: absolute; left: 11px; top: 10px; color: var(--sub); pointer-events: none; }
+  input { width: 100%; min-width: 0; height: 36px; padding: 0 8px 0 34px; appearance: none; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+  input::placeholder { color: var(--sub); opacity: 1; }
+  input:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
+  .find .tool { height: 36px; }
+  #found { flex: 1; overflow: auto; padding: 0 8px 24px; }
+  .row { touch-action: pan-y; }
+  .row time { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+  .via { padding: 2px 12px 10px; color: var(--sub); }
+  .row + .via { padding-top: 16px; }
+  .wish { margin: 0 4px 12px; padding: 14px; background: var(--soft); border-radius: 6px; }
+  .wish p { font-size: 17px; line-height: 23px; font-weight: 650; letter-spacing: -.015em; text-wrap: balance; }
+  .do { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  .do .btn { height: 36px; }
+  small { font-size: 13px; color: var(--sub); }
+  .keep { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 4px 10px; }
+  .keep .tool { max-width: 100%; justify-content: start; overflow: hidden; background: var(--bg); color: var(--blue); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+  .keep .tool:hover { background: var(--soft); }
+  @media (max-width: 760px) {
+    .find :is(input, .tool) { height: 46px; font-size: 17px; }
+    .find > :global(svg) { top: 15px; }
+  }
+</style>
