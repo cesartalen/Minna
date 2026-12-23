@@ -63,6 +63,9 @@ export class Writing {
     void this.#look();
   }
 
+  get folder() {
+    return this.id ? folderOf(this.id) : this.#folder;
+  }
   get dirty() {
     return this.text !== undefined && this.text !== this.#base && (!!this.id || !isBlank(this.text));
   }
@@ -92,7 +95,7 @@ export class Writing {
     this.text = text;
     for (const field of this.fields) field.outside(text);
     this.#keep();
-    void this.save();
+    return this.save();
   }
 
   /** Saves what is here now. Resolves when that is done, or cannot be done yet. */
@@ -235,10 +238,10 @@ export class Writing {
     const file = parse(this.text!);
     const i = mine ? file.blocks.findIndex((b) => source(b) === mine) : -1;
     const text = this.text!;
-    if (i < 0) return this.put(`${text.trimEnd()}\n\n${theirs}\n`); // mine is not there any more, so nothing can be replaced
+    if (i < 0) return void this.put(`${text.trimEnd()}\n\n${theirs}\n`); // mine is not there any more, so nothing can be replaced
     const at = file.front.length + file.blocks.slice(0, i).reduce((n, b) => n + source(b).length + b.sep.length, 0);
     const some = choice === "both" ? `${mine}\n\n${theirs}` : theirs;
-    this.put(text.slice(0, at) + some + text.slice(at + mine.length));
+    void this.put(text.slice(0, at) + some + text.slice(at + mine.length));
   }
 
   // ---------------------------------------------------------------- what the core tells
@@ -303,10 +306,18 @@ class Drafts {
     if (!w) return;
     await tidy(w);
     const { id } = w;
-    if (id && !w.gone) say("Kept in your inbox.", { title: "Open", run: () => run("open", id) });
+    if (id && !w.gone) kept(w);
   }
 }
 export const drafts = new Drafts();
+const kept = (w: Writing) => say(w.folder === "inbox" ? "Kept in your inbox." : `Kept in ${w.folder}.`, { title: "Open", run: () => run("open", w.id) });
+/** One thought, kept as it is. */
+export async function jot(text: string) {
+  const w = new Writing(null, { text: "" });
+  await w.put(text);
+  if (w.id) kept(w);
+  else say("Kept on this device, and saved to your folder as soon as it can be.");
+}
 /** A note that was begun and then emptied again is no note. */
 async function tidy(w: Writing) {
   await w.save();

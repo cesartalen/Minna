@@ -1,21 +1,323 @@
 <script lang="ts">
-  import { notes } from "../notes.svelte.ts";
-  import { say, trouble } from "../state.svelte.ts";
-  let { note }: { note: string } = $props();
+  import { untrack, type Snippet } from "svelte";
+  import type { Change, ErrorCode, NoteId, Piece } from "../core.ts";
+  import { changes, notes } from "../notes.svelte.ts";
+  import { run } from "../registry.svelte.ts";
+  import { app, go, say } from "../state.svelte.ts";
+  import { mount, type Editor } from "./editor.ts";
+  import { find, picture } from "./links.ts";
+  import type { Clash } from "./md.ts";
+  import { differing, latest, said, when } from "./said.ts";
+  import Tools from "./Tools.svelte";
+  import Words from "./Words.svelte";
+  import { writing, type Writing } from "./writing.svelte.ts";
 
-  async function onchange(e: Event) {
-    try {
-      const saved = await notes.save(note, (e.target as HTMLTextAreaElement).value);
-      if (!saved.ok) say("Somebody else changed this note just now, so yours was not saved.");
-    } catch (e) {
-      trouble(e);
+  /**
+   * The text of a note, as it is read and as it is written: only the caret tells them apart. It saves by itself.
+   *   <Slot kind="piece" id="editor" props={{ note: id }} />   fills its place and scrolls
+   * Lines that are not part of the text, such as who changed a paragraph, hang below it: room is made under the
+   * paragraph, and nothing is ever put into the text itself.
+   */
+  interface Props {
+    note?: NoteId;
+    /** A note that is being begun. Then `note` is not used. */
+    draft?: Writing;
+    editing?: boolean;
+    /** Takes the height it needs, and somebody around it scrolls. */
+    flow?: boolean;
+    /** Hangs under the title, or stands first if the text begins without one. */
+    under?: Snippet<[headed: boolean]>;
+    /** The person is done, by Escape. */
+    onleave?(): void;
+  }
+  let { note, draft, editing = true, flow = false, under, onleave }: Props = $props();
+
+  const id = $derived(note && (notes.get(note)?.id ?? note));
+  const w = $derived(draft ?? (id ? untrack(() => writing(id)) : undefined));
+
+  let ed = $state.raw<Editor>();
+  let page = $state.raw<HTMLElement>();
+  let headed = $state(false);
+  let blank = $state(true);
+
+  // ---------------------------------------------------------------- what hangs under paragraphs
+
+  interface Hung { at: HTMLElement; clash?: Clash; change?: Change; piece?: Piece }
+  let hung = $state.raw<Hung[]>([]);
+  const outside = $derived(w?.id ? latest(changes.all).filter((c) => c.note === w.id && !c.undone) : []);
+  function look() {
+    if (!ed || !page || !w) return;
+    headed = page.firstElementChild?.tagName === "H1";
+    blank = page.childElementCount === 1 && !page.textContent && !page.querySelector("img, .box");
+    const end = page.lastElementChild as HTMLElement;
+    const next: Hung[] = w.clashes.map((clash) => ({ at: ed!.shown(clash.mine) ?? end, clash }));
+    for (const change of outside)
+      for (const piece of change.pieces) {
+        const at = piece.after && ed.shown(piece.after);
+        if (at && at !== page.firstElementChild) next.push({ at, change, piece });
+      }
+    if (next.length !== hung.length || next.some((h, i) => h.at !== hung[i]!.at || h.clash !== hung[i]!.clash || h.piece !== hung[i]!.piece)) hung = next;
+  }
+  $effect(() => {
+    void [w?.clashes, outside];
+    look();
+  });
+
+  let first = $state<HTMLElement>();
+  let caps = $state<HTMLElement[]>([]);
+  let made: HTMLElement[] = [];
+  /** Makes room for what hangs, and puts it there. All is measured before anything is moved. */
+  function place() {
+    if (!page) return;
+    const room = new Map<HTMLElement, number>();
+    const all: [cap: HTMLElement, at: HTMLElement, below: number][] = [];
+    const hang = (cap: HTMLElement | undefined, at: HTMLElement | null) => {
+      if (!cap || !at) return;
+      all.push([cap, at, room.get(at) ?? 0]);
+      room.set(at, (room.get(at) ?? 0) + cap.offsetHeight);
+    };
+    if (headed) hang(first, page.firstElementChild as HTMLElement);
+    hung.forEach((h, i) => hang(caps[i], h.at));
+    for (const e of made) if (!room.has(e)) e.style.marginBottom = "";
+    for (const [e, height] of room) e.style.marginBottom = `${height}px`;
+    made = [...room.keys()];
+    const tops = all.map(([, at, below]) => [at.offsetTop, at.offsetHeight, below] as const);
+    all.forEach(([cap], i) => {
+      const [top, height, below] = tops[i]!;
+      cap.style.top = `${top + height + below}px`;
+      cap.style.setProperty("--up", `${height + below}px`);
+    });
+  }
+  $effect(() => {
+    void [hung, headed];
+    place();
+  });
+  function sized(el: HTMLElement) {
+    const observer = new ResizeObserver(place);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }
+
+  // ---------------------------------------------------------------- what is chosen, and questions
+
+  const fold = (s: string) => s.toLowerCase().replace(/[\u00c0-\u024f]/g, (c) => c.normalize("NFD")[0]!);
+  const own: Range[] = [];
+  /** Coloured by the browser, so that not even this puts anything into the text. */
+  function colour() {
+    if (!page || typeof Highlight === "undefined") return;
+    const [picked, asked] = ["picked", "asked"].map((name) => {
+      if (!CSS.highlights.has(name)) CSS.highlights.set(name, new Highlight());
+      return CSS.highlights.get(name)!;
+    }) as [Highlight, Highlight];
+    clear();
+    const words = fold(app.pick?.word ?? "").match(/[\p{L}\p{N}]+/gu) ?? [];
+    const wanted = words.length ? new RegExp(`(?<![\\p{L}\\p{N}])(${words.join("|")})[\\p{L}\\p{N}]*`, "gu") : null;
+    const walker = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const text = n.nodeValue!;
+      const mark = (to: Highlight, from: number, length: number) => {
+        const range = new Range();
+        range.setStart(n!, from);
+        range.setEnd(n!, from + length);
+        own.push(range);
+        to.add(range);
+      };
+      if (wanted) for (const m of fold(text).matchAll(wanted)) mark(picked, m.index, m[0].length);
+      if (/::|[QA]: /.test(text)) for (const m of text.matchAll(/^[QA]:(?= )| :: /gm)) mark(asked, m.index, m[0].length);
     }
   }
+  function clear() {
+    for (const range of own.splice(0)) for (const name of ["picked", "asked"]) CSS.highlights.get(name)?.delete(range);
+  }
+  let later: ReturnType<typeof setTimeout> | undefined;
+  const colourSoon = () => {
+    clearTimeout(later);
+    later = setTimeout(colour, 250);
+  };
+  $effect(() => {
+    void [app.pick?.word, ed];
+    colour();
+  });
+
+  // ---------------------------------------------------------------- the text
+
+  const changed = () => {
+    look();
+    colourSoon();
+  };
+  const put = (w: Writing) => (root: HTMLElement) =>
+    untrack(() => {
+      const text = w.text!;
+      const editor = mount(root, text, {
+        titled: !!draft,
+        find,
+        picture: (written, img) => picture(w.id ?? "", written, img),
+        onchange() {
+          w.typed(field);
+          changed();
+        },
+        onclash: (c) => w.clash(c),
+        onleave: () => onleave?.(),
+        onlink(to) {
+          if ("url" in to) return void window.open(to.url, "_blank", "noopener");
+          const id = find(to.note);
+          if (id) run("open", id);
+          else say(`There is no note called “${to.note}” yet.`, { title: "Write it", run: () => run("write", to.note) });
+        },
+      });
+      const field = {
+        text: editor.text,
+        saved: editor.saved,
+        outside(text: string) {
+          editor.outside(text);
+          changed();
+        },
+      };
+      editor.edit(editing);
+      w.enter(field);
+      [page, ed] = [root, editor];
+      look();
+      if (draft && app.page === "form:write") editor.focusEnd();
+      return () => {
+        clear();
+        clearTimeout(later);
+        void w.leave(field);
+      };
+    });
+  $effect(() => ed?.edit(editing));
+  /** Reading becomes writing where the person is looking. */
+  let was = untrack(() => editing);
+  $effect(() => {
+    if (editing && !was && ed && page) {
+      const s = getSelection();
+      if (s?.rangeCount && page.contains(s.anchorNode)) page.focus({ preventScroll: true });
+      else if (page.getBoundingClientRect().height < innerHeight) ed.focusEnd();
+      else page.focus({ preventScroll: true });
+    }
+    was = editing;
+  });
+
+  const HELD: Partial<Record<ErrorCode, string>> = {
+    busy: "Another program is using the file.",
+    full: "The disk is full.",
+    folder: "Your notes folder is away.",
+    readonly: "This file cannot be changed.",
+    big: "This note is too long to save.",
+  };
 </script>
 
-<textarea aria-label="Text" value={notes.text(note) ?? ""} {onchange}></textarea>
+{#snippet body(w: Writing)}
+  <div class={["text", { titled: draft }]}>
+    {#if under}<div class={["first", { hung: headed }]} bind:this={first} {@attach sized}>{@render under(headed)}</div>{/if}
+    {#key w}<div {@attach put(w)} {@attach sized} onfocusout={() => void w.save()}></div>{/key}
+    {#if draft && blank}<p class="hint" aria-hidden="true">Write anything</p>{/if}
+    {#each hung as h, i (h.clash ?? h.piece)}
+      <aside class="hung cap" bind:this={caps[i]} {@attach sized}>
+        {#if h.clash}
+          {const [, theirs] = $derived(differing(said(h.clash.mine), said(h.clash.theirs)))}
+          <div class="clash">
+            <h3>{h.clash.mine ? "This was also changed somewhere else, to:" : "You took away something that was changed somewhere else, to:"}</h3>
+            <Words text={said(h.clash.theirs) || "Nothing. It was taken away."} only={theirs} />
+            <div class="acts">
+              <button class="btn" onclick={() => w.settle(h.clash!, "mine")}>Keep mine</button>
+              {#if h.clash.theirs}
+                <button class="btn alt" onclick={() => w.settle(h.clash!, "theirs")}>Use the other</button>
+                {#if h.clash.mine}<button class="btn alt" onclick={() => w.settle(h.clash!, "both")}>Keep both</button>{/if}
+              {:else}<button class="btn alt" onclick={() => w.settle(h.clash!, "theirs")}>Take it away</button>{/if}
+            </div>
+          </div>
+        {:else}
+          {const { why, at } = $derived(h.change!)}
+          <small>{h.piece!.from ? (why ? "Your words, moved here by the agent" : "Moved here from another note") : `${h.piece!.before ? (why ? "Reworded" : "Changed") : "Added"} ${why ? "by the agent" : "outside Minna"}`} {when(at)}. <button class="link" onclick={() => go("form:night")}>See the change</button></small>
+        {/if}
+      </aside>
+    {/each}
+  </div>
+  {#if w.trouble}
+    <div class="held" role="status">
+      <p><b>{HELD[w.trouble] ?? "This could not be saved just now."}</b> {w.trouble === "readonly" || w.trouble === "big" ? "What you wrote is kept on this device." : "What you wrote is kept on this device, and saved as soon as it can be."}</p>
+      {#if w.trouble === "readonly" && w.id}<button class="link" onclick={() => w.asNew()}>Keep it as a new note</button>{:else}<button class="link" onclick={() => w.again()}>Try now</button>{/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#if w && w.text !== undefined}
+  {#if flow}{@render body(w)}{:else}<div class="alone">{@render body(w)}</div>{/if}
+  {#if ed && page && editing}<Tools {ed} {page} />{/if}
+{/if}
 
 <style>
-  textarea { resize: none; padding: 0 var(--p) var(--p); font: 400 19px/31px var(--read); }
-  textarea:focus-visible { outline: 0; }
+  .alone { height: 100%; overflow-y: auto; padding: 0 var(--p) var(--p); }
+  .text { position: relative; }
+  .hung { position: absolute; left: 0; right: 0; }
+  .first:not(.hung) { padding-bottom: 6px; }
+  .cap { padding-bottom: 20px; }
+  .cap::before { content: ""; position: absolute; left: -19px; top: calc(-1 * var(--up, 0px)); bottom: 20px; border-left: 5px double var(--blue); }
+  small { display: block; padding-top: 4px; font-size: 14px; line-height: 20px; color: var(--sub); }
+  .clash { margin-top: 10px; padding: 14px 16px 16px; background: var(--col); border-radius: 6px; }
+  .clash h3 { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+  .clash :global(p) { font: 400 17px/27px var(--read); }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .acts .btn { height: 34px; padding: 0 14px; font-size: 14px; }
+  .hint { position: absolute; top: 0; left: 0; color: var(--sub); pointer-events: none; }
+  .held { position: sticky; bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 12px; padding: 10px 14px; background: var(--ink); color: var(--bg); border-radius: 6px; font-size: 14px; }
+  .held p { flex: 1 1 240px; }
+  .held .link { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+
+  /* The text itself. The editor draws it, so Svelte cannot see these used. */
+  :global {
+    .ed:focus-visible { outline: 0; }
+    .ed { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 19px/31px var(--read); caret-color: var(--blue); }
+    .ed > * { margin-bottom: 16px; text-wrap: pretty; }
+    .ed > :last-child { margin-bottom: 0; }
+    .ed :is(h1, h2, h3, h4, h5, h6) { font-family: var(--face); text-wrap: balance; }
+    .ed h1 { font-size: 36px; line-height: 42px; font-weight: 680; letter-spacing: -.03em; font-stretch: var(--wide); }
+    .ed h2 { font-size: 23px; line-height: 30px; font-weight: 670; letter-spacing: -.02em; margin: 30px 0 8px; }
+    .ed :is(h3, h4, h5, h6) { font-size: 18px; line-height: 26px; font-weight: 670; letter-spacing: -.01em; margin: 24px 0 6px; }
+    .ed > :first-child { margin-top: 0; }
+    .ed li { position: relative; padding-left: calc(26px * (var(--d, 0) + 1)); margin-bottom: 5px; }
+    .ed li::before { content: "•"; position: absolute; left: calc(26px * var(--d, 0) + 6px); color: var(--blue); }
+    .ed li[data-n]::before { content: attr(data-n) "."; left: calc(26px * var(--d, 0) - 8px); width: 26px; text-align: right; font: 600 15px/31px var(--face); }
+    .ed li:has(> .box)::before { content: none; }
+    .ed .box { position: absolute; left: calc(26px * var(--d, 0)); top: 7px; width: 17px; height: 17px; border: 1.5px solid var(--sub); border-radius: 4px; cursor: pointer; }
+    .ed .box::after { content: ""; position: absolute; inset: -7px; }
+    .ed .box:hover { border-color: var(--blue); }
+    .ed .box[aria-checked="true"] { background: var(--blue); border-color: var(--blue); }
+    .ed .box[aria-checked="true"]::before { content: ""; position: absolute; left: 4.5px; top: 1px; width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(42deg); }
+    .ed .box[aria-checked="true"] + div { color: var(--sub); }
+    .ed .in { padding-left: calc(26px * (var(--d, 0) + 1)); }
+    .ed blockquote { padding-left: 18px; border-left: 3px solid var(--line); font-style: italic; }
+    .ed :is(pre, .raw, code) { font: 15px/24px ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--col); border-radius: 5px; }
+    .ed :is(pre, .raw) { padding: 12px 16px; text-wrap: wrap; }
+    .ed code { padding: 2px 5px; }
+    .ed pre code { padding: 0; background: none; }
+    .ed .raw { color: var(--sub); }
+    .ed strong { font-weight: 680; }
+    .ed a { color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; border-radius: 2px; }
+    .ed a:hover { text-decoration-thickness: 2px; }
+    .ed a.nowhere { color: var(--sub); text-decoration-style: dotted; }
+    .ed a[data-lit] { color: var(--ink); background: var(--pen); text-decoration: none; }
+    .ed hr { border: 0; padding: 14px 0; background: linear-gradient(var(--line), var(--line)) 0 50% / 72px 1px no-repeat; }
+    .ed table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 17px; line-height: 26px; }
+    .ed :is(td, th) { min-width: 60px; padding: 7px 22px 7px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: break-word; }
+    .ed th { font: 650 14px/22px var(--face); border-bottom-color: var(--sub); }
+    .ed .picture { display: inline-block; max-width: 100%; vertical-align: top; }
+    .ed .picture.alone { display: block; }
+    .ed .picture.alone .drawing { width: 100%; }
+    .ed .picture img { display: block; max-width: 100%; max-height: 460px; border-radius: 4px; }
+    .ed .picture img + span { display: block; font: 14px/20px var(--face); color: var(--sub); margin-top: 6px; }
+    .ed .picture img[hidden] + span { display: inline; margin: 0; padding: 4px 8px; background: var(--col); border-radius: 5px; }
+    :root[data-theme="dark"] .ed .drawing { filter: invert(.93); }
+    .ed ::selection { background: color-mix(in oklab, var(--blue) 24%, transparent); }
+    ::highlight(picked) { background-color: var(--pen); color: var(--ink); }
+    ::highlight(asked) { color: var(--blue); }
+
+    .titled .ed { min-height: 46cqh; font-size: 20px; line-height: 33px; }
+    :is(.titled .ed > h1:first-child, .titled .hint) { font: 740 clamp(34px, 6cqi, 50px)/1.08 var(--face); letter-spacing: -.04em; margin-bottom: 18px; }
+    @media (max-width: 760px) {
+      .ed { font-size: 18px; line-height: 29px; }
+      .ed h1 { font-size: 32px; line-height: 37px; }
+      .ed .box { top: 6px; }
+    }
+  }
 </style>
