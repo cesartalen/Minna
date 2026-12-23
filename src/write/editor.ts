@@ -684,7 +684,12 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (s.empty && inOne && range.endOffset - range.startOffset < range.startContainer.nodeValue!.length) return native();
       e.preventDefault();
       if (!s.empty) return remove(s);
-      if (!from || !to || !order(from, to)) return;
+      if (!from || !to || !order(from, to)) {
+        // The browser finds nothing to take away beside a letter that cannot be seen.
+        const by = /Backward/.test(type) ? -1 : 1;
+        const [x, y] = [s.f, { ...s.f, o: s.f.o + by }].sort(order) as [Place, Place];
+        return y.o <= size(read(blocks[s.f.b]!, s.f.c)) ? remove({ from: x, to: y }) : undefined;
+      }
       const overTable = from.b === to.b ? from.c !== to.c : blocks[from.b]!.type === "table" || blocks[to.b]!.type === "table";
       // At the end of a paragraph only the break goes, not also the first word or picture of the next.
       if (!overTable) remove({ from, to: from.b === to.b ? to : { b: from.b + 1, c: 0, o: 0 } });
@@ -749,6 +754,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
     const s = root.isContentEditable && selection();
     if (!s) return;
+    // In the name of a picture no key would do anything.
+    if (s.empty && getSelection()!.anchorNode!.parentElement!.closest(".picture")) select(s.f);
     const b = blocks[s.f.b]!;
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();

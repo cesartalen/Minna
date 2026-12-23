@@ -294,7 +294,7 @@ async function round(seed, { page, cdp, errors }) {
     if (act === "outside" && seed % 2) continue; // every other round nobody else is there, and everything can be undone
     const was = now.text;
     await actions[act]();
-    if (act !== "undo" && now.text !== was) behind = false;
+    if (act !== "undo" && act !== "outside" && now.text !== was) behind = false;
     count++;
     if ((!now.from || !now.to) && now.lines.length) {
       log.push("choose the first line");

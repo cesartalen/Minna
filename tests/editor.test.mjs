@@ -444,6 +444,17 @@ check("composition in a word, an empty note, bold, a link, a cell and a list", a
   assert.match(now, /\*\*bo日\*\* c[^]*k日 \|[^]*- one日/);
   assert.equal(now.replace(/日/g, "").replace("|Lena", ""), file);
 });
+check("a letter that cannot be seen is taken away too, and the name of a picture holds no key", async () => {
+  await mount("![a](b.png)\n");
+  await key("Home");
+  await type("\u200b");
+  await same("\u200b![a](b.png)\n");
+  await key("Backspace");
+  await same("![a](b.png)\n");
+  await page.evaluate(() => getSelection().collapse(document.querySelector(".picture > span").firstChild, 1));
+  await type("x");
+  await same("![a](b.png)x\n");
+});
 check("undo with the keys on a box: they still reach the text afterwards", async () => {
   await mount("- [ ] a\n");
   await caret("a|");
