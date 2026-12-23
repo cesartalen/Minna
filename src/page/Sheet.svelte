@@ -250,6 +250,6 @@
     .grip { touch-action: auto; }
     header .phone { display: inline-flex; }
     .tool.phone + .grip { padding-left: 6px; }
-    .tools :is(.keep, .hov) { display: none; }
+    .tools .hov, .beside .tools { display: none; }
   }
 </style>
