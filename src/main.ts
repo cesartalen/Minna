@@ -50,4 +50,4 @@ requestAnimationFrame(() => setTimeout(() => core.painted().catch(state.trouble)
 setTimeout(() => core.started().catch(state.trouble), 3000);
 
 // For tests, and for looking around in the browser's console.
-if (import.meta.env.MODE !== "production") Object.assign(window, { minna: { ...folder, ...plugins, ...registry, ...state } });
+if (import.meta.env.MODE !== "production") Object.assign(window, { minna: { core, ...folder, ...plugins, ...registry, ...state } });

@@ -40,7 +40,7 @@ test("pages, a form, a look, commands and undo work through the registry", async
   await settled();
   assert.equal(await style("main", "backgroundColor"), "rgb(21, 25, 31)");
   await page.getByRole("button", { name: "Back to Lisbon" }).click();
-  await page.waitForFunction(() => document.querySelector("textarea")?.value.includes("Tram 28"));
+  await page.waitForFunction(() => document.querySelector(".ed")?.textContent.includes("Tram 28"));
   assert.deepEqual(errors, []);
 });
 
@@ -50,16 +50,19 @@ test("everything is there after a reload", async () => {
     minna.remember("scroll", { news: 120 });
     minna.go("lisbon");
   });
-  await page.locator("textarea").fill("# A week in Lisbon\n\nWritten here.\n");
-  await page.locator("textarea").blur();
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.locator(".ed p").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Written here.");
+  await page.keyboard.press("Escape");
   await page.waitForFunction(() => minna.app.steps.length === 2);
   const kept = () => page.evaluate(() => JSON.stringify([minna.app.arrangement, minna.app.remembered, minna.app.steps]));
   const before = await kept();
   await page.reload(); // at once, so that leaving is what saves it
-  await page.waitForFunction(() => document.querySelector("textarea")?.value.includes("Written here."));
+  await page.waitForFunction(() => document.querySelector(".ed")?.textContent.includes("Written here."));
   assert.equal(await kept(), before);
   await page.getByRole("button", { name: "Undo" }).click();
-  await page.waitForFunction(() => document.querySelector("textarea").value.includes("Tram 28"));
+  await page.waitForFunction(() => !document.querySelector(".ed").textContent.includes("Written here."));
   await page.getByRole("button", { name: "Undo" }).click();
   await page.waitForFunction(() => minna.app.arrangement.look.hue === 262);
 });
@@ -70,7 +73,7 @@ test("a plugin replaces the whole window, uses our editor, and leaves nothing be
   await settled();
   assert.deepEqual([await count(".atlas"), await count(".shell")], [1, 0]);
   await page.getByRole("button", { name: "Boiler service" }).click();
-  await page.waitForFunction(() => document.querySelector(".atlas textarea")?.value.includes("E4"));
+  await page.waitForFunction(() => document.querySelector(".atlas .ed[contenteditable=true]")?.textContent.includes("E4"));
   await stop("atlas");
   await settled();
   assert.equal(await html(), before);
