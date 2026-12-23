@@ -89,7 +89,7 @@
   /** Marks whatever carries data-note, also inside a plugin's own form. */
   function marks(el: HTMLElement) {
     let was: Pick | null = null;
-    /** Where it scrolled by itself to show its answer. */
+    /** Where it was before it scrolled by itself to show its answer, as long as nobody has read on from there. */
     let went: Went | undefined;
     const { id } = leaf;
     const mark = () => {
@@ -104,9 +104,16 @@
         const all = lits(el);
         if (all.length && all.every((e) => whereIs(e, el))) went = bring(all[0]!, el, went);
       }
-      if (!pick && went) went = goBack(went);
+      if (!pick && went) {
+        goBack(went);
+        went = undefined;
+      }
       was = pick;
     };
+    const reads = (e: Event) => {
+      if ((e as KeyboardEvent).key !== "Escape") went = undefined; // which lets go
+    };
+    for (const what of ["wheel", "touchmove", "pointerdown", "keydown"]) el.addEventListener(what, reads, { passive: true });
     $effect(mark);
     const observer = new MutationObserver(mark);
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ["data-note", "data-panel"] });
