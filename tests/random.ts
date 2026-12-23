@@ -19,6 +19,7 @@ function leaves(line: Node, marks = ""): [letters: string, marks: string][] {
     if (n.nodeType === 3) return [[n.nodeValue!, marks]];
     const e = n as HTMLElement;
     if (e.className?.startsWith("picture")) return [["\ufffc", ""]];
+    if (e.className === "hold") return [[e.textContent!.replace("\u200b", ""), marks]]; // a place for the caret
     return e.tagName === "SPAN" ? leaves(e, marks) : leaves(e, `${marks}${e.tagName}${e.getAttribute("href") ?? ""} `);
   });
 }
@@ -45,7 +46,7 @@ export async function begin(text: string, titled: boolean) {
   while (w.text === undefined) await new Promise((go) => setTimeout(go));
   root = document.createElement("div");
   main.replaceChildren(root);
-  ed = mount(root, w.text, { titled, onchange: () => (w.typed(field), texts?.add(shown())), onpicture: async () => "![photo](pictures/a.png)" });
+  ed = mount(root, w.text, { titled, onchange: () => (w.typed(field), texts?.add(shown())), picture: (window as any).show, onpicture: async () => (await new Promise((go) => setTimeout(go)), "![photo](pictures/a.png)") });
   Object.assign(field, { text: ed.text, outside: ed.outside, composing: ed.composing, editing: () => true });
   w.enter(field);
   if (titled) w.typed(field);
@@ -61,8 +62,13 @@ const field = {} as Parameters<Writing["enter"]>[0];
 function offset(node: Node | null, off: number): [line: number, at: number] | null {
   const lines = linesOf(root);
   const i = lines.findIndex((l) => l.contains(node));
-  if (i < 0) return null;
   const range = document.createRange();
+  if (i < 0) {
+    if (!node || !root.contains(node) || !lines.length) return null;
+    // Between the lines: the beginning of the next.
+    const next = lines.findIndex((l) => (range.selectNode(l), range.collapse(true), range.comparePoint(node, off) <= 0));
+    return next < 0 ? [lines.length - 1, said(lines.at(-1)!).length] : [next, 0];
+  }
   range.setStart(lines[i]!, 0);
   const picture = (node as Element).parentElement!.closest(".picture") ?? (node as Element).closest?.(".picture");
   if (!picture) range.setEnd(node!, off);
@@ -71,7 +77,8 @@ function offset(node: Node | null, off: number): [line: number, at: number] | nu
   return [i, said(range.cloneContents()).length];
 }
 /** What is on the screen, what the file would be, and what is wrong between them. */
-export function state() {
+export async function state() {
+  await new Promise((go) => requestAnimationFrame(() => setTimeout(go))); // the editor is told where the caret is
   const s = getSelection()!;
   const text = ed.text();
   const again = document.createElement("div");
@@ -79,14 +86,28 @@ export function state() {
   const [live, back] = [seen(root), seen(again)];
   const problems = [];
   if (!ed.composing() && live !== back) problems.push(`opened again it is\n${back}\nand not\n${live}`);
+  const all = linesOf(root).map(said);
+  const [from, to] = [offset(s.anchorNode, s.anchorOffset), offset(s.focusNode, s.focusOffset)];
+  // A picture that stands alone is chosen, and it is seen.
+  const [first, last] = from && to && (from[0] - to[0] || from[1] - to[1]) > 0 ? [to, from] : [from, to];
+  // To the beginning of the next line is no more than the picture.
+  const one = first && last && (first[0] === last[0] || (!first[1] && last[0] === first[0] + 1 && !last[1])) ? first[0] : -1;
+  const alone = all[one] === "\ufffc" && !linesOf(root)[one]!.closest("table, pre") ? one : -1;
+  const chosen = linesOf(root).findIndex((l) => l.querySelector(".chosen"));
+  if (document.activeElement !== root) problems.push("the text has lost the keys");
+  if (all.length && (!from || !to)) problems.push(`the caret is nowhere: ${s.anchorNode?.nodeName} ${s.anchorOffset} in ${s.anchorNode?.parentElement?.outerHTML.slice(0, 200)}`);
+  if (chosen !== alone && (chosen >= 0 || first![0] === last![0])) problems.push(`the picture in line ${alone} should be chosen, and it is ${chosen}`);
   const lines = (t = "") => t.replace(/(\r?\n)+/g, "\n"); // empty paragraphs are only here
   if (lines(text) !== lines(w.text)) problems.push(`Writing has ${JSON.stringify(w.text)}`);
   return {
-    lines: linesOf(root).map(said),
+    lines: all,
+    chosen,
     kinds: linesOf(root).map((l) => l.closest("table, pre, li, .raw, p, blockquote, h1, h2, h3, h4, h5, h6")!.tagName + (l.className === "raw" ? "RAW" : "")),
     text,
-    from: offset(s.anchorNode, s.anchorOffset),
-    to: offset(s.focusNode, s.focusOffset),
+    from,
+    to,
+    /** At a drawn line, which holds no letters. What is written there goes in a line of its own. */
+    drawn: !!s.focusNode && !linesOf(root).some((l) => l.contains(s.focusNode)),
     problems,
     clashes: w.clashes.map((c) => c.theirs).join("\n"),
   };
@@ -118,6 +139,24 @@ export function clip(type: "cut" | "paste", text?: string) {
   if (text !== undefined) held.setData("text/plain", text);
   const n = getSelection()!.anchorNode!;
   (n.nodeType === 3 ? n.parentNode! : n).dispatchEvent(new ClipboardEvent(type, { clipboardData: held, bubbles: true, cancelable: true }));
+}
+/** A picture from the clipboard, or let go over a line. */
+export async function picture(line = -1) {
+  const data = new DataTransfer();
+  data.items.add(new File(["x"], "photo", { type: "image/png" }));
+  const { x, y, width, height } = (linesOf(root)[line] ?? root).getBoundingClientRect();
+  root.dispatchEvent(line < 0 ? new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }) : new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true, clientX: x + width / 3, clientY: y + height / 2 }));
+  await new Promise((go) => setTimeout(go, 20));
+}
+/** The middle of a picture, and the place after it. */
+export function pictureAt(n: number) {
+  const all = [...root.querySelectorAll<HTMLElement>(".picture > img")];
+  const img = all[n % all.length];
+  if (!img) return null;
+  img.scrollIntoView({ block: "center" });
+  const { x, y, width, height } = img.getBoundingClientRect();
+  const box = img.parentElement!;
+  return { x: x + width / 2, y: y + height / 2, after: offset(box.parentNode, [...box.parentNode!.childNodes].indexOf(box) + 1) };
 }
 let held = new DataTransfer();
 /** As when a misspelt word is put right from the menu. */

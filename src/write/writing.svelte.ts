@@ -39,6 +39,8 @@ export class Writing {
   gone = $state.raw(false);
   /** Removed from the folder while somebody has it open to write in. It is a note again with the next letter. */
   adrift = $state.raw(false);
+  /** A note even without a word, for what is to lie beside it. */
+  wanted = false;
   fields = new Set<Field>();
 
   /** The text both sides had last, and its head in the core. */
@@ -71,7 +73,7 @@ export class Writing {
     return this.id ? folderOf(this.id) : this.#folder;
   }
   get dirty() {
-    return this.text !== undefined && this.text !== this.#base && (!!this.id || !isBlank(this.text));
+    return this.text !== undefined && (this.id ? this.text !== this.#base : this.wanted || !isBlank(this.text));
   }
 
   enter(field: Field) {

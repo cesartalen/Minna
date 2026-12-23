@@ -160,7 +160,8 @@
           changed();
         },
         async onpicture(file) {
-          if (!w.id) await w.save(); // it lies beside the note, so there must be one
+          w.wanted = true; // it lies beside the note, so there must be one
+          if (!w.id) await w.save();
           if (w.id) return addPicture(w.id, file);
           say("The picture could not be saved, because the note is not in your folder yet.");
         },
@@ -310,9 +311,9 @@
     .ed > :first-child { margin-top: 0; }
     .ed li { position: relative; padding-left: calc(26px * (var(--d, 0) + 1)); margin-bottom: 5px; }
     .ed li::before { content: "•"; position: absolute; left: calc(26px * var(--d, 0) + 6px); color: var(--blue); }
-    .ed li[data-n]::before { content: attr(data-n) "."; left: calc(26px * var(--d, 0) - 8px); width: 26px; text-align: right; font: 600 15px/31px var(--face); }
+    .ed li[data-n]::before { content: attr(data-n) "."; left: calc(26px * var(--d, 0) - 8px); width: 26px; text-align: right; font: 600 15px/1lh var(--face); }
     .ed li:has(> .box)::before { content: none; }
-    .ed .box { position: absolute; left: calc(26px * var(--d, 0)); top: 7px; width: 17px; height: 17px; border: 1.5px solid var(--sub); border-radius: 4px; cursor: pointer; }
+    .ed .box { position: absolute; left: calc(26px * var(--d, 0)); top: calc((1lh - 17px) / 2); width: 17px; height: 17px; border: 1.5px solid var(--sub); border-radius: 4px; cursor: pointer; }
     .ed .box::after { content: ""; position: absolute; inset: -7px; }
     .ed .box:hover { border-color: var(--blue); }
     .ed .box[aria-checked="true"] { background: var(--blue); border-color: var(--blue); }
@@ -335,8 +336,9 @@
     .ed :is(td, th) { min-width: 60px; padding: 7px 22px 7px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: break-word; }
     .ed th { font: 650 14px/22px var(--face); border-bottom-color: var(--sub); }
     .ed .picture { display: inline-block; max-width: 100%; vertical-align: top; }
-    .ed .picture.alone { display: block; }
-    .ed .picture.alone .drawing { width: 100%; }
+    .ed .hold:first-child + .picture:nth-last-child(2):has(.drawing), .ed .hold:first-child + .picture:nth-last-child(2) .drawing { width: 100%; }
+    .ed:focus .chosen { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+    .ed:focus:has(.chosen) { caret-color: transparent; }
     .ed .picture img { display: block; max-width: 100%; max-height: 460px; border-radius: 4px; }
     .ed .picture img + span { display: block; font: 14px/20px var(--face); color: var(--sub); margin-top: 6px; }
     .ed .picture img[hidden] + span { display: inline; margin: 0; padding: 4px 8px; background: var(--col); border-radius: 5px; }
@@ -350,7 +352,6 @@
     @media (max-width: 760px) {
       .ed { font-size: 18px; line-height: 29px; }
       .ed h1 { font-size: 32px; line-height: 37px; }
-      .ed .box { top: 6px; }
     }
   }
 </style>

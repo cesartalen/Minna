@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { after, before, beforeEach, test } from "node:test";
 import { chromium } from "playwright-core";
 import { build } from "vite";
+import { LOOK, SHOW } from "./look.mjs";
 
 const odd = readFileSync("tests/odd.txt", "utf8").replace(/\r\n/g, "\n");
 const S = "# Title\n\nFirst para here.\n\nSecond **bold** para.\n\n- one\n- two\n\nLast one.\n";
@@ -17,7 +18,7 @@ before(async () => {
   page = await context.newPage();
   page.setDefaultTimeout(5000);
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.setContent('<!doctype html><style>body{margin:0;height:100vh;overflow:auto;font:19px/1.6 serif}.ed{white-space:pre-wrap;max-width:34em;margin:auto;padding:1em;outline:0}li{list-style:none;position:relative;margin-left:calc(2em + 2em*var(--d))}.box{position:absolute;left:-1em;width:.8em;height:.8em;border:1px solid}</style><main id="app"></main>');
+  await page.setContent(`<!doctype html><style>${LOOK}</style><main id="app"></main><script>window.show = ${SHOW}</script>`);
   await page.addScriptTag({ content: output[0].code });
 });
 after(() => browser?.close()); // only our connection to it
@@ -28,7 +29,7 @@ const mount = (text, options = {}) =>
     Object.assign(window, { base: text, clashes: [], links: [], left: 0, xss: 0 });
     const root = document.createElement("div");
     document.querySelector("#app").replaceChildren(root);
-    window.E = Editor.mount(root, text, { onlink: (to) => links.push(to), onleave: () => left++, ...options });
+    window.E = Editor.mount(root, text, { onlink: (to) => links.push(to), onleave: () => left++, picture: show, ...options });
     root.focus();
   }, [text, options]);
 const text = () => page.evaluate(() => E.text());
@@ -135,9 +136,9 @@ check("å ä ö and signs, with escapes only when they are needed", async () => 
   await caret("Hej|");
   await type(" åäö ÅÄÖ é 2 * 3 * 4 a_b_c");
   await same("Hej åäö ÅÄÖ é 2 * 3 * 4 a_b_c\n");
-  await type(" [[x]] ok");
+  await type(" [x]] ok");
   await mount(await text());
-  assert.match(await page.locator(".ed p").textContent(), / \[\[x\]\] ok$/);
+  assert.match(await page.locator(".ed p").textContent(), / \[x\]\] ok$/);
   await mount("a \\* b\n");
   await caret("a *| b");
   await type("X");
@@ -399,7 +400,7 @@ check("copying over blocks and pasting", async () => {
 
 check("links: dangerous ones do nothing, the others are told and never followed", async () => {
   const file = '[x](javascript:xss=1) and [y](data:text/html,<script>xss=1</script>)\n\n<img src=x onerror="xss=1">\n\n![a](javascript:1)\n\n[ok](https://example.com) [[Lena]]\n';
-  await mount(file);
+  await mount(file, { picture: null });
   assert.equal(await page.evaluate(() => [...document.querySelectorAll(".ed a")].map((a) => a.getAttribute("href") ?? "").join() + xss + document.querySelectorAll(".ed :is(img[src], [onerror])").length), ",,https://example.com,#00");
   await same(file);
   await page.getByText("Lena").click();
@@ -445,15 +446,15 @@ check("composition in a word, an empty note, bold, a link, a cell and a list", a
   assert.equal(now.replace(/日/g, "").replace("|Lena", ""), file);
 });
 check("a letter that cannot be seen is taken away too, and the name of a picture holds no key", async () => {
-  await mount("![a](b.png)\n");
+  await mount("![a](b.png) x\n");
   await key("Home");
   await type("\u200b");
-  await same("\u200b![a](b.png)\n");
+  await same("\u200b![a](b.png) x\n");
   await key("Backspace");
-  await same("![a](b.png)\n");
+  await same("![a](b.png) x\n");
   await page.evaluate(() => getSelection().collapse(document.querySelector(".picture > span").firstChild, 1));
-  await type("x");
-  await same("![a](b.png)x\n");
+  await type("y");
+  await same("![a](b.png)y x\n");
 });
 check("an accent stays with its letter, also at the end of code", async () => {
   await mount("x `a`\n");
@@ -468,11 +469,11 @@ check("a chosen space is not bold", async () => {
   assert.deepEqual(await page.evaluate(() => E.about().marks), []);
 });
 check("typing between a line break and a picture stays there", async () => {
-  await mount("![a](b.png)\n");
+  await mount("![a](b.png) x\n");
   await key("Home");
   await key("Shift+Enter");
   await type("- ");
-  await same("\n\\- ![a](b.png)\n");
+  await same("\n\\- ![a](b.png) x\n");
   await mount("x\n\n![a](b.png)\n");
   await caret("x|");
   await key("ArrowRight");
@@ -495,12 +496,12 @@ check("undo with the keys on a box: they still reach the text afterwards", async
   await same("- [ ] ab\n");
 });
 check("composition over blocks, over a picture, and one that is cancelled", async () => {
-  await mount("![a](b.png)\n\nx\n");
+  await mount("![a](b.png) y\n\nx\n");
   await key("Shift+End");
   await (await compose("に", "にほ"))("日");
   await same("日\n\nx\n");
   await key("Control+z");
-  await same("![a](b.png)\n\nx\n");
+  await same("![a](b.png) y\n\nx\n");
   await mount("![a](b.png) x\n");
   await key("Home");
   await key("Shift+Enter");
@@ -785,6 +786,176 @@ check("pictures: pasted where the caret is, and dropped where they are let go", 
   await same("a![cat](pictures/1.png)b\n\n![cat](pictures/1.png)cd\n");
   await key("Control+z", "Control+z");
   await same("ab\n\ncd\n");
+});
+
+const P = "![p](p.png)";
+const picture = async () => {
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "p", { type: "image/png" }));
+    document.querySelector(".ed").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(60);
+};
+const pictured = (text) => mount(text).then(() => page.evaluate((text) => {
+  const root = document.createElement("div");
+  document.querySelector("#app").replaceChildren(root);
+  window.E = Editor.mount(root, text, { picture: show, onpicture: async () => "![p](p.png)" });
+  root.focus();
+}, text));
+const press = async (n) => {
+  const { x, y, width, height } = await page.locator(".picture > img").nth(n).boundingBox();
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await page.waitForTimeout(20);
+};
+const chosen = () => page.evaluate(() => [...document.querySelectorAll(".picture")].map((p) => p.classList.contains("chosen")).indexOf(true));
+check("a picture pasted at the end, at the start, in a list, beside another, alone: what comes next is after it", async () => {
+  const next = { type: () => type("Z"), compose: async () => (await compose("に", "にほ"))("Z"), "Enter and type": async () => { await key("Enter"); await type("Z"); }, paste: () => paste({ "text/plain": "Z" }), "paste a page": () => paste({ "text/html": "<p>Z</p>" }) };
+  for (const [name, start, keys, want] of [
+    ["last", "# T\n\nOne.\n", ["Control+End", "Enter"], `# T\n\nOne.\n\n${P}\n\nZ\n`],
+    ["only", "", [], `${P}\n\nZ`],
+    ["first", "One.\n", ["Control+Home", "Enter", "ArrowUp"], `${P}\n\nZ\n\nOne.\n`],
+    ["middle", "One.\n\nTwo.\n", ["End", "Enter"], `One.\n\n${P}\n\nZ\n\nTwo.\n`],
+    ["list", "- one\n", ["Control+End", "Enter"], `- one\n- ${P}\n- Z\n`],
+    ["after another", `${P}\n`, ["Control+End", "Enter"], `${P}\n\n${P}\n\nZ\n`],
+  ])
+    for (const [how, run] of Object.entries(next)) {
+      await pictured(start);
+      await key(...keys);
+      await picture();
+      assert.notEqual(await chosen(), -1, `${name}, ${how}: ${await text()}`);
+      await run();
+      await same(want, `${name}, ${how}`);
+    }
+});
+check("a picture alone: chosen by a click and by the arrows, removed by Backspace and Delete, and written before and after", async () => {
+  for (const [start, n, gone, after] of [
+    [`T\n\n${P}\n\nend\n`, 0, "T\n\nend\n", `T\n\n${P}\n\nZ\n\nend\n`],
+    [`T\n\n${P}\n`, 0, "T\n", `T\n\n${P}\n\nZ\n`],
+    [`${P}\n\nend\n`, 0, "end\n", `${P}\n\nZ\n\nend\n`],
+    [`${P}\n`, 0, "", `${P}\n\nZ\n`],
+    [`${P}\n\n${P}\n`, 0, `${P}\n`, `${P}\n\nZ\n\n${P}\n`],
+    [`- a\n- ${P}\n- b\n`, 0, "- a\n- \n- b\n", `- a\n- ${P}\n- Z\n- b\n`],
+    [`a ${P} b\n`, -1, "a  b\n", `a ${P}Z b\n`],
+  ]) {
+    for (const k of n < 0 ? ["Backspace"] : ["Backspace", "Delete"]) {
+      await pictured(start);
+      await press(0);
+      assert.equal(await chosen(), n, start);
+      await key(k);
+      assert.equal((await text()).trimEnd(), gone.trimEnd(), `${k} in ${start}`);
+      await key("Control+z");
+      await same(start);
+      assert.equal(await chosen(), n, "chosen again");
+    }
+    await pictured(start);
+    await press(0);
+    await type("Z");
+    await same(after);
+  }
+  await pictured(`one\n\n${P}\n\n${P}\n\ntwo\n`);
+  for (const [there, back] of [["ArrowRight", "ArrowLeft"], ["ArrowDown", "ArrowUp"]]) {
+    await key("Control+Home", "End");
+    const seen = [];
+    for (const k of [there, there, there, back, back, back]) {
+      await key(k);
+      seen.push(await chosen());
+    }
+    assert.deepEqual(seen, [0, 1, -1, 1, 0, -1], there);
+    await type("Z");
+    await same(`oneZ\n\n${P}\n\n${P}\n\ntwo\n`);
+    await key("Backspace");
+  }
+  for (const k of ["ArrowUp", "ArrowLeft"]) {
+    await pictured(`${P}\n`);
+    await key("Control+Home", k);
+    await type("Z");
+    await same(`Z\n\n${P}\n`, k);
+  }
+  for (const k of ["ArrowDown", "ArrowRight"]) {
+    await pictured(`One\n\n${P}\n`);
+    await key("Control+End");
+    assert.equal(await chosen(), 0);
+    await key(k);
+    await type("Z");
+    await same(`One\n\n${P}\n\nZ\n`, k);
+  }
+  // Beside it, the first press chooses it, and an empty paragraph goes.
+  await pictured(`One\n\n${P}\n\ntwo\n`);
+  await caret("|two");
+  await key("Backspace");
+  assert.equal(await chosen(), 0);
+  await same(`One\n\n${P}\n\ntwo\n`);
+  await key("Backspace", "Backspace");
+  await same("One\n\ntwo\n");
+  await pictured(`One\n\n${P}\n`);
+  await caret("One|");
+  await key("Delete");
+  assert.equal(await chosen(), 0);
+});
+check("links are made as they are typed, and for chosen words", async () => {
+  await mount("");
+  await type("See [[A week in Lisbon]] and [this](https://example.com/a) or [x](javascript:1).");
+  await same("See [[A week in Lisbon]] and [this](https://example.com/a) or \\[x\\](javascript:1).");
+  assert.deepEqual(await page.locator(".ed a").allInnerTexts(), ["A week in Lisbon", "this"]);
+  const link = (to) => page.evaluate((to) => E.link(to), to);
+  await mount("one two three\n");
+  for (const [to, want] of [["example.com/a", "one [two](https://example.com/a) three\n"], ["Lena", "one [[Lena|two]] three\n"], ["https://b.se", "one [two](https://b.se) three\n"], ["", "one two three\n"]]) {
+    await caret("one |two", "two|");
+    await link(to);
+    await same(want);
+  }
+});
+check("cells: only those chosen are copied, and they go into cells", async () => {
+  const data = async (...keys) => page.evaluate(() => { const d = new DataTransfer(); document.querySelector(".ed").dispatchEvent(new ClipboardEvent("copy", { clipboardData: d, bubbles: true, cancelable: true })); return Object.fromEntries([...d.types].map((t) => [t, d.getData(t)])); });
+  await mount("| a | b | c |\n|---|---|---|\n| d | e | f |\n");
+  await caret("|d", "e|");
+  const some = await data();
+  assert.equal(some["text/plain"], "d\te");
+  await caret("b|");
+  await paste(some);
+  await same("| a | d | e |\n|---|---|---|\n| d | e | f |\n");
+  await key("Control+z");
+  await caret("f|");
+  await paste({ "text/html": "<table><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></table>" });
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".ed tr")].map((r) => [...r.cells].map((c) => c.innerText.trim()).join())), ["a,b,c,", "d,e,1,2", ",,3,4"]);
+});
+check("a list keeps its first item at the edge, and its signs in line with the words", async () => {
+  await mount("- one\n- two\n");
+  await caret("|one");
+  await key("Tab");
+  await same("- one\n- two\n");
+  await caret("|two");
+  await key("Tab", "Tab");
+  await same("- one\n  - two\n");
+  await mount("- [ ] one\n");
+  const off = await page.evaluate(() => { document.querySelector(".ed").style.lineHeight = "24px"; const [a, b] = [".box", "li > div"].map((s) => document.querySelector(`.ed ${s}`).getBoundingClientRect()); return Math.abs(a.y + a.height / 2 - b.y - b.height / 2); });
+  assert.ok(off < 1, String(off));
+});
+check("a line break beside a picture stays when the picture goes", async () => {
+  await mount(`Text before\n${P}\nand after it.\n`);
+  await press(0);
+  await key("Backspace");
+  await same("Text before\n\nand after it.\n");
+});
+check("up from a table that begins the note: what is composed goes in a cell", async () => {
+  await mount("| a | b |\n|---|---|\n| c | d |\n");
+  await caret("a|");
+  await key("ArrowUp");
+  await (await compose("h", "he"))("hello");
+  assert.match(await text(), /^\| (helloa|ahello) \| b \|\n/);
+});
+check("if the browser has moved the caret by itself, the editor's place counts", async () => {
+  await mount("First.\n\nLast.\n");
+  await caret("Last.|");
+  await page.evaluate(() => document.querySelector(".ed").addEventListener("keydown", () => getSelection().collapse(document.querySelector(".ed p").firstChild, 0)));
+  await type("Z");
+  await same("First.\n\nLast.Z\n");
+  await key("Backspace", "Backspace");
+  await same("First.\n\nLast\n");
+  await key("Enter");
+  await type("Y");
+  await same("First.\n\nLast\n\nY\n");
 });
 
 /** Any two places, and a key. Gives what can be seen. */

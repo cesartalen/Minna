@@ -8,8 +8,11 @@
   let at = $state.raw<{ x: number; y: number } | null>(null);
   let width = $state(0);
   let held = false;
+  /** Where the chosen words are to lead is being written. */
+  let asking = $state(false);
 
   function look() {
+    if (asking) return;
     const s = getSelection();
     const here = !held && document.activeElement === page && s?.rangeCount && page.contains(s.anchorNode);
     const now = here ? ed.about() : null;
@@ -36,6 +39,18 @@
     what();
     soon();
   };
+  const answer = (to?: string) => {
+    asking = false;
+    if (to === undefined) page.focus({ preventScroll: true });
+    else ed.link(to.trim());
+    soon();
+  };
+  function keys(e: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+    if (e.key !== "Enter" && e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    answer(e.key === "Enter" ? e.currentTarget.value : undefined);
+  }
   /** In the top layer, because the sheet around it is moved by a transform. */
   const above = (el: HTMLElement) => el.showPopover();
   const MARKS: [Mark, string, string][] = [["b", "B", "Bold (Ctrl B)"], ["i", "I", "Italic (Ctrl I)"]];
@@ -57,11 +72,15 @@
 
 <!-- A press takes no focus, so the words stay chosen. -->
 {#if about && at}
-  <div class="tools" popover="manual" {@attach above} role="toolbar" aria-label="What to do with these words" tabindex="-1" onmousedown={(e) => e.preventDefault()} style:left="clamp(8px, {at.x - width / 2}px, calc(100vw - {width + 8}px))" style:top="{at.y}px" bind:offsetWidth={width}>
+  <div class="tools" popover="manual" {@attach above} role="toolbar" aria-label="What to do with these words" tabindex="-1" onmousedown={(e) => !asking && e.preventDefault()} style:left="clamp(8px, {at.x - width / 2}px, calc(100vw - {width + 8}px))" style:top="{at.y}px" bind:offsetWidth={width}>
+    {#if asking}
+      <input aria-label="Where the words lead" placeholder="An address or a note's name" {@attach (el) => el.focus()} onkeydown={keys} onblur={() => ((asking = false), soon())} />
+    {:else}
     {#if !about.empty}
       {#each MARKS as [mark, sign, title] (mark)}
         <button tabindex="-1" class={["sign", mark]} {title} aria-label={title} aria-pressed={about.marks.includes(mark)} onclick={act(() => ed.mark(mark))}>{sign}</button>
       {/each}
+      <button tabindex="-1" title="Link to a page or a note" aria-label="Link to a page or a note" aria-pressed={about.marks.includes("a") || about.marks.includes("w")} onclick={() => (asking = true)}>Link</button>
     {/if}
     {#if about.type === "table"}
       {#each TABLE as [sign, what, add, key] (sign)}
@@ -73,6 +92,7 @@
         <button tabindex="-1" {title} aria-label={title} aria-pressed={on(to)} onclick={act(() => ed.turn(to))}>{sign}</button>
       {/each}
     {/if}
+    {/if}
   </div>
 {/if}
 
@@ -81,9 +101,11 @@
   button { height: 32px; min-width: 32px; padding: 0 9px; font-size: 14px; font-weight: 550; text-align: center; white-space: nowrap; }
   button:hover { background: color-mix(in oklab, var(--bg) 16%, transparent); }
   button[aria-pressed="true"] { background: var(--bg); color: var(--ink); }
+  input { width: 260px; height: 32px; padding: 0 9px; border: 0; outline: 0; background: none; color: inherit; font: 15px var(--face); }
+  input::placeholder { color: inherit; opacity: .75; }
   .b { font-weight: 800; }
   .i { width: auto; height: 32px; font-family: var(--read); font-style: italic; font-size: 17px; }
   i { width: 1px; height: 18px; margin: 0 4px; background: color-mix(in oklab, var(--bg) 30%, transparent); }
   @keyframes in { from { opacity: 0; translate: 0 4px; } }
-  @media (max-width: 760px) { button { height: 40px; } }
+  @media (max-width: 760px) { button, input { height: 40px; } }
 </style>
