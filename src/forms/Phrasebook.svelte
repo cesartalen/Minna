@@ -84,7 +84,7 @@
       return list.length ? [{ title, low, list }] : [];
     }),
   );
-  let many = $state(60);
+  let many = $state(40);
   const readings = $derived(speech ? own.filter((n) => said(n) && !pairs.some((q) => q.note === n.id)) : []);
 </script>
 
@@ -138,7 +138,7 @@
             <h2>{speech ? "What to say" : "All the questions"}</h2>
             <button class="link" onclick={() => { shut = !shut; peeked = new Set(); }}>{shut ? "Show" : "Hide"} the {speech ? "meanings" : "answers"}</button>
           </div>
-          {#each speech ? group(phrases, (q) => q.when) : topics as [name, list], i (name)}{@render section(name, list, i < 3)}{/each}
+          {#each speech ? group(phrases, (q) => q.when) : topics as [name, list], i (name)}{@render section(name, list, !i)}{/each}
         {/if}
         {#if words.length}
           <div class="bar"><h2>Words</h2><span class="quiet">The heavier the letters, the better you know it</span></div>
