@@ -47,7 +47,6 @@ pub struct Folder {
 enum Wake {
     File(notify::Result<notify::Event>),
     Close,
-    #[cfg(test)]
     Look,
 }
 
@@ -155,6 +154,17 @@ impl Folder {
         if repair::is_damage(error) {
             repair::mark(&self.dir);
         }
+        if is_away(error) && self.status().phase != Phase::Away {
+            self.set_away();
+            // The thread waits for the folder to come back.
+            let _ = self.wake.send(Wake::Look);
+        }
+    }
+
+    fn set_away(&self) {
+        let mut status = self.status();
+        status.phase = Phase::Away;
+        self.set_status(status);
     }
 
     /// Texts in the order asked for. Those not read yet are read now, without holding up anybody else.
@@ -237,9 +247,7 @@ impl Watching {
                 }
                 Err(e) if is_away(&e) => {
                     self.watcher = None;
-                    let mut status = self.folder.status();
-                    status.phase = Phase::Away;
-                    self.folder.set_status(status);
+                    self.folder.set_away();
                     Duration::from_secs(2)
                 }
                 Err(e) => {
@@ -415,7 +423,6 @@ impl Watching {
     fn take(&mut self, wake: Wake) -> Taken {
         let event = match wake {
             Wake::Close => return Taken::Close,
-            #[cfg(test)]
             Wake::Look => return Taken::Look,
             // Events were lost, or the folder itself went: a look finds out.
             Wake::File(Err(_)) => return Taken::Look,

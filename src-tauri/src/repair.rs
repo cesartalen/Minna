@@ -25,6 +25,14 @@ pub fn open(dir: &Path) -> R<(Connection, Repaired)> {
             false => Ok((store::connect(&path)?, Repaired::No)),
         };
     }
+    // Before anything is read or put aside. If not even this can be read, that is for `damaged` to say.
+    if let Err(e) = Connection::open(&path)
+        .map_err(CoreError::from)
+        .and_then(|db| store::version(&db))
+        && e.code == Code::Newer
+    {
+        return Err(e);
+    }
     if dir.join("damaged").exists() || damaged(&path, backup.exists())? {
         return replace(dir);
     }

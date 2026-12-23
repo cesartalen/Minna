@@ -635,3 +635,52 @@ fn two_of_us_on_one_folder_do_not_mix_the_notes() {
     two.recover().unwrap();
     assert_eq!(bench.read("b.md").unwrap(), "text of b");
 }
+
+#[test]
+fn a_folder_without_its_minna_is_known_again() {
+    let bench = Bench::new("known");
+    bench.write("a.md", "one");
+    let mut core = bench.ready();
+    core.set("a", "two");
+    core.hold("a.md", Some(b""), b"typed", true).unwrap();
+    let id = core.folder_id.clone();
+    drop(core);
+    bench.take_out(".minna");
+    let core = bench.ready();
+    assert_eq!(core.folder_id, id);
+    assert_eq!(core.versions(core.note("a")).len(), 2);
+    assert!(core.all_texts().contains(&b"typed"[..]));
+    drop(core);
+    // Another folder has nothing to do with it.
+    let other = bench.base.join("other");
+    fs::create_dir(&other).unwrap();
+    assert_ne!(store::open(&bench.data(), &other).unwrap().folder_id, id);
+}
+
+#[test]
+fn a_newer_database_and_its_files_are_left_alone() {
+    let bench = Bench::new("newer");
+    let core = bench.ready();
+    let dir = core.dir.clone();
+    core.db
+        .execute_batch("ALTER TABLE note RENAME COLUMN was TO earlier; PRAGMA user_version=99")
+        .unwrap();
+    drop(core);
+    bench.write(".minna/AGENTS.md", "newer words");
+    for marked in [false, true] {
+        if marked {
+            crate::repair::mark(&dir);
+        }
+        let Err(error) = store::open(&bench.data(), &bench.root()) else {
+            panic!("opened");
+        };
+        assert_eq!(error.code, Code::Newer);
+        assert_eq!(bench.read(".minna/AGENTS.md").unwrap(), "newer words");
+        let aside = fs::read_dir(&dir).unwrap().flatten();
+        assert!(
+            !aside
+                .into_iter()
+                .any(|e| e.file_name().to_string_lossy().contains("damaged-"))
+        );
+    }
+}

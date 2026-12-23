@@ -536,3 +536,32 @@ fn a_note_moved_to_the_apps_own_files_is_no_note_any_more() {
     assert_eq!(count(&core, live), 1);
     core.check_all();
 }
+
+#[test]
+fn a_note_without_a_date_keeps_its_day_when_it_is_moved_and_edited() {
+    let bench = Bench::new("moved-day");
+    let text = "The gutter was cleaned today.\nThere was a nest in the corner by the kitchen.\n";
+    bench.write("inbox/x.md", text);
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_590_000_000);
+    let file = std::fs::File::options()
+        .write(true)
+        .open(bench.root().join("inbox/x.md"))
+        .unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    let mut core = bench.ready();
+    let day = |core: &Core| {
+        let all = crate::edit::notes(&core.db).unwrap();
+        (all[0].id.clone(), all[0].date.clone())
+    };
+    assert_eq!(day(&core), ("inbox/x".into(), "2020-05-20".into()));
+    bench.take_out("inbox/x.md");
+    bench.write(
+        "The house/Gutter.md",
+        format!("---\ngist: Cleaned.\n---\n# Gutter\n{text}"),
+    );
+    core.look_now().unwrap();
+    assert_eq!(day(&core), ("The house/Gutter".into(), "2020-05-20".into()));
+    core.set("The house/Gutter", &format!("{text}More."));
+    assert_eq!(day(&core).1, "2020-05-20");
+}

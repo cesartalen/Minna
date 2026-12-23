@@ -581,6 +581,15 @@ impl Core {
         self.db
             .prepare_cached("UPDATE note SET moved=? WHERE id=?")?
             .execute([to, from])?;
+        // The file is new, but the note is as old as it was, which is its day if the text says no other.
+        self.db
+            .prepare_cached("UPDATE note SET born=(SELECT born FROM note WHERE id=?) WHERE id=?")?
+            .execute([from, to])?;
+        let text = files::decode(&new.content).map(|d| d.0);
+        let info = serde_json::to_string(&self.parse(to, &new.path, text.as_deref())?.note)?;
+        self.db
+            .prepare_cached("UPDATE note SET info=? WHERE id=?")?
+            .execute(rusqlite::params![info, to])?;
         // One change for both, so that undoing it puts the old one back and takes the new one away.
         self.db
             .prepare_cached(

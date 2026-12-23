@@ -202,10 +202,19 @@ impl Core {
                 part_of: None,
                 undoes: None,
             };
-            if let Outcome::Done(version) = self.put(put)? {
-                // If this was a kept text, it is a note now.
-                self.db
-                    .execute("DELETE FROM unsaved WHERE content=?", [sent.as_bytes()])?;
+            let result = self.put(put);
+            // If this was a kept text, it is a note now. And if it is kept once more, once is enough.
+            let away = result.as_ref().is_err_and(is_away);
+            if away || matches!(result, Ok(Outcome::Done(_))) {
+                self.db.execute(
+                    "DELETE FROM unsaved WHERE base IS NULL AND content IN (?,?)",
+                    [sent.as_bytes(), text.as_bytes()],
+                )?;
+            }
+            if away {
+                self.hold(&to.path, None, &to.content, false)?;
+            }
+            if let Outcome::Done(version) = result? {
                 return self.done(self.note_of(version)?, version, 0);
             }
         }

@@ -697,3 +697,32 @@ fn pictures_are_saved_beside_the_note() {
     let tmp = std::fs::read_dir(bench.root().join(".minna/tmp")).unwrap();
     assert_eq!(tmp.count(), 0, "nothing is left behind");
 }
+
+#[test]
+fn a_new_note_is_kept_while_the_folder_is_away() {
+    let bench = Bench::new("create-away");
+    bench.write("a.md", "a");
+    bench.write("b.md", "b");
+    let mut core = bench.ready();
+    let away = bench.base.join("away");
+    std::fs::rename(bench.root(), &away).unwrap();
+    for _ in 0..3 {
+        let error = core.create("inbox", "# Tea\nGreen.").unwrap_err();
+        assert_eq!(error.code, Code::Folder);
+    }
+    let kept = unsaved(&core.db).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].text.ends_with("# Tea\nGreen.") && kept[0].id.is_none());
+    std::fs::rename(&away, bench.root()).unwrap();
+    // The page tries again, or the program is started again.
+    if core.create("inbox", "# Tea\nGreen.").unwrap().ok {
+        assert_eq!(unsaved(&core.db).unwrap(), []);
+    }
+    std::fs::rename(bench.root(), &away).unwrap();
+    core.create("inbox", "# Coffee").unwrap_err();
+    std::fs::rename(&away, bench.root()).unwrap();
+    drop(core);
+    let core = bench.ready();
+    assert!(core.text("inbox/Coffee").ends_with("# Coffee"));
+    assert_eq!(unsaved(&core.db).unwrap(), []);
+}

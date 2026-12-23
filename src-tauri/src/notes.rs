@@ -421,7 +421,7 @@ impl Core {
     }
 
     /// Data files are not Markdown, and are only kept.
-    fn parse(&self, note: i64, path: &str, text: Option<&str>) -> R<format::Parsed> {
+    pub(crate) fn parse(&self, note: i64, path: &str, text: Option<&str>) -> R<format::Parsed> {
         let born: String = self
             .db
             .prepare_cached("SELECT born FROM note WHERE id=?")?

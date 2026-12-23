@@ -177,18 +177,24 @@ fn odd(error: impl std::fmt::Display) -> CoreError {
     fail(Code::Inside, format!("database: {error}"))
 }
 
-/// A connection to a database, which is made or brought up to date if needed. Error `newer` if a newer Minna made it.
-pub fn connect(path: &Path) -> R<Connection> {
-    let db = Connection::open(path)?;
-    db.busy_timeout(Duration::from_secs(5))?;
-    db.set_prepared_statement_cache_capacity(64);
-    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+/// Which Minna made it, 0 if it is empty. Error `newer` if we cannot know what is in it.
+pub fn version(db: &Connection) -> R<i64> {
+    let version = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version > VERSION {
         return Err(fail(
             Code::Newer,
             format!("the database has version {version}"),
         ));
     }
+    Ok(version)
+}
+
+/// A connection to a database, which is made or brought up to date if needed. Error `newer` if a newer Minna made it.
+pub fn connect(path: &Path) -> R<Connection> {
+    let db = Connection::open(path)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.set_prepared_statement_cache_capacity(64);
+    let version = version(&db)?;
     db.execute_batch(
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;",
     )?;
@@ -216,7 +222,14 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
     fs::create_dir_all(tmp.parent().unwrap_or(&root)).map_err(away)?;
     let mut id = match read_id(&root) {
         Some(id) => id,
-        None => write_id(&id_file(&root))?,
+        // Somebody has removed `.minna`. The history is still with us, under the old id.
+        None => match known(data, &root) {
+            Some(id) => {
+                fs::write(id_file(&root), &id)?;
+                id
+            }
+            None => write_id(&id_file(&root))?,
+        },
     };
     let mut dir = data.join("folders").join(&id);
     // The same id in two places that both exist: this one is a copy, and must not share the other's history.
@@ -234,11 +247,12 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         return Err(fail(Code::Running, "another Minna has this folder open"));
     }
     fs::write(dir.join("folder"), root.to_string_lossy().as_bytes())?;
+    let (db, repaired) = repair::open(&dir)?;
+    // Not before the database: a newer Minna's text must not be replaced.
     if let Err(e) = folder::welcome(&root) {
         // The text for agents is no reason to keep somebody from their notes.
         eprintln!("the text for agents: {}", e.message);
     }
-    let (db, repaired) = repair::open(&dir)?;
     let token = dir.join("token");
     let mut core = Core {
         token: match read_random(&token) {
@@ -273,6 +287,22 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
     Ok(core)
 }
 
+/// The id this folder had the last time it was open.
+fn known(data: &Path, root: &Path) -> Option<String> {
+    let all = fs::read_dir(data.join("folders")).ok()?.flatten();
+    let same = all.filter_map(|entry| {
+        let file = entry.path().join("folder");
+        let at = fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+        let same = Path::new(&fs::read_to_string(&file).ok()?) == root;
+        Some((at, entry.file_name().into_string().ok()?)).filter(|x| same && is_id(&x.1))
+    });
+    same.max().map(|x| x.1)
+}
+
+fn is_id(text: &str) -> bool {
+    text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn id_file(root: &Path) -> PathBuf {
     root.join(".minna").join("id")
 }
@@ -286,8 +316,7 @@ pub fn read_id(root: &Path) -> Option<String> {
 fn read_random(file: &Path) -> Option<String> {
     let id = fs::read_to_string(file).ok()?;
     let id = id.trim();
-    let good = id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit());
-    good.then(|| id.to_lowercase())
+    is_id(id).then(|| id.to_lowercase())
 }
 
 fn write_id(file: &Path) -> R<String> {

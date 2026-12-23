@@ -351,3 +351,26 @@ fn a_kept_text_survives_that_the_page_is_loaded_again() {
     let start = page.app.start(channel().0).unwrap();
     assert_eq!(kept(&start), ["never shown again"]);
 }
+
+#[test]
+fn the_status_is_away_as_soon_as_a_save_finds_it() {
+    let bench = Bench::new("away-at-once");
+    bench.write("a.md", "a");
+    let page = Page::open(&bench);
+    let head = page
+        .app
+        .change(|c| Ok((c.head_of("a"), By::App)))
+        .unwrap()
+        .0;
+    let away = bench.base.join("unplugged");
+    fs::rename(bench.root(), &away).unwrap();
+    let error = page.app.save(|c| c.write("a", head, "typed")).unwrap_err();
+    assert_eq!(error.code, Code::Folder);
+    let status = page.app.folder().unwrap().unwrap().status();
+    assert_eq!(status.phase, Phase::Away);
+    fs::rename(&away, bench.root()).unwrap();
+    // Without waiting for the minute to be over.
+    let start = Instant::now();
+    page.until("status", |v| v["phase"] == "ready");
+    assert!(start.elapsed() < Duration::from_secs(20));
+}
