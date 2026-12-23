@@ -6,19 +6,15 @@
   import { changePage, openPage, remember, uid } from "../state.svelte.ts";
   import type { Sheet } from "../types.ts";
   import { drafts, recovered, type Writing } from "../write/writing.svelte.ts";
-  import { here } from "./here.ts";
+  import { here, take } from "./here.ts";
 
   /** A note begun on the wall. When the person is done the sheet is that note, and an empty one is gone. */
   let { sheet }: { sheet: Sheet } = $props();
   // A sheet has its own form for as long as it is shown.
   const id = untrack(() => sheet.id);
   let draft = $state.raw<Writing | undefined>(here.get(id));
-  /** The note it has become already, also when Minna is closed in the middle of it. */
-  const before = untrack(() => (sheet.data as { note?: string } | undefined)?.note);
-  $effect(() => {
-    const note = draft?.id;
-    if (note && !ending) untrack(() => changePage("", (p) => leaves(p.root).flatMap((l) => l.tabs).forEach((s) => s.id === id && (s.data = { note }))));
-  });
+  /** The note all of it was saved in, if Minna was closed after that. */
+  const saved = untrack(() => (sheet.data as { note?: string } | undefined)?.note);
   let ending = false;
 
   async function done(back = true) {
@@ -29,7 +25,7 @@
     // What could not be saved yet stays here, and is tried again.
     if (!leaf || (draft && !draft.id && draft.dirty)) return void (ending = false);
     here.delete(id);
-    const note = draft?.id ?? before;
+    const note = draft?.id ?? saved;
     changePage("", (p) => {
       const mine = leaves(p.root).find((l) => l.id === leaf.id)!;
       if (note) mine.tabs = mine.tabs.map((s) => (s.id === id ? { id: uid(), form: "note", note } : s));
@@ -46,8 +42,7 @@
       drafts.now = null; // it is written here, and not on the page for writing
       remember("draft", null);
     }
-    here.set(id, w);
-    draft = w;
+    draft = here.get(id) ?? take(id, w);
   });
   const write = (el: HTMLElement) => {
     if (here.has(id)) void tick().then(() => el.querySelector<HTMLElement>("[contenteditable]")?.focus({ preventScroll: true }));

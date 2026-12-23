@@ -156,10 +156,10 @@ export function frame(free: Free, id: string, r: Rect): Free {
   return { ...free, areas: [...others, hugged({ x: r.x, y: r.y, w: r.w, h: r.h, id, name: "", has }, free.at)] };
 }
 
-/** Room for a new frame and its name: what lies beside it moves away just enough, and all that lies further out moves along. */
-export function parted(free: Free, id: string): Free {
+/** Room for a new frame and its name: what lies beside it moves away just enough, and all that lies further out moves along. `was` is the frame before it grew. */
+export function parted(free: Free, id: string, was?: Rect): Free {
   const area = free.areas.find((a) => a.id === id);
-  const core = area && around(area.has.flatMap((id) => free.at[id] ?? []));
+  const core = area && (was ?? around(area.has.flatMap((id) => free.at[id] ?? [])));
   if (!core) return free;
   const need = whole(area);
   const ways = [

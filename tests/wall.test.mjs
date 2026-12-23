@@ -460,8 +460,7 @@ test("from afar the wall reads as names, and a heading that only waits stays a h
   await rest();
   const names = page.locator(".whole");
   assert.equal(await names.count(), 5);
-  const cut = await names.evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.innerText));
-  assert.deepEqual(cut, []);
+  assert.equal(await page.locator(".whole b").count(), 5);
   await set({ news: [0, 0, 500, 400], italian: [560, 0, 420, 300], house: [0, 440, 400, 200] });
   await tool(/percent/).click();
   await rest();
@@ -489,4 +488,107 @@ test("remembered places to look from go with their pages", async () => {
   await page.evaluate(() => { minna.remember("wall", { ...minna.app.remembered.wall, gone: { x: 0, y: 0, zoom: 1 } }); });
   await zoom([700, 400], -100, 1);
   assert.deepEqual(await page.evaluate(() => Object.keys(minna.app.remembered.wall)), ["today"]);
+});
+
+/** As many notes, five in a row. */
+const many = async (n, w = 400, h = 320) => {
+  await page.evaluate(([n, w, h]) => minna.changePage("Many", (p) => {
+    const notes = minna.notes.all;
+    const kids = Array.from({ length: n }, (_, i) => ({ t: "leaf", id: `m${i}`, on: 0, tabs: [{ id: `t${i}`, form: "note", note: notes[i % notes.length].id }] }));
+    p.root = { t: "row", size: kids.map(() => 1 / n), kids };
+    p.data = { free: { at: Object.fromEntries(kids.map((k, i) => [k.id, { x: (i % 5) * (w + 16), y: Math.floor(i / 5) * (h + 16), w: w - (i % 3) * 60, h: h - (i % 4) * 40, z: i + 1 }])), areas: [] } };
+  }), [n, w, h]);
+  await rest();
+};
+
+test("from afar no name is cut through a line, and at 45 percent there is more than names", async () => {
+  await many(45);
+  await tool("See all").click();
+  await page.waitForTimeout(700);
+  const lines = await page.locator(".whole").evaluateAll((all) => all.map((e) => {
+    const [box, range] = [e.getBoundingClientRect(), document.createRange()];
+    range.selectNodeContents(e);
+    // Lines that begin in the sheet must end in it, and what is hidden below them must be hidden whole.
+    const clip = Math.min(box.bottom, ...[...e.querySelectorAll("b")].map((b) => b.getBoundingClientRect().bottom));
+    const tall = parseFloat(getComputedStyle(e).fontSize);
+    return [e.innerText, [...range.getClientRects()].filter((r) => r.width && r.height > 2 && r.top + tall * 0.25 < clip && r.bottom - tall * 0.25 > clip + 1).length];
+  }));
+  assert.equal(lines.length, 45);
+  assert.deepEqual(lines.filter(([, cut]) => cut), []);
+  await many(20);
+  await page.evaluate(() => { const p = minna.app.remembered.wall.today; minna.remember("wall", { today: { ...p, zoom: 0.45 } }); });
+  await page.reload();
+  await tool("See all").waitFor();
+  await rest();
+  const seen = await page.evaluate(() => [...document.querySelectorAll("[data-leaf]")].filter((e) => { const r = e.getBoundingClientRect(); return r.width >= 170 && r.height >= 130 && e.querySelector(".whole"); }).length);
+  assert.equal(seen, 0);
+});
+
+test("a place made with the keyboard is in sight, whole, however large the sheet in it is", async () => {
+  for (const [w, h] of [[1180, 300], [500, 1000]]) {
+    await set({ news: [0, 0, w, h], house: [0, h + 40, 400, 300], rest: [w + 40, 0, 400, 300] });
+    await grip("news").focus();
+    await rest();
+    await tool("Name a place").focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(900);
+    const [a, s] = [await page.locator(".area").boundingBox(), await stage().boundingBox()];
+    assert.ok(a.x >= s.x && a.x + a.width <= s.x + s.width && a.y > s.y && a.y + a.height <= s.y + s.height, JSON.stringify([a, s]));
+    await page.keyboard.press("Escape");
+  }
+  await many(20);
+  await tool("See all").click();
+  await rest();
+  await tool(/percent/).click();
+  await rest();
+  await grip("m17").focus();
+  await rest();
+  await tool("Name a place").focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(900);
+  const [t, s] = [await page.locator(".tab").boundingBox(), await stage().boundingBox()];
+  assert.ok(t.x >= s.x && t.y >= s.y && t.y + t.height <= s.y + s.height, JSON.stringify([t, s]));
+  const b = await box("m17");
+  assert.ok(b.y >= s.y && b.y + b.h <= s.y + s.height && b.x >= s.x && b.x + b.w <= s.x + s.width, JSON.stringify([b, s]));
+});
+
+test("a note on the wall keeps its place when a command goes to another page, and Minna is closed there", async () => {
+  await set({ news: [0, 0, 300, 240] });
+  const s = await stage().boundingBox();
+  for (const wait of [0, 1500]) {
+    await page.evaluate(() => minna.go("today"));
+    await tool("See all").waitFor();
+    await page.mouse.dblclick(s.x + 560, s.y + 420 - wait / 5);
+    await page.waitForFunction(() => document.activeElement.isContentEditable);
+    await page.keyboard.type(`Far away ${wait}`);
+    await page.evaluate(() => minna.go("lisbon"));
+    await page.waitForTimeout(wait);
+    await page.reload();
+    await page.locator("[data-leaf]").first().waitFor();
+    await page.waitForTimeout(400);
+    await page.reload();
+    await page.locator("[data-leaf]").first().waitFor();
+    await page.evaluate(() => minna.go("today"));
+    await page.locator("[data-leaf]", { hasText: `Far away ${wait}` }).waitFor();
+  }
+  assert.equal(await page.evaluate(() => minna.notes.all.filter((n) => n.title.startsWith("Far away")).length), 2);
+});
+
+test("a place that grows for a note makes room for itself, and from afar its whole name covers only its own", async () => {
+  await set({ news: [0, 0, 300, 240], house: [780, 100, 300, 240] }, [place("a", "At home", 500, 100, 220, 160)]);
+  const b = await page.locator(".area").boundingBox();
+  await page.mouse.dblclick(b.x + 60, b.y + 60);
+  await page.waitForFunction(() => document.activeElement.isContentEditable);
+  await page.keyboard.type("Grows");
+  await page.keyboard.press("Escape");
+  await rest();
+  const { at, areas: [a] } = await free();
+  assert.ok(a.x + a.w <= at.house.x, JSON.stringify([a, at.house]));
+  for (const id of ["news", "house"]) assert.ok(!a.has.includes(id));
+  await set({ news: [0, 0, 592, 300], house: [24, 360, 540, 300], rest: [4000, 3000, 400, 300] }, [place("a", "At home", 0, 336, 592, 348, ["house"])]);
+  await zoom([700, 400], 200, 12);
+  assert.equal(await tool(/percent/).innerText(), "15%");
+  const [t, f] = [await page.locator(".tab").boundingBox(), await page.locator(".area").boundingBox()];
+  assert.ok(t.y >= f.y - 1 && t.x + t.width <= f.x + f.width + 1);
+  assert.ok(await page.locator(".tab .name").evaluate((e) => e.scrollWidth <= e.clientWidth), "all of the name");
 });

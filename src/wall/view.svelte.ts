@@ -56,6 +56,12 @@ export class Looking {
   }
   /** Brings a rectangle into sight, no closer than one is. */
   show = (r: Rect) => this.go(wall.shows(this.now, r, this.#room()));
+  /** The same, and all of it: from further away if it is larger than the window. */
+  showAll(r: Rect) {
+    const [w, h] = this.#room();
+    const zoom = Math.min(this.now.zoom, wall.seeAll(r, [w, h]).zoom);
+    this.go(wall.shows(wall.zoomed(this.now, zoom, [w / 2, h / 2]), r, [w, h]));
+  }
   /** The point `at` in the window stays where it is, except that a wall with room to spare lies in the middle. */
   zoomTo(zoom: number, at: [number, number] = [this.#room()[0] / 2, this.#room()[1] / 2]) {
     this.go(wall.centred(wall.zoomed(this.now, zoom, at), this.#all(), this.#room()));

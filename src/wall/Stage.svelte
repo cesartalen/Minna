@@ -10,8 +10,7 @@
   import { bestSpot, drop, leaves, shown, type Rect } from "../page/tree.ts";
   import { app, changePage, leaf, remember, say, uid } from "../state.svelte.ts";
   import type { Json, Leaf, Page } from "../types.ts";
-  import { Writing } from "../write/writing.svelte.ts";
-  import { here } from "./here.ts";
+  import { begin } from "./here.ts";
   import * as wall from "./wall.ts";
   import { Looking, STEPS } from "./view.svelte.ts";
   import type { Area, Free, Guide, Sides } from "./wall.ts";
@@ -203,17 +202,21 @@
   /** Too small to use: all of it is a handle, and a click comes closer. */
   const tiny = (id: string) => {
     const { w, h } = rects[id]!;
-    return !shut.has(id) && (drawn < 0.75 ? w < 190 || h < 140 : w < 110 || h < head() + 34);
+    return !shut.has(id) && (drawn < 0.75 ? w < 170 || h < 130 : w < 110 || h < head() + 34);
   };
   /** So far outside the window that it can wait. */
   const away = (id: string) => {
     const { x, y, w, h } = look.window;
     return !!free.at[id] && wall.apart(free.at[id]!, { x, y, w, h }, 160 / view.zoom);
   };
-  /** Its name, as large as it can be there: from afar the wall reads as a map of names. */
-  const called = ({ w, h }: Rect, name: string) => {
-    const long = Math.max(...name.split(/\s+/).map((word) => word.length));
-    return Math.round(Math.max(11, Math.min(26, h * 0.36, (w - 12) / (long * 0.5))));
+  /** From afar the wall is a map: papers with their names, and the places as signs over them. */
+  const afar = $derived(drawn < 0.45);
+  const placed = $derived(new Set(free.areas.flatMap((a) => a.has)));
+  /** How large a name can be there, and in how many lines. None at all rather than a piece of one. */
+  const fitted = (text: string, w: number, h: number, most: number) => {
+    const long = Math.max(...text.split(/\s+/).map((word) => word.length));
+    const size = Math.round(Math.max(11, Math.min(most, h * 0.36, (w - 12) / (long * 0.48))));
+    return { size, lines: Math.min(4, Math.floor((h - 8) / (size * 1.06))) };
   };
   const outside = (e: PointerEvent) => {
     const [x, y] = look.inside(e);
@@ -357,20 +360,26 @@
   function write(x: number, y: number, into?: string) {
     const sheet = { id: uid(), form: "here" };
     const l = leaf(sheet);
-    here.set(sheet.id, new Writing(null, { text: "" }, sheet.id));
+    begin(sheet.id);
     const at = { x: Math.round(x), y: Math.round(y), w: NOTE[0], h: NOTE[1] };
     changePage("Writing on the wall", (p) => {
       p.root = bestSpot(p.root, l, [W, H], undefined, least);
-      (p.data ??= {}).free = wall.put(base, { [l.id]: at }, into) as unknown as Json;
+      const next = wall.put(base, { [l.id]: at }, into);
+      (p.data ??= {}).free = (into ? wall.parted(next, into, base.areas.find((a) => a.id === into)) : next) as unknown as Json;
     });
     if (!app.remembered[WROTE]) remember(WROTE, true);
     // Close enough to read what one writes.
     if (view.zoom < 0.8) look.set(wall.zoomed(view, 1, [(x - view.x) * view.zoom, (y - view.y) * view.zoom]));
     look.show(at);
   }
+  /** Nothing lies where the line is said. */
+  const clear = $derived.by(() => {
+    const line = { x: view.x, y: view.y + (H - 60) / view.zoom, w: 430 / view.zoom, h: 60 / view.zoom };
+    return [...Object.values(free.at), ...free.areas].every((r) => wall.apart(r, line, 0));
+  });
   /** Said until somebody has done it once, and on a wall that is nearly empty. */
   const WROTE = "wall wrote";
-  const hint = $derived(!app.message && !naming && !placing && (all.length < 3 || !app.remembered[WROTE]));
+  const hint = $derived(!app.message && !naming && !placing && W > 700 && (all.length < 3 || !app.remembered[WROTE]) && clear);
   /** A double click where nothing lies begins a note there. */
   function ondblclick(e: MouseEvent) {
     const on = e.target as HTMLElement;
@@ -400,7 +409,7 @@
     const next = wall.parted(wall.frame(base, id, r), id);
     commit("Making a place", next);
     naming = id;
-    look.show(wall.whole(next.areas.find((a) => a.id === id)!));
+    look.showAll(wall.whole(next.areas.find((a) => a.id === id)!));
   }
   function pullFrame(e: PointerEvent) {
     const from = base;
@@ -496,9 +505,12 @@
     const id = on.closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
     if (id) lately = id;
     if (pressed || on === box || !on.matches(":focus-visible")) return;
-    const p = id && on.matches("[data-drag]") && base.at[id];
-    const r = on.getBoundingClientRect();
-    const to = p || { ...look.point({ clientX: r.x, clientY: r.y }), w: r.width / view.zoom, h: r.height / view.zoom };
+    // Reckoned from what it is in, whose place is known also while it glides there.
+    const area = base.areas.find((a) => a.id === on.closest<HTMLElement>("[data-area]")?.dataset.area);
+    const p = area ? wall.whole(area) : id && base.at[id];
+    const [r, all] = [on, on.closest("[data-leaf]") ?? on].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
+    if (!p) return;
+    const to = area || on.matches("[data-drag]") ? p : { x: p.x + (r.x - all.x) / view.zoom, y: p.y + (r.y - all.y) / view.zoom, w: r.width / view.zoom, h: r.height / view.zoom };
     const { x, y, w, h } = look.window;
     if (to.x < x || to.y < y || to.x + to.w > x + w || to.y + to.h > y + h) look.show(to);
   }
@@ -554,7 +566,12 @@
 
   // The dots keep their distance from each other as one goes further away.
   const dots = $derived(24 * view.zoom * 2 ** Math.max(0, Math.ceil(Math.log2(14 / (24 * view.zoom)))));
-  const tab = $derived(Math.max(20, Math.min(28, 28 * drawn)));
+  /** The sign of a place. It stands on the frame, and from afar in it, so that it covers nothing but its own. */
+  const sign = (a: Area) => {
+    const w = a.w * drawn;
+    const size = afar ? fitted(a.name || "Name this place", w, a.h * drawn, 24).size : Math.max(20, Math.min(28, 28 * drawn));
+    return { size, w, x: a.x * drawn, y: a.y * drawn - (afar ? 0 : size * 1.4) };
+  };
 </script>
 
 <svelte:window onkeydowncapture={onkey} onkeyup={(e) => !e.altKey && settle()} onblur={settle} onpointerdowncapture={() => (pressed = true)} onpointerup={() => setTimeout(() => (pressed = false))} onpointercancel={() => (pressed = false)} />
@@ -583,6 +600,7 @@
   <div class="layer" bind:this={layer} style:transform="translate({Math.round(-view.x * view.zoom)}px, {Math.round(-view.y * view.zoom)}px) scale({view.zoom / drawn})">
     <Thread {rects} loose />
     {#each free.areas as a (a.id)}
+      {const s = $derived(sign(a))}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class={["area", { active: active === a.id || a.id === "new", into: into === a.id }]}
@@ -593,8 +611,8 @@
         <i class="corner" onpointerdown={(e) => { if (placing) return; e.stopPropagation(); pullArea(e, a, "corner"); }}></i>
       </div>
       <div
-        class="tab" data-area={a.id}
-        style:transform="translate({a.x * drawn}px, {a.y * drawn - tab * 1.4}px)" style:font-size="{tab}px" style:max-width="{a.w * drawn}px"
+        class={["tab", { afar }]} data-area={a.id}
+        style:transform="translate({s.x}px, {s.y}px)" style:font-size="{s.size}px" style:max-width="{s.w}px"
       >
         {#if naming === a.id}
           <input
@@ -622,8 +640,11 @@
         <Sheet leaf={l} at={rects[l.id]!} unseen={tiny(l.id) || away(l.id)}>
           {#each Object.keys(SIDES) as side (side)}<i class="side {side}" data-side={side}></i>{/each}
           {#if tiny(l.id)}
-            {const { w, h } = $derived(rects[l.id]!)}
-            <span class="whole" title="{name(l.id)}. Click to come closer" style:font-size="{called(rects[l.id]!, name(l.id))}px">{w > 30 && h > 16 ? name(l.id) : ""}</span>
+            {const low = $derived(afar && placed.has(l.id))}
+            {const n = $derived(fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h - (low ? 26 : 0), 24))}
+            <span class={["whole", { low }]} title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
+              {#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={n.lines}>{name(l.id)}</b>{/if}<i></i>
+            </span>
           {/if}
         </Sheet>
       {/if}
@@ -650,7 +671,7 @@
     <button class="tool" onclick={look.seeAll}>See all</button>
   </div>
 {/if}
-{#if hint && W > 700}<p class="hint">Double click anywhere to write{#if all.length}<span>. Pull the wall to look around</span>{/if}</p>{/if}
+{#if hint}<p class="hint">Double click anywhere to write{#if all.length}<span>. Pull the wall to look around</span>{/if}</p>{/if}
 {#if chip}<div class="chip" style:transform="translate({chip.x + 14}px, {chip.y + 14}px)">{chip.text}</div>{/if}
 
 <style>
@@ -673,10 +694,16 @@
   .tab input { field-sizing: content; min-width: 4em; max-width: 100%; }
   .tab input::placeholder { color: var(--bg); opacity: 1; }
   .tab :global(:focus-visible) { outline: 2px solid var(--bg); outline-offset: -4px; }
+  .afar { border-radius: 0 0 6px; }
+  .afar .tool { display: none; }
   .tab .tool { width: 1.4em; height: 100%; max-width: 30px; opacity: .8; }
   .tab .tool:hover { opacity: 1; background: #ffffff30; }
 
-  .whole { position: absolute; inset: 0; padding: .28em .4em; overflow: hidden; font: 900 12px/1.02 Head, "Arial Narrow", sans-serif; overflow-wrap: anywhere; cursor: grab; touch-action: none; user-select: none; }
+  .whole { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 6px; padding: 5px 7px 6px; overflow: hidden; font: 900 12px/1.06 Head, "Arial Narrow", sans-serif; cursor: grab; touch-action: none; user-select: none; }
+  .whole b { flex: none; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: inherit; }
+  /* What is written there, too far away to read. */
+  .whole i { flex: 1; min-height: 0; margin-right: 14%; opacity: .16; background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 7px); mask: linear-gradient(90deg, #000 72%, transparent 72%) 0 0 / 100% 21px, linear-gradient(#000 0 14px, transparent 14px) 0 0 / 100% 21px; }
+  .low { flex-direction: column-reverse; }
   .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; content-visibility: hidden; }
   .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
   .side { position: absolute; touch-action: none; }

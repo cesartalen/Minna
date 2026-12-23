@@ -1,4 +1,26 @@
-import type { Writing } from "../write/writing.svelte.ts";
+import { watch } from "../registry.svelte.ts";
+import { app, change } from "../state.svelte.ts";
+import type { Arrangement, Json, Sheet } from "../types.ts";
+import { recovered, Writing } from "../write/writing.svelte.ts";
+import { leaves } from "../page/tree.ts";
 
 /** What is being written straight on the wall, by its sheet's id. It is still there after a look at another page. */
 export const here = new Map<string, Writing>();
+const sheets = (a: Arrangement): Sheet[] => a.pages.flatMap((p) => leaves(p.root)).flatMap((l) => l.tabs).filter((s) => s.form === "here");
+
+/** Goes on with a text in a sheet, and writes down there which note it has become, whatever page is open then. */
+export function take(id: string, w: Writing) {
+  here.set(id, w);
+  const stop = watch(() => w.id, (note) => {
+    if (!note) return;
+    queueMicrotask(() => stop());
+    change("", (draft) => sheets(draft).forEach((s) => s.id === id && (s.data = { note } as Json)));
+  });
+  return w;
+}
+export const begin = (id: string) => take(id, new Writing(null, { text: "" }, id));
+/** What was being written when Minna was closed finds its sheet also when another page is open. */
+export async function start() {
+  await new Promise((ok) => setTimeout(ok)); // the texts are taken up first
+  for (const { id } of sheets(app.arrangement)) void recovered(id)?.then((w) => !w.gone && !here.has(id) && take(id, w));
+}
