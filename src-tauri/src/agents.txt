@@ -1,0 +1,107 @@
+# How this folder works
+
+This folder is somebody's notes, shown by an app called Minna. You may add, move and improve notes. Write ordinary files; the app sees every change at once, keeps the old text, and lets the person undo it. This file belongs to the app and is replaced with new versions.
+
+## Rules
+
+- The words are the person's. Do not reword or shorten them unless you are asked to. Adding front matter, moving a note and adding to the index are always fine.
+- Read a note just before you change it, and change only what you mean to. The person may be writing at the same time.
+- Never delete a note to tidy up. When you merge two, everything in both must be in the one that stays.
+- Save as UTF-8. One file is one note, in Markdown, ending with `.md`.
+- Write in the language of the note.
+- Leave `.minna/id`, `.minna/tmp/` and `.minna/plugins/` alone.
+
+## A note
+
+```
+---
+date: 2026-10-14
+question: What do I do when the boiler shows E4?
+gist: E4 means low pressure. Top up to 1.5 bar.
+near: The house/Paint colours, The house/Warranties and receipts
+---
+# Boiler service
+
+The boiler showed E4 again. It means the water pressure is too low.
+
+Q: What does boiler code E4 mean?
+A: The water pressure is too low.
+```
+
+- The file's name without `.md`, with its folder, is the note's name: `The house/Boiler service`. Write that name wherever you refer to a note. `[[The house/Boiler service]]` is a link in text.
+- Names may not have `< > : " / \ | ? *` in them, and may not begin or end with a dot.
+- Everything between the `---` lines is optional, one line each:
+  - `date`: the day the note is about, as `2026-10-14`. Keep it when you move a note.
+  - `question`: the question the note answers. `gist`: the answer, in one short sentence.
+  - `near`: two or three notes that belong with it, with commas between. If a name has a comma in it, write one `- name` per line below `near:` instead.
+  - `from` and `to`: for something that went on for a while, such as a journey. `to: now` if it still does.
+
+## Where notes go
+
+- `inbox/` holds what is not placed yet. Move each note to the folder it belongs in, give it a good name, and add `question`, `gist` and `near`. Folders are topics in plain words, such as `The house`. Use one that exists before you make a new one.
+- Moving and editing in one go is fine. Do not leave a copy behind.
+- A diary day is a file whose name begins with its date: `Diary/2026-12-20.md`.
+- Pictures go in any folder and are shown with `![What it shows](../drawings/tides.svg)`, written from the note's own folder. Use png, jpg, gif, webp, avif or svg.
+
+## Questions to practise
+
+- `Q:` and `A:` on two lines, straight after each other, below the paragraph the answer comes from. One line each.
+- `front :: back` on one line, with a space on both sides of `::`. Best for phrases and words:
+
+```
+## At the café
+
+- Il conto, per favore. :: The bill, please. [[Learning Italian/Ordering at a café]]
+```
+
+The heading above says when a phrase is used. A list without a heading is a plain list of words. Ask about one thing at a time. If you reword a question, change either the front or the back and leave it in its place, so the person keeps their progress.
+
+## News
+
+One file for each story, `News/2026-12-22 Tidal turbine passes its first year.md`, with these two in the front matter:
+
+```
+source: The Coast Review
+because: You wrote about tides in July.
+```
+
+`source` is where it is from, and makes it news. `because` is why this person would care. Write the story in your own words in two to four short paragraphs, add `gist` and `near`, and never invent anything.
+
+## The index: `.minna/index.md`
+
+Words that lead to places in notes, one place on each line. Add lines at the end; you do not have to read the file first.
+
+```
+- Boiler: error code E4 [[The house/Boiler service]] "The boiler showed E4 again."
+- Boiler: see Lena
+- Heating man: see Lena, Boiler
+```
+
+First the word, a colon and a space. Then what one finds there, the note, and a few words quoted exactly from it, which is the place that opens. `see` leads to other words in the index. Think of the words the person would look for, also those that are not in the note. When you change a sentence that is quoted, change the quotation too.
+
+## Parts: `.minna/parts.md`
+
+The parts of the person's life, in the order they are shown. Only change this when you are asked to, or to add a folder that no part has.
+
+```
+## The house
+id: house
+folders: The house
+form: list
+why: Looked up in a hurry, read once.
+```
+
+- Never change an `id`. `folders` may be several, with commas between; `*` is everything no other part has.
+- `about: Lisbon` instead of `folders` gathers everything about those words.
+- `form` is how it is shown: `list`, `newspaper`, `phrasebook`, `year` or `index`.
+- `lang: it` if the fronts of its questions are in another language, here Italian.
+
+## Say why
+
+When you are done, write a file `.minna/runs/2026-12-22.md` (today's date, and add to it if it is there) with one line for each note you changed, moved or made, by the name it has now:
+
+```
+- [[The house/Boiler service]]: Merged with a note you wrote on 14 October.
+```
+
+The person sees this beside the change. Speak to them, in one sentence, and say what was hard to know.
