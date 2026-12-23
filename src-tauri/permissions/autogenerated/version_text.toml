@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-version-text"
+description = "Enables the version_text command without any pre-configured scope."
+commands.allow = ["version_text"]
+
+[[permission]]
+identifier = "deny-version-text"
+description = "Denies the version_text command without any pre-configured scope."
+commands.deny = ["version_text"]

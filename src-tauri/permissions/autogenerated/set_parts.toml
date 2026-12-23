@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-parts"
+description = "Enables the set_parts command without any pre-configured scope."
+commands.allow = ["set_parts"]
+
+[[permission]]
+identifier = "deny-set-parts"
+description = "Denies the set_parts command without any pre-configured scope."
+commands.deny = ["set_parts"]

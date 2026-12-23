@@ -1,0 +1,3425 @@
+{
+  "changes": [
+    {
+      "at": 1797905400000,
+      "by": "outside",
+      "cut": false,
+      "from": null,
+      "id": "4",
+      "kind": "edited",
+      "note": "Learning Italian/False friends",
+      "pieces": [
+        {
+          "after": "Burro is butter, which is confusing if you know Spanish, where it is a donkey.",
+          "at": [
+            407,
+            485
+          ],
+          "before": null,
+          "from": "inbox/Burro"
+        }
+      ],
+      "run": 1,
+      "title": "False friends",
+      "undone": null,
+      "why": "Moved here from your inbox."
+    },
+    {
+      "at": 1797905400000,
+      "by": "outside",
+      "cut": false,
+      "from": null,
+      "id": "3",
+      "kind": "new",
+      "note": "People and places/Books people recommended",
+      "pieces": [],
+      "run": 1,
+      "title": "Books people recommended",
+      "undone": null,
+      "why": "New note, placed next to Giulia because she recommended one of them."
+    },
+    {
+      "at": 1797905400000,
+      "by": "outside",
+      "cut": false,
+      "from": null,
+      "id": "2",
+      "kind": "edited",
+      "note": "The house/Boiler service",
+      "pieces": [
+        {
+          "after": "Lena at Norr Heating repaired it last time. She said to replace the expansion tank if it happens more than twice a year.",
+          "at": [
+            525,
+            645
+          ],
+          "before": "Lena repaired it last time.",
+          "from": null
+        }
+      ],
+      "run": 1,
+      "title": "Boiler service",
+      "undone": null,
+      "why": "Merged with a note you wrote on 14 October."
+    },
+    {
+      "at": 1797905400000,
+      "by": "outside",
+      "cut": false,
+      "from": null,
+      "id": "1",
+      "kind": "removed",
+      "note": "inbox/Burro",
+      "pieces": [],
+      "run": 1,
+      "title": "Burro is butter, which is confusing if you know Spanish, where it is a donkey.",
+      "undone": null,
+      "why": ""
+    }
+  ],
+  "index": [
+    {
+      "refs": [
+        {
+          "at": [
+            217,
+            273
+          ],
+          "label": "and sleepiness",
+          "note": "Sleep and health/How caffeine works"
+        }
+      ],
+      "see": [],
+      "term": "Adenosine"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            280,
+            341
+          ],
+          "label": "leftover paint",
+          "note": "The house/Paint colours"
+        },
+        {
+          "at": [
+            294,
+            360
+          ],
+          "label": "Dad's book about knots",
+          "note": "People and places/Books people recommended"
+        }
+      ],
+      "see": [],
+      "term": "Basement"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            174,
+            198
+          ],
+          "label": "Giulia, 3 March",
+          "note": "People and places/Giulia"
+        }
+      ],
+      "see": [],
+      "term": "Birthdays"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            205,
+            232
+          ],
+          "label": "error code E4",
+          "note": "The house/Boiler service"
+        },
+        {
+          "at": [
+            372,
+            470
+          ],
+          "label": "topping up",
+          "note": "The house/Boiler service"
+        },
+        {
+          "at": [
+            525,
+            568
+          ],
+          "label": "who repaired it",
+          "note": "The house/Boiler service"
+        },
+        {
+          "at": [
+            212,
+            284
+          ],
+          "label": "warranty",
+          "note": "The house/Warranties and receipts"
+        }
+      ],
+      "see": [
+        "Lena"
+      ],
+      "term": "Boiler"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            181,
+            240
+          ],
+          "label": "why it rises",
+          "note": "The kitchen/Why bread rises"
+        },
+        {
+          "at": [
+            436,
+            502
+          ],
+          "label": "dense loaves",
+          "note": "The kitchen/Why bread rises"
+        },
+        {
+          "at": [
+            456,
+            535
+          ],
+          "label": "baking times",
+          "note": "The kitchen/Sourdough routine"
+        }
+      ],
+      "see": [
+        "Sourdough"
+      ],
+      "term": "Bread"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            372,
+            433
+          ],
+          "label": "too late in the day",
+          "note": "Sleep and health/What helps me sleep"
+        },
+        {
+          "at": [
+            217,
+            273
+          ],
+          "label": "how it works",
+          "note": "Sleep and health/How caffeine works"
+        },
+        {
+          "at": [
+            417,
+            448
+          ],
+          "label": "what un caffè is",
+          "note": "Learning Italian/Ordering at a café"
+        }
+      ],
+      "see": [],
+      "term": "Coffee"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            288,
+            369
+          ],
+          "label": "rule of 72",
+          "note": "How things work/Compound interest"
+        }
+      ],
+      "see": [],
+      "term": "Doubling money"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            525,
+            568
+          ],
+          "label": "when to replace",
+          "note": "The house/Boiler service"
+        }
+      ],
+      "see": [
+        "Boiler"
+      ],
+      "term": "Expansion tank"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            247,
+            315
+          ],
+          "label": "to Cacilhas",
+          "note": "People and places/A week in Lisbon"
+        }
+      ],
+      "see": [
+        "Lisbon"
+      ],
+      "term": "Ferry"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            216,
+            293
+          ],
+          "label": "and recall",
+          "note": "How things work/Why we forget"
+        }
+      ],
+      "see": [],
+      "term": "Forgetting"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            174,
+            198
+          ],
+          "label": "birthday and gifts",
+          "note": "People and places/Giulia"
+        },
+        {
+          "at": [
+            258,
+            291
+          ],
+          "label": "Italian on Thursdays",
+          "note": "People and places/Giulia"
+        },
+        {
+          "at": [
+            348,
+            392
+          ],
+          "label": "her grandmother's ragù",
+          "note": "The kitchen/Sunday ragù"
+        },
+        {
+          "at": [
+            191,
+            224
+          ],
+          "label": "book tip",
+          "note": "People and places/Books people recommended"
+        }
+      ],
+      "see": [],
+      "term": "Giulia"
+    },
+    {
+      "refs": [],
+      "see": [
+        "Lena",
+        "Boiler"
+      ],
+      "term": "Heating man"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            200,
+            233
+          ],
+          "label": "which white",
+          "note": "The house/Paint colours"
+        }
+      ],
+      "see": [],
+      "term": "Hall"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            525,
+            568
+          ],
+          "label": "repaired the boiler",
+          "note": "The house/Boiler service"
+        },
+        {
+          "at": [
+            191,
+            224
+          ],
+          "label": "book tip",
+          "note": "People and places/Books people recommended"
+        }
+      ],
+      "see": [],
+      "term": "Lena"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            247,
+            315
+          ],
+          "label": "dinner by the river",
+          "note": "People and places/A week in Lisbon"
+        },
+        {
+          "at": [
+            354,
+            423
+          ],
+          "label": "tram 28",
+          "note": "People and places/A week in Lisbon"
+        },
+        {
+          "at": [
+            425,
+            445
+          ],
+          "label": "where to stay",
+          "note": "People and places/A week in Lisbon"
+        }
+      ],
+      "see": [],
+      "term": "Lisbon"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            222,
+            295
+          ],
+          "label": "and tides",
+          "note": "How things work/Why there are two tides"
+        }
+      ],
+      "see": [],
+      "term": "Moon"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            224,
+            264
+          ],
+          "label": "exercises",
+          "note": "Sleep and health/Exercises for my back"
+        },
+        {
+          "at": [
+            77,
+            141
+          ],
+          "label": "was right",
+          "note": "Diary/2026-05-15"
+        }
+      ],
+      "see": [],
+      "term": "Physio"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            286,
+            327
+          ],
+          "label": "blue folder",
+          "note": "The house/Warranties and receipts"
+        }
+      ],
+      "see": [],
+      "term": "Receipts"
+    },
+    {
+      "refs": [],
+      "see": [
+        "Lisbon"
+      ],
+      "term": "Restaurant by the water"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            224,
+            308
+          ],
+          "label": "waking up",
+          "note": "Sleep and health/What helps me sleep"
+        },
+        {
+          "at": [
+            310,
+            370
+          ],
+          "label": "room temperature",
+          "note": "Sleep and health/What helps me sleep"
+        }
+      ],
+      "see": [
+        "Coffee"
+      ],
+      "term": "Sleep"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            199,
+            231
+          ],
+          "label": "is the starter ready",
+          "note": "The kitchen/Sourdough routine"
+        },
+        {
+          "at": [
+            378,
+            454
+          ],
+          "label": "folding",
+          "note": "The kitchen/Sourdough routine"
+        }
+      ],
+      "see": [
+        "Bread"
+      ],
+      "term": "Sourdough"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            391,
+            484
+          ],
+          "label": "when to salt",
+          "note": "The kitchen/When to salt"
+        }
+      ],
+      "see": [],
+      "term": "Steak"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            180,
+            208
+          ],
+          "label": "asking politely",
+          "note": "Learning Italian/Ordering at a café"
+        }
+      ],
+      "see": [],
+      "term": "Vorrei"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            248,
+            342
+          ],
+          "label": "ordered too late",
+          "note": "The house/Kitchen renovation"
+        }
+      ],
+      "see": [],
+      "term": "Worktop"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            114,
+            179
+          ],
+          "label": "by the water",
+          "note": "Diary/2026-07-02"
+        },
+        {
+          "at": [
+            247,
+            315
+          ],
+          "label": "dinner in Cacilhas",
+          "note": "People and places/A week in Lisbon"
+        }
+      ],
+      "see": [
+        "Lisbon"
+      ],
+      "term": "Sardines"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            26,
+            62
+          ],
+          "label": "at the lake",
+          "note": "Diary/2026-01-11"
+        }
+      ],
+      "see": [],
+      "term": "Snow"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            223,
+            352
+          ],
+          "label": "a year under water",
+          "note": "News/2026-12-22 Tidal turbine passes its first full year under water"
+        }
+      ],
+      "see": [
+        "Moon"
+      ],
+      "term": "Turbine"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            99,
+            133
+          ],
+          "label": "the day it stopped",
+          "note": "Diary/2026-10-14"
+        }
+      ],
+      "see": [
+        "Boiler"
+      ],
+      "term": "Hot water"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            222,
+            256
+          ],
+          "label": "what a latte is",
+          "note": "News/2026-12-20 Why Italians never order a latte"
+        },
+        {
+          "at": [
+            348,
+            392
+          ],
+          "label": "in the ragù",
+          "note": "The kitchen/Sunday ragù"
+        }
+      ],
+      "see": [],
+      "term": "Milk"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            224,
+            264
+          ],
+          "label": "exercises",
+          "note": "Sleep and health/Exercises for my back"
+        },
+        {
+          "at": [
+            77,
+            141
+          ],
+          "label": "better after two weeks",
+          "note": "Diary/2026-05-15"
+        }
+      ],
+      "see": [],
+      "term": "Back"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            223,
+            352
+          ],
+          "label": "the hard part",
+          "note": "News/2026-12-22 Tidal turbine passes its first full year under water"
+        }
+      ],
+      "see": [],
+      "term": "Barnacles"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            174,
+            198
+          ],
+          "label": "where her parents live",
+          "note": "People and places/Giulia"
+        }
+      ],
+      "see": [],
+      "term": "Bologna"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            201,
+            219
+          ],
+          "label": "burro",
+          "note": "Learning Italian/False friends"
+        },
+        {
+          "at": [
+            103,
+            174
+          ],
+          "label": "with pasta, no salt",
+          "note": "Diary/2026-04-05"
+        }
+      ],
+      "see": [],
+      "term": "Butter"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            180,
+            208
+          ],
+          "label": "how to order",
+          "note": "Learning Italian/Ordering at a café"
+        },
+        {
+          "at": [
+            72,
+            113
+          ],
+          "label": "a whole sentence",
+          "note": "Diary/2026-12-10"
+        }
+      ],
+      "see": [],
+      "term": "Café"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            247,
+            315
+          ],
+          "label": "sardines by the water",
+          "note": "People and places/A week in Lisbon"
+        },
+        {
+          "at": [
+            114,
+            179
+          ],
+          "label": "with no plan",
+          "note": "Diary/2026-07-02"
+        },
+        {
+          "at": [
+            202,
+            313
+          ],
+          "label": "first boat before six",
+          "note": "News/2026-12-21 Lisbon adds early ferries across the river"
+        }
+      ],
+      "see": [],
+      "term": "Cacilhas"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            222,
+            256
+          ],
+          "label": "after lunch",
+          "note": "News/2026-12-20 Why Italians never order a latte"
+        }
+      ],
+      "see": [],
+      "term": "Cappuccino"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            174,
+            198
+          ],
+          "label": "small bowls",
+          "note": "People and places/Giulia"
+        },
+        {
+          "at": [
+            60,
+            99
+          ],
+          "label": "the blue bowl",
+          "note": "Diary/2026-03-03"
+        }
+      ],
+      "see": [],
+      "term": "Ceramics"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            191,
+            224
+          ],
+          "label": "his book about knots",
+          "note": "People and places/Books people recommended"
+        },
+        {
+          "at": [
+            59,
+            110
+          ],
+          "label": "picked the right steak",
+          "note": "Diary/2026-08-21"
+        }
+      ],
+      "see": [],
+      "term": "Dad"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            212,
+            284
+          ],
+          "label": "covered until May 2027",
+          "note": "The house/Warranties and receipts"
+        }
+      ],
+      "see": [],
+      "term": "Dishwasher"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            248,
+            342
+          ],
+          "label": "the best decision",
+          "note": "The house/Kitchen renovation"
+        },
+        {
+          "at": [
+            103,
+            174
+          ],
+          "label": "worth it",
+          "note": "Diary/2026-04-05"
+        }
+      ],
+      "see": [],
+      "term": "Drawers"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            201,
+            219
+          ],
+          "label": "camera, parenti, burro",
+          "note": "Learning Italian/False friends"
+        }
+      ],
+      "see": [],
+      "term": "False friends"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            181,
+            240
+          ],
+          "label": "a cold night",
+          "note": "The kitchen/Why bread rises"
+        },
+        {
+          "at": [
+            95,
+            137
+          ],
+          "label": "a whole night",
+          "note": "Diary/2026-11-08"
+        },
+        {
+          "at": [
+            257,
+            325
+          ],
+          "label": "why the cold won",
+          "note": "News/2026-12-22 Bakers compare 90 starters and find that patience matters most"
+        }
+      ],
+      "see": [],
+      "term": "Fridge"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            191,
+            224
+          ],
+          "label": "Family Lexicon",
+          "note": "People and places/Books people recommended"
+        }
+      ],
+      "see": [],
+      "term": "Ginzburg, Natalia"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            181,
+            240
+          ],
+          "label": "traps the gas",
+          "note": "The kitchen/Why bread rises"
+        }
+      ],
+      "see": [],
+      "term": "Gluten"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            247,
+            315
+          ],
+          "label": "stay here again",
+          "note": "People and places/A week in Lisbon"
+        },
+        {
+          "at": [
+            70,
+            116
+          ],
+          "label": "the steep hill",
+          "note": "Diary/2026-06-28"
+        }
+      ],
+      "see": [],
+      "term": "Graça"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            231,
+            351
+          ],
+          "label": "before you see the answer",
+          "note": "News/2026-12-22 Guessing wrong first may help you remember"
+        }
+      ],
+      "see": [],
+      "term": "Guessing"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            207,
+            286
+          ],
+          "label": "rule of 72",
+          "note": "How things work/Compound interest"
+        }
+      ],
+      "see": [],
+      "term": "Interest"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            248,
+            342
+          ],
+          "label": "what to do differently",
+          "note": "The house/Kitchen renovation"
+        },
+        {
+          "at": [
+            66,
+            114
+          ],
+          "label": "carried out in a morning",
+          "note": "Diary/2026-02-16"
+        },
+        {
+          "at": [
+            103,
+            174
+          ],
+          "label": "first dinner",
+          "note": "Diary/2026-04-05"
+        }
+      ],
+      "see": [],
+      "term": "Kitchen"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            191,
+            224
+          ],
+          "label": "Dad's book",
+          "note": "People and places/Books people recommended"
+        }
+      ],
+      "see": [],
+      "term": "Knots"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            26,
+            62
+          ],
+          "label": "before breakfast",
+          "note": "Diary/2026-01-11"
+        }
+      ],
+      "see": [],
+      "term": "Lake"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            180,
+            208
+          ],
+          "label": "a glass of milk",
+          "note": "Learning Italian/Ordering at a café"
+        },
+        {
+          "at": [
+            222,
+            256
+          ],
+          "label": "why it means milk",
+          "note": "News/2026-12-20 Why Italians never order a latte"
+        }
+      ],
+      "see": [],
+      "term": "Latte"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            216,
+            293
+          ],
+          "label": "recall beats reading",
+          "note": "How things work/Why we forget"
+        },
+        {
+          "at": [
+            231,
+            351
+          ],
+          "label": "wrong guesses help",
+          "note": "News/2026-12-22 Guessing wrong first may help you remember"
+        }
+      ],
+      "see": [],
+      "term": "Memory"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            191,
+            224
+          ],
+          "label": "Lena's tip",
+          "note": "People and places/Books people recommended"
+        },
+        {
+          "at": [
+            99,
+            133
+          ],
+          "label": "Lena mentions it",
+          "note": "Diary/2026-10-14"
+        },
+        {
+          "at": [
+            98,
+            146
+          ],
+          "label": "forty pages",
+          "note": "Diary/2026-12-20"
+        }
+      ],
+      "see": [],
+      "term": "North Sea"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            200,
+            233
+          ],
+          "label": "hall and bedroom",
+          "note": "The house/Paint colours"
+        }
+      ],
+      "see": [],
+      "term": "Paint"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            222,
+            263
+          ],
+          "label": "essere or avere",
+          "note": "Learning Italian/Essere or avere"
+        }
+      ],
+      "see": [],
+      "term": "Past tense"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            252,
+            315
+          ],
+          "label": "cooler water",
+          "note": "News/2026-12-21 Many boilers run hotter than they need to"
+        }
+      ],
+      "see": [],
+      "term": "Radiators"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            190,
+            240
+          ],
+          "label": "three hours",
+          "note": "The kitchen/Sunday ragù"
+        },
+        {
+          "at": [
+            98,
+            146
+          ],
+          "label": "a rainy Sunday",
+          "note": "Diary/2026-12-20"
+        }
+      ],
+      "see": [],
+      "term": "Ragù"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            197,
+            236
+          ],
+          "label": "how it works",
+          "note": "The kitchen/When to salt"
+        },
+        {
+          "at": [
+            59,
+            110
+          ],
+          "label": "two steaks compared",
+          "note": "Diary/2026-08-21"
+        }
+      ],
+      "see": [],
+      "term": "Salt"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            248,
+            342
+          ],
+          "label": "add more",
+          "note": "The house/Kitchen renovation"
+        }
+      ],
+      "see": [],
+      "term": "Sockets"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            257,
+            325
+          ],
+          "label": "ninety compared",
+          "note": "News/2026-12-22 Bakers compare 90 starters and find that patience matters most"
+        }
+      ],
+      "see": [],
+      "term": "Starters"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            174,
+            198
+          ],
+          "label": "Italian practice",
+          "note": "People and places/Giulia"
+        },
+        {
+          "at": [
+            101,
+            197
+          ],
+          "label": "her offer",
+          "note": "Diary/2026-11-28"
+        }
+      ],
+      "see": [],
+      "term": "Thursdays"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            222,
+            295
+          ],
+          "label": "why two a day",
+          "note": "How things work/Why there are two tides"
+        },
+        {
+          "at": [
+            114,
+            179
+          ],
+          "label": "where the question began",
+          "note": "Diary/2026-07-02"
+        },
+        {
+          "at": [
+            223,
+            352
+          ],
+          "label": "power from them",
+          "note": "News/2026-12-22 Tidal turbine passes its first full year under water"
+        }
+      ],
+      "see": [],
+      "term": "Tides"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            247,
+            315
+          ],
+          "label": "before eight",
+          "note": "People and places/A week in Lisbon"
+        },
+        {
+          "at": [
+            65,
+            106
+          ],
+          "label": "almost empty",
+          "note": "Diary/2026-07-05"
+        }
+      ],
+      "see": [],
+      "term": "Tram 28"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            224,
+            264
+          ],
+          "label": "every day",
+          "note": "Sleep and health/Exercises for my back"
+        }
+      ],
+      "see": [],
+      "term": "Walking"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            212,
+            284
+          ],
+          "label": "boiler until 2029",
+          "note": "The house/Warranties and receipts"
+        }
+      ],
+      "see": [],
+      "term": "Warranty"
+    },
+    {
+      "refs": [
+        {
+          "at": [
+            181,
+            240
+          ],
+          "label": "what it eats",
+          "note": "The kitchen/Why bread rises"
+        }
+      ],
+      "see": [],
+      "term": "Yeast"
+    }
+  ],
+  "notes": [
+    {
+      "because": "",
+      "date": "2026-01-11",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-01-11",
+      "kind": "day",
+      "meta": {},
+      "near": [],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Walked to the lake before breakfast. Nobody else had been there and the snow was completely clean. Decided to write a few lines every week this year.",
+      "title": "First snow that stayed",
+      "untitled": false,
+      "was": [],
+      "words": 31
+    },
+    {
+      "because": "",
+      "date": "2026-02-16",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-02-16",
+      "kind": "day",
+      "meta": {
+        "near": "The house/Kitchen renovation"
+      },
+      "near": [
+        "The house/Kitchen renovation"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "They carried out the old kitchen in one morning. We are making coffee in the bathroom. Seven boxes marked 'important', no idea what is in any of them.",
+      "title": "The kitchen is gone",
+      "untitled": false,
+      "was": [],
+      "words": 32
+    },
+    {
+      "because": "",
+      "date": "2026-03-03",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-03-03",
+      "kind": "day",
+      "meta": {
+        "near": "People and places/Giulia"
+      },
+      "near": [
+        "People and places/Giulia"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Gave her the blue bowl from the market. She put it on the shelf at once and moved three others to make room.",
+      "title": "Giulia's birthday",
+      "untitled": false,
+      "was": [],
+      "words": 25
+    },
+    {
+      "because": "",
+      "date": "2026-04-05",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-04-05",
+      "kind": "day",
+      "meta": {
+        "near": "The house/Kitchen renovation, The house/Paint colours"
+      },
+      "near": [
+        "The house/Kitchen renovation",
+        "The house/Paint colours"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Pasta with butter and nothing else, because we could not find the salt. Best dinner of the year so far. The drawers were worth it.",
+      "title": "First dinner in the new kitchen",
+      "untitled": false,
+      "was": [],
+      "words": 31
+    },
+    {
+      "because": "",
+      "date": "2026-05-15",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-05-15",
+      "kind": "day",
+      "meta": {
+        "near": "Sleep and health/Exercises for my back"
+      },
+      "near": [
+        "Sleep and health/Exercises for my back"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Back is better after two weeks of doing exactly what I was told. Annoying.",
+      "title": "The physio was right",
+      "untitled": false,
+      "was": [],
+      "words": 18
+    },
+    {
+      "because": "",
+      "date": "2026-06-28",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-06-28",
+      "kind": "day",
+      "meta": {
+        "near": "People and places/A week in Lisbon"
+      },
+      "near": [
+        "People and places/A week in Lisbon"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "The hill up to Graça is steeper than it looks. Dropped the bags and went straight out again.",
+      "title": "Arrived in Lisbon",
+      "untitled": false,
+      "was": [],
+      "words": 21
+    },
+    {
+      "because": "",
+      "date": "2026-07-02",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-07-02",
+      "kind": "day",
+      "meta": {
+        "near": "People and places/A week in Lisbon, How things work/Why there are two tides"
+      },
+      "near": [
+        "People and places/A week in Lisbon",
+        "How things work/Why there are two tides"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Took the ferry with no plan and ended up at a grill by the water. We stayed until they stacked the chairs. The tide had gone out while we ate. I want to know why that happens twice a day.",
+      "title": "Sardines in Cacilhas",
+      "untitled": false,
+      "was": [],
+      "words": 43
+    },
+    {
+      "because": "",
+      "date": "2026-07-05",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-07-05",
+      "kind": "day",
+      "meta": {
+        "near": "People and places/A week in Lisbon"
+      },
+      "near": [
+        "People and places/A week in Lisbon"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Tram 28 at half past seven, almost empty. Coffee standing up.",
+      "title": "Last morning",
+      "untitled": false,
+      "was": [],
+      "words": 13
+    },
+    {
+      "because": "",
+      "date": "2026-08-21",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-08-21",
+      "kind": "day",
+      "meta": {
+        "near": "The kitchen/When to salt"
+      },
+      "near": [
+        "The kitchen/When to salt"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Salted one an hour ahead and one ten minutes ahead. Dad picked the first one without knowing.",
+      "title": "Steak experiment",
+      "untitled": false,
+      "was": [],
+      "words": 19
+    },
+    {
+      "because": "",
+      "date": "2026-09-27",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-09-27",
+      "kind": "day",
+      "meta": {
+        "near": "Sleep and health/What helps me sleep, Sleep and health/How caffeine works"
+      },
+      "near": [
+        "Sleep and health/What helps me sleep",
+        "Sleep and health/How caffeine works"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Third night this week. Coffee at four both days, which may not be a coincidence.",
+      "title": "Slept badly again",
+      "untitled": false,
+      "was": [],
+      "words": 18
+    },
+    {
+      "because": "",
+      "date": "2026-10-14",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-10-14",
+      "kind": "day",
+      "meta": {
+        "near": "The house/Boiler service, People and places/Books people recommended"
+      },
+      "near": [
+        "The house/Boiler service",
+        "People and places/Books people recommended"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "The boiler gave up in the morning. Lena came before lunch, fixed it in ten minutes and recommended a book about the North Sea.",
+      "title": "No hot water",
+      "untitled": false,
+      "was": [],
+      "words": 27
+    },
+    {
+      "because": "",
+      "date": "2026-11-08",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-11-08",
+      "kind": "day",
+      "meta": {
+        "near": "The kitchen/Sourdough routine, The kitchen/Why bread rises"
+      },
+      "near": [
+        "The kitchen/Sourdough routine",
+        "The kitchen/Why bread rises"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Finally a sourdough with real holes in it. Left it in the fridge a whole night this time.",
+      "title": "A loaf that worked",
+      "untitled": false,
+      "was": [],
+      "words": 22
+    },
+    {
+      "because": "",
+      "date": "2026-11-28",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-11-28",
+      "kind": "day",
+      "meta": {
+        "near": "People and places/Giulia, Learning Italian/Ordering at a café"
+      },
+      "near": [
+        "People and places/Giulia",
+        "Learning Italian/Ordering at a café"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Giulia laughed when I said I would be fluent by summer, then offered to practise every Thursday.",
+      "title": "Signed up for Italian",
+      "untitled": false,
+      "was": [],
+      "words": 21
+    },
+    {
+      "because": "",
+      "date": "2026-12-10",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-12-10",
+      "kind": "day",
+      "meta": {
+        "near": "Learning Italian/Ordering at a café"
+      },
+      "near": [
+        "Learning Italian/Ordering at a café"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Said the whole sentence without stopping. She answered in Italian and I understood half of it, which is half more than last month.",
+      "title": "Ordered in Italian",
+      "untitled": false,
+      "was": [],
+      "words": 26
+    },
+    {
+      "because": "",
+      "date": "2026-12-20",
+      "folder": "Diary",
+      "gist": "",
+      "head": 1,
+      "id": "Diary/2026-12-20",
+      "kind": "day",
+      "meta": {
+        "near": "The kitchen/Sunday ragù, People and places/Books people recommended"
+      },
+      "near": [
+        "The kitchen/Sunday ragù",
+        "People and places/Books people recommended"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "Ragù on the stove for three hours, rain outside. Read forty pages of the North Sea book.",
+      "title": "Quiet Sunday",
+      "untitled": false,
+      "was": [],
+      "words": 19
+    },
+    {
+      "because": "",
+      "date": "2026-02-11",
+      "folder": "How things work",
+      "gist": "Divide 72 by the interest rate.",
+      "head": 1,
+      "id": "How things work/Compound interest",
+      "kind": "note",
+      "meta": {
+        "date": "2026-02-11",
+        "gist": "Divide 72 by the interest rate.",
+        "near": "How things work/Why we forget, How things work/Why there are two tides",
+        "question": "How long does money take to double?"
+      },
+      "near": [
+        "How things work/Why we forget",
+        "How things work/Why there are two tides"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "How long does money take to double?",
+      "source": "",
+      "span": null,
+      "start": "Interest earns interest, so growth is slow at first and then surprisingly fast. The rule of 72: divide 72 by the yearly rate to get the years it takes to double. At 6 percent, about 12 years.",
+      "title": "Compound interest",
+      "untitled": false,
+      "was": [],
+      "words": 54
+    },
+    {
+      "because": "",
+      "date": "2026-07-12",
+      "folder": "How things work",
+      "gist": "The Moon's pull differs across the Earth.",
+      "head": 1,
+      "id": "How things work/Why there are two tides",
+      "kind": "note",
+      "meta": {
+        "date": "2026-07-12",
+        "gist": "The Moon's pull differs across the Earth.",
+        "near": "People and places/A week in Lisbon, How things work/Compound interest",
+        "question": "Why are there two high tides a day?"
+      },
+      "near": [
+        "People and places/A week in Lisbon",
+        "How things work/Compound interest"
+      ],
+      "picture": {
+        "link": "../drawings/tides.svg",
+        "text": "A month of tides"
+      },
+      "problem": "",
+      "question": "Why are there two high tides a day?",
+      "source": "",
+      "span": null,
+      "start": "The Moon pulls harder on the near side of the Earth than on the far side. The difference stretches the ocean into two bulges. The Earth turns through both bulges, so most coasts get two high tides in",
+      "title": "Why there are two tides",
+      "untitled": false,
+      "was": [],
+      "words": 85
+    },
+    {
+      "because": "",
+      "date": "2026-11-20",
+      "folder": "How things work",
+      "gist": "Try to recall it, with growing gaps.",
+      "head": 1,
+      "id": "How things work/Why we forget",
+      "kind": "note",
+      "meta": {
+        "date": "2026-11-20",
+        "gist": "Try to recall it, with growing gaps.",
+        "near": "Sleep and health/How caffeine works, How things work/Compound interest",
+        "question": "What is the best way to remember something?"
+      },
+      "near": [
+        "Sleep and health/How caffeine works",
+        "How things work/Compound interest"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "What is the best way to remember something?",
+      "source": "",
+      "span": null,
+      "start": "Trying to recall something strengthens the memory more than reading it again. Spreading the attempts over time works better than doing them all at once. It should feel a little difficult. Easy repetit",
+      "title": "Why we forget",
+      "untitled": false,
+      "was": [],
+      "words": 39
+    },
+    {
+      "because": "",
+      "date": "2026-12-15",
+      "folder": "Learning Italian",
+      "gist": "Mostly with movement, change and reflexive verbs.",
+      "head": 1,
+      "id": "Learning Italian/Essere or avere",
+      "kind": "note",
+      "meta": {
+        "date": "2026-12-15",
+        "gist": "Mostly with movement, change and reflexive verbs.",
+        "near": "Learning Italian/False friends, Learning Italian/Ordering at a café",
+        "question": "When does the past tense use essere?"
+      },
+      "near": [
+        "Learning Italian/False friends",
+        "Learning Italian/Ordering at a café"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "When does the past tense use essere?",
+      "source": "",
+      "span": null,
+      "start": "Most verbs use avere: ho mangiato, I ate. Verbs of movement and change usually use essere: sono andato, I went. The ending then follows the person: è andata, she went. Reflexive verbs always use esser",
+      "title": "Essere or avere?",
+      "untitled": false,
+      "was": [],
+      "words": 69
+    },
+    {
+      "because": "",
+      "date": "2026-12-01",
+      "folder": "Learning Italian",
+      "gist": "Camera means room, not camera.",
+      "head": 1,
+      "id": "Learning Italian/False friends",
+      "kind": "note",
+      "meta": {
+        "date": "2026-12-01",
+        "gist": "Camera means room, not camera.",
+        "near": "Learning Italian/Ordering at a café, Learning Italian/Essere or avere",
+        "question": "What does 'camera' mean in Italian?"
+      },
+      "near": [
+        "Learning Italian/Ordering at a café",
+        "Learning Italian/Essere or avere"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "What does 'camera' mean in Italian?",
+      "source": "",
+      "span": null,
+      "start": "Camera means room. A camera is a macchina fotografica. Parenti are relatives, not parents. Parents are genitori. Burro is butter, which is confusing if you know Spanish, where it is a donkey.",
+      "title": "False friends",
+      "untitled": false,
+      "was": [],
+      "words": 50
+    },
+    {
+      "because": "",
+      "date": "2026-12-08",
+      "folder": "Learning Italian",
+      "gist": "Vorrei un caffè, per favore.",
+      "head": 1,
+      "id": "Learning Italian/Ordering at a café",
+      "kind": "note",
+      "meta": {
+        "date": "2026-12-08",
+        "gist": "Vorrei un caffè, per favore.",
+        "near": "Learning Italian/False friends, People and places/Giulia",
+        "question": "How do I order politely?"
+      },
+      "near": [
+        "Learning Italian/False friends",
+        "People and places/Giulia"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "How do I order politely?",
+      "source": "",
+      "span": null,
+      "start": "Vorrei un caffè, per favore. Vorrei means I would like, and is softer than voglio, I want. Il conto, per favore, asks for the bill. Un caffè is always an espresso. Ask for a latte and you get a glass",
+      "title": "Ordering at a café",
+      "untitled": false,
+      "was": [],
+      "words": 69
+    },
+    {
+      "because": "",
+      "date": "2026-11-28",
+      "folder": "Learning Italian",
+      "gist": "",
+      "head": 1,
+      "id": "Learning Italian/Phrases",
+      "kind": "note",
+      "meta": {},
+      "near": [
+        "Learning Italian/Ordering at a café",
+        "Learning Italian/Essere or avere",
+        "People and places/Giulia"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "At the café You: Buongiorno, vorrei un caffè, per favore. Barista: Certo. Qualcos'altro? You: No, grazie. Quant'è? Barista: Un euro e venti. Getting around With Giulia",
+      "title": "Phrases",
+      "untitled": false,
+      "was": [],
+      "words": 145
+    },
+    {
+      "because": "",
+      "date": "2026-11-28",
+      "folder": "Learning Italian",
+      "gist": "",
+      "head": 1,
+      "id": "Learning Italian/Started learning Italian",
+      "kind": "note",
+      "meta": {
+        "date": "2026-11-28",
+        "from": "2026-11-28",
+        "to": "now"
+      },
+      "near": [],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": {
+        "from": "2026-11-28",
+        "to": null
+      },
+      "start": "",
+      "title": "Started learning Italian",
+      "untitled": false,
+      "was": [],
+      "words": 3
+    },
+    {
+      "because": "",
+      "date": "2026-11-28",
+      "folder": "Learning Italian",
+      "gist": "",
+      "head": 1,
+      "id": "Learning Italian/Words",
+      "kind": "note",
+      "meta": {},
+      "near": [
+        "Learning Italian/False friends"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "",
+      "title": "Words",
+      "untitled": false,
+      "was": [],
+      "words": 53
+    },
+    {
+      "because": "You are learning Italian.",
+      "date": "2026-12-20",
+      "folder": "News",
+      "gist": "It means milk, and that is what you get.",
+      "head": 1,
+      "id": "News/2026-12-20 Why Italians never order a latte",
+      "kind": "news",
+      "meta": {
+        "because": "You are learning Italian.",
+        "gist": "It means milk, and that is what you get.",
+        "near": "Learning Italian/Ordering at a café, Learning Italian/False friends",
+        "source": "Lingua Weekly"
+      },
+      "near": [
+        "Learning Italian/Ordering at a café",
+        "Learning Italian/False friends"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "Lingua Weekly",
+      "span": null,
+      "start": "Latte is simply the word for milk. The drink is a caffè latte, and mostly something for breakfast. Asking for a cappuccino after lunch is allowed. People will only look at you.",
+      "title": "Why Italians never order a latte",
+      "untitled": false,
+      "was": [],
+      "words": 38
+    },
+    {
+      "because": "You want to go back.",
+      "date": "2026-12-21",
+      "folder": "News",
+      "gist": "The first boat to Cacilhas now leaves before six.",
+      "head": 1,
+      "id": "News/2026-12-21 Lisbon adds early ferries across the river",
+      "kind": "news",
+      "meta": {
+        "because": "You want to go back.",
+        "gist": "The first boat to Cacilhas now leaves before six.",
+        "near": "People and places/A week in Lisbon",
+        "source": "Harbour Post"
+      },
+      "near": [
+        "People and places/A week in Lisbon"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "Harbour Post",
+      "span": null,
+      "start": "From January the first ferry leaves before six on weekdays, and the last one returns after midnight on Fridays.",
+      "title": "Lisbon adds early ferries across the river",
+      "untitled": false,
+      "was": [],
+      "words": 26
+    },
+    {
+      "because": "Your yearly boiler service.",
+      "date": "2026-12-21",
+      "folder": "News",
+      "gist": "Lowering the water temperature often saves gas without a colder home.",
+      "head": 1,
+      "id": "News/2026-12-21 Many boilers run hotter than they need to",
+      "kind": "news",
+      "meta": {
+        "because": "Your yearly boiler service.",
+        "gist": "Lowering the water temperature often saves gas without a colder home.",
+        "near": "The house/Boiler service, The house/Warranties and receipts",
+        "source": "Home Ledger"
+      },
+      "near": [
+        "The house/Boiler service",
+        "The house/Warranties and receipts"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "Home Ledger",
+      "span": null,
+      "start": "Many boilers heat the radiator water more than the house needs. Lowering it a little lets the boiler work more efficiently. Ask at the next service. It takes a minute to change and can be changed back",
+      "title": "Many boilers run hotter than they need to",
+      "untitled": false,
+      "was": [],
+      "words": 45
+    },
+    {
+      "because": "You bake most weeks.",
+      "date": "2026-12-22",
+      "folder": "News",
+      "gist": "Time in the cold beat flour, water and age of the starter.",
+      "head": 1,
+      "id": "News/2026-12-22 Bakers compare 90 starters and find that patience matters most",
+      "kind": "news",
+      "meta": {
+        "because": "You bake most weeks.",
+        "gist": "Time in the cold beat flour, water and age of the starter.",
+        "near": "The kitchen/Why bread rises, The kitchen/Sourdough routine",
+        "source": "Crumb Magazine"
+      },
+      "near": [
+        "The kitchen/Why bread rises",
+        "The kitchen/Sourdough routine"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "Crumb Magazine",
+      "span": null,
+      "start": "Ninety home bakers followed the same recipe with their own starters. The age of the starter made almost no difference. What tasters noticed was the length of the cold rest. Loaves with a full night in",
+      "title": "Bakers compare 90 starters and find that patience matters most",
+      "untitled": false,
+      "was": [],
+      "words": 52
+    },
+    {
+      "because": "Close to your note on why we forget.",
+      "date": "2026-12-22",
+      "folder": "News",
+      "gist": "A wrong guess followed by the right answer beat just reading it.",
+      "head": 1,
+      "id": "News/2026-12-22 Guessing wrong first may help you remember",
+      "kind": "news",
+      "meta": {
+        "because": "Close to your note on why we forget.",
+        "gist": "A wrong guess followed by the right answer beat just reading it.",
+        "near": "How things work/Why we forget",
+        "source": "Mind and Method"
+      },
+      "near": [
+        "How things work/Why we forget"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "Mind and Method",
+      "span": null,
+      "start": "Students who guessed the meaning of a word before seeing it remembered more a week later, even when the guess was wrong. The effect disappeared when the right answer came more than a day later. The re",
+      "title": "Guessing wrong first may help you remember",
+      "untitled": false,
+      "was": [],
+      "words": 57
+    },
+    {
+      "because": "You wrote about tides in July.",
+      "date": "2026-12-22",
+      "folder": "News",
+      "gist": "It ran on 340 days and needed one repair.",
+      "head": 1,
+      "id": "News/2026-12-22 Tidal turbine passes its first full year under water",
+      "kind": "news",
+      "meta": {
+        "because": "You wrote about tides in July.",
+        "gist": "It ran on 340 days and needed one repair.",
+        "near": "How things work/Why there are two tides",
+        "source": "The Coast Review"
+      },
+      "near": [
+        "How things work/Why there are two tides"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "The Coast Review",
+      "span": null,
+      "start": "A turbine on the sea floor has now turned with the tide for a full year, stopping only for one repair and the calmest neap tides. Unlike wind, the tide can be predicted decades ahead, so the grid know",
+      "title": "Tidal turbine passes its first full year under water",
+      "untitled": false,
+      "was": [],
+      "words": 68
+    },
+    {
+      "because": "",
+      "date": "2026-07-06",
+      "folder": "People and places",
+      "gist": "A small grill in Cacilhas, across on the ferry.",
+      "head": 1,
+      "id": "People and places/A week in Lisbon",
+      "kind": "note",
+      "meta": {
+        "date": "2026-07-06",
+        "from": "2026-06-28",
+        "gist": "A small grill in Cacilhas, across on the ferry.",
+        "near": "How things work/Why there are two tides, People and places/Giulia",
+        "question": "What was that place by the river?",
+        "to": "2026-07-05"
+      },
+      "near": [
+        "How things work/Why there are two tides",
+        "People and places/Giulia"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "What was that place by the river?",
+      "source": "",
+      "span": {
+        "from": "2026-06-28",
+        "to": "2026-07-05"
+      },
+      "start": "We took the ferry to Cacilhas and ate grilled sardines by the water. It was the best evening of the trip. Tram 28 is lovely before eight in the morning and hopeless after ten. Stay in Graça again. The",
+      "title": "A week in Lisbon",
+      "untitled": false,
+      "was": [],
+      "words": 52
+    },
+    {
+      "because": "",
+      "date": "2026-12-18",
+      "folder": "People and places",
+      "gist": "Start with the one Lena mentioned.",
+      "head": 1,
+      "id": "People and places/Books people recommended",
+      "kind": "note",
+      "meta": {
+        "date": "2026-12-18",
+        "gist": "Start with the one Lena mentioned.",
+        "near": "People and places/Giulia, How things work/Why we forget",
+        "question": "What should I read next?"
+      },
+      "near": [
+        "People and places/Giulia",
+        "How things work/Why we forget"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "What should I read next?",
+      "source": "",
+      "span": null,
+      "start": "Lena: a history of the North Sea. Giulia: anything by Natalia Ginzburg, starting with Family Lexicon. Dad: his old book about knots, which is somewhere in the basement.",
+      "title": "Books people recommended",
+      "untitled": false,
+      "was": [],
+      "words": 31
+    },
+    {
+      "because": "",
+      "date": "2026-08-30",
+      "folder": "People and places",
+      "gist": "3 March. She likes ceramics.",
+      "head": 1,
+      "id": "People and places/Giulia",
+      "kind": "note",
+      "meta": {
+        "date": "2026-08-30",
+        "gist": "3 March. She likes ceramics.",
+        "near": "Learning Italian/Ordering at a café, The kitchen/Sunday ragù",
+        "question": "When is Giulia's birthday?"
+      },
+      "near": [
+        "Learning Italian/Ordering at a café",
+        "The kitchen/Sunday ragù"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "When is Giulia's birthday?",
+      "source": "",
+      "span": null,
+      "start": "Her birthday is 3 March. She collects small ceramic bowls and does not drink wine. Her parents live outside Bologna. She offered to help me practise Italian on Thursdays.",
+      "title": "Giulia",
+      "untitled": false,
+      "was": [],
+      "words": 30
+    },
+    {
+      "because": "",
+      "date": "2026-05-17",
+      "folder": "Sleep and health",
+      "gist": "Bird dog, side plank and a daily walk.",
+      "head": 1,
+      "id": "Sleep and health/Exercises for my back",
+      "kind": "note",
+      "meta": {
+        "date": "2026-05-17",
+        "gist": "Bird dog, side plank and a daily walk.",
+        "near": "Sleep and health/What helps me sleep, People and places/A week in Lisbon",
+        "question": "Which exercises did the physio give me?"
+      },
+      "near": [
+        "Sleep and health/What helps me sleep",
+        "People and places/A week in Lisbon"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "Which exercises did the physio give me?",
+      "source": "",
+      "span": null,
+      "start": "Bird dog, side plank and a slow curl-up. Ten minutes, every other day. A daily walk matters as much as the exercises. Avoid sitting for more than an hour at a time.",
+      "title": "Exercises for my back",
+      "untitled": false,
+      "was": [],
+      "words": 36
+    },
+    {
+      "because": "",
+      "date": "2026-10-02",
+      "folder": "Sleep and health",
+      "gist": "It blocks the signal that makes you feel sleepy.",
+      "head": 1,
+      "id": "Sleep and health/How caffeine works",
+      "kind": "note",
+      "meta": {
+        "date": "2026-10-02",
+        "gist": "It blocks the signal that makes you feel sleepy.",
+        "near": "Sleep and health/What helps me sleep, How things work/Why we forget",
+        "question": "Why does coffee keep me awake?"
+      },
+      "near": [
+        "Sleep and health/What helps me sleep",
+        "How things work/Why we forget"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "Why does coffee keep me awake?",
+      "source": "",
+      "span": null,
+      "start": "Adenosine builds up during the day and makes you sleepy. Caffeine blocks its receptors. Half of the caffeine is still in the body after about five hours, though it varies a lot between people.",
+      "title": "How caffeine works",
+      "untitled": false,
+      "was": [],
+      "words": 45
+    },
+    {
+      "because": "",
+      "date": "2026-09-30",
+      "folder": "Sleep and health",
+      "gist": "Same wake-up time, a cool room, no late coffee.",
+      "head": 1,
+      "id": "Sleep and health/What helps me sleep",
+      "kind": "note",
+      "meta": {
+        "date": "2026-09-30",
+        "gist": "Same wake-up time, a cool room, no late coffee.",
+        "near": "Sleep and health/How caffeine works, Sleep and health/Exercises for my back",
+        "question": "What actually helps me sleep?"
+      },
+      "near": [
+        "Sleep and health/How caffeine works",
+        "Sleep and health/Exercises for my back"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "What actually helps me sleep?",
+      "source": "",
+      "span": null,
+      "start": "Getting up at the same time every day helps more than going to bed at the same time. A cool bedroom, around 18 degrees, makes a clear difference. Coffee after two in the afternoon still shows up at mi",
+      "title": "What helps me sleep",
+      "untitled": false,
+      "was": [],
+      "words": 43
+    },
+    {
+      "because": "",
+      "date": "2026-10-14",
+      "folder": "The house",
+      "gist": "E4 means low pressure. Top up to 1.5 bar.",
+      "head": 1,
+      "id": "The house/Boiler service",
+      "kind": "note",
+      "meta": {
+        "date": "2026-10-14",
+        "gist": "E4 means low pressure. Top up to 1.5 bar.",
+        "near": "The house/Warranties and receipts, The house/Paint colours",
+        "question": "What do I do when the boiler shows E4?"
+      },
+      "near": [
+        "The house/Warranties and receipts",
+        "The house/Paint colours"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "What do I do when the boiler shows E4?",
+      "source": "",
+      "span": null,
+      "start": "The boiler showed E4 again. It means the water pressure is too low, not that anything is broken. Open the small valve under the cover until the gauge reads 1.5 bar, then close it and press reset. Lena",
+      "title": "Boiler service",
+      "untitled": false,
+      "was": [],
+      "words": 86
+    },
+    {
+      "because": "",
+      "date": "2026-03-08",
+      "folder": "The house",
+      "gist": "Order the worktop earlier and add more sockets.",
+      "head": 1,
+      "id": "The house/Kitchen renovation",
+      "kind": "note",
+      "meta": {
+        "date": "2026-03-08",
+        "from": "2026-02-16",
+        "gist": "Order the worktop earlier and add more sockets.",
+        "near": "The house/Paint colours, The house/Warranties and receipts",
+        "question": "What would we do differently next time?",
+        "to": "2026-04-05"
+      },
+      "near": [
+        "The house/Paint colours",
+        "The house/Warranties and receipts"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "What would we do differently next time?",
+      "source": "",
+      "span": {
+        "from": "2026-02-16",
+        "to": "2026-04-05"
+      },
+      "start": "It took seven weeks instead of four, almost entirely because the worktop was ordered too late. Next time: more sockets, and lights under the cupboards from the beginning. The best decision was drawers",
+      "title": "Kitchen renovation",
+      "untitled": false,
+      "was": [],
+      "words": 39
+    },
+    {
+      "because": "",
+      "date": "2026-04-19",
+      "folder": "The house",
+      "gist": "Hall: warm white, matt. Bedroom: grey green.",
+      "head": 1,
+      "id": "The house/Paint colours",
+      "kind": "note",
+      "meta": {
+        "date": "2026-04-19",
+        "gist": "Hall: warm white, matt. Bedroom: grey green.",
+        "near": "The house/Kitchen renovation, The house/Boiler service",
+        "question": "Which white did we use in the hall?"
+      },
+      "near": [
+        "The house/Kitchen renovation",
+        "The house/Boiler service"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "Which white did we use in the hall?",
+      "source": "",
+      "span": null,
+      "start": "The hall is a warm white in matt. The bedroom is a soft grey green, two coats. Half a tin of each is left in the basement, on the top shelf.",
+      "title": "Paint colours",
+      "untitled": false,
+      "was": [],
+      "words": 33
+    },
+    {
+      "because": "",
+      "date": "2026-06-02",
+      "folder": "The house",
+      "gist": "Boiler until 2029, dishwasher until May 2027.",
+      "head": 1,
+      "id": "The house/Warranties and receipts",
+      "kind": "note",
+      "meta": {
+        "date": "2026-06-02",
+        "gist": "Boiler until 2029, dishwasher until May 2027.",
+        "near": "The house/Boiler service, The house/Kitchen renovation",
+        "question": "How long are the appliances covered?"
+      },
+      "near": [
+        "The house/Boiler service",
+        "The house/Kitchen renovation"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "How long are the appliances covered?",
+      "source": "",
+      "span": null,
+      "start": "The boiler is covered until 2029, but only if it is serviced every year. The dishwasher is covered until May 2027. The receipt is in the blue folder.",
+      "title": "Warranties and receipts",
+      "untitled": false,
+      "was": [],
+      "words": 31
+    },
+    {
+      "because": "",
+      "date": "2026-11-09",
+      "folder": "The kitchen",
+      "gist": "When it has doubled and a spoonful floats.",
+      "head": 1,
+      "id": "The kitchen/Sourdough routine",
+      "kind": "note",
+      "meta": {
+        "date": "2026-11-09",
+        "gist": "When it has doubled and a spoonful floats.",
+        "near": "The kitchen/Why bread rises, The kitchen/When to salt",
+        "question": "When is the starter ready to use?"
+      },
+      "near": [
+        "The kitchen/Why bread rises",
+        "The kitchen/When to salt"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "When is the starter ready to use?",
+      "source": "",
+      "span": null,
+      "start": "Feed the starter in the morning. It is ready when it has doubled and a spoonful floats in water. Mix in the evening, fold three times, then leave it in the fridge overnight. Bake at 250 degrees with t",
+      "title": "Sourdough routine",
+      "untitled": false,
+      "was": [],
+      "words": 68
+    },
+    {
+      "because": "",
+      "date": "2026-01-25",
+      "folder": "The kitchen",
+      "gist": "Brown the meat properly, then give it three hours.",
+      "head": 1,
+      "id": "The kitchen/Sunday ragù",
+      "kind": "note",
+      "meta": {
+        "date": "2026-01-25",
+        "gist": "Brown the meat properly, then give it three hours.",
+        "near": "The kitchen/When to salt, People and places/Giulia",
+        "question": "What makes the ragù good?"
+      },
+      "near": [
+        "The kitchen/When to salt",
+        "People and places/Giulia"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "What makes the ragù good?",
+      "source": "",
+      "span": null,
+      "start": "Brown the meat in batches until it is really dark. That is most of the flavour. Onion, carrot, celery, wine, tomatoes, then three hours on the lowest heat. A splash of milk at the end makes it softer.",
+      "title": "Sunday ragù",
+      "untitled": false,
+      "was": [],
+      "words": 45
+    },
+    {
+      "because": "",
+      "date": "2026-08-21",
+      "folder": "The kitchen",
+      "gist": "At least 40 minutes before, or right before cooking.",
+      "head": 1,
+      "id": "The kitchen/When to salt",
+      "kind": "note",
+      "meta": {
+        "date": "2026-08-21",
+        "gist": "At least 40 minutes before, or right before cooking.",
+        "near": "The kitchen/Sunday ragù, The kitchen/Why bread rises",
+        "question": "When should I salt a steak?"
+      },
+      "near": [
+        "The kitchen/Sunday ragù",
+        "The kitchen/Why bread rises"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "When should I salt a steak?",
+      "source": "",
+      "span": null,
+      "start": "Salt first draws water out of the meat. After about 40 minutes most of it has been absorbed again. So salt a steak either well ahead or right before it goes in the pan, not ten minutes before.",
+      "title": "When to salt",
+      "untitled": false,
+      "was": [],
+      "words": 59
+    },
+    {
+      "because": "",
+      "date": "2026-11-03",
+      "folder": "The kitchen",
+      "gist": "Yeast makes gas, and gluten traps it.",
+      "head": 1,
+      "id": "The kitchen/Why bread rises",
+      "kind": "note",
+      "meta": {
+        "date": "2026-11-03",
+        "gist": "Yeast makes gas, and gluten traps it.",
+        "near": "The kitchen/Sourdough routine, The kitchen/When to salt",
+        "question": "Why does bread rise?"
+      },
+      "near": [
+        "The kitchen/Sourdough routine",
+        "The kitchen/When to salt"
+      ],
+      "picture": null,
+      "problem": "",
+      "question": "Why does bread rise?",
+      "source": "",
+      "span": null,
+      "start": "Yeast eats sugars in the flour and releases carbon dioxide. Gluten forms a stretchy net that traps the gas. A cold night in the fridge slows the yeast down and gives the dough more time to build flavo",
+      "title": "Why bread rises",
+      "untitled": false,
+      "was": [],
+      "words": 64
+    },
+    {
+      "because": "",
+      "date": "2026-12-21",
+      "folder": "inbox",
+      "gist": "",
+      "head": 1,
+      "id": "inbox/Ask Lena about the expansion tank",
+      "kind": "note",
+      "meta": {
+        "date": "2026-12-21"
+      },
+      "near": [],
+      "picture": null,
+      "problem": "",
+      "question": "",
+      "source": "",
+      "span": null,
+      "start": "",
+      "title": "Ask Lena what an expansion tank costs, and if she can come in January.",
+      "untitled": true,
+      "was": [],
+      "words": 14
+    }
+  ],
+  "parts": [
+    {
+      "about": "",
+      "folders": [
+        "News"
+      ],
+      "form": "newspaper",
+      "id": "news",
+      "lang": "",
+      "title": "News",
+      "why": "New every morning, old by evening."
+    },
+    {
+      "about": "",
+      "folders": [
+        "Learning Italian"
+      ],
+      "form": "phrasebook",
+      "id": "italian",
+      "lang": "it",
+      "title": "Italian",
+      "why": "Something to practise, in small pieces."
+    },
+    {
+      "about": "",
+      "folders": [
+        "Diary"
+      ],
+      "form": "year",
+      "id": "diary",
+      "lang": "",
+      "title": "Diary",
+      "why": "You remember when, not what it was called."
+    },
+    {
+      "about": "",
+      "folders": [
+        "The house"
+      ],
+      "form": "list",
+      "id": "house",
+      "lang": "",
+      "title": "The house",
+      "why": "Looked up in a hurry, read once."
+    },
+    {
+      "about": "",
+      "folders": [
+        "The kitchen",
+        "Sleep and health",
+        "How things work",
+        "People and places"
+      ],
+      "form": "list",
+      "id": "rest",
+      "lang": "",
+      "title": "Everything else",
+      "why": "Mixed notes. The index finds them."
+    },
+    {
+      "about": "Lisbon",
+      "folders": [],
+      "form": "year",
+      "id": "lisbon",
+      "lang": "",
+      "title": "Lisbon",
+      "why": ""
+    }
+  ],
+  "questions": [
+    {
+      "at": null,
+      "back": "Divide 72 by the interest rate.",
+      "from": "",
+      "front": "How long does money take to double?",
+      "id": "1",
+      "kind": "note",
+      "near": [],
+      "note": "How things work/Compound interest",
+      "when": ""
+    },
+    {
+      "at": [
+        401,
+        471
+      ],
+      "back": "About 12 years",
+      "from": "The rule of 72: divide 72 by the yearly rate to get the years it takes to double. At 6 percent, about 12 years.",
+      "front": "At 6 percent, how long does money take to double?",
+      "id": "2",
+      "kind": "asked",
+      "near": [],
+      "note": "How things work/Compound interest",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "The Moon's pull differs across the Earth.",
+      "from": "",
+      "front": "Why are there two high tides a day?",
+      "id": "3",
+      "kind": "note",
+      "near": [],
+      "note": "How things work/Why there are two tides",
+      "when": ""
+    },
+    {
+      "at": [
+        589,
+        664
+      ],
+      "back": "Spring tides",
+      "from": "When the Sun and Moon line up, the tides are larger. These are called spring tides, whatever the season.",
+      "front": "What are the tides called when the Sun and Moon line up?",
+      "id": "4",
+      "kind": "asked",
+      "near": [],
+      "note": "How things work/Why there are two tides",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Try to recall it, with growing gaps.",
+      "from": "",
+      "front": "What is the best way to remember something?",
+      "id": "5",
+      "kind": "note",
+      "near": [],
+      "note": "How things work/Why we forget",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Mostly with movement, change and reflexive verbs.",
+      "from": "",
+      "front": "When does the past tense use essere?",
+      "id": "6",
+      "kind": "note",
+      "near": [],
+      "note": "Learning Italian/Essere or avere",
+      "when": ""
+    },
+    {
+      "at": [
+        392,
+        454
+      ],
+      "back": "Essere",
+      "from": "Verbs of movement and change usually use essere: sono andato, I went. The ending then follows the person: è andata, she went.",
+      "front": "Which helper verb does 'andare' take in the past?",
+      "id": "7",
+      "kind": "asked",
+      "near": [],
+      "note": "Learning Italian/Essere or avere",
+      "when": ""
+    },
+    {
+      "at": [
+        522,
+        578
+      ],
+      "back": "Mi sono svegliato.",
+      "from": "Reflexive verbs always use essere: mi sono svegliato, I woke up.",
+      "front": "How does a man say 'I woke up'?",
+      "id": "8",
+      "kind": "asked",
+      "near": [],
+      "note": "Learning Italian/Essere or avere",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Camera means room, not camera.",
+      "from": "",
+      "front": "What does 'camera' mean in Italian?",
+      "id": "9",
+      "kind": "note",
+      "near": [],
+      "note": "Learning Italian/False friends",
+      "when": ""
+    },
+    {
+      "at": [
+        257,
+        303
+      ],
+      "back": "Room",
+      "from": "Camera means room. A camera is a macchina fotografica.",
+      "front": "What does 'camera' mean in Italian?",
+      "id": "10",
+      "kind": "asked",
+      "near": [],
+      "note": "Learning Italian/False friends",
+      "when": ""
+    },
+    {
+      "at": [
+        364,
+        405
+      ],
+      "back": "Relatives",
+      "from": "Parenti are relatives, not parents. Parents are genitori.",
+      "front": "What does 'parenti' mean?",
+      "id": "11",
+      "kind": "asked",
+      "near": [],
+      "note": "Learning Italian/False friends",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Vorrei un caffè, per favore.",
+      "from": "",
+      "front": "How do I order politely?",
+      "id": "12",
+      "kind": "note",
+      "near": [],
+      "note": "Learning Italian/Ordering at a café",
+      "when": ""
+    },
+    {
+      "at": [
+        272,
+        315
+      ],
+      "back": "Vorrei",
+      "from": "Vorrei un caffè, per favore. Vorrei means I would like, and is softer than voglio, I want.",
+      "front": "How do you say 'I would like'?",
+      "id": "13",
+      "kind": "asked",
+      "near": [],
+      "note": "Learning Italian/Ordering at a café",
+      "when": ""
+    },
+    {
+      "at": [
+        359,
+        415
+      ],
+      "back": "Il conto, per favore.",
+      "from": "Il conto, per favore, asks for the bill.",
+      "front": "How do you ask for the bill?",
+      "id": "14",
+      "kind": "asked",
+      "near": [],
+      "note": "Learning Italian/Ordering at a café",
+      "when": ""
+    },
+    {
+      "at": [
+        27,
+        131
+      ],
+      "back": "I would like a coffee, please.",
+      "from": "",
+      "front": "Vorrei un caffè, per favore.",
+      "id": "15",
+      "kind": "pair",
+      "near": [
+        "Learning Italian/Ordering at a café"
+      ],
+      "note": "Learning Italian/Phrases",
+      "when": "At the café"
+    },
+    {
+      "at": [
+        132,
+        216
+      ],
+      "back": "The bill, please.",
+      "from": "",
+      "front": "Il conto, per favore.",
+      "id": "16",
+      "kind": "pair",
+      "near": [
+        "Learning Italian/Ordering at a café"
+      ],
+      "note": "Learning Italian/Phrases",
+      "when": "At the café"
+    },
+    {
+      "at": [
+        217,
+        256
+      ],
+      "back": "May I sit here?",
+      "from": "",
+      "front": "Posso sedermi qui?",
+      "id": "17",
+      "kind": "pair",
+      "near": [],
+      "note": "Learning Italian/Phrases",
+      "when": "At the café"
+    },
+    {
+      "at": [
+        431,
+        476
+      ],
+      "back": "Where is the station?",
+      "from": "",
+      "front": "Dov'è la stazione?",
+      "id": "18",
+      "kind": "pair",
+      "near": [],
+      "note": "Learning Italian/Phrases",
+      "when": "Getting around"
+    },
+    {
+      "at": [
+        477,
+        539
+      ],
+      "back": "What time does the train leave?",
+      "from": "",
+      "front": "A che ora parte il treno?",
+      "id": "19",
+      "kind": "pair",
+      "near": [],
+      "note": "Learning Italian/Phrases",
+      "when": "Getting around"
+    },
+    {
+      "at": [
+        540,
+        643
+      ],
+      "back": "I am lost. (said by a man; a woman says persa)",
+      "from": "",
+      "front": "Mi sono perso.",
+      "id": "20",
+      "kind": "pair",
+      "near": [
+        "Learning Italian/Essere or avere"
+      ],
+      "note": "Learning Italian/Phrases",
+      "when": "Getting around"
+    },
+    {
+      "at": [
+        661,
+        718
+      ],
+      "back": "How are you?",
+      "from": "",
+      "front": "Come stai?",
+      "id": "21",
+      "kind": "pair",
+      "near": [
+        "People and places/Giulia"
+      ],
+      "note": "Learning Italian/Phrases",
+      "when": "With Giulia"
+    },
+    {
+      "at": [
+        719,
+        812
+      ],
+      "back": "What did you do yesterday?",
+      "from": "",
+      "front": "Che cosa hai fatto ieri?",
+      "id": "22",
+      "kind": "pair",
+      "near": [
+        "Learning Italian/Essere or avere"
+      ],
+      "note": "Learning Italian/Phrases",
+      "when": "With Giulia"
+    },
+    {
+      "at": [
+        813,
+        900
+      ],
+      "back": "I went to the market.",
+      "from": "",
+      "front": "Sono andato al mercato.",
+      "id": "23",
+      "kind": "pair",
+      "near": [
+        "Learning Italian/Essere or avere"
+      ],
+      "note": "Learning Italian/Phrases",
+      "when": "With Giulia"
+    },
+    {
+      "at": [
+        901,
+        972
+      ],
+      "back": "I didn't understand, can you repeat?",
+      "from": "",
+      "front": "Non ho capito, puoi ripetere?",
+      "id": "24",
+      "kind": "pair",
+      "near": [],
+      "note": "Learning Italian/Phrases",
+      "when": "With Giulia"
+    },
+    {
+      "at": [
+        9,
+        67
+      ],
+      "back": "the room",
+      "from": "",
+      "front": "la camera",
+      "id": "25",
+      "kind": "pair",
+      "near": [
+        "Learning Italian/False friends"
+      ],
+      "note": "Learning Italian/Words",
+      "when": ""
+    },
+    {
+      "at": [
+        68,
+        131
+      ],
+      "back": "the relatives",
+      "from": "",
+      "front": "i parenti",
+      "id": "26",
+      "kind": "pair",
+      "near": [
+        "Learning Italian/False friends"
+      ],
+      "note": "Learning Italian/Words",
+      "when": ""
+    },
+    {
+      "at": [
+        132,
+        194
+      ],
+      "back": "the parents",
+      "from": "",
+      "front": "i genitori",
+      "id": "27",
+      "kind": "pair",
+      "near": [
+        "Learning Italian/False friends"
+      ],
+      "note": "Learning Italian/Words",
+      "when": ""
+    },
+    {
+      "at": [
+        195,
+        254
+      ],
+      "back": "the butter",
+      "from": "",
+      "front": "il burro",
+      "id": "28",
+      "kind": "pair",
+      "near": [
+        "Learning Italian/False friends"
+      ],
+      "note": "Learning Italian/Words",
+      "when": ""
+    },
+    {
+      "at": [
+        255,
+        277
+      ],
+      "back": "the bread",
+      "from": "",
+      "front": "il pane",
+      "id": "29",
+      "kind": "pair",
+      "near": [],
+      "note": "Learning Italian/Words",
+      "when": ""
+    },
+    {
+      "at": [
+        278,
+        300
+      ],
+      "back": "the tide",
+      "from": "",
+      "front": "la marea",
+      "id": "30",
+      "kind": "pair",
+      "near": [],
+      "note": "Learning Italian/Words",
+      "when": ""
+    },
+    {
+      "at": [
+        301,
+        323
+      ],
+      "back": "the oven",
+      "from": "",
+      "front": "il forno",
+      "id": "31",
+      "kind": "pair",
+      "near": [],
+      "note": "Learning Italian/Words",
+      "when": ""
+    },
+    {
+      "at": [
+        324,
+        353
+      ],
+      "back": "the grandmother",
+      "from": "",
+      "front": "la nonna",
+      "id": "32",
+      "kind": "pair",
+      "near": [],
+      "note": "Learning Italian/Words",
+      "when": ""
+    },
+    {
+      "at": [
+        354,
+        380
+      ],
+      "back": "the boiler",
+      "from": "",
+      "front": "la caldaia",
+      "id": "33",
+      "kind": "pair",
+      "near": [],
+      "note": "Learning Italian/Words",
+      "when": ""
+    },
+    {
+      "at": [
+        381,
+        402
+      ],
+      "back": "the salt",
+      "from": "",
+      "front": "il sale",
+      "id": "34",
+      "kind": "pair",
+      "near": [],
+      "note": "Learning Italian/Words",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "A small grill in Cacilhas, across on the ferry.",
+      "from": "",
+      "front": "What was that place by the river?",
+      "id": "35",
+      "kind": "note",
+      "near": [],
+      "note": "People and places/A week in Lisbon",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Start with the one Lena mentioned.",
+      "from": "",
+      "front": "What should I read next?",
+      "id": "36",
+      "kind": "note",
+      "near": [],
+      "note": "People and places/Books people recommended",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "3 March. She likes ceramics.",
+      "from": "",
+      "front": "When is Giulia's birthday?",
+      "id": "37",
+      "kind": "note",
+      "near": [],
+      "note": "People and places/Giulia",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Bird dog, side plank and a daily walk.",
+      "from": "",
+      "front": "Which exercises did the physio give me?",
+      "id": "38",
+      "kind": "note",
+      "near": [],
+      "note": "Sleep and health/Exercises for my back",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "It blocks the signal that makes you feel sleepy.",
+      "from": "",
+      "front": "Why does coffee keep me awake?",
+      "id": "39",
+      "kind": "note",
+      "near": [],
+      "note": "Sleep and health/How caffeine works",
+      "when": ""
+    },
+    {
+      "at": [
+        306,
+        357
+      ],
+      "back": "Adenosine receptors",
+      "from": "Adenosine builds up during the day and makes you sleepy. Caffeine blocks its receptors.",
+      "front": "What does caffeine block?",
+      "id": "40",
+      "kind": "asked",
+      "near": [],
+      "note": "Sleep and health/How caffeine works",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Same wake-up time, a cool room, no late coffee.",
+      "from": "",
+      "front": "What actually helps me sleep?",
+      "id": "41",
+      "kind": "note",
+      "near": [],
+      "note": "Sleep and health/What helps me sleep",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "E4 means low pressure. Top up to 1.5 bar.",
+      "from": "",
+      "front": "What do I do when the boiler shows E4?",
+      "id": "42",
+      "kind": "note",
+      "near": [],
+      "note": "The house/Boiler service",
+      "when": ""
+    },
+    {
+      "at": [
+        303,
+        370
+      ],
+      "back": "The water pressure is too low.",
+      "from": "The boiler showed E4 again. It means the water pressure is too low, not that anything is broken.",
+      "front": "What does boiler code E4 mean?",
+      "id": "43",
+      "kind": "asked",
+      "near": [],
+      "note": "The house/Boiler service",
+      "when": ""
+    },
+    {
+      "at": [
+        472,
+        523
+      ],
+      "back": "1.5 bar",
+      "from": "Open the small valve under the cover until the gauge reads 1.5 bar, then close it and press reset.",
+      "front": "What pressure should the boiler have?",
+      "id": "44",
+      "kind": "asked",
+      "near": [],
+      "note": "The house/Boiler service",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Order the worktop earlier and add more sockets.",
+      "from": "",
+      "front": "What would we do differently next time?",
+      "id": "45",
+      "kind": "note",
+      "near": [],
+      "note": "The house/Kitchen renovation",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Hall: warm white, matt. Bedroom: grey green.",
+      "from": "",
+      "front": "Which white did we use in the hall?",
+      "id": "46",
+      "kind": "note",
+      "near": [],
+      "note": "The house/Paint colours",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Boiler until 2029, dishwasher until May 2027.",
+      "from": "",
+      "front": "How long are the appliances covered?",
+      "id": "47",
+      "kind": "note",
+      "near": [],
+      "note": "The house/Warranties and receipts",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "When it has doubled and a spoonful floats.",
+      "from": "",
+      "front": "When is the starter ready to use?",
+      "id": "48",
+      "kind": "note",
+      "near": [],
+      "note": "The kitchen/Sourdough routine",
+      "when": ""
+    },
+    {
+      "at": [
+        297,
+        376
+      ],
+      "back": "It has doubled and a spoonful floats.",
+      "from": "Feed the starter in the morning. It is ready when it has doubled and a spoonful floats in water.",
+      "front": "How do you know a starter is ready?",
+      "id": "49",
+      "kind": "asked",
+      "near": [],
+      "note": "The kitchen/Sourdough routine",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Brown the meat properly, then give it three hours.",
+      "from": "",
+      "front": "What makes the ragù good?",
+      "id": "50",
+      "kind": "note",
+      "near": [],
+      "note": "The kitchen/Sunday ragù",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "At least 40 minutes before, or right before cooking.",
+      "from": "",
+      "front": "When should I salt a steak?",
+      "id": "51",
+      "kind": "note",
+      "near": [],
+      "note": "The kitchen/When to salt",
+      "when": ""
+    },
+    {
+      "at": [
+        297,
+        389
+      ],
+      "back": "At least 40 minutes, or right before.",
+      "from": "Salt first draws water out of the meat. After about 40 minutes most of it has been absorbed again.",
+      "front": "How long before cooking should you salt a steak?",
+      "id": "52",
+      "kind": "asked",
+      "near": [],
+      "note": "The kitchen/When to salt",
+      "when": ""
+    },
+    {
+      "at": null,
+      "back": "Yeast makes gas, and gluten traps it.",
+      "from": "",
+      "front": "Why does bread rise?",
+      "id": "53",
+      "kind": "note",
+      "near": [],
+      "note": "The kitchen/Why bread rises",
+      "when": ""
+    },
+    {
+      "at": [
+        290,
+        337
+      ],
+      "back": "Gluten",
+      "from": "Yeast eats sugars in the flour and releases carbon dioxide. Gluten forms a stretchy net that traps the gas.",
+      "front": "What traps the gas in bread dough?",
+      "id": "54",
+      "kind": "asked",
+      "near": [],
+      "note": "The kitchen/Why bread rises",
+      "when": ""
+    }
+  ],
+  "texts": {
+    "Diary/2026-01-11": "# First snow that stayed\n\nWalked to the lake before breakfast. Nobody else had been there and the snow was completely clean.\n\nDecided to write a few lines every week this year.\n",
+    "Diary/2026-02-16": "---\nnear: The house/Kitchen renovation\n---\n# The kitchen is gone\n\nThey carried out the old kitchen in one morning. We are making coffee in the bathroom.\n\nSeven boxes marked 'important', no idea what is in any of them.\n",
+    "Diary/2026-03-03": "---\nnear: People and places/Giulia\n---\n# Giulia's birthday\n\nGave her the blue bowl from the market. She put it on the shelf at once and moved three others to make room.\n",
+    "Diary/2026-04-05": "---\nnear: The house/Kitchen renovation, The house/Paint colours\n---\n# First dinner in the new kitchen\n\nPasta with butter and nothing else, because we could not find the salt. Best dinner of the year so far.\n\nThe drawers were worth it.\n",
+    "Diary/2026-05-15": "---\nnear: Sleep and health/Exercises for my back\n---\n# The physio was right\n\nBack is better after two weeks of doing exactly what I was told. Annoying.\n",
+    "Diary/2026-06-28": "---\nnear: People and places/A week in Lisbon\n---\n# Arrived in Lisbon\n\nThe hill up to Graça is steeper than it looks. Dropped the bags and went straight out again.\n",
+    "Diary/2026-07-02": "---\nnear: People and places/A week in Lisbon, How things work/Why there are two tides\n---\n# Sardines in Cacilhas\n\nTook the ferry with no plan and ended up at a grill by the water. We stayed until they stacked the chairs.\n\nThe tide had gone out while we ate. I want to know why that happens twice a day.\n",
+    "Diary/2026-07-05": "---\nnear: People and places/A week in Lisbon\n---\n# Last morning\n\nTram 28 at half past seven, almost empty. Coffee standing up.\n",
+    "Diary/2026-08-21": "---\nnear: The kitchen/When to salt\n---\n# Steak experiment\n\nSalted one an hour ahead and one ten minutes ahead. Dad picked the first one without knowing.\n",
+    "Diary/2026-09-27": "---\nnear: Sleep and health/What helps me sleep, Sleep and health/How caffeine works\n---\n# Slept badly again\n\nThird night this week. Coffee at four both days, which may not be a coincidence.\n",
+    "Diary/2026-10-14": "---\nnear: The house/Boiler service, People and places/Books people recommended\n---\n# No hot water\n\nThe boiler gave up in the morning. Lena came before lunch, fixed it in ten minutes and recommended a book about the North Sea.\n",
+    "Diary/2026-11-08": "---\nnear: The kitchen/Sourdough routine, The kitchen/Why bread rises\n---\n# A loaf that worked\n\nFinally a sourdough with real holes in it. Left it in the fridge a whole night this time.\n",
+    "Diary/2026-11-28": "---\nnear: People and places/Giulia, Learning Italian/Ordering at a café\n---\n# Signed up for Italian\n\nGiulia laughed when I said I would be fluent by summer, then offered to practise every Thursday.\n",
+    "Diary/2026-12-10": "---\nnear: Learning Italian/Ordering at a café\n---\n# Ordered in Italian\n\nSaid the whole sentence without stopping. She answered in Italian and I understood half of it, which is half more than last month.\n",
+    "Diary/2026-12-20": "---\nnear: The kitchen/Sunday ragù, People and places/Books people recommended\n---\n# Quiet Sunday\n\nRagù on the stove for three hours, rain outside. Read forty pages of the North Sea book.\n",
+    "How things work/Compound interest": "---\ndate: 2026-02-11\nquestion: How long does money take to double?\ngist: Divide 72 by the interest rate.\nnear: How things work/Why we forget, How things work/Why there are two tides\n---\n# Compound interest\n\nInterest earns interest, so growth is slow at first and then surprisingly fast.\n\nThe rule of 72: divide 72 by the yearly rate to get the years it takes to double. At 6 percent, about 12 years.\n\nQ: At 6 percent, how long does money take to double?\nA: About 12 years\n",
+    "How things work/Why there are two tides": "---\ndate: 2026-07-12\nquestion: Why are there two high tides a day?\ngist: The Moon's pull differs across the Earth.\nnear: People and places/A week in Lisbon, How things work/Compound interest\n---\n# Why there are two tides\n\nThe Moon pulls harder on the near side of the Earth than on the far side. The difference stretches the ocean into two bulges.\n\nThe Earth turns through both bulges, so most coasts get two high tides in roughly a day.\n\n![A month of tides](../drawings/tides.svg)\n\nWhen the Sun and Moon line up, the tides are larger. These are called spring tides, whatever the season.\n\nQ: What are the tides called when the Sun and Moon line up?\nA: Spring tides\n",
+    "How things work/Why we forget": "---\ndate: 2026-11-20\nquestion: What is the best way to remember something?\ngist: Try to recall it, with growing gaps.\nnear: Sleep and health/How caffeine works, How things work/Compound interest\n---\n# Why we forget\n\nTrying to recall something strengthens the memory more than reading it again.\n\nSpreading the attempts over time works better than doing them all at once.\n\nIt should feel a little difficult. Easy repetition mostly feels useful.\n",
+    "Learning Italian/Essere or avere": "---\ndate: 2026-12-15\nquestion: When does the past tense use essere?\ngist: Mostly with movement, change and reflexive verbs.\nnear: Learning Italian/False friends, Learning Italian/Ordering at a café\n---\n# Essere or avere?\n\nMost verbs use avere: ho mangiato, I ate.\n\nVerbs of movement and change usually use essere: sono andato, I went. The ending then follows the person: è andata, she went.\n\nQ: Which helper verb does 'andare' take in the past?\nA: Essere\n\nReflexive verbs always use essere: mi sono svegliato, I woke up.\n\nQ: How does a man say 'I woke up'?\nA: Mi sono svegliato.\n",
+    "Learning Italian/False friends": "---\ndate: 2026-12-01\nquestion: What does 'camera' mean in Italian?\ngist: Camera means room, not camera.\nnear: Learning Italian/Ordering at a café, Learning Italian/Essere or avere\n---\n# False friends\n\nCamera means room. A camera is a macchina fotografica.\n\nQ: What does 'camera' mean in Italian?\nA: Room\n\nParenti are relatives, not parents. Parents are genitori.\n\nQ: What does 'parenti' mean?\nA: Relatives\n\nBurro is butter, which is confusing if you know Spanish, where it is a donkey.\n",
+    "Learning Italian/Ordering at a café": "---\ndate: 2026-12-08\nquestion: How do I order politely?\ngist: Vorrei un caffè, per favore.\nnear: Learning Italian/False friends, People and places/Giulia\n---\n# Ordering at a café\n\nVorrei un caffè, per favore. Vorrei means I would like, and is softer than voglio, I want.\n\nQ: How do you say 'I would like'?\nA: Vorrei\n\nIl conto, per favore, asks for the bill.\n\nQ: How do you ask for the bill?\nA: Il conto, per favore.\n\nUn caffè is always an espresso. Ask for a latte and you get a glass of milk.\n",
+    "Learning Italian/Phrases": "# Phrases\n\n## At the café\n\n- Vorrei un caffè, per favore. :: I would like a coffee, please. [[Learning Italian/Ordering at a café]]\n- Il conto, per favore. :: The bill, please. [[Learning Italian/Ordering at a café]]\n- Posso sedermi qui? :: May I sit here?\n\n> **You:** Buongiorno, vorrei un caffè, per favore.\n> **Barista:** Certo. Qualcos'altro?\n> **You:** No, grazie. Quant'è?\n> **Barista:** Un euro e venti.\n\n## Getting around\n\n- Dov'è la stazione? :: Where is the station?\n- A che ora parte il treno? :: What time does the train leave?\n- Mi sono perso. :: I am lost. (said by a man; a woman says persa) [[Learning Italian/Essere or avere]]\n\n## With Giulia\n\n- Come stai? :: How are you? [[People and places/Giulia]]\n- Che cosa hai fatto ieri? :: What did you do yesterday? [[Learning Italian/Essere or avere]]\n- Sono andato al mercato. :: I went to the market. [[Learning Italian/Essere or avere]]\n- Non ho capito, puoi ripetere? :: I didn't understand, can you repeat?\n",
+    "Learning Italian/Started learning Italian": "---\ndate: 2026-11-28\nfrom: 2026-11-28\nto: now\n---\n# Started learning Italian\n\n",
+    "Learning Italian/Words": "# Words\n\n- la camera :: the room [[Learning Italian/False friends]]\n- i parenti :: the relatives [[Learning Italian/False friends]]\n- i genitori :: the parents [[Learning Italian/False friends]]\n- il burro :: the butter [[Learning Italian/False friends]]\n- il pane :: the bread\n- la marea :: the tide\n- il forno :: the oven\n- la nonna :: the grandmother\n- la caldaia :: the boiler\n- il sale :: the salt\n",
+    "News/2026-12-20 Why Italians never order a latte": "---\ngist: It means milk, and that is what you get.\nsource: Lingua Weekly\nbecause: You are learning Italian.\nnear: Learning Italian/Ordering at a café, Learning Italian/False friends\n---\n# Why Italians never order a latte\n\nLatte is simply the word for milk. The drink is a caffè latte, and mostly something for breakfast.\n\nAsking for a cappuccino after lunch is allowed. People will only look at you.\n",
+    "News/2026-12-21 Lisbon adds early ferries across the river": "---\ngist: The first boat to Cacilhas now leaves before six.\nsource: Harbour Post\nbecause: You want to go back.\nnear: People and places/A week in Lisbon\n---\n# Lisbon adds early ferries across the river\n\nFrom January the first ferry leaves before six on weekdays, and the last one returns after midnight on Fridays.\n",
+    "News/2026-12-21 Many boilers run hotter than they need to": "---\ngist: Lowering the water temperature often saves gas without a colder home.\nsource: Home Ledger\nbecause: Your yearly boiler service.\nnear: The house/Boiler service, The house/Warranties and receipts\n---\n# Many boilers run hotter than they need to\n\nMany boilers heat the radiator water more than the house needs. Lowering it a little lets the boiler work more efficiently.\n\nAsk at the next service. It takes a minute to change and can be changed back.\n",
+    "News/2026-12-22 Bakers compare 90 starters and find that patience matters most": "---\ngist: Time in the cold beat flour, water and age of the starter.\nsource: Crumb Magazine\nbecause: You bake most weeks.\nnear: The kitchen/Why bread rises, The kitchen/Sourdough routine\n---\n# Bakers compare 90 starters and find that patience matters most\n\nNinety home bakers followed the same recipe with their own starters. The age of the starter made almost no difference.\n\nWhat tasters noticed was the length of the cold rest. Loaves with a full night in the fridge won in every group.\n",
+    "News/2026-12-22 Guessing wrong first may help you remember": "---\ngist: A wrong guess followed by the right answer beat just reading it.\nsource: Mind and Method\nbecause: Close to your note on why we forget.\nnear: How things work/Why we forget\n---\n# Guessing wrong first may help you remember\n\nStudents who guessed the meaning of a word before seeing it remembered more a week later, even when the guess was wrong.\n\nThe effect disappeared when the right answer came more than a day later.\n\nThe researchers suggest trying to answer before you turn the card, however hopeless it feels.\n",
+    "News/2026-12-22 Tidal turbine passes its first full year under water": "---\ngist: It ran on 340 days and needed one repair.\nsource: The Coast Review\nbecause: You wrote about tides in July.\nnear: How things work/Why there are two tides\n---\n# Tidal turbine passes its first full year under water\n\nA turbine on the sea floor has now turned with the tide for a full year, stopping only for one repair and the calmest neap tides.\n\nUnlike wind, the tide can be predicted decades ahead, so the grid knows exactly when the power will come.\n\nThe builders say the hard part was never the current. It was the barnacles.\n",
+    "People and places/A week in Lisbon": "---\ndate: 2026-07-06\nquestion: What was that place by the river?\ngist: A small grill in Cacilhas, across on the ferry.\nfrom: 2026-06-28\nto: 2026-07-05\nnear: How things work/Why there are two tides, People and places/Giulia\n---\n# A week in Lisbon\n\nWe took the ferry to Cacilhas and ate grilled sardines by the water. It was the best evening of the trip.\n\nTram 28 is lovely before eight in the morning and hopeless after ten.\n\nStay in Graça again. The hill is steep, but the view is worth it.\n",
+    "People and places/Books people recommended": "---\ndate: 2026-12-18\nquestion: What should I read next?\ngist: Start with the one Lena mentioned.\nnear: People and places/Giulia, How things work/Why we forget\n---\n# Books people recommended\n\nLena: a history of the North Sea. Giulia: anything by Natalia Ginzburg, starting with Family Lexicon.\n\nDad: his old book about knots, which is somewhere in the basement.\n",
+    "People and places/Giulia": "---\ndate: 2026-08-30\nquestion: When is Giulia's birthday?\ngist: 3 March. She likes ceramics.\nnear: Learning Italian/Ordering at a café, The kitchen/Sunday ragù\n---\n# Giulia\n\nHer birthday is 3 March. She collects small ceramic bowls and does not drink wine.\n\nHer parents live outside Bologna. She offered to help me practise Italian on Thursdays.\n",
+    "Sleep and health/Exercises for my back": "---\ndate: 2026-05-17\nquestion: Which exercises did the physio give me?\ngist: Bird dog, side plank and a daily walk.\nnear: Sleep and health/What helps me sleep, People and places/A week in Lisbon\n---\n# Exercises for my back\n\nBird dog, side plank and a slow curl-up. Ten minutes, every other day.\n\nA daily walk matters as much as the exercises. Avoid sitting for more than an hour at a time.\n",
+    "Sleep and health/How caffeine works": "---\ndate: 2026-10-02\nquestion: Why does coffee keep me awake?\ngist: It blocks the signal that makes you feel sleepy.\nnear: Sleep and health/What helps me sleep, How things work/Why we forget\n---\n# How caffeine works\n\nAdenosine builds up during the day and makes you sleepy. Caffeine blocks its receptors.\n\nQ: What does caffeine block?\nA: Adenosine receptors\n\nHalf of the caffeine is still in the body after about five hours, though it varies a lot between people.\n",
+    "Sleep and health/What helps me sleep": "---\ndate: 2026-09-30\nquestion: What actually helps me sleep?\ngist: Same wake-up time, a cool room, no late coffee.\nnear: Sleep and health/How caffeine works, Sleep and health/Exercises for my back\n---\n# What helps me sleep\n\nGetting up at the same time every day helps more than going to bed at the same time.\n\nA cool bedroom, around 18 degrees, makes a clear difference.\n\nCoffee after two in the afternoon still shows up at midnight.\n",
+    "The house/Boiler service": "---\ndate: 2026-10-14\nquestion: What do I do when the boiler shows E4?\ngist: E4 means low pressure. Top up to 1.5 bar.\nnear: The house/Warranties and receipts, The house/Paint colours\n---\n# Boiler service\n\nThe boiler showed E4 again. It means the water pressure is too low, not that anything is broken.\n\nQ: What does boiler code E4 mean?\nA: The water pressure is too low.\n\nOpen the small valve under the cover until the gauge reads 1.5 bar, then close it and press reset.\n\nQ: What pressure should the boiler have?\nA: 1.5 bar\n\nLena at Norr Heating repaired it last time. She said to replace the expansion tank if it happens more than twice a year.\n",
+    "The house/Kitchen renovation": "---\ndate: 2026-03-08\nquestion: What would we do differently next time?\ngist: Order the worktop earlier and add more sockets.\nfrom: 2026-02-16\nto: 2026-04-05\nnear: The house/Paint colours, The house/Warranties and receipts\n---\n# Kitchen renovation\n\nIt took seven weeks instead of four, almost entirely because the worktop was ordered too late.\n\nNext time: more sockets, and lights under the cupboards from the beginning.\n\nThe best decision was drawers instead of low cupboards.\n",
+    "The house/Paint colours": "---\ndate: 2026-04-19\nquestion: Which white did we use in the hall?\ngist: Hall: warm white, matt. Bedroom: grey green.\nnear: The house/Kitchen renovation, The house/Boiler service\n---\n# Paint colours\n\nThe hall is a warm white in matt. The bedroom is a soft grey green, two coats.\n\nHalf a tin of each is left in the basement, on the top shelf.\n",
+    "The house/Warranties and receipts": "---\ndate: 2026-06-02\nquestion: How long are the appliances covered?\ngist: Boiler until 2029, dishwasher until May 2027.\nnear: The house/Boiler service, The house/Kitchen renovation\n---\n# Warranties and receipts\n\nThe boiler is covered until 2029, but only if it is serviced every year.\n\nThe dishwasher is covered until May 2027. The receipt is in the blue folder.\n",
+    "The kitchen/Sourdough routine": "---\ndate: 2026-11-09\nquestion: When is the starter ready to use?\ngist: When it has doubled and a spoonful floats.\nnear: The kitchen/Why bread rises, The kitchen/When to salt\n---\n# Sourdough routine\n\nFeed the starter in the morning. It is ready when it has doubled and a spoonful floats in water.\n\nQ: How do you know a starter is ready?\nA: It has doubled and a spoonful floats.\n\nMix in the evening, fold three times, then leave it in the fridge overnight.\n\nBake at 250 degrees with the lid on for 25 minutes, then 20 minutes without it.\n",
+    "The kitchen/Sunday ragù": "---\ndate: 2026-01-25\nquestion: What makes the ragù good?\ngist: Brown the meat properly, then give it three hours.\nnear: The kitchen/When to salt, People and places/Giulia\n---\n# Sunday ragù\n\nBrown the meat in batches until it is really dark. That is most of the flavour.\n\nOnion, carrot, celery, wine, tomatoes, then three hours on the lowest heat.\n\nA splash of milk at the end makes it softer. Giulia's grandmother insists on it.\n",
+    "The kitchen/When to salt": "---\ndate: 2026-08-21\nquestion: When should I salt a steak?\ngist: At least 40 minutes before, or right before cooking.\nnear: The kitchen/Sunday ragù, The kitchen/Why bread rises\n---\n# When to salt\n\nSalt first draws water out of the meat. After about 40 minutes most of it has been absorbed again.\n\nQ: How long before cooking should you salt a steak?\nA: At least 40 minutes, or right before.\n\nSo salt a steak either well ahead or right before it goes in the pan, not ten minutes before.\n",
+    "The kitchen/Why bread rises": "---\ndate: 2026-11-03\nquestion: Why does bread rise?\ngist: Yeast makes gas, and gluten traps it.\nnear: The kitchen/Sourdough routine, The kitchen/When to salt\n---\n# Why bread rises\n\nYeast eats sugars in the flour and releases carbon dioxide. Gluten forms a stretchy net that traps the gas.\n\nQ: What traps the gas in bread dough?\nA: Gluten\n\nA cold night in the fridge slows the yeast down and gives the dough more time to build flavour.\n\nIf the loaf is dense, it usually needed more time, not more yeast.\n",
+    "inbox/Ask Lena about the expansion tank": "---\ndate: 2026-12-21\n---\nAsk Lena what an expansion tank costs, and if she can come in January.\n",
+    "inbox/Burro": "---\ndate: 2026-12-19\n---\nBurro is butter, which is confusing if you know Spanish, where it is a donkey.\n"
+  }
+}

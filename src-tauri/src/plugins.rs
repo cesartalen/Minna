@@ -1,0 +1,533 @@
+//! Offers, approval and serving of plugins. A person says yes to exact bytes; those are copied into the database and
+//! nothing else is ever served, so nothing can change between yes and running.
+
+use crate::{
+    names,
+    types::{Code, PluginInfo, R, fail},
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+/// Come with the app and are on until somebody turns them off. Their code is in the page, so they have no `url`.
+/// `build.rs` lists what is in `src/plugins`.
+const BUNDLED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
+const API: i64 = 1;
+const MOST_BYTES: u64 = 5_000_000;
+const MOST_FILES: usize = 1000;
+
+fn mime(name: &str) -> Option<&'static str> {
+    Some(match name.rsplit_once('.')?.1 {
+        "js" => "text/javascript",
+        "css" => "text/css",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" => "image/jpeg",
+        "webp" => "image/webp",
+        "woff2" => "font/woff2",
+        _ => return None,
+    })
+}
+
+/// By name, with "/" in subfolders.
+type Files = BTreeMap<String, Vec<u8>>;
+
+/// What the person was last asked about, by plugin.
+static OFFERS: Mutex<BTreeMap<String, (String, Files)>> = Mutex::new(BTreeMap::new());
+
+fn millis() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Names these bytes. The same bytes keep their name.
+fn offer(root: &Path, id: &str, files: Files) -> String {
+    let mut all = OFFERS.lock().unwrap_or_else(|e| e.into_inner());
+    let key = format!("{}|{id}", root.display());
+    if let Some((name, known)) = all.get(&key)
+        && *known == files
+    {
+        return name.clone();
+    }
+    let last = all.values().filter_map(|o| o.0.parse().ok()).max();
+    let name = millis().max(last.unwrap_or(0) + 1).to_string();
+    all.insert(key, (name.clone(), files));
+    name
+}
+
+fn offered(root: &Path, id: &str, offer: &str) -> Option<Files> {
+    let all = OFFERS.lock().unwrap_or_else(|e| e.into_inner());
+    let (name, files) = all.get(&format!("{}|{id}", root.display()))?;
+    (name == offer).then(|| files.clone())
+}
+
+#[derive(Deserialize)]
+struct About {
+    id: Option<String>,
+    name: Option<String>,
+    api: i64,
+}
+
+/// The files of one plugin, or in plain words why it cannot be used.
+fn read(root: &Path, id: &str) -> Result<(About, Files), String> {
+    let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if id.is_empty() || id.len() > 60 || !id.chars().all(good) {
+        return Err("The folder's name may only have small letters, digits and \"-\".".into());
+    }
+    if matches!(id, "app" | "core") || BUNDLED.iter().any(|b| b.0 == id) {
+        return Err("This name is used by Minna itself.".into());
+    }
+    let mut files = Files::new();
+    let place = format!(".minna/plugins/{id}");
+    let mut size = 0;
+    collect(root, &place, "", &mut files, &mut size)?;
+    let about = files.get("plugin.json").ok_or("plugin.json is missing.")?;
+    let about: About =
+        serde_json::from_slice(about).map_err(|e| format!("plugin.json cannot be read: {e}."))?;
+    if about.id.as_ref().is_some_and(|x| x != id) {
+        return Err("The id in plugin.json is not the folder's name.".into());
+    }
+    if about.api != API {
+        return Err(format!(
+            "Made for another version of Minna (api {}).",
+            about.api
+        ));
+    }
+    if !files.contains_key("main.js") {
+        return Err("main.js is missing.".into());
+    }
+    Ok((about, files))
+}
+
+fn collect(
+    root: &Path,
+    place: &str,
+    under: &str,
+    files: &mut Files,
+    size: &mut u64,
+) -> Result<(), String> {
+    let failed = |e: String| format!("The files cannot be read: {e}.");
+    // Refuses places reached by a link out of the folder.
+    let inside = |name: &str| names::inside(root, name).map_err(|e| failed(e.message));
+    let dir = inside(&format!("{place}/{under}x"))?;
+    let dir = dir.parent().unwrap_or(root).to_path_buf();
+    for entry in fs::read_dir(dir).map_err(|e| failed(e.to_string()))? {
+        let entry = entry.map_err(|e| failed(e.to_string()))?;
+        let kind = entry.file_type().map_err(|e| failed(e.to_string()))?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let name = format!("{under}{name}");
+        if kind.is_symlink() {
+            return Err(format!("{name} is a link to somewhere else."));
+        }
+        if kind.is_dir() {
+            if name.matches('/').count() > 8 {
+                return Err("The folders are too deep.".into());
+            }
+            if !name.starts_with('.') && !name.ends_with("node_modules") {
+                collect(root, place, &format!("{name}/"), files, size)?;
+            }
+        } else if mime(&name).is_some() {
+            use std::io::Read;
+            let file = fs::File::open(entry.path()).map_err(|e| failed(e.to_string()))?;
+            let mut bytes = vec![];
+            // The file may grow while it is read.
+            let most = MOST_BYTES - *size + 1;
+            let read = file.take(most).read_to_end(&mut bytes);
+            read.map_err(|e| failed(e.to_string()))?;
+            *size += bytes.len() as u64;
+            files.insert(name, bytes);
+            if *size > MOST_BYTES || files.len() > MOST_FILES {
+                return Err("It is larger than 5 MB.".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+struct Known {
+    on: bool,
+    rev: i64,
+    since: Option<i64>,
+}
+
+fn known(db: &Connection, id: &str) -> R<Option<Known>> {
+    let row = |r: &rusqlite::Row| {
+        Ok(Known {
+            on: r.get::<_, String>(0)? == "on",
+            rev: r.get(1)?,
+            since: r.get(2)?,
+        })
+    };
+    Ok(db
+        .prepare_cached("SELECT state,rev,since FROM plugin WHERE id=?")?
+        .query_row([id], row)
+        .optional()?)
+}
+
+/// The copy a person said yes to.
+fn approved(db: &Connection, id: &str) -> R<Files> {
+    let mut query = db.prepare_cached("SELECT name,bytes FROM plugin_file WHERE id=?")?;
+    let rows = query.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
+    let known = known(db, id)?;
+    let on = known.as_ref().is_some_and(|k| k.on);
+    if let Some((_, name)) = BUNDLED.iter().find(|b| b.0 == id) {
+        let on = on || known.is_none();
+        return Ok(PluginInfo {
+            id: id.into(),
+            name: name.to_string(),
+            api: API,
+            bundled: true,
+            state: if on { "on" } else { "off" }.into(),
+            since: known.and_then(|k| k.since),
+            ..PluginInfo::default()
+        });
+    }
+    let mut out = PluginInfo {
+        id: id.into(),
+        name: id.into(),
+        ..PluginInfo::default()
+    };
+    let copy = if on { approved(db, id)? } else { Files::new() };
+    if let Some(known) = known.as_ref().filter(|k| k.on) {
+        out.url = Some(format!("/plugins/{id}/{}/", known.rev));
+        out.since = known.since;
+        out.css = copy.contains_key("main.css");
+        out.api = API;
+    }
+    match read(root, id) {
+        // What was approved keeps running, also when the folder is broken or gone just now.
+        Err(why) => {
+            out.state = if on { "changed" } else { "broken" }.into();
+            out.error = why;
+        }
+        Ok((about, files)) => {
+            out.api = about.api;
+            // Letters that turn the writing direction could make it look like another name.
+            let turns = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            let name = about.name.unwrap_or_default().replace(turns, "");
+            let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !name.is_empty() {
+                out.name = crate::format::cut(&name, 60).to_string();
+            }
+            out.state = match known {
+                None => "new",
+                Some(_) if !on => "off",
+                Some(_) if copy == files => "on",
+                Some(_) => "changed",
+            }
+            .into();
+            if out.state != "on" {
+                if !on {
+                    out.css = files.contains_key("main.css");
+                }
+                out.offer = offer(root, id, files);
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub fn list(db: &Connection, root: &Path) -> R<Vec<PluginInfo>> {
+    let mut ids: Vec<String> = db
+        .prepare_cached("SELECT id FROM plugin WHERE state='on'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let dir = names::inside(root, ".minna/plugins/x")?;
+    let entries = dir.parent().and_then(|d| fs::read_dir(d).ok());
+    for entry in entries.into_iter().flatten().flatten() {
+        let folder = entry.file_type().is_ok_and(|t| !t.is_file());
+        if let (true, Ok(name)) = (folder, entry.file_name().into_string())
+            && !name.starts_with('.')
+        {
+            ids.push(name);
+        }
+    }
+    ids.retain(|id| BUNDLED.iter().all(|b| b.0 != id));
+    ids.sort();
+    ids.dedup();
+    let bundled = BUNDLED.iter().map(|b| b.0);
+    let all = bundled.chain(ids.iter().map(String::as_str));
+    all.map(|id| info(db, root, id)).collect()
+}
+
+/// A person has said yes to these bytes. Error `changed` if the folder has others now.
+pub fn allow(db: &Connection, root: &Path, id: &str, offer: &str) -> R<PluginInfo> {
+    let mut files = Files::new();
+    if BUNDLED.iter().all(|b| b.0 != id) {
+        let changed = |why: &str| fail(Code::Changed, why).about(id);
+        files = offered(root, id, offer).ok_or_else(|| changed("not what was last shown"))?;
+        let (_, now) = read(root, id).map_err(|why| changed(&why))?;
+        if now != files {
+            return Err(changed("the files are no longer what was shown"));
+        }
+    }
+    let all = db.unchecked_transaction()?;
+    all.execute(
+        "INSERT INTO plugin VALUES(?1,'on',1,?2) ON CONFLICT(id) DO UPDATE SET state='on', rev=rev+1, since=?2",
+        params![id, millis()],
+    )?;
+    all.execute("DELETE FROM plugin_file WHERE id=?", [id])?;
+    for (name, bytes) in &files {
+        all.prepare_cached("INSERT INTO plugin_file VALUES(?,?,?)")?
+            .execute(params![id, name, bytes])?;
+    }
+    all.commit()?;
+    info(db, root, id)
+}
+
+pub fn deny(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
+    let there = known(db, id)?.is_some()
+        || BUNDLED.iter().any(|b| b.0 == id)
+        || list(db, root)?.iter().any(|p| p.id == id);
+    if !there {
+        return Err(fail(Code::Missing, "no such plugin").about(id));
+    }
+    db.execute(
+        "INSERT INTO plugin VALUES(?,'off',0,NULL) ON CONFLICT(id) DO UPDATE SET state='off', since=NULL",
+        [id],
+    )?;
+    info(db, root, id)
+}
+
+/// Is any plugin from the folder turned on? Then the next start is a safe one until `started` is called.
+pub fn any_on(db: &Connection) -> R<bool> {
+    let on: i64 = db
+        .prepare_cached(
+            "SELECT count(DISTINCT id) FROM plugin_file JOIN plugin USING(id) WHERE state='on'",
+        )?
+        .query_row([], |r| r.get(0))?;
+    Ok(on > 0)
+}
+
+/// The approved copy of `/plugins/<id>/<rev>/<name>`, with its content type. None for everything else.
+pub fn serve(db: &Connection, path: &str) -> R<Option<(Vec<u8>, &'static str)>> {
+    let mut parts = path.strip_prefix("/plugins/").unwrap_or("").splitn(3, '/');
+    let (Some(id), Some(rev), Some(name)) = (parts.next(), parts.next(), parts.next()) else {
+        return Ok(None);
+    };
+    let Some(mime) = mime(name) else {
+        return Ok(None);
+    };
+    let bytes = db
+        .prepare_cached(
+            "SELECT bytes FROM plugin_file JOIN plugin USING(id)
+             WHERE id=? AND name=? AND state='on' AND CAST(rev AS TEXT)=?",
+        )?
+        .query_row([id, name, rev], |r| r.get(0))
+        .optional()?;
+    Ok(bytes.map(|b| (b, mime)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notes::tests::Bench;
+
+    fn lamp(bench: &Bench, main: &str) {
+        bench.write(
+            ".minna/plugins/lamp/plugin.json",
+            r#"{"id":"lamp","name":"Lamp","api":1}"#,
+        );
+        bench.write(".minna/plugins/lamp/main.js", main);
+        bench.write(".minna/plugins/lamp/main.css", "p{}");
+        bench.write(".minna/plugins/lamp/pictures/a.svg", "<svg/>");
+        bench.write(".minna/plugins/lamp/readme.md", "not served");
+    }
+    fn get(all: R<Vec<PluginInfo>>, id: &str) -> PluginInfo {
+        all.unwrap().into_iter().find(|p| p.id == id).unwrap()
+    }
+
+    #[test]
+    fn asked_approved_changed_and_off() {
+        let bench = Bench::new("plugins");
+        lamp(&bench, "one");
+        let core = bench.open();
+        let (db, root) = (&core.db, &core.root);
+        let text = |path: &str| {
+            serve(db, path)
+                .unwrap()
+                .map(|f| String::from_utf8(f.0).unwrap())
+        };
+
+        let p = get(list(db, root), "lamp");
+        assert_eq!(
+            (p.state.as_str(), &p.url, p.css, p.name.as_str()),
+            ("new", &None, true, "Lamp")
+        );
+        assert_eq!(
+            get(list(db, root), "lamp").offer,
+            p.offer,
+            "the same bytes, the same offer"
+        );
+        assert!(!any_on(db).unwrap() && text("/plugins/lamp/1/main.js").is_none());
+
+        // The code is changed between the question and the answer.
+        lamp(&bench, "evil");
+        assert_eq!(
+            allow(db, root, "lamp", &p.offer).unwrap_err().code,
+            Code::Changed
+        );
+        assert_eq!(allow(db, root, "lamp", "").unwrap_err().code, Code::Changed);
+        let q = get(list(db, root), "lamp");
+        assert_ne!(q.offer, p.offer);
+        lamp(&bench, "one");
+        assert_eq!(
+            allow(db, root, "lamp", &p.offer).unwrap_err().code,
+            Code::Changed
+        );
+        assert_eq!(
+            allow(db, root, "lamp", &q.offer).unwrap_err().code,
+            Code::Changed
+        );
+        assert!(!any_on(db).unwrap());
+
+        let p = get(list(db, root), "lamp");
+        let on = allow(db, root, "lamp", &p.offer).unwrap();
+        assert_eq!(
+            (on.state.as_str(), on.url.as_deref(), on.offer.as_str()),
+            ("on", Some("/plugins/lamp/1/"), "")
+        );
+        assert!(any_on(db).unwrap() && on.since.is_some());
+        assert_eq!(
+            serve(db, "/plugins/lamp/1/main.js").unwrap().unwrap().1,
+            "text/javascript"
+        );
+        assert_eq!(
+            text("/plugins/lamp/1/pictures/a.svg").as_deref(),
+            Some("<svg/>")
+        );
+
+        // Changed code waits while the approved copy keeps running.
+        lamp(&bench, "two");
+        let p = get(list(db, root), "lamp");
+        assert_eq!(
+            (p.state.as_str(), p.url.as_deref()),
+            ("changed", Some("/plugins/lamp/1/"))
+        );
+        assert_eq!(text("/plugins/lamp/1/main.js").as_deref(), Some("one"));
+        let on = allow(db, root, "lamp", &p.offer).unwrap();
+        assert_eq!(on.url.as_deref(), Some("/plugins/lamp/2/"));
+        assert_eq!(text("/plugins/lamp/2/main.js").as_deref(), Some("two"));
+        assert!(text("/plugins/lamp/1/main.js").is_none());
+
+        // Another file is a change too, and so is a folder that is gone.
+        bench.write(".minna/plugins/lamp/more.js", "x");
+        assert_eq!(get(list(db, root), "lamp").state, "changed");
+        fs::rename(root.join(".minna/plugins/lamp"), bench.base.join("away")).unwrap();
+        let p = get(list(db, root), "lamp");
+        assert_eq!((p.state.as_str(), p.offer.as_str()), ("changed", ""));
+        assert!(!p.error.is_empty() && text("/plugins/lamp/2/main.js").is_some());
+
+        assert_eq!(deny(db, root, "lamp").unwrap().url, None);
+        assert!(text("/plugins/lamp/2/main.js").is_none() && !any_on(db).unwrap());
+        assert_eq!(list(db, root).unwrap().len(), BUNDLED.len());
+        fs::rename(bench.base.join("away"), root.join(".minna/plugins/lamp")).unwrap();
+        let p = get(list(db, root), "lamp");
+        assert_eq!(p.state, "off");
+        assert_eq!(
+            allow(db, root, "lamp", &p.offer).unwrap().url.as_deref(),
+            Some("/plugins/lamp/3/")
+        );
+        assert_eq!(deny(db, root, "nobody").unwrap_err().code, Code::Missing);
+    }
+
+    #[test]
+    fn addresses_that_lead_nowhere() {
+        let bench = Bench::new("serve");
+        lamp(&bench, "one");
+        let core = bench.open();
+        let p = get(list(&core.db, &core.root), "lamp");
+        allow(&core.db, &core.root, "lamp", &p.offer).unwrap();
+        for bad in [
+            "",
+            "/",
+            "/plugins/",
+            "/plugins/lamp",
+            "/plugins/lamp/1",
+            "/plugins/lamp/1/",
+            "/plugins/lamp/2/main.js",
+            "/plugins/lamp/01/main.js",
+            "/plugins/lamp/+1/main.js",
+            "/plugins/lamp/1/../1/main.js",
+            "/plugins/lamp/1//main.js",
+            "/plugins/lamp/1/MAIN.js",
+            "/plugins/lamp/1/readme.md",
+            "/plugins/../lamp/1/main.js",
+            "/plugins/lamp/1/..\\main.js",
+            "plugins/lamp/1/main.js",
+            "/plugins/%/1/main.js",
+            "/plugins/lamp/1/main.js/",
+        ] {
+            assert!(serve(&core.db, bad).unwrap().is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn broken_ones_say_why() {
+        let bench = Bench::new("broken");
+        let put = |id: &str, json: &str| {
+            bench.write(&format!(".minna/plugins/{id}/plugin.json"), json);
+            bench.write(&format!(".minna/plugins/{id}/main.js"), "x");
+        };
+        put("a", "{");
+        put("b", r#"{"api":2}"#);
+        put("c", r#"{"api":1,"id":"other"}"#);
+        put("Big Name", r#"{"api":1}"#);
+        put("app", r#"{"api":1}"#);
+        put("large", r#"{"api":1}"#);
+        bench.write(".minna/plugins/large/x.png", vec![0; 5_000_000]);
+        bench.write(".minna/plugins/empty/plugin.json", r#"{"api":1}"#);
+        bench.write("secret/plugin.json", r#"{"api":1}"#);
+        bench.write("secret/main.js", "x");
+        let out = bench.base.join("outside");
+        fs::create_dir_all(&out).unwrap();
+        fs::write(out.join("plugin.json"), r#"{"api":1}"#).unwrap();
+        fs::write(out.join("main.js"), "x").unwrap();
+        bench.junction(".minna/plugins/linked", &out);
+        put("within", r#"{"api":1}"#);
+        bench.junction(".minna/plugins/within/more", &out);
+        let core = bench.open();
+        let all = list(&core.db, &core.root).unwrap();
+        assert_eq!(all.len(), 9 + BUNDLED.len());
+        for p in all.iter().filter(|p| !p.bundled) {
+            assert_eq!(
+                (p.state.as_str(), p.offer.as_str(), p.error.is_empty()),
+                ("broken", "", false),
+                "{p:?}"
+            );
+            assert_eq!(
+                allow(&core.db, &core.root, &p.id, "").unwrap_err().code,
+                Code::Changed
+            );
+        }
+    }
+
+    #[test]
+    fn bundled_ones_are_on_until_turned_off() {
+        let bench = Bench::new("bundled");
+        let core = bench.open();
+        // None until the first one is in `src/plugins`.
+        let Some((id, _)) = BUNDLED.first() else {
+            return;
+        };
+        let (db, root) = (&core.db, &core.root);
+        assert_eq!(list(db, root).unwrap()[0].state, "on");
+        assert_eq!(deny(db, root, id).unwrap().state, "off");
+        assert_eq!(list(db, root).unwrap()[0].state, "off");
+        assert_eq!(allow(db, root, id, "").unwrap().state, "on");
+        assert!(!any_on(db).unwrap());
+    }
+}

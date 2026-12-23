@@ -1,6 +1,41 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "windows": ["main"],
-  "permissions": ["allow-painted", "core:event:allow-listen", "core:event:allow-unlisten"]
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-start",
+    "allow-started",
+    "allow-painted",
+    "allow-colours",
+    "allow-pick-folder",
+    "allow-inspect-folder",
+    "allow-open-folder",
+    "allow-read",
+    "allow-pictures",
+    "allow-save-picture",
+    "allow-questions",
+    "allow-index",
+    "allow-gather",
+    "allow-search",
+    "allow-related",
+    "allow-write",
+    "allow-create",
+    "allow-rename",
+    "allow-remove",
+    "allow-set-parts",
+    "allow-forget",
+    "allow-changes",
+    "allow-undo",
+    "allow-history",
+    "allow-version-text",
+    "allow-settings",
+    "allow-set-setting",
+    "allow-log-append",
+    "allow-log-read",
+    "allow-plugins",
+    "allow-plugin-allow",
+    "allow-plugin-deny"
+  ]
 }
