@@ -572,7 +572,7 @@ impl Core {
     }
 
     /// `to` is `from` with another name and text: the old names, questions and the change go with it.
-    fn take_over(&mut self, from: i64, to: i64) -> R<()> {
+    pub fn take_over(&mut self, from: i64, to: i64) -> R<()> {
         let (old, _) = self.state(from)?;
         let (new, head) = self.state(to)?;
         self.db
