@@ -202,8 +202,9 @@ test("looks: the panel makes room, a look and a colour, one step each", async ()
   await until(() => document.documentElement.dataset.theme === "dark");
   await page.getByRole("radio", { name: "Larger" }).click();
   const slider = page.getByRole("slider", { name: "Colour" });
+  await slider.focus();
   await slider.fill("90");
-  for (let i = 0; i < 10; i++) await slider.press("ArrowRight");
+  await Promise.all(Array.from({ length: 10 }, () => page.keyboard.press("ArrowRight"))); // together, so that a slow computer makes no pause
   await until(() => minna.app.arrangement.look.hue === 100);
   assert.deepEqual(await page.evaluate(() => [minna.app.arrangement.look.size, minna.app.arrangement.look.hue, minna.app.steps.length]), [3, 100, 3]);
   await page.waitForTimeout(1100);
