@@ -94,6 +94,12 @@
   </article>
 {/snippet}
 
+{#snippet rows(list: Note[])}
+  {#each pieces(list, 30) as some, i}
+    <Later height={some.length * 60} now={!i}><div class="more">{#each some as n (n.id)}{@render small(n)}{/each}</div></Later>
+  {/each}
+{/snippet}
+
 {#if !top}
   <Empty {sheet} {w} {h} />
 {:else if size === "poster"}
@@ -123,7 +129,7 @@
     <div class="np full" {@attach arrows}>
       <header>
         <h3>{date(day, { weekday: "long", day: "numeric", month: "long" })}</h3>
-        <span class="quiet">{paper ? count : part?.about ? `${all.length === 1 ? "1 thing" : `${all.length} things`}, gathered for you` : "Newest first"}</span>
+        <span class="quiet">{paper ? count : part?.about ? `${all.length === 1 ? "1 thing" : `${all.length} things`}, gathered for you` : rest.length ? "Newest first" : ""}</span>
       </header>
       <div class={["front", { wide: sides }]} bind:this={front}>
         <div class="lead" data-column>
@@ -141,19 +147,15 @@
         {#if sides}
           <div class="side" data-column>
             {#each beside as n (n.id)}
-              {#if old(n)}<h3 class="earlier">{back}</h3>{/if}
+              {#if old(n)}<h3 class="earlier" data-whole>{back}</h3>{/if}
               {@render small(n, gap === "say more")}
             {/each}
           </div>
         {/if}
       </div>
-      {#each pieces(left.filter((n) => !earlier.includes(n)), 30) as some, i}
-        <Later height={some.length * 60} now={!i}><div class="more">{#each some as n (n.id)}{@render small(n)}{/each}</div></Later>
-      {/each}
+      {@render rows(left.filter((n) => !earlier.includes(n)))}
       {#if earlier.length && (!paper || !sides || !beside.some(old))}<h3 class="earlier">{back}</h3>{/if}
-      {#each pieces(earlier, 30) as some, i}
-        <Later height={some.length * 60} now={!i}><div class="more">{#each some as n (n.id)}{@render small(n)}{/each}</div></Later>
-      {/each}
+      {@render rows(earlier)}
       <footer><h2>The end</h2><p>{paper && day === today() ? "That is all for today." : `That is everything in ${part?.title ?? "your notes"}.`}</p></footer>
     </div>
   </Scroll>
@@ -187,8 +189,7 @@
   @container (max-width: 400px) { .two > div { flex-basis: 100%; } }
   @container (min-width: 620px) and (max-height: 300px) {
     .brief { display: grid; grid-template-columns: 1.7fr 1fr; gap: 0 28px; align-content: start; }
-    .brief h2 .high { padding-top: .1em; }
-  .brief h2 { font-size: clamp(38px, 7cqi, 90px); }
+    .brief h2 { font-size: clamp(38px, 7cqi, 90px); }
     .two { flex-direction: column; flex-wrap: nowrap; gap: 12px; margin: 0; padding: 0 0 0 24px; border: 0; border-left: 1px solid var(--ink); }
     .two > div { flex: none; }
   }

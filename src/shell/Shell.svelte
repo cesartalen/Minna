@@ -10,6 +10,12 @@
   import { shell, toPage } from "./shell.svelte.ts";
 
   const page = $derived(openPage());
+  // What had the keyboard fades away with the page it was on.
+  let was = app.page;
+  $effect(() => {
+    if (was !== app.page) void toPage();
+    was = app.page;
+  });
   let stage = $state<HTMLElement>();
 
   /** To the first sheet, or to the page itself when it has none. */

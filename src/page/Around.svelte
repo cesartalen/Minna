@@ -1,8 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { MediaQuery } from "svelte/reactivity";
   import type { Page } from "../types.ts";
-  import { besideWidth, opened } from "./open.svelte.ts";
+  import { besideWidth, narrow, opened } from "./open.svelte.ts";
   import Sheet from "./Sheet.svelte";
   import { find } from "./tree.ts";
 
@@ -11,7 +10,6 @@
    * A layout that says `fills` leaves out the leaf `opened().fill` itself.
    */
   let { page, fills = false, children }: { page: Page; fills?: boolean; children: Snippet } = $props();
-  const narrow = new MediaQuery("max-width: 760px");
   let w = $state(0);
   let h = $state(0);
   const open = $derived(opened());

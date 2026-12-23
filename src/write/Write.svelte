@@ -52,14 +52,14 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="write" {onkeydown}>
   <div class="page">
-    <main>
+    <div>
       <p class="day">{date(today(), { weekday: "long", day: "numeric", month: "long" })}</p>
       {#if w}<Slot kind="piece" id="editor" props={{ draft: w, flow: true, onleave: done }} />{/if}
       <div class="foot">
         <button class="btn" title="Done (Escape)" onclick={() => done()}>Done</button>
         <span class="quiet">Kept while you write, {folder === "inbox" ? "in your inbox" : `in ${folder}`}.</span>
       </div>
-    </main>
+    </div>
     <aside aria-live="polite">
       {#if may.length}
         <h2>This may belong with</h2>

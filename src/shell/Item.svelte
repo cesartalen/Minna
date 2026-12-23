@@ -4,9 +4,9 @@
   import { target, type Drop, type Held, type Over } from "../page/drag.svelte.ts";
   import Map from "../page/Map.svelte";
   import { pageName } from "../page/sheets.ts";
-  import { app } from "../state.svelte.ts";
+  import { app, openPage } from "../state.svelte.ts";
   import type { Page, Part } from "../types.ts";
-  import { duplicate, move, pages, put, remove, rename, send, shell, visit } from "./shell.svelte.ts";
+  import { duplicate, move, pages, put, remove, rename, send, visit } from "./shell.svelte.ts";
 
   /** A page or a part in the column. `id` is the id of its page. */
   let { id, name, at, of, page, part }: { id: string; name: string; at: number; of: number; page?: Page; part?: Part } = $props();
@@ -64,7 +64,7 @@
     <Menu title="More for {name}" kind="sq">
       {#snippet button()}<Icon of="dots" />{/snippet}
       {#snippet children(close)}
-        {#if part && !here}<button class="mi" onclick={() => { close(); put(id); }}><Icon of="plus" /><span>Put on {pageName(shell.page)}</span></button>{/if}
+        {#if part && !here}<button class="mi" onclick={() => { close(); put(id); }}><Icon of="plus" /><span>Put on {pageName(openPage())}</span></button>{/if}
         <button class="mi" onclick={() => { close(); naming = true; }}><Icon of="pen" /><span>Rename</span></button>
         {#if at}<button class="mi" onclick={() => { close(); move(id, at - 1); }}><Icon of="up" /><span>Move up</span></button>{/if}
         {#if at < of - 1}<button class="mi" onclick={() => { close(); move(id, at + 2); }}><Icon of="down" /><span>Move down</span></button>{/if}

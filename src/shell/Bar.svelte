@@ -1,14 +1,13 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
-  import { notes } from "../notes.svelte.ts";
+  import { opened } from "../page/open.svelte.ts";
+  import { pageName } from "../page/sheets.ts";
   import { list, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
   import { app, openPage } from "../state.svelte.ts";
   import { date, today } from "../ui.ts";
   import Add from "./Add.svelte";
-  import { opened } from "../page/open.svelte.ts";
-  import { pageName } from "../page/sheets.ts";
   import Picked from "./Picked.svelte";
   import { duplicate, pages, remove, rename, shell } from "./shell.svelte.ts";
 

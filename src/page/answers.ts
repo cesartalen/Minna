@@ -1,13 +1,16 @@
 /** What the sheets say back when something is chosen: the marked things in them, in view or not. */
 
-const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+import { calm } from "./open.svelte.ts";
 
-/** Each marked thing once, although a form may show the same note in two places. */
-export function lits(body: Element): HTMLElement[] {
+/**
+ * Each marked thing once, although a form may show the same note in two places. With `own` only those: a story also leads
+ * to notes that lie elsewhere, and how many of these are drawn depends on the size.
+ */
+export function lits(body: Element, own?: string[] | null): HTMLElement[] {
   const seen = new Set<string>();
   return [...body.querySelectorAll<HTMLElement>("[data-lit]")].filter((e) => {
     const id = e.dataset.note!;
-    return e.getClientRects().length > 0 && !seen.has(id) && !!seen.add(id);
+    return (!own || own.includes(id)) && e.getClientRects().length > 0 && !seen.has(id) && !!seen.add(id);
   });
 }
 const scroller = (e: Element, body: Element) => {
@@ -19,17 +22,23 @@ export function whereIs(e: Element, body: Element): -1 | 0 | 1 {
   const [r, b] = [e.getBoundingClientRect(), (scroller(e, body) ?? body).getBoundingClientRect()];
   return r.bottom <= b.top + 14 ? -1 : r.top >= b.bottom - 14 ? 1 : 0;
 }
-/** Scrolls in the sheet only, never the page. */
-export function bring(e: Element, body: Element) {
-  const s = scroller(e, body);
-  s?.scrollTo({ top: s.scrollTop + e.getBoundingClientRect().top - s.getBoundingClientRect().top - Math.min(160, s.clientHeight / 3), behavior: calm() ? "auto" : "smooth" });
+const glide = (box: Element, top: number) => box.scrollTo({ top, behavior: calm.current ? "auto" : "smooth" });
+export interface Went { box: Element; from: number }
+/** Scrolls in the sheet only, never the page. undefined: nothing in it scrolls. Gives the way back, also from an earlier one. */
+export function bring(e: Element, body: Element, before?: Went): Went | undefined {
+  const box = scroller(e, body);
+  if (!box) return;
+  const from = box === before?.box ? before.from : box.scrollTop;
+  glide(box, box.scrollTop + e.getBoundingClientRect().top - box.getBoundingClientRect().top - Math.min(160, box.clientHeight / 3));
+  return { box, from };
 }
+export const goBack = ({ box, from }: Went) => glide(box, from);
 
 export interface Answer { count: number; more: string }
-/** For the heading: how many there are, of which `belonging` may be more than what is drawn, and what is out of sight. */
-export function answer(body: Element, belonging = 0): Answer {
-  const all = lits(body);
-  const count = Math.max(all.length, belonging);
+/** For the heading: how many there are, of which `own` may be more than what is drawn, and what is out of sight. */
+export function answer(body: Element, own?: string[]): Answer {
+  const all = lits(body, own);
+  const count = Math.max(all.length, own?.length ?? 0);
   const out = all.map((e) => whereIs(e, body)).filter(Boolean);
   const hidden = count - all.length;
   const rest = out.length + hidden;

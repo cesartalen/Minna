@@ -105,6 +105,76 @@ test("any word can be asked about", async () => {
   }
 });
 
+test("of several changes, those that were busy can be undone again, and each says why", async () => {
+  const [a, b, c] = notes.all.slice(0, 3).map((n) => n.id);
+  await state.together("Three notes", async () => {
+    for (const id of [a, b, c]) await notes.save(id, `${notes.text(id) ?? ""}More.`, notes.get(id).head);
+    change("a page", (draft) => void draft.pages.push({ id: "three", name: "Three", layout: "tidy", root: null }));
+  });
+  const { changes } = app.steps.at(-1);
+  const refuse = (id, why) => ({ change: id, note: `x/${why}`, why, before: null, now: null });
+  await having("undo", (was) => async ([first]) => ({ ...(await was([first])), refused: [refuse(changes[1], "busy"), refuse(changes[2], "touched")] }), undo);
+  assert.match(app.message.text, /“busy” is used by another program.*“touched” has been changed since/);
+  assert.deepEqual(app.steps.at(-1).changes, [changes[1]]);
+  assert.equal(app.steps.at(-1).was, undefined);
+  assert.equal(app.arrangement.pages.some((p) => p.id === "three"), false);
+  await undo();
+  assert.equal(app.undone.length, 2);
+  await redo();
+  await redo();
+  assert.ok(app.arrangement.pages.some((p) => p.id === "three"));
+});
+
+test("what could not be written is written when the folder is back, or a little later", async () => {
+  let status;
+  await having("on", () => (event, run) => { if (event === "status") status = run; }, () => open(() => {}));
+  status({ phase: "away", done: 0, total: 0 });
+  hue(8);
+  await having("setSetting", busy, keep);
+  const written = [];
+  await having("setSetting", () => async (_, key) => void written.push(key), async () => {
+    status({ phase: "ready", done: 0, total: 0 });
+    await until(() => written.includes("arrangement"));
+  });
+  written.length = 0;
+  hue(9);
+  await having("setSetting", busy, keep);
+  await having("setSetting", () => async (_, key) => void written.push(key), async () => {
+    for (let i = 0; i < 70 && !written.length; i++) await new Promise((ok) => setTimeout(ok, 100));
+    assert.ok(written.includes("arrangement"));
+  });
+});
+
+test("a folder that comes back just as the page starts is opened", async () => {
+  let status;
+  let reloads = 0;
+  globalThis.location = { reload: () => reloads++ };
+  await having("on", () => (event, run) => { if (event === "status") status = run; }, () =>
+    having("start", (was) => async () => {
+      const start = await was();
+      status(start.status);
+      return { ...start, status: { phase: "away", done: 0, total: 0 } };
+    }, () => open(() => {})));
+  delete globalThis.location;
+  await open(() => {});
+  assert.equal(reloads, 1);
+});
+
+test("while the same thing keeps failing it is said once", async () => {
+  await until(() => notes.gather("constructor"));
+  let said = 0;
+  await having("gather", busy, async () => {
+    for (let i = 0; i < 180; i++) {
+      notes.gather("sails");
+      if (app.message) said++;
+      app.message = null;
+      await new Promise((ok) => setTimeout(ok, 10));
+    }
+  });
+  assert.equal(said, 1);
+  await until(() => notes.gather("sails"));
+});
+
 test("nothing of one folder is written into the next", async () => {
   const written = [];
   await having("setSetting", () => async (_, key) => void written.push(key), async () => {

@@ -23,12 +23,12 @@ const SHEET = "section:not(section section)";
 const count = (selector) => page.locator(selector).count();
 const allow = (...ids) => page.evaluate(async (ids) => { for (const id of ids) await minna.allow(id, "1"); }, ids);
 const stop = (id) => page.evaluate((id) => minna.stop(id), id);
-/** Every element in the window, and its text. In which order attributes were set says nothing. */
+/** Every element in the window, and its text. In which order attributes were set says nothing, nor whether what is hidden was a tab stop. */
 const html = async () => {
   await page.waitForTimeout(500); // sheets measure themselves, and glide when they have
   return page.evaluate(() => {
     const app = document.querySelector("#app");
-    const all = [...app.querySelectorAll("*")].map((e) => e.tagName + [...e.attributes].map((a) => ` ${a.name}="${a.value}"`).sort().join(""));
+    const all = [...app.querySelectorAll("*")].map((e) => e.tagName + [...e.attributes].filter((a) => a.name !== "tabindex" || !e.hidden).map((a) => ` ${a.name}="${a.value}"`).sort().join(""));
     return `${all.join("\n")}\n${app.textContent}`;
   });
 };
@@ -114,7 +114,7 @@ test("two plugins with the same thing: the newest, unless a person has chosen", 
   await settled();
   assert.equal(await count(".atlas"), 1, "the next in line");
   await stop("atlas");
-  await page.evaluate(() => minna.undo());
+  await page.evaluate(async () => { await minna.undo(); minna.app.message = null; });
   await settled();
   assert.equal((await html()).replace(/ (disabled|title)="[^"]*"/g, ""), before.replace(/ (disabled|title)="[^"]*"/g, ""));
 });

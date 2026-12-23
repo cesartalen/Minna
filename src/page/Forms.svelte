@@ -1,14 +1,12 @@
 <script lang="ts">
-  import { MediaQuery } from "svelte/reactivity";
   import { list } from "../registry.svelte.ts";
   import type { Sheet } from "../types.ts";
   import Mini from "./Mini.svelte";
-  import { change } from "./open.svelte.ts";
+  import { change, narrow } from "./open.svelte.ts";
   import { fits, formOf, partOf } from "./sheets.ts";
 
   /** The same part in every form that suits it. */
   let { sheet, close }: { sheet: Sheet; close: () => void } = $props();
-  const narrow = new MediaQuery("max-width: 760px");
   const width = $derived(narrow.current ? Math.floor((innerWidth - 56) / 2) : 156);
   const now = $derived(formOf(sheet)?.id);
   const suggested = $derived(partOf(sheet)?.form);

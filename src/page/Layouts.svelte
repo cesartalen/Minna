@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "../Icon.svelte";
   import { run } from "../registry.svelte.ts";
   import { openPage } from "../state.svelte.ts";
   import Map from "./Map.svelte";
@@ -15,5 +16,5 @@
       <button aria-label={name} title={name} onclick={() => run("lay", name)}><Map root={make(all)} /></button>
     {/each}
   </div>
-  <button class="mi" onclick={() => run("even")}><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM8 3.5v9" /></svg><span>Make all the same size</span></button>
+  <button class="mi" onclick={() => run("even")}><Icon of="same" /><span>Make all the same size</span></button>
 {/if}

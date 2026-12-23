@@ -1,5 +1,5 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
-import { app, step, trouble } from "./state.svelte.ts";
+import { app, keep, step, trouble } from "./state.svelte.ts";
 
 /**
  * What is fetched when somebody first reads it. `get` gives undefined until it is here, and then all that read it run again.
@@ -43,7 +43,7 @@ class Fetched<T> {
         this.#have = have;
         this.#wait = 1000;
       } catch (e) {
-        trouble(e);
+        if (this.#wait === 1000) trouble(e); // said once, until it works again
         // Asked again, more and more seldom, by whatever still shows it.
         setTimeout(() => this.stale(keys.filter((key, j) => asked[j] && this.#asked.get(key) === asked[j])), (this.#wait *= 2) / 2);
       }
@@ -234,6 +234,7 @@ export const changes = {
 /** Fills `notes` and follows the folder from then on. */
 export async function open(plugins: () => void) {
   let seq = -1;
+  let back = false;
   const early: Changed[] = [];
   const apply = (c: Changed) => {
     if (c.seq <= seq) return;
@@ -243,11 +244,14 @@ export async function open(plugins: () => void) {
   };
   core.on("changed", (c) => (seq < 0 ? early.push(c) : apply(c)));
   core.on("status", (s) => {
+    back = s.phase !== "away";
+    if (back && app.halted?.code === "folder") location.reload(); // nothing of it was read
+    else if (back && notes.status.phase === "away") void keep();
     notes.status = s;
-    if (app.halted?.code === "folder" && s.phase !== "away") location.reload(); // it is back, and nothing of it was read
   });
   core.on("trouble", trouble);
   const start = await core.start();
+  if (back && start.status.phase === "away") location.reload(); // it came back while that was on its way
   notes.open(start);
   seq = start.seq;
   early.forEach(apply);
