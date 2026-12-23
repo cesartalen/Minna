@@ -399,7 +399,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const at = (o: number) => cut(rs, o, o + 1)[0];
     const [near, last] = to > from ? [at(from), at(to - 1)] : [from ? at(from - 1) : undefined, at(from)];
     const m: Partial<Run> = next ?? { b: near?.b, i: near?.i, s: near?.s };
-    for (const k of ["a", "w", "c"] as const) if (near?.[k] && near[k] === last?.[k]) m[k] = near[k];
+    const accent = to === from && /^\p{M}/u.test(letters(some)); // belongs to the letter before it
+    for (const k of ["a", "w", "c"] as const) if (near?.[k] && (near[k] === last?.[k] || accent)) m[k] = near[k];
     next = null;
     return [...cut(rs, 0, from), ...some.map((r) => ({ ...m, ...r })), ...cut(rs, to)];
   }

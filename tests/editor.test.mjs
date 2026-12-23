@@ -455,6 +455,12 @@ check("a letter that cannot be seen is taken away too, and the name of a picture
   await type("x");
   await same("![a](b.png)x\n");
 });
+check("an accent stays with its letter, also at the end of code", async () => {
+  await mount("x `a`\n");
+  await caret("a|");
+  await type("\u030a");
+  await same("x `a\u030a`\n");
+});
 check("a chosen space is not bold", async () => {
   await mount("a b\n");
   await caret("a|");
