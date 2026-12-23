@@ -16,7 +16,7 @@
     readonly: "Nothing can be written in that folder. Choose another one.",
     missing: "That folder is not there any more. Choose another one.",
   };
-  const found = $derived(look && `${count(look.notes, "note").replace(/^\d+/, (n) => Number(n).toLocaleString("en-GB"))}${look.more ? " or more" : ""}`);
+  const found = $derived(look && `${count(look.notes, "note")}${look.more ? " or more" : ""}`);
 
   async function pick() {
     try {
@@ -86,6 +86,7 @@
   .found { margin-top: 14px; padding: 14px 16px; border-radius: 6px; background: var(--soft); }
   [role="alert"] { margin-top: 14px; padding: 12px 16px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); }
   .row2 { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  section .found { margin-top: 26px; }
   section .row2 { margin-top: 26px; }
   ul { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 8px; color: var(--sub); }
   li { display: flex; align-items: center; gap: 12px; }

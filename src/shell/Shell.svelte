@@ -1,5 +1,7 @@
 <script lang="ts">
   import { notes } from "../notes.svelte.ts";
+  import { focus, opened } from "../page/open.svelte.ts";
+  import { leaves } from "../page/tree.ts";
   import Slot from "../Slot.svelte";
   import { openPage } from "../state.svelte.ts";
   import Folder from "./Folder.svelte";
@@ -10,10 +12,17 @@
   const page = $derived(openPage());
   let stage = $state<HTMLElement>();
 
-
+  /** To the first sheet, or to the page itself when it has none. */
+  function skip() {
+    const first = leaves(page.root)[0];
+    if (first) void focus(first.id);
+    else stage?.focus();
+  }
   /** Escape ends the search or closes the panel, wherever the hand is. After that it is the page's own. */
   function onkeydown(e: KeyboardEvent) {
     if (e.key !== "Escape" || e.defaultPrevented || (e.target as Element).closest("main :is(input, textarea, [contenteditable])")) return;
+    // A note that was opened from the search closes before the search does.
+    if (opened().beside && !(e.target as Element).closest("aside")) return;
     if (shell.finding) shell.leave();
     else if (shell.yours) shell.yours = false;
     else if (shell.over) shell.over = false;
@@ -28,12 +37,12 @@
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="shell" {onkeydown}>
-    <button class="skip btn" onclick={() => stage?.focus()}>Skip to page</button>
+    <button class="skip btn" onclick={skip}>Skip to page</button>
     <Slot kind="piece" id="column" />
     <main>
       <Slot kind="piece" id="bar" />
       <Notice />
-      <div class="stage" tabindex="-1" bind:this={stage}>
+      <div class="place" tabindex="-1" bind:this={stage}>
         <Slot kind="layout" id={[shell.phone ? "tidy" : page.layout, "tidy"]} props={{ page }} />
       </div>
       {#if shell.phone}<Phone />{/if}
@@ -44,10 +53,10 @@
 
 <style>
   .shell { position: relative; display: grid; grid-template: minmax(0, 1fr) / auto minmax(0, 1fr) auto; min-height: 0; }
-  main { grid-column: 2; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: var(--bg); }
-  .stage { grid-row: 3; min-width: 0; min-height: 0; }
-  .stage:focus-visible { outline: 0; }
-  .first { grid-column: auto; grid-template-rows: none; overflow: auto; background: var(--col); }
+  main { grid-column: 2; display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--bg); }
+  .place { grid-row: 3; min-width: 0; min-height: 0; }
+  .place:focus-visible { outline: 0; }
+  .first { grid-column: auto; grid-template: none; overflow: auto; background: var(--col); }
   .skip { position: absolute; z-index: 40; left: 12px; top: 10px; }
   .skip:not(:focus-visible) { opacity: 0; pointer-events: none; }
 </style>

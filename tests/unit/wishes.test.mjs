@@ -15,8 +15,8 @@ async function world(page = pages[0]) {
   return {
     page, name: page.name, pages, parts: parts.list, size: [1200, 740],
     titles: notes.map((note) => ({ plain: plain(note.title), note })),
-    look: { size: 1 }, looks: [{ id: "clear", title: "Clear" }, { id: "ink", title: "Ink" }],
-    asides: [{ id: "night", title: "Last night" }, { id: "index", title: "Every word" }],
+    look: { size: 1, dense: 1 }, looks: [{ id: "clear", title: "Clear" }, { id: "ink", title: "Ink" }],
+    asides: [{ id: "night", title: "Last night" }, { id: "index", title: "Every word" }, { id: "quiz", title: "Five questions" }],
     gather: (word) => known.get(word),
     note: (id) => notes.find((n) => n.id === id),
     partOf,
@@ -37,7 +37,7 @@ async function ask(words, page) {
 }
 const shape = (n) => (n.t === "leaf" ? n.tabs.map((s) => s.part ?? s.note ?? s.form).join("+") : `${n.t}(${n.kids.map(shape).join(" ")})`);
 const said = async (words, page) => (await ask(words, page))?.say;
-const does = (w) => !!w && Object.keys(w).some((k) => !["say", "button"].includes(k));
+const does = (w) => !!w && Object.keys(w).some((k) => !["say", "button", "mild"].includes(k));
 
 test("one thing beside, above or along another", async () => {
   const beside = await ask("diary beside italian");
@@ -51,14 +51,14 @@ test("one thing beside, above or along another", async () => {
 });
 
 test("what is not there is named", async () => {
-  assert.equal(await said("diary beside xyzzy"), "There is nothing called “xyzzy” here.");
+  assert.equal(await said("diary beside xyzzy"), "Nothing here is called “xyzzy”. Start a part for it?");
   const lisbon = pages[1];
   const add = await ask("make the house bigger", lisbon);
-  assert.equal(add.say, "The house is not on Back to Lisbon. Add it?");
+  assert.equal(add.say, "The house is not on this page. Add it?");
   assert.equal(add.button, "Add it");
   assert.match(shape(add.root), /house/);
-  assert.match(await said("swap diary and italian", lisbon), /^Italian is not on Back to Lisbon/);
-  assert.equal(await said("make the diary bigger", { ...lisbon, root: { t: "leaf", id: "a", on: 0, tabs: [{ id: "a", part: "diary" }] } }), "Diary already fills Back to Lisbon.");
+  assert.match(await said("swap diary and italian", lisbon), /^Italian is not on this page/);
+  assert.equal(await said("make the diary bigger", { ...lisbon, root: { t: "leaf", id: "a", on: 0, tabs: [{ id: "a", part: "diary" }] } }), "Diary has the whole page already.");
   assert.equal(await said("show the house as a newspaper"), "The house has too little in it to be shown as a newspaper.");
   assert.match(await said("move the piano please"), /not understood/);
 });
@@ -70,7 +70,7 @@ test("opening, adding, taking away", async () => {
   assert.equal((await ask("open last night")).go, "form:night");
   assert.match(shape((await ask("add boiler service")).root), /Boiler service/);
   assert.equal((await ask("only news")).run[0], "fill");
-  assert.equal(await said("add news"), "News is on Today already.");
+  assert.equal(await said("add news"), "News is here already. Show where?");
   assert.equal(shape((await ask("remove news")).root), "row(diary col(italian house rest))");
   assert.equal((await ask("delete boiler service")).remove, "The house/Boiler service");
   const draft = { pages };
@@ -119,6 +119,37 @@ test("names", async () => {
   assert.equal(draft.pages[0].name, "Morning");
   assert.deepEqual((await ask("rename boiler service to heating")).run, ["open", "The house/Boiler service"]);
   assert.deepEqual((await ask("write a note about bread")).run, ["write", "Bread"]);
+});
+
+test("honest answers, and names as they were written", async () => {
+  const kites = await ask("open Kites");
+  assert.deepEqual([kites.mild, kites.go, kites.button], [true, "part:kites", "Start the part"]);
+  assert.match(await said("open caffeine"), /^There is no note called Caffeine. Make a part/);
+  assert.deepEqual((await ask("show me the diary")).run, ["put", "part:diary"]);
+  assert.equal(await said("add caffeine"), "Add everything about Caffeine to this page");
+  assert.equal(await said("delete the part news"), "News is a part of your folder, so it stays. You can take it off a page.");
+  assert.equal((await ask("delete the note boiler service")).remove, "The house/Boiler service");
+  assert.match(await said("delete caffeine"), /nothing to remove/);
+  assert.deepEqual((await ask("make a page for McCartney")).page.name, "McCartney");
+  assert.deepEqual((await ask("remember to call Dr Berg")).run, ["write", "Call Dr Berg"]);
+  assert.deepEqual((await ask("quiz me on italian")).run, ["quiz", "italian"]);
+  const draft = { look: { size: 1, dense: 1, hue: 262, ink: true }, column: true };
+  for (const words of ["make it green", "more space", "hide the column"]) (await ask(words)).edit(draft);
+  assert.deepEqual(draft, { look: { size: 1, dense: 2, hue: 158, ink: false }, column: false });
+  assert.deepEqual((await ask("change my colours")).run, ["yours"]);
+});
+
+test("a wall stays a wall", async () => {
+  const free = { ...pages[0], layout: "free", data: { free: { at: { news: { x: 0, y: 0, w: 400, h: 400, z: 1 }, diary: { x: 500, y: 0, w: 300, h: 300, z: 2 } }, areas: [] } } };
+  const after = async (words) => {
+    const draft = structuredClone({ pages: [free] });
+    (await ask(words, free)).edit(draft);
+    return draft.pages[0];
+  };
+  assert.equal((await after("make news bigger")).data.free.at.news.w, 500);
+  assert.deepEqual((await after("swap news and diary")).data.free.at.news, { x: 500, y: 0, w: 400, h: 400, z: 1 });
+  assert.match(shape((await after("add boiler service")).root), /Boiler service/);
+  assert.match(await said("diary beside italian", free), /and make the page tidy$/);
 });
 
 test("ordinary words are for searching", async () => {

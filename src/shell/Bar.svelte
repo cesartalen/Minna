@@ -37,7 +37,7 @@
   {#if back && shell.phone}<button class="tool sq" aria-label="Back" onclick={() => run("back")}><Icon of="left" /></button>{/if}
   {#if !app.arrangement.column && !shell.finding && !shell.phone}<button class="tool sq" title="Show the column" aria-label="Show the column" onclick={() => run("column")}><Icon of="column" /></button>{/if}
   {#if named}
-    <div class="title"><input bind:this={title} value={name} aria-label="Name of this page" title="Click to rename" spellcheck="false" autocomplete="off" onblur={done} {onkeydown} /></div>
+    <div class="title"><input id="page-name" bind:this={title} value={name} aria-label="Name of this page" title="Click to rename" spellcheck="false" autocomplete="off" onblur={done} {onkeydown} /></div>
   {:else}<h1>{name}</h1>{/if}
   {#if page.id === "today"}<span class="date">{date(today(), { weekday: "long", day: "numeric", month: "long" })}</span>{/if}
   {#if app.pick}<Picked pick={app.pick} />{:else}<div class="jot"><Slot kind="piece" id="jot" /></div>{/if}
@@ -92,6 +92,7 @@
   .bar > :global(.add) { margin: 0 2px 0 4px; padding: 0 12px 0 9px; background: var(--ink); color: var(--bg); font-weight: 600; }
   .bar > :global(.add:hover), .bar > :global(.add[aria-expanded="true"]) { background: var(--ink); opacity: .86; }
   .picked :is(.date, .seg) { display: none; }
+  @container bar (max-width: 820px) { .date { display: none; } }
   @media (max-width: 1180px) { .date { display: none; } .jot { margin: 0 8px; } }
   @media (max-width: 760px) {
     .bar { height: 54px; padding: 0 6px 0 var(--p); gap: 0; border: 0; background: var(--col); }
