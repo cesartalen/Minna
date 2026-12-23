@@ -312,6 +312,8 @@
 
   /* While something is pulled, what has not been set anew yet follows its frame as a picture of itself. */
   :global(:not(.still)) > section .body { scale: none !important; }
+  /* As a layer of its own it is stretched, not drawn anew in each frame, which takes ten times as long. */
+  :global(.still) > section .body { will-change: scale; }
   .body { contain: strict; transform-origin: 0 0; font-family: var(--face); font-stretch: var(--wide); }
 
   @media (max-width: 760px) {
