@@ -140,3 +140,22 @@ test("what a plugin has told about questions goes when it goes", () => {
   assert.deepEqual(questions.known, { b: 0.2, c: 0 });
   questions.know(null, "two");
 });
+
+test("undo says what was undone, unless something could not be", async () => {
+  change("Another hue", (draft) => void (draft.look.hue = 77));
+  app.message = null;
+  await undo();
+  assert.equal(app.message.text, "Undone: Another hue");
+  await redo();
+  assert.equal(app.message.text, "Done again: Another hue");
+  await undo();
+});
+
+test("the notes of a part are those its folders hold, also a new one", async () => {
+  const house = notes.of("house");
+  assert.ok(house.length > 1);
+  assert.deepEqual(house, notes.all.filter((n) => notes.partOf(n)?.id === "house"));
+  const { id } = await notes.create("# A new hinge", "The house");
+  assert.ok(notes.of("house").some((n) => n.id === id));
+  await undo();
+});

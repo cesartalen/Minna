@@ -13,7 +13,7 @@ export function arrows(el: HTMLElement) {
   // Also when something new has come: that is no stop of its own, and does not take the place one had reached.
   const start = () => {
     const some = all();
-    const chosen = some.find((e) => e.matches("[aria-current], [aria-pressed=true], [aria-checked=true]"));
+    const chosen = some.find((e) => e.matches("[aria-current], [aria-pressed=true], [aria-checked=true], [aria-selected=true]"));
     stop(some.find((e) => e === document.activeElement) ?? chosen ?? some.find((e) => e === on) ?? some[0]);
   };
   function nearest(from: HTMLElement, key: string) {

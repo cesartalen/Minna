@@ -200,7 +200,10 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
     app.arrangement = s.was;
   }
   if (s.page && s.page !== app.page) go(s.page);
-  if (back.was || back.changes) app[to] = [...app[to], back];
+  if (back.was || back.changes) {
+    app[to] = [...app[to], back];
+    if (!app.message) say(`${to === "undone" ? "Undone" : "Done again"}: ${s.say}`);
+  }
   keepSoon();
 }
 // One at a time: undoing in files takes a moment, and the next may build on it.

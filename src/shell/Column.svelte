@@ -38,7 +38,7 @@
       </ul>
       <div class="foot" role="group" aria-label="Other things" {@attach arrows}>
         {#each asides() as { id, title } (id)}
-          <button data-drag="form:{id}" aria-current={app.page === `form:${id}` ? "page" : undefined} onclick={() => visit(`form:${id}`)}>{title}{id === "index" ? ", A to Z" : ""}</button>
+          <button data-drag="form:{id}" aria-current={app.page === `form:${id}` ? "page" : undefined} onclick={() => visit(`form:${id}`)}>{title}</button>
         {/each}
         <button aria-expanded={shell.yours} onclick={() => run("yours")}>Make it yours</button>
         <button onclick={() => run("settings")}>Settings</button>

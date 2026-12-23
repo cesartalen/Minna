@@ -1,5 +1,5 @@
 import { tick } from "svelte";
-import { SvelteSet } from "svelte/reactivity";
+import { MediaQuery, SvelteSet } from "svelte/reactivity";
 import type { Json, NoteId } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { run } from "../registry.svelte.ts";
@@ -26,9 +26,15 @@ export interface Open {
 }
 export function opened(): Open {
   const open = app.remembered.open as unknown as Open | undefined;
-  return open?.page === openPage().id ? open : { page: openPage().id };
+  const { id, root } = openPage();
+  if (open?.page !== id) return { page: id };
+  // It may have been undone, or taken away from elsewhere.
+  return open.fill && !tree.find(root, open.fill) ? { ...open, fill: undefined } : open;
 }
-const set = (open: Partial<Open>) => remember("open", { ...opened(), ...open } as unknown as Json);
+export function set(open: Partial<Open>) {
+  const next = { ...opened(), ...open };
+  remember("open", next.beside ? (next as unknown as Json) : next.fill ? { page: next.page, fill: next.fill } : null);
+}
 
 class Stage {
   /** The room the tidy page has. */
@@ -40,10 +46,17 @@ class Stage {
 }
 export const stage = new Stage();
 
-export const phone = () => matchMedia("(max-width: 760px)").matches;
+/** A phone, where one sheet shows at a time. */
+export const narrow = new MediaQuery("max-width: 760px");
+export const calm = new MediaQuery("prefers-reduced-motion: reduce");
 export const frame = (id: string) => document.querySelector<HTMLElement>(`[data-leaf="${CSS.escape(id)}"]`);
+/** Goes to a sheet, which has to be seen: what fills or covers the page makes way. */
 export async function focus(id: string | undefined) {
   await tick();
+  if (id && frame(id)?.closest("[inert]")) {
+    remember("open", null);
+    await tick();
+  }
   if (id) frame(id)?.querySelector<HTMLElement>("[data-drag]")?.focus({ preventScroll: true });
 }
 export function flash(id: string) {
@@ -65,7 +78,7 @@ export function openNote(id: NoteId) {
   const { beside, trail = [] } = opened();
   const before = beside && tree.shown(beside).note;
   const there = tree.leaves(openPage().root).find((l) => l.tabs.some((s) => s.note === note.id && s.form === "note"));
-  if (there && !(phone() && before)) {
+  if (there && !(narrow.current && before)) {
     show(there, there.tabs.findIndex((s) => s.note === note.id && s.form === "note"));
     void focus(there.id);
     return flash(there.id);
@@ -78,9 +91,8 @@ export function openNote(id: NoteId) {
   void focus(next.id);
 }
 export function closeNote() {
-  const { beside, fill } = opened();
-  if (!beside) return;
-  remember("open", fill ? { page: app.page, fill } : null);
+  if (!opened().beside) return;
+  set({ beside: undefined });
   void tick().then(() => {
     const { element, note } = origin ?? {};
     const back = element?.isConnected ? element : note && document.querySelector(`[data-note="${CSS.escape(note)}"]`);
@@ -130,9 +142,8 @@ export function fill(id = here()) {
   void focus(id);
 }
 function unfill() {
-  const { fill, beside } = opened();
-  if (beside) set({ fill: undefined });
-  else remember("open", null);
+  const { fill } = opened();
+  set({ fill: undefined });
   void focus(fill);
 }
 /** Which of several sheets in one place shows. */
@@ -176,6 +187,7 @@ export function put(arg: string | Put) {
   if (opened().fill) unfill();
   if (had && (!side || had.leaf.id === beside)) {
     show(had.leaf, had.leaf.tabs.indexOf(had.sheet));
+    void focus(had.leaf.id);
     return flash(had.leaf.id);
   }
   const alone = had?.leaf.tabs.length === 1;
@@ -203,7 +215,9 @@ const tidy = () => openPage().layout === "tidy";
 /** The place a step takes a sheet to, or null when it is there already. */
 export const stepped = (id: string, side: Side) => {
   const { root } = openPage();
-  return root && tidy() ? tree.step(root, places(), id, side) : null;
+  if (!root || !tidy()) return null;
+  // Where they lie in the page itself: one of them may fill it now, or some be only their headings.
+  return tree.step(root, narrow.current ? places() : tree.layout(root, ...stage.size, least).at, id, side);
 };
 export function step(id: string, side: Side) {
   const to = stepped(id, side);
@@ -218,14 +232,15 @@ export function look(side: Side) {
   const beside = opened().beside?.id;
   if (!id) return void focus(first);
   if (id === beside) return void (side === "left" && focus(first));
-  void focus(tree.next(places(), id, side) ?? (side === "right" && beside ? beside : id));
+  const seen = Object.fromEntries(Object.entries(places()).filter(([id]) => !frame(id)!.closest("[inert]")));
+  void focus(tree.next(seen, id, side) ?? (side === "right" && beside ? beside : id));
 }
 export const even = () => tidy() && changePage("Making all the same size", (p) => void (p.root = tree.even(p.root)));
 /** Wider, narrower, taller or lower. */
 export function size(side: Side) {
   const id = here();
   const { root } = openPage();
-  if (!id || !root || !tidy() || opened().fill) return;
+  if (!id || !root || !tidy() || opened().fill || app.pick?.only) return;
   const found = tree.borderOf(root, tree.layout(root, ...stage.size, least).borders, id, side === "left" || side === "right" ? "x" : "y");
   if (!found) return;
   const by = (side === "right" || side === "bottom" ? 32 : -32) * found.way;

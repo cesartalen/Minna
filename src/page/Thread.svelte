@@ -1,9 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { MediaQuery } from "svelte/reactivity";
   import { app, openPage } from "../state.svelte.ts";
   import { lits, whereIs } from "./answers.ts";
   import { drag } from "./drag.svelte.ts";
+  import { calm, narrow } from "./open.svelte.ts";
   import { bend, routes } from "./thread.ts";
   import { leaves, type Rect } from "./tree.ts";
 
@@ -16,8 +16,6 @@
   interface Line { d: string; end?: Point; strong?: boolean }
   let lines = $state.raw<Line[]>([]);
   let svg: SVGSVGElement;
-  const calm = new MediaQuery("prefers-reduced-motion: reduce");
-  const narrow = new MediaQuery("max-width: 760px");
 
   const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
   /** What was pressed to choose it. */
@@ -41,6 +39,9 @@
       const y = Math.round(clamp(b.top - top + Math.min(b.height / 2, 18), r.y + 6, r.y + r.h - 6));
       if (x - r.x < 52) return { at: [r.x, y], to: [Math.max(x - 5, r.x + 7), y] };
       if (r.x + r.w - X < 40) return { at: [r.x + r.w + 1, y], to: [Math.min(X + 5, r.x + r.w - 7), y] };
+      // From a line of time it goes along the line.
+      const axis = e!.closest(".axis")?.getBoundingClientRect();
+      if (axis) return { at: [r.x, Math.round(axis.top - top + 1)], to: [Math.round((x + X) / 2), Math.round(axis.top - top + 1)] };
       return { at: [r.x, y] };
     };
     if (!source?.isConnected || !own.contains(source)) source = own.querySelector(`[data-note="${CSS.escape(pick.notes[0] ?? "")}"]`);
@@ -69,7 +70,7 @@
     }
     const ways = routes(Object.values(rects), from.at, ends.map((e) => e.at));
     lines = [
-      ...(ends.length && from.to ? [{ d: `M${from.to}L${near(from.at)}`, end: from.to, strong: strong(own) }] : []),
+      ...(ends.length ? [from.to ? { d: `M${from.to}L${near(from.at)}`, end: from.to, strong: strong(own) } : { d: "", end: near(from.at) }] : []),
       ...ways.flatMap((way, i): Line[] => {
         const { at, to, strong } = ends[i]!;
         if (!way) return [];
