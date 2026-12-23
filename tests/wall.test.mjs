@@ -234,13 +234,17 @@ test("something from elsewhere lands where it is let go of, or in a free spot in
   const stage = await page.getByRole("group", { name: "The wall" }).boundingBox();
   const b = await box(id);
   assert.ok(b.x >= stage.x && b.y >= stage.y && b.x + b.w <= stage.x + stage.width, "brought into sight");
-  // A row in a list is a note that can be pulled out.
-  await tool("See all").click();
-  await page.waitForTimeout(1200);
-  const row = sheet("news").locator("[data-note]").first();
-  const r = await row.boundingBox();
+});
+
+test("a note is pulled out of a sheet and lies where it was let go of", async () => {
+  const r = await sheet("news").locator("[data-note]").first().boundingBox();
   await drag([r.x + 40, r.y + 10], [160, 200], { hold: () => page.getByText("anywhere on the wall").waitFor() });
-  assert.equal(Object.keys((await free()).at).length, 7);
+  const { at } = await free();
+  assert.equal(Object.keys(at).length, 6);
+  const id = Object.keys(at).find((id) => !["news", "diary", "italian", "house", "rest"].includes(id));
+  // The view was at the wall's corner. An edge may have caught a line.
+  const stage = await page.getByRole("group", { name: "The wall" }).boundingBox();
+  assert.ok(Math.abs(at[id].x - (r.x + 80 - stage.x)) < 8 && Math.abs(at[id].y - (r.y + 186 - stage.y)) < 8, JSON.stringify([r, stage, at[id]]));
 });
 
 test("the keyboard moves, sizes, zooms and names, and many presses are one step", async () => {

@@ -625,7 +625,8 @@
   .pans, .pans :global(*) { cursor: grabbing; }
   .placing, .placing :global(*) { cursor: crosshair !important; }
   .empty { position: absolute; inset: 0; overflow: auto; cursor: default; }
-  .layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  /* A picture of its own, so that zooming only scales it. At rest its scale is 1, and the letters are sharp. */
+  .layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
   .layer > :global([data-leaf]) { border-radius: 3px; cursor: default; box-shadow: 0 0 0 1px var(--line), 0 1px 2px #0a14280f, 0 10px 26px -12px #0a142838; }
 
   .area { position: absolute; left: 0; top: 0; z-index: 0; border-radius: 0 6px 6px; background: color-mix(in srgb, var(--blue) 7%, var(--wall)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--blue) 45%, var(--wall)); touch-action: none; }
