@@ -25,7 +25,7 @@ const ZOOM: Size = [0.15, 2];
 const clamp = (v: number, from: number, to: number) => Math.max(from, Math.min(to, v));
 const middle = (r: Rect) => [r.x + r.w / 2, r.y + r.h / 2] as const;
 const inside = (r: Rect, [x, y]: readonly [number, number]) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h;
-const apart = (a: Rect, b: Rect, gap: number) => a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y;
+export const apart = (a: Rect, b: Rect, gap: number) => a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y;
 export const grown = (r: Rect, by: number, top = by): Rect => ({ x: r.x - by, y: r.y - top, w: r.w + 2 * by, h: r.h + by + top });
 /** With the name on top. */
 export const whole = (a: Area): Rect => ({ x: a.x, y: a.y - TAB, w: a.w, h: a.h + TAB });
