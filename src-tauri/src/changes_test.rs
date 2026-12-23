@@ -341,7 +341,13 @@ fn names_that_are_taken() {
     b.write("x/a 2.md", "third");
     let r = undo_all(&mut core, &[&change]);
     assert_eq!(r.refused, []);
-    assert_eq!(r.done[0].note, "x/a 3", "{:?} {:?}", folder(&core), history(&core.db, "x/a"));
+    assert_eq!(
+        r.done[0].note,
+        "x/a 3",
+        "{:?} {:?}",
+        folder(&core),
+        history(&core.db, "x/a")
+    );
     assert_eq!(b.read("x/a 3.md").as_deref(), Some("old"));
     assert!(
         b.read("x/a.md").unwrap().contains('a') && b.read("x/a 2.md").as_deref() == Some("third")
@@ -453,12 +459,41 @@ fn reviews_follow_a_note_that_was_moved_and_put_back() {
     assert_eq!(ids(&core), first);
     let id = list(&core)[0].id.clone();
     let r = undo_all(&mut core, &[&id]);
-    let mut q = core.db.prepare("SELECT id||' '||note||' '||gone||' '||info FROM question").unwrap();
-    let all: Vec<String> = q.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
-    drop(q);
-    assert_eq!(ids(&core), first, "{all:?}");
+    assert_eq!(ids(&core), first);
+    assert_eq!(core.names.resolve("b/v").unwrap(), "a/w");
+    // What the agent wrote can still be found.
+    let old = history(&core.db, "a/w").unwrap();
+    assert!(old.iter().any(|v| {
+        version_text(&core.db, v.version)
+            .unwrap()
+            .contains("gist: g")
+    }));
     undo_all(&mut core, &[&r.done[0].by]);
     assert_eq!(ids(&core), first);
+    assert_eq!(core.names.resolve("a/w").unwrap(), "b/v");
+}
+
+#[test]
+fn half_an_undo_is_none() {
+    let text = "A line that is long enough to be counted.\n\nAnother line that is long enough.\n";
+    let (b, mut core) = bench("half", &[("a.md", text)]);
+    b.take_out("a.md");
+    b.write("b.md", format!("---\ngist: g\n---\n{text}"));
+    core.look_now().unwrap();
+    let id = list(&core)[0].id.clone();
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut hold = std::fs::OpenOptions::new();
+    let hold = hold
+        .read(true)
+        .share_mode(1)
+        .open(b.root().join("b.md"))
+        .unwrap();
+    let r = undo_all(&mut core, &[&id]);
+    assert_eq!((r.done.len(), r.refused[0].why.as_str()), (0, "busy"));
+    assert!(b.read("a.md").is_none() && b.read("b.md").is_some());
+    drop(hold);
+    assert_eq!(undo_all(&mut core, &[&id]).refused, []);
+    assert!(b.read("a.md").is_some() && b.read("b.md").is_none());
 }
 
 #[test]

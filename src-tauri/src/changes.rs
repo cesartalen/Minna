@@ -502,25 +502,12 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
             return Ok(());
         }
     }
-    // First those that go, so that their names are free for those that come back.
-    free.sort_by_key(|p| (!p.before.gone, p.note != main));
-    let goer = free
-        .iter()
-        .find(|p| p.before.gone && !p.after.gone)
-        .map(|p| p.note);
+    // First those that come back: if one cannot, nothing has been taken away.
+    free.retain(|p| !(p.before.gone && p.after.gone));
+    free.sort_by_key(|p| (p.before.gone, p.note != main));
     let mut first: Option<i64> = None;
+    let mut done_parts: Vec<i64> = vec![];
     for p in &free {
-        if p.before.gone && p.after.gone {
-            continue;
-        }
-        let comes = !p.before.gone && p.after.gone;
-        if let (true, Some(goer)) = (comes, goer) {
-            // Two notes that were one: the questions, with their reviews, go along.
-            core.db.execute(
-                "UPDATE question SET note=? WHERE note=? AND gone=1",
-                [p.note, goer],
-            )?;
-        }
         let mut to = p.before.clone();
         let mut n = 1;
         let result = loop {
@@ -533,7 +520,7 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
                 undoes: Some(change),
             };
             match core.put(put) {
-                Ok(Outcome::Taken) if comes && n < 1000 => {
+                Ok(Outcome::Taken) if p.after.gone && n < 1000 => {
                     n += 1;
                     let old = names::id(&p.before.path);
                     let ending = &p.before.path[old.len()..];
@@ -545,6 +532,7 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
         let why = match result {
             Ok(Outcome::Done(version)) => {
                 first = first.or(Some(core.change_of(version)?));
+                done_parts.push(p.note);
                 continue;
             }
             Ok(Outcome::Taken) => "taken",
@@ -554,22 +542,35 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
         };
         if needed(p) {
             let now = state(&core.db, p.note)?;
-            let refused = refusal(change, &id, why, Some(&p.before), Some(&now));
-            out.refused.push(refused);
-            break;
+            let no = refusal(change, &id, why, Some(&p.before), Some(&now));
+            out.refused.push(no);
+            // Half a change undone is worse than none. What came back a moment ago is in the history.
+            if let (Some(first), [one]) = (first, &done_parts[..]) {
+                let (now, base) = core.state(*one)?;
+                let put = Put {
+                    note: Some(*one),
+                    base,
+                    to: &State { gone: true, ..now },
+                    author: Author::Undo,
+                    part_of: None,
+                    undoes: Some(first),
+                };
+                core.put(put)?;
+            }
+            return Ok(());
         }
     }
-    if let Some(by) = first
-        && out
-            .refused
-            .last()
-            .is_none_or(|r| r.change != change.to_string())
-    {
-        let back = free.iter().find(|p| needed(p) && !p.before.gone);
-        let note = back.map_or(main, |p| p.note);
-        let note = names::id(&state(&core.db, note)?.path).to_string();
-        out.done.push(done(by, &note));
+    let Some(by) = first else {
+        return Ok(());
+    };
+    let came = free.iter().find(|p| p.after.gone).map(|p| p.note);
+    let went = free.iter().find(|p| p.before.gone).map(|p| p.note);
+    if let (Some(came), Some(went)) = (came, went) {
+        // They are one note to a person: names, reviews and history go along.
+        core.within(|c| c.take_over(went, came))?;
     }
+    let note = state(&core.db, came.unwrap_or(main))?.path;
+    out.done.push(done(by, names::id(&note)));
     Ok(())
 }
 
@@ -642,3 +643,7 @@ pub fn version_text(db: &Connection, version: i64) -> R<String> {
 #[cfg(test)]
 #[path = "changes_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "random_test.rs"]
+mod random;

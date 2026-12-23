@@ -1,0 +1,363 @@
+//! A person, an agent, undo, restarts and crashes in any order. Whatever happens, no text that was once on the disk
+//! or sent by the person may be gone: it is in a file, in the history or among the texts that were kept.
+
+use super::*;
+use crate::{edit, notes::tests::Bench};
+use std::{fmt::Write, fs};
+
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 8) % n as u64) as usize
+    }
+    fn of<'a, T>(&mut self, all: &'a [T]) -> Option<&'a T> {
+        (!all.is_empty()).then(|| &all[self.below(all.len())])
+    }
+}
+
+const NAMES: [&str; 12] = [
+    "a",
+    "b",
+    "c",
+    "x/a",
+    "x/b",
+    "x/a 2",
+    "y/c",
+    "y/z/d",
+    "Å ö",
+    "inbox/e",
+    "x/B",
+    ".minna/index",
+];
+
+struct World {
+    bench: Bench,
+    r: Rng,
+    clock: i64,
+    count: usize,
+    /// Texts that must be found.
+    must: BTreeSet<Vec<u8>>,
+    /// The person's last text for a note, which the next in the same sitting may replace.
+    mine: HashMap<i64, Vec<u8>>,
+    log: String,
+}
+
+impl World {
+    fn text(&mut self) -> String {
+        self.count += 1;
+        let mut out = String::new();
+        if self.r.below(4) == 0 {
+            let _ = writeln!(out, "---\ngist: g{}\nnear: a, [[x/b]]\n---", self.count);
+        }
+        for i in 0..self.r.below(5) + 1 {
+            let _ = match self.r.below(5) {
+                0 => writeln!(out, "See [[{}]] and [it](b.md).", NAMES[self.r.below(12)]),
+                1 => writeln!(out, "- word {} :: ord {i}", self.r.below(9)),
+                2 => writeln!(out, "{}\r", "A long line å 😀 ".repeat(self.r.below(30))),
+                _ => writeln!(
+                    out,
+                    "A line that is long enough to count, {}.\n",
+                    self.r.below(40)
+                ),
+            };
+        }
+        out + &format!("{}", self.count)
+    }
+
+    /// An outside program's change to a text.
+    fn edited(&mut self, old: &str) -> String {
+        let mut lines: Vec<String> = old.split('\n').map(str::to_string).collect();
+        let at = self.r.below(lines.len());
+        self.count += 1;
+        match self.r.below(3) {
+            0 => lines[at] = format!("changed {}", self.count),
+            1 => lines.insert(at, format!("came {}", self.count)),
+            _ => lines.push(format!("last {}", self.count)),
+        }
+        lines.join("\n")
+    }
+
+    fn files(&self) -> Vec<(String, Vec<u8>)> {
+        let mut out = vec![];
+        let mut open = vec![self.bench.root()];
+        while let Some(dir) = open.pop() {
+            for e in fs::read_dir(dir).unwrap().flatten() {
+                let path = e.path();
+                let short = path
+                    .strip_prefix(self.bench.root())
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if path.is_dir() {
+                    if short != ".minna/tmp" {
+                        open.push(path);
+                    }
+                } else if short.ends_with(".md") {
+                    out.push((short, fs::read(path).unwrap()));
+                }
+            }
+        }
+        // The text for agents is the app's own and is written again at every start.
+        out.retain(|f| !f.0.ends_with("AGENTS.md"));
+        out.sort();
+        out
+    }
+
+    fn outside(&mut self) {
+        let files = self.files();
+        let name = format!("{}.md", NAMES[self.r.below(12)]);
+        let old = self.r.of(&files).cloned();
+        let free = !files.iter().any(|f| names::key(&f.0) == names::key(&name));
+        match (self.r.below(6), old) {
+            (0, Some((path, _))) => self.bench.take_out(&path),
+            (1, Some((path, _))) if free => self.bench.rename(&path, &name),
+            (2, Some((path, text))) if free => {
+                let text = self.edited(&String::from_utf8_lossy(&text));
+                self.bench.take_out(&path);
+                self.bench.write(&name, text);
+            }
+            (3 | 4, Some((path, text))) => {
+                let text = self.edited(&String::from_utf8_lossy(&text));
+                self.bench.write(&path, text);
+            }
+            _ => {
+                let text = self.text();
+                self.bench.write(&name, text);
+            }
+        }
+    }
+
+    fn person(&mut self, core: &mut Core) {
+        let mut all: Vec<(String, i64, i64)> = core
+            .files
+            .values()
+            .filter(|r| !r.path.ends_with("AGENTS.md"))
+            .map(|r| (names::id(&r.path).to_string(), r.id, r.head))
+            .collect();
+        all.sort();
+        let Some((id, note, head)) = self.r.of(&all).cloned() else {
+            let text = self.text();
+            self.must.insert(text.clone().into());
+            let _ = core.create("", &text);
+            return;
+        };
+        let what = self.r.below(8);
+        let result = match what {
+            0 => core.remove(&id, head).map(|_| ()),
+            1 => core.rename(&id, NAMES[self.r.below(12)]).map(|_| ()),
+            2 => {
+                let text = self.text();
+                let folder = ["", "inbox", "x"][self.r.below(3)];
+                core.create(folder, &text).map(|saved| {
+                    let (now, _) = core
+                        .state(core.files[&names::key(&names::path(&saved.id))].id)
+                        .unwrap();
+                    self.must.insert(now.content);
+                })
+            }
+            _ => {
+                let old = text(&core.state(note).unwrap().0);
+                let text = if self.r.below(4) == 0 {
+                    self.text()
+                } else {
+                    self.edited(&old)
+                };
+                // Sometimes the page is behind.
+                let base = if self.r.below(6) == 0 { head - 1 } else { head };
+                let had = self.mine.insert(note, text.clone().into());
+                self.must.insert(text.clone().into());
+                let result = core.write(&id, base, &text);
+                if matches!(&result, Ok(saved) if saved.ok)
+                    && let Some(had) = had
+                    && had != text.as_bytes()
+                {
+                    self.must.remove(&had);
+                }
+                result.map(|_| ())
+            }
+        };
+        let _ = writeln!(
+            self.log,
+            "person {what} {id}: {:?}",
+            result.map_err(|e| e.message)
+        );
+    }
+
+    fn undo(&mut self, core: &mut Core) {
+        let all = changes(&core.db, 0, None).unwrap().list;
+        let Some(one) = self.r.of(&all) else { return };
+        let id = one.undone.as_ref().unwrap_or(&one.id).clone();
+        core.look_now().unwrap();
+        self.see();
+        let was = self.files();
+        let answer = undo(core, std::slice::from_ref(&id)).unwrap();
+        let _ = writeln!(
+            self.log,
+            "undo {id} of {} {:?}: {answer:?}",
+            one.note, one.kind
+        );
+        if let ([], [done]) = (&answer.refused[..], &answer.done[..]) {
+            self.check(core);
+            if self.r.below(2) == 0 {
+                let again = undo(core, std::slice::from_ref(&done.by)).unwrap();
+                assert_eq!(again.refused, [], "{}", self.log);
+                assert_eq!(self.files(), was, "undone and redone\n{}", self.log);
+            }
+        } else {
+            assert_eq!(
+                self.files(),
+                was,
+                "refused, and yet something changed\n{}",
+                self.log
+            );
+        }
+    }
+
+    /// What is on the disk now must never be lost.
+    fn see(&mut self) {
+        for (_, text) in self.files() {
+            self.must.insert(text);
+        }
+    }
+
+    fn check(&mut self, core: &mut Core) {
+        core.look_now().unwrap();
+        let disk = self.files();
+        let mut known: Vec<(String, Vec<u8>)> = core
+            .files
+            .values()
+            .filter(|r| !r.path.ends_with("AGENTS.md"))
+            .map(|r| (r.path.clone(), core.state(r.id).unwrap().0.content))
+            .collect();
+        known.sort();
+        let short = |all: &[(String, Vec<u8>)]| -> Vec<(String, String)> {
+            all.iter()
+                .map(|f| (f.0.clone(), String::from_utf8_lossy(&f.1).into()))
+                .collect()
+        };
+        assert_eq!(
+            short(&disk),
+            short(&known),
+            "the core and the disk\n{}",
+            self.log
+        );
+
+        let mut found: HashSet<Vec<u8>> = disk.into_iter().map(|f| f.1).collect();
+        let list = |sql: &str| -> Vec<i64> {
+            let mut q = core.db.prepare(sql).unwrap();
+            q.query_map([], |r| r.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        for note in list("SELECT id FROM note") {
+            let state = state(&core.db, note).unwrap();
+            found.insert(state.content);
+            walk(&core.db, note, 0, |step| {
+                found.insert(step.before.content);
+                true
+            })
+            .unwrap();
+        }
+        let mut q = core.db.prepare("SELECT content FROM unsaved").unwrap();
+        found.extend(
+            q.query_map([], |r| r.get::<_, Vec<u8>>(0))
+                .unwrap()
+                .map(|r| r.unwrap()),
+        );
+        for text in &self.must {
+            assert!(
+                found.contains(text),
+                "lost: {:?}\n{}",
+                String::from_utf8_lossy(text),
+                self.log
+            );
+        }
+
+        let notes = edit::notes(&core.db).unwrap().len() as i64;
+        assert_eq!(
+            list("SELECT count(*) FROM find"),
+            [notes],
+            "search has every note once\n{}",
+            self.log
+        );
+        core.db
+            .execute_batch("INSERT INTO find(find) VALUES('integrity-check')")
+            .unwrap();
+        assert_eq!(
+            list(
+                "SELECT count(*) FROM question q JOIN note n ON n.id=q.note WHERE q.gone=0 AND n.gone=1"
+            ),
+            [0]
+        );
+    }
+}
+
+fn play(seed: u64, steps: usize) {
+    let mut w = World {
+        bench: Bench::new("random"),
+        r: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
+        clock: 1_766_400_000_000,
+        count: 0,
+        must: BTreeSet::new(),
+        mine: HashMap::new(),
+        log: format!("seed {seed}\n"),
+    };
+    for _ in 0..6 {
+        w.outside();
+    }
+    let mut core = w.bench.ready();
+    for step in 0..steps {
+        w.clock += [1000, 60_000, 700_000][w.r.below(3)];
+        core.test.clock = Some(w.clock);
+        w.see();
+        let _ = writeln!(w.log, "-- {step}");
+        match w.r.below(20) {
+            0..=5 => {
+                w.outside();
+                let _ = writeln!(
+                    w.log,
+                    "outside: {:?}",
+                    w.files().iter().map(|f| &f.0).collect::<Vec<_>>()
+                );
+                if w.r.below(3) > 0 {
+                    core.look_now().unwrap();
+                }
+            }
+            6..=12 => w.person(&mut core),
+            13..=16 => w.undo(&mut core),
+            17 => {
+                drop(core);
+                core = w.bench.ready();
+                let _ = writeln!(w.log, "restart");
+            }
+            _ => {
+                // The program dies in the middle of something.
+                core.test.stop = 1 + w.r.below(7) as u8;
+                let _ = writeln!(w.log, "crash at {}", core.test.stop);
+                w.person(&mut core);
+                drop(core);
+                core = w.bench.ready();
+                w.mine.clear();
+            }
+        }
+        if step % 5 == 4 || step + 1 == steps {
+            w.check(&mut core);
+        }
+    }
+}
+
+#[test]
+fn nothing_is_lost_whatever_happens() {
+    let from = |name: &str, or: u64| {
+        let set = std::env::var(name).ok().and_then(|v| v.parse().ok());
+        set.unwrap_or(or)
+    };
+    let first = from("RANDOM_FROM", 1);
+    for seed in first..first + from("RANDOM_ROUNDS", 4) {
+        play(seed, 60);
+    }
+}
