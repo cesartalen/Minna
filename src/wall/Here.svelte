@@ -1,17 +1,20 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import Slot from "../Slot.svelte";
   import { focus } from "../page/open.svelte.ts";
   import { leaves, without } from "../page/tree.ts";
-  import { changePage, openPage, uid } from "../state.svelte.ts";
+  import { changePage, openPage, remember, uid } from "../state.svelte.ts";
   import type { Sheet } from "../types.ts";
-  import { here } from "./here.ts";
+  import { drafts, recovered, type Writing } from "../write/writing.svelte.ts";
+  import { here, isNew, take } from "./here.ts";
 
   /** A note begun on the wall. When the person is done the sheet is that note, and an empty one is gone. */
   let { sheet }: { sheet: Sheet } = $props();
   // A sheet has its own form for as long as it is shown.
   const id = untrack(() => sheet.id);
-  const draft = here.get(id);
+  let draft = $state.raw<Writing | undefined>(here.get(id));
+  /** The note all of it was saved in, if Minna was closed after that. */
+  const saved = untrack(() => (sheet.data as { note?: string } | undefined)?.note);
   let ending = false;
 
   async function done(back = true) {
@@ -22,7 +25,7 @@
     // What could not be saved yet stays here, and is tried again.
     if (!leaf || (draft && !draft.id && draft.dirty)) return void (ending = false);
     here.delete(id);
-    const note = draft?.id;
+    const note = draft?.id ?? saved;
     changePage("", (p) => {
       const mine = leaves(p.root).find((l) => l.id === leaf.id)!;
       if (note) mine.tabs = mine.tabs.map((s) => (s.id === id ? { id: uid(), form: "note", note } : s));
@@ -30,9 +33,20 @@
     });
     if (back && note) void focus(leaf.id);
   }
-  // After a restart the text has been taken care of already, and there is nothing to write on.
-  if (!draft) void tick().then(() => done(false));
-  const write = (el: HTMLElement) => void tick().then(() => el.querySelector<HTMLElement>("[contenteditable]")?.focus({ preventScroll: true }));
+  // After a restart one goes on where one was, or finds the note that all of it was saved in.
+  onMount(async () => {
+    if (draft) return;
+    const w = await recovered(id);
+    if (!w || w.gone) return done(false);
+    if (drafts.now === w) {
+      drafts.now = null; // it is written here, and not on the page for writing
+      remember("draft", null);
+    }
+    draft = here.get(id) ?? take(id, w);
+  });
+  const write = (el: HTMLElement) => {
+    if (isNew(id)) void tick().then(() => el.querySelector<HTMLElement>("[contenteditable]")?.focus({ preventScroll: true }));
+  };
   function onkeydown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.isComposing || e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();

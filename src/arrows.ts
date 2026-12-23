@@ -39,7 +39,7 @@ export function arrows(el: HTMLElement) {
     to.focus();
   }
   const onfocusin = (e: FocusEvent) => all().includes(e.target as HTMLElement) && stop(e.target as HTMLElement);
-  start();
+  queueMicrotask(start); // it measures, which costs least when everything around it has been put in place
   const observer = new MutationObserver(start);
   observer.observe(el, { childList: true, subtree: true, attributeFilter: ["hidden", "disabled"] });
   el.addEventListener("keydown", onkeydown);

@@ -1,4 +1,5 @@
 import { flushSync, mount, unmount } from "svelte";
+import { notes } from "../notes.svelte.ts";
 import { app, leaf, openPage, uid } from "../state.svelte.ts";
 import type { Node } from "../types.ts";
 import Card from "./Card.svelte";
@@ -166,6 +167,10 @@ function begin(what: string, cancel: () => void) {
   const held = hold(what);
   if (!held) return;
   const page = here();
+  const sheets = leaves(held.root).flatMap((l) => l.tabs);
+  /** A note or a part can be taken away by somebody else. */
+  const gone = () => sheets.filter((s) => (s.note && !notes.get(s.note)) || (s.part && !notes.part(s.part))).length;
+  const were = gone();
   // Everything can be dropped on, so nothing is folded away meanwhile.
   const { pick } = app;
   const whole = pick?.only ? (app.pick = { ...pick, only: false }) : null;
@@ -176,7 +181,7 @@ function begin(what: string, cancel: () => void) {
   let [x, y] = [0, 0];
   let now: Drop | null = null;
   const look = () => {
-    if (here() !== page) return cancel(); // what is held belongs to the page as it was
+    if (here() !== page || gone() > were) return cancel(); // what is held belongs to the page as it was
     let drop: Drop | null = null;
     for (const [el, over] of targets) {
       const r = el.getBoundingClientRect();
@@ -196,7 +201,7 @@ function begin(what: string, cancel: () => void) {
     },
     end(ok: boolean) {
       cancelAnimationFrame(frame);
-      ok &&= here() === page;
+      ok &&= here() === page && gone() === were;
       if (ok) look();
       drag.held = null;
       if (whole && app.pick === whole && !(ok && now?.drop)) app.pick = pick;

@@ -2,8 +2,9 @@
   import { tick } from "svelte";
   import { arrows } from "../arrows.ts";
   import { notes } from "../notes.svelte.ts";
+  import { undoing } from "../page/open.svelte.ts";
   import { allow, deny, plugins, refresh } from "../plugins.svelte.ts";
-  import { rivals, run, titleOf } from "../registry.svelte.ts";
+  import { rivals, titleOf } from "../registry.svelte.ts";
   import { app, change, first, go, say, trouble } from "../state.svelte.ts";
   import type { PluginInfo } from "../types.ts";
   import Folder from "./Folder.svelte";
@@ -14,9 +15,12 @@
   let busy = $state("");
   const who = (by: string) => (by === "minna" ? "Minna" : (plugins.list.find((p) => p.id === by)?.name ?? by));
   const choices = $derived(
-    Object.entries(rivals()).map(([key, by]) => {
-      return { key, by, title: titleOf(key) ?? `The ${key.replace(":", " ")}`, now: app.arrangement.use[key] && by.includes(app.arrangement.use[key]) ? app.arrangement.use[key] : by.at(-1) };
-    }),
+    Object.entries(rivals()).map(([key, by]) => ({
+      key,
+      by,
+      title: titleOf(key) ?? `The ${key.replace(":", " ")}`,
+      now: by.find((x) => x === app.arrangement.use[key]) ?? by.at(-1),
+    })),
   );
   async function turn(p: PluginInfo, offer?: string) {
     busy = p.id;
@@ -53,7 +57,7 @@
     change("Starting over", (draft) => void Object.assign(draft, first(notes.parts), { plugins: draft.plugins }));
     go("today");
     app.dialog = null;
-    say("Everything lies as it did on the first day. Your notes are untouched.", { title: "Undo", run: () => run("undo") });
+    say("Everything lies as it did on the first day. Your notes are untouched.", undoing);
   }
 </script>
 

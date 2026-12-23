@@ -184,3 +184,60 @@ test("fifty rounds of starting and stopping leak nothing", async () => {
   console.log("elements and listeners after 5 and 55 rounds:", before, after);
   assert.ok(after.nodes <= before.nodes + 5 && after.jsEventListeners <= before.jsEventListeners);
 });
+
+test("the example for plugins: the focus and the data come with the first look, and with the way back", async () => {
+  await allow("hello");
+  const hello = page.locator("[data-leaf='form:hello'] input");
+  const focused = () => hello.evaluate((e) => document.activeElement === e);
+  await page.evaluate(() => minna.run("hello"));
+  await hello.waitFor();
+  await settled();
+  assert.deepEqual([await hello.inputValue(), await focused()], ["Ada", true]);
+  await page.evaluate(() => minna.go("lisbon"));
+  await hello.waitFor({ state: "detached" });
+  await page.evaluate(() => minna.go(null));
+  await hello.waitFor();
+  await settled();
+  assert.deepEqual([await hello.inputValue(), await focused()], ["Ada", true]);
+  // On a page among others it is not what somebody asked for.
+  await page.evaluate(() => { minna.go("lisbon"); minna.changePage("Hello", (p) => void (p.root = { t: "row", size: [0.5, 0.5], kids: [p.root, { t: "leaf", id: "one", on: 0, tabs: [{ id: "h", form: "hello" }] }] })); });
+  await page.locator("[data-leaf='one'] input").waitFor();
+  await settled();
+  assert.equal(await page.evaluate(() => document.activeElement.closest("[data-leaf='one']")), null);
+});
+
+test("coming back to a form at once gives it the focus", async () => {
+  await allow("hello");
+  const hello = page.locator("[data-leaf='form:hello'] input");
+  for (const wait of [30, 60, 90, 120, 160, 250]) {
+    await page.evaluate(() => minna.run("hello"));
+    await hello.waitFor();
+    await settled();
+    await page.evaluate(async (wait) => {
+      minna.go("lisbon");
+      await new Promise((ok) => setTimeout(ok, wait));
+      minna.go(null);
+    }, wait);
+    await page.waitForTimeout(600);
+    assert.deepEqual([await hello.count(), await hello.evaluate((e) => document.activeElement === e)], [1, true], `after ${wait} ms`);
+    await page.evaluate(() => minna.go("today"));
+    await page.waitForTimeout(400);
+  }
+});
+
+test("a strong colour is there from the first frame when the layout is switched", async () => {
+  const seen = await page.evaluate(async () => {
+    const frame = () => new Promise((ok) => requestAnimationFrame(ok));
+    const strong = (all) => [...document.querySelectorAll(`${all} [data-leaf]`)].filter((e) => e.querySelector(".panel")).length;
+    const before = strong("");
+    minna.run("layout", "free");
+    await frame();
+    const free = strong(".stage");
+    minna.go("form:quiz"); // not seen before
+    await frame();
+    return [before, free, document.querySelectorAll("[data-leaf='form:quiz'] .panel").length];
+  });
+  assert.ok(seen[0] > 0);
+  assert.equal(seen[1], seen[0]);
+  assert.equal(seen[2], 1, "also the first time");
+});

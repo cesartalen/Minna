@@ -596,3 +596,76 @@ test("the card says one thing at a time, and the top of a heading still means to
   await page.keyboard.press("Escape");
   await page.mouse.up();
 });
+
+test("whatever a choice has lit goes when the choice goes", async () => {
+  for (const month of ["December", "July"]) {
+    await sheet("diary").getByRole("button", { name: month, exact: true }).click();
+    await until(async () => (await page.locator("[data-lit]").count()) > 0);
+    await rest();
+    await page.keyboard.press("Escape");
+    await rest();
+    assert.equal(await page.locator("[data-lit]").count(), 0, month);
+  }
+});
+
+test("Tab goes past the borders under a note to the note itself", async () => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await page.evaluate(() => minna.run("open", "The house/Boiler service"));
+  await rest();
+  await grip("diary").focus();
+  for (let i = 0; i < 60 && !(await page.evaluate(() => !!document.activeElement.closest("section.beside"))); i++) await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.closest("section")?.getAttribute("aria-label")), "Boiler service");
+});
+
+test("while a border is pulled the text keeps to its sheet, without gaps", async () => {
+  const line = await page.getByRole("separator").nth(1).boundingBox();
+  assert.ok(line.width < line.height);
+  await page.mouse.move(line.x + 5, line.y + 200);
+  await page.mouse.down();
+  for (const way of [-1, 1]) {
+    let worst = 0;
+    for (let i = 1; i <= 12; i++) {
+      await page.mouse.move(line.x + 5 + way * i * 12, line.y + 200);
+      worst = Math.max(worst, await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const [frame, body] = ["", " .body"].map((of) => document.querySelector(`[data-leaf=news]${of}`).getBoundingClientRect().width);
+        ok(Math.abs(frame - body));
+      })))));
+    }
+    assert.ok(worst < 2, `${worst}`);
+  }
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+});
+
+test("a held note that somebody takes away is let go of", async () => {
+  await hold(sheet("house").locator("[data-note]").first(), "news", [0.9, 0.5]);
+  assert.match(await card().innerText(), /to the right of News/);
+  const id = await sheet("house").locator("[data-note]").first().getAttribute("data-note");
+  const before = await shape();
+  await page.evaluate((id) => minna.notes.remove(id), id);
+  await rest(100);
+  assert.equal(await card().count(), 0);
+  await release();
+  assert.equal(await shape(), before);
+});
+
+test("after writing the keyboard is on the page, and there is one main", async () => {
+  await page.keyboard.press("n");
+  await page.locator("[contenteditable=true]").waitFor();
+  const mains = await page.locator("main").count();
+  await page.keyboard.type("Bread for Saturday");
+  await page.keyboard.press("Escape");
+  await rest(600);
+  assert.ok(await page.evaluate(() => document.activeElement.matches("main *")));
+  assert.equal(mains, 1);
+});
+
+test("back on a page the keyboard is on the sheet one left", async () => {
+  await grip("diary").focus();
+  await page.evaluate(() => minna.go("lisbon"));
+  await rest(500);
+  assert.ok(await page.evaluate(() => document.activeElement.matches("main .place")));
+  await page.evaluate(() => minna.go("today"));
+  await rest(500);
+  assert.equal(await page.evaluate(() => document.activeElement.closest("[data-leaf]")?.dataset.leaf), "diary");
+});

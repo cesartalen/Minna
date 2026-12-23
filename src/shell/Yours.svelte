@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
   import { arrows } from "../arrows.ts";
   import Icon from "../Icon.svelte";
   import { list, run } from "../registry.svelte.ts";
@@ -21,23 +20,15 @@
     root.setProperty("--h", (e.target as HTMLInputElement).value);
     root.setProperty("--c", "1");
   }
-  let next: number | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  function hue() {
-    clearTimeout(timer);
-    if (next !== undefined) change("The colour", (draft) => void Object.assign(draft.look, { hue: next, ink: false }));
-    next = undefined;
-  }
+  let at = 0;
+  let step: unknown;
   /** Arrow keys give one change each. A row of them is one step to undo. */
-  function hueSoon(e: Event) {
-    next = Number((e.target as HTMLInputElement).value);
-    clearTimeout(timer);
-    timer = setTimeout(hue, 600);
+  function hue(e: Event) {
+    const more = Date.now() - at < 1000 && app.steps.at(-1) === step;
+    change(more ? "" : "The colour", (draft) => void Object.assign(draft.look, { hue: Number((e.target as HTMLInputElement).value), ink: false }));
+    at = Date.now();
+    step = app.steps.at(-1);
   }
-  onDestroy(() => {
-    hue();
-    void toPage();
-  });
 </script>
 
 {#snippet few<K extends keyof LookValues>(title: string, key: K, some: [LookValues[K], string][])}
@@ -50,7 +41,7 @@
   <button class="check" role="switch" aria-checked={on} onclick={flip}>{title}<i></i></button>
 {/snippet}
 
-<aside aria-label="Make it yours">
+<aside aria-label="Make it yours" {@attach () => () => void toPage()}>
   <header><h2>Make it yours</h2><button class="tool sq" aria-label="Close" onclick={() => (shell.yours = false)}><Icon of="close" /></button></header>
   <div class="looks" role="group" aria-label="Looks" {@attach arrows}>
     {#each list("look") as l (l.id)}
@@ -61,7 +52,7 @@
     {/each}
   </div>
   <h3>Colour</h3>
-  <input type="range" min="0" max="359" value={now.hue} aria-label="Colour" oninput={pull} onchange={hueSoon} onblur={hue} />
+  <input type="range" min="0" max="359" value={now.hue} aria-label="Colour" oninput={pull} onchange={hue} />
   {@render check("Use colour", !now.ink, () => set("ink", !now.ink, "Colour on or off"))}
   {@render check("A colour for every part", now.paint, () => set("paint", !now.paint, "A colour for every part"))}
   {@render few("Light", "mode", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]])}

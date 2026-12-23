@@ -11,6 +11,23 @@
 
   const page = $derived(openPage());
   let stage = $state<HTMLElement>();
+  /** The sheet that had the keyboard last, on each page. */
+  const left = new Map<string, string>();
+  // What had the keyboard fades away with the page it was on. Back on a page it goes to the sheet one left.
+  let was = app.page;
+  $effect(() => {
+    if (was !== app.page) void back(app.page);
+    was = app.page;
+  });
+  async function back(to: string) {
+    await toPage();
+    const sheet = left.get(to);
+    if (document.activeElement === stage && leaves(page.root).some((l) => l.id === sheet)) void focus(sheet!);
+  }
+  function onfocusin(e: FocusEvent) {
+    const sheet = (e.target as Element).closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
+    if (sheet) left.set(app.page, sheet);
+  }
 
   /** To the first sheet, or to the page itself when it has none. */
   function skip() {
@@ -42,7 +59,7 @@
     <main>
       <Slot kind="piece" id="bar" />
       <Notice />
-      <div class="place" tabindex="-1" bind:this={stage}>
+      <div class="place" tabindex="-1" bind:this={stage} {onfocusin}>
         <Slot kind="layout" id={[shell.phone ? "tidy" : page.layout, "tidy"]} props={{ page }} />
       </div>
       {#if shell.phone}<Phone />{/if}

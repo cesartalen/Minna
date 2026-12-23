@@ -61,18 +61,12 @@
   const thisYear = (day: string) => day.slice(0, 4) === today().slice(0, 4);
   const monthName = (m: string) => date(`${m}-01`, thisYear(m) ? { month: "long" } : { month: "long", year: "numeric" });
 
-  /** The landmark a day lies in, and whether it is the first such day on the way down. */
-  const inside = $derived.by(() => {
-    const found = new Map<string, { landmark: Note; first: boolean }>();
-    const said = new Set<Note>();
-    for (const n of days) {
-      const landmark = notes.landmarks.findLast((l) => l !== n && n.date >= l.span!.from && n.date <= (l.span!.to ?? today()));
-      if (!landmark) continue;
-      found.set(n.id, { landmark, first: !said.has(landmark) });
-      said.add(landmark);
-    }
-    return found;
-  });
+  /** The landmark a day lies in, and whether it is the first such day on the way down. Asked for the days drawn, not for all. */
+  const around = (n: Note, last = today()) => notes.landmarks.findLast((l) => l !== n && n.date >= l.span!.from && n.date <= (l.span!.to ?? last));
+  function inside(n: Note) {
+    const landmark = around(n);
+    return landmark && { landmark, first: days.find((d) => d.date <= (landmark.span!.to ?? today()) && around(d) === landmark) === n };
+  }
   const elsewhere = $derived(size === "full" ? new Map(group(notes.all.filter((n) => placed(n) && n.kind === "note"), (n) => month(n.date))) : new Map<string, Note[]>());
   function also(m: string, own: Note[]) {
     const led = new Set(own.flatMap((n) => [n, ...notes.links(n.id)]));
@@ -133,7 +127,7 @@
             <Later height={some.length * 130 + (p ? 0 : 130)} now={i + p < 2 || some.includes(first!)}>
               {#if !p}<h2>{date(`${m}-01`, { month: "long" })}{#if !thisYear(m)}{" "}<small>{m.slice(0, 4)}</small>{/if}</h2>{/if}
               {#each some as n, j (n.id)}
-                {const k = $derived(inside.get(n.id))}
+                {const k = $derived(inside(n))}
                 {const refs = $derived(away(n))}
                 {const text = $derived(body(n))}
                 {const next = $derived(own[p * PIECE + j + 1] ?? months[i + 1]?.[1][0])}
