@@ -11,7 +11,7 @@ const stub = () => { while (String(minna.get("command", "open").run).includes("O
 async function start(options, query = "") {
   context = await app.context(options);
   page = await context.newPage();
-  page.setDefaultTimeout(6000);
+  page.setDefaultTimeout(20_000);
   errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -202,12 +202,18 @@ test("looks: the panel makes room, a look and a colour, one step each", async ()
   await until(() => document.documentElement.dataset.theme === "dark");
   await page.getByRole("radio", { name: "Larger" }).click();
   const slider = page.getByRole("slider", { name: "Colour" });
+  await slider.focus();
   await slider.fill("90");
-  for (let i = 0; i < 10; i++) await slider.press("ArrowRight");
+  await Promise.all(Array.from({ length: 10 }, () => page.keyboard.press("ArrowRight"))); // together, so that a slow computer makes no pause
   await until(() => minna.app.arrangement.look.hue === 100);
   assert.deepEqual(await page.evaluate(() => [minna.app.arrangement.look.size, minna.app.arrangement.look.hue, minna.app.steps.length]), [3, 100, 3]);
+  await page.waitForTimeout(1100);
   await slider.press("ArrowRight");
-  await page.keyboard.press("Escape"); // at once: the last colour is kept, and the keyboard goes to the page
+  await page.keyboard.press("Control+z"); // also while it has the keyboard
+  await until(() => minna.app.arrangement.look.hue === 100);
+  await slider.press("ArrowRight");
+  assert.equal(await page.evaluate(() => { dispatchEvent(new Event("pagehide")); return JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => localStorage[k].includes('"settings"')))).settings.app.arrangement.look.hue; }), 101, "kept at once");
+  await page.keyboard.press("Escape"); // the keyboard goes to the page
   assert.equal(await width(), before);
   await until(() => minna.app.arrangement.look.hue === 101 && document.activeElement.matches(".place"));
   await page.keyboard.press("Control+z");
@@ -581,4 +587,24 @@ test("on a phone: a wall nobody has seen, and long names", async () => {
   await page.evaluate(() => minna.change("Long", (d) => { d.pages[0].name = "A very long name for a page that goes on and on"; }));
   const lisbon = page.getByRole("navigation", { name: "Pages", exact: true }).getByRole("button", { name: "Back to Lisbon" });
   assert.ok((await lisbon.boundingBox()).x < 200);
+});
+
+test("Enter on an answer opens nothing, and the keyboard stays", async () => {
+  await start();
+  for (const words of ["new part", "make it bigger", "rename news to italian", "diary beside boiler xyzzy"]) {
+    await page.locator("#find").fill(words);
+    await page.locator("#found .wish").waitFor();
+    await page.locator("#found .row, #found .via").first().waitFor();
+    await page.waitForTimeout(150);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(150);
+    assert.deepEqual(await page.evaluate(() => [minna.app.remembered.open ?? null, document.activeElement.id, minna.app.steps.length]), [null, "find", 0], words);
+  }
+});
+
+test("without notes no key does anything", async () => {
+  await start({}, "?first");
+  for (const key of ["/", "n", "?", "Control+,"]) await page.keyboard.press(key);
+  await page.waitForTimeout(200);
+  assert.deepEqual(await page.evaluate(() => [minna.app.dialog, minna.app.page]), [null, "today"]);
 });

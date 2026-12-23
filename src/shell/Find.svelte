@@ -63,7 +63,8 @@
     eager = "";
     if (ready) return perform(ready);
     const first = answer?.hits[0];
-    if (first) open(first.note);
+    // An answer is there to be read, and what only resembles it is not what was meant.
+    if (first && !(asked && (!acts(asked) || answer!.loose))) open(first.note);
   }
   function perform(wish: Wish) {
     shell.leave();

@@ -8,7 +8,6 @@
   const left = $derived(notes.status.total - notes.status.done);
   const reading = $derived(["names", "reading"].includes(notes.status.phase) && left > 100);
   const lost = $derived(notes.unsaved[0]);
-  const drop = (gone: Unsaved) => (notes.unsaved = notes.unsaved.filter((u) => u !== gone));
 
   let busy = $state(false);
   /** One at a time: a second click before the first is done would make a second note. */
@@ -19,7 +18,7 @@
   }
   async function forget(text: Unsaved) {
     await core.forget(text.key);
-    drop(text);
+    notes.unsaved = notes.unsaved.filter((u) => u !== text);
   }
   async function rescue(text: Unsaved) {
     const saved = await notes.create(text.text);

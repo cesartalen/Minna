@@ -2,7 +2,7 @@ import { tick } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import { core } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
-import { flash, stage } from "../page/open.svelte.ts";
+import { flash, stage, undoing } from "../page/open.svelte.ts";
 import { fits, least, pageName } from "../page/sheets.ts";
 import { bestSpot, copy, drop, leaves, neat, type Side } from "../page/tree.ts";
 import { get, list, run } from "../registry.svelte.ts";
@@ -27,7 +27,6 @@ class Shell {
   words = $state("");
   /** The menu "Add", and beside what it adds. */
   adding = $state.raw<{ beside?: string; side?: Side } | null>(null);
-  page = $derived(openPage());
   #phone = new MediaQuery("max-width: 760px");
   get phone() {
     return this.#phone.current;
@@ -131,7 +130,6 @@ export async function grant(wish: Wish): Promise<boolean> {
   if (page?.name === "New page") document.querySelector<HTMLInputElement>("#page-name")?.select();
   return true;
 }
-const undoing = { title: "Undo", run: () => run("undo") };
 
 /** Makes a part about any word, or goes to the one there is. */
 export async function makePart(words: string) {
@@ -147,17 +145,17 @@ export async function makePage(words: string, empty = !words) {
 }
 
 /** Puts something on the open page, where the menu "Add" was opened for. The page itself knows what is there already. */
-export function put(what: string) {
+export const put = (what: string) => run("put", { what, ...spot() });
+/** Where that was. It closes the menu at once, so that a second click does not add a second time. */
+function spot() {
   const at = shell.adding;
   shell.adding = null;
   shell.over = false;
-  run("put", { what, ...at });
+  return at;
 }
 /** Everything about a word, as a part made for it. */
 export async function putWord(words: string) {
-  const at = shell.adding;
-  shell.over = false;
-  shell.adding = null; // at once, so that a second click does not make a second part
+  const at = spot();
   const part = await made(words, newPart);
   if (!part) return;
   await together(`Adding ${part.title}`, async () => {
@@ -203,12 +201,11 @@ export function move(id: string, to: number) {
 export function rename(id: string, name: string) {
   const title = name.trim();
   if (!title) return;
-  const what = `The name ${title}`;
   if (isPart(id)) {
     const part = notes.part(id.slice(5));
     return part && grant(renamePart(part, title, world()));
   }
-  change(what, (draft) => draft.pages.forEach((p) => p.id === id && (p.name = title)));
+  change(`The name ${title}`, (draft) => draft.pages.forEach((p) => p.id === id && (p.name = title)));
 }
 export function duplicate(page: Page) {
   const id = uid();

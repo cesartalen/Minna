@@ -1,6 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from "svelte/reactivity";
   import { core } from "./core.ts";
+  import { notes } from "./notes.svelte.ts";
   import { failed } from "./plugins.svelte.ts";
   import { get, list } from "./registry.svelte.ts";
   import Slot from "./Slot.svelte";
@@ -42,12 +43,13 @@
     e.stopPropagation();
   }
   function onkeydown(e: KeyboardEvent) {
-    if (e.defaultPrevented || e.isComposing) return;
+    // Before there are notes there is nothing to command.
+    if (e.defaultPrevented || e.isComposing || app.halted || !notes.folder) return;
     const ctrl = e.ctrlKey || e.metaKey;
     const key = `${ctrl ? "Ctrl " : ""}${e.altKey ? "Alt " : ""}${e.shiftKey && (ctrl || e.key.length > 1) ? "Shift " : ""}${e.key}`.toLowerCase().replace("ctrl shift z", "ctrl y");
     // While somebody writes, plain letters are text, and undo is the field's own.
     const field = (e.target as Element).closest("input, textarea, select, [contenteditable]");
-    if (field && (!ctrl || key === "ctrl z" || key === "ctrl y")) return;
+    if (field && (!ctrl || (/^ctrl [zy]$/.test(key) && !field.matches("[type=range]")))) return;
     if (app.dialog && !ctrl) return;
     const command = list("command").find((c) => c.key?.toLowerCase() === key);
     if (!command) return;
