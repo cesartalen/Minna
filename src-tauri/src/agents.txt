@@ -38,7 +38,7 @@ A: The water pressure is too low.
 
 ## Where notes go
 
-- `inbox/` holds what is not placed yet. Move each note to the folder it belongs in, give it a good name, and add `question`, `gist` and `near`. Folders are topics in plain words, such as `The house`. Use one that exists before you make a new one.
+- `inbox/` holds what is not placed yet. Move each note to the folder it belongs in, give it a good name, write that name as a heading (`# Boiler service`) at the top if it has none, and add `question`, `gist` and `near`. Folders are topics in plain words, such as `The house`. Use one that exists before you make a new one.
 - Moving and editing in one go is fine. Do not leave a copy behind.
 - A diary day is a file whose name begins with its date: `Diary/2026-12-20.md`.
 - Pictures go in any folder and are shown with `![What it shows](../drawings/tides.svg)`, written from the note's own folder. Use png, jpg, gif, webp, avif or svg.
@@ -77,7 +77,7 @@ Words that lead to places in notes, one place on each line. Add lines at the end
 - Heating man: see Lena, Boiler
 ```
 
-First the word, a colon and a space. Then what one finds there, the note, and a few words quoted exactly from it, which is the place that opens. `see` leads to other words in the index. Think of the words the person would look for, also those that are not in the note. When you change a sentence that is quoted, change the quotation too.
+First the word, a colon and a space. Then what one finds there, the note, and a few words quoted exactly from it, which is the place that opens. `see` leads to other words in the index. Think of the words the person would look for, also those that are not in the note. The quotation may itself hold quotation marks. When you change a sentence that is quoted, change the quotation too.
 
 ## Parts: `.minna/parts.md`
 
@@ -91,7 +91,7 @@ form: list
 why: Looked up in a hurry, read once.
 ```
 
-- Never change an `id`. `folders` may be several, with commas between; `*` is everything no other part has.
+- Never change an `id`. `folders` may be several, with commas between, or one `- name` per line below `folders:` if a name has a comma in it; `*` is everything no other part has.
 - `about: Lisbon` instead of `folders` gathers everything about those words.
 - `form` is how it is shown: `list`, `newspaper`, `phrasebook`, `year` or `index`.
 - `lang: it` if the fronts of its questions are in another language, here Italian.

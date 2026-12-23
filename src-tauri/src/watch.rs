@@ -3,7 +3,7 @@
 use crate::{
     commands::Events,
     look::{BATCH, is_away},
-    names::key,
+    names::{self, key},
     notes::{Author, Delta},
     repair,
     search::Words,
@@ -185,11 +185,16 @@ impl Folder {
 }
 
 fn count(core: &Core, phase: Phase) -> Status {
-    let read = |r: &&store::Row| r.head > 0 || r.problem != Problem::None;
+    let read = |r: &&&store::Row| r.head > 0 || r.problem != Problem::None;
+    let notes: Vec<_> = core
+        .files
+        .values()
+        .filter(|r| !names::own(&r.path))
+        .collect();
     Status {
         phase,
-        done: core.files.values().filter(read).count(),
-        total: core.files.len(),
+        done: notes.iter().filter(read).count(),
+        total: notes.len(),
     }
 }
 
@@ -286,6 +291,7 @@ impl Watching {
         if !*recovered {
             let mut core = folder.core()?;
             core.recover()?;
+            core.write_down_kept()?;
             folder.tell(&mut core, By::App)?;
             *recovered = true;
             if core.indexed {

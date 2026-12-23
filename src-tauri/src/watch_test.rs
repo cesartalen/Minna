@@ -46,15 +46,33 @@ fn five_hundred_files_from_another_process() {
         start.elapsed() - wrote
     );
     let mut core = folder.core().unwrap();
-    let runs: (i64, i64) = core
+    let runs: i64 = core
         .db
         .query_row(
-            "SELECT count(*), count(DISTINCT run) FROM version WHERE author='outside'",
+            "SELECT count(DISTINCT run) FROM version WHERE author='outside'",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(runs, (500, 1), "each once, all in one run");
+    // `WriteAllText` empties the file and then writes. On a computer so busy that more than 100 ms go by in between, the
+    // empty file is a version of its own, since that is what was there. Nothing else may be.
+    let mut half = 0;
+    for i in 0..600 {
+        let all = core.versions(core.note(&format!("d/{i}")));
+        let texts: Vec<_> = all.iter().map(|v| &*v.state.content).collect();
+        let (last, first) = (format!("burst {i}"), format!("first {i}"));
+        match (&texts[..], i < 500) {
+            ([text], false) => assert_eq!(*text, first.as_bytes()),
+            ([new, old], true) => assert_eq!((*new, *old), (last.as_bytes(), first.as_bytes())),
+            ([new, b"", old], true) => {
+                assert_eq!((*new, *old), (last.as_bytes(), first.as_bytes()));
+                half += 1;
+            }
+            _ => panic!("{i}: {texts:?}"),
+        }
+    }
+    println!("{half} were read between emptied and written, {runs} run");
+    assert_eq!(runs, 1, "one run, {half} read half written");
     core.check_all();
 }
 

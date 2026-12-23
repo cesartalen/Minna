@@ -684,3 +684,19 @@ fn a_newer_database_and_its_files_are_left_alone() {
         );
     }
 }
+
+#[test]
+fn a_removal_cut_off_before_it_was_recorded_is_the_persons() {
+    let bench = Bench::new("cut-off");
+    bench.write("a.md", "a");
+    bench.write("b.md", "b");
+    let mut core = bench.ready();
+    let note = core.note("a");
+    core.test.stop = 7;
+    core.remove("a", core.head_of("a")).unwrap_err();
+    assert_eq!(bench.read("a.md"), None);
+    drop(core);
+    let core = bench.ready();
+    assert!(!core.files.contains_key("a.md"));
+    assert_eq!(core.authors(note), ["user", "found"]);
+}

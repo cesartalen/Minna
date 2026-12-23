@@ -1,7 +1,7 @@
 //! What the page can call, one command for each call in `src/core.ts`, and the events it hears.
 
 use crate::{
-    changes, edit, files, folder, plugins, search,
+    changes, edit, files, folder, format, plugins, search,
     store::{self, Core},
     types::*,
     watch::{Folder, Reader, lock},
@@ -83,6 +83,8 @@ pub struct App {
     /// "", "failed" or "asked"
     safe: &'static str,
     kept: Mutex<Kept>,
+    /// Folders the person has pointed at in the system's dialog since the start.
+    picked: Mutex<Vec<PathBuf>>,
     now: Mutex<Option<Arc<Folder>>>,
     events: Arc<Events>,
     /// A thread is waiting for the folder to come back.
@@ -103,6 +105,7 @@ impl App {
             },
             data,
             kept: Mutex::new(kept),
+            picked: Mutex::default(),
             now: Mutex::new(None),
             events: Arc::default(),
             waiting: AtomicBool::new(false),
@@ -136,6 +139,16 @@ impl App {
     fn chosen(&self) -> R<Arc<Folder>> {
         self.folder()?
             .ok_or_else(|| fail(Code::Folder, "no folder has been chosen"))
+    }
+
+    /// The page can be asked by a plugin, so it only gets folders that the person has chosen.
+    fn is_chosen(&self, path: &Path) -> R<()> {
+        let real = fs::canonicalize(path).ok();
+        let same = |p: &PathBuf| p == path || (real.is_some() && fs::canonicalize(p).ok() == real);
+        if lock(&self.picked).iter().any(same) || self.kept().folder.iter().any(same) {
+            return Ok(());
+        }
+        Err(fail(Code::Folder, "nobody has chosen this folder"))
     }
 
     pub fn open(&self, path: &Path) -> R<()> {
@@ -198,7 +211,7 @@ impl App {
         let repaired = folder.repaired;
         let reader = folder.reader();
         Ok(Start {
-            folder: Some(shown(&folder.root)),
+            folder: Some(folder::shown(&folder.root)),
             status: folder.status(),
             notes: edit::notes(&reader.db)?,
             parts: store::parts(&reader.db)?,
@@ -261,6 +274,9 @@ impl App {
         let by = answer.as_ref().map_or(By::Outside, |a| a.1);
         // Also after an error: what others had done may have been found on the way.
         let seq = folder.tell(&mut core, by);
+        if let Err(e) = core.write_down_kept() {
+            folder.trouble(e);
+        }
         let (answer, _) = answer.inspect_err(|e| folder.noticed(e))?;
         Ok((answer, seq.inspect_err(|e| folder.noticed(e))?))
     }
@@ -281,15 +297,6 @@ impl App {
     pub fn plugin_file(&self, path: &str) -> Option<Vec<u8>> {
         let served = self.ask(|_, r| plugins::serve(&r.db, path));
         Some(served.ok()??.0)
-    }
-}
-
-/// A path as people write it, without `\\?\`.
-fn shown(path: &Path) -> String {
-    let path = path.to_string_lossy();
-    match path.strip_prefix(r"\\?\UNC\") {
-        Some(rest) => format!(r"\\{rest}"),
-        None => path.strip_prefix(r"\\?\").unwrap_or(&path).into(),
     }
 }
 
@@ -324,20 +331,23 @@ pub fn colours(app: Now, window: WebviewWindow, paper: String, ink: String) -> R
 }
 
 #[tauri::command(async)]
-pub fn pick_folder(window: WebviewWindow) -> Option<String> {
+pub fn pick_folder(app: Now, window: WebviewWindow) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
     let dialog = window.dialog().file().set_parent(&window);
     let path = dialog.blocking_pick_folder()?.into_path().ok()?;
+    lock(&app.picked).push(path.clone());
     Some(path.to_string_lossy().into())
 }
 
 #[tauri::command(async)]
-pub fn inspect_folder(path: PathBuf) -> R<Look> {
+pub fn inspect_folder(app: Now, path: PathBuf) -> R<Look> {
+    app.is_chosen(&path)?;
     folder::inspect(&path)
 }
 
 #[tauri::command(async)]
 pub fn open_folder(app: Now, path: PathBuf, events: Channel<Event>) -> R<Start> {
+    app.is_chosen(&path)?;
     app.open(&path)?;
     app.start(events)
 }
@@ -370,7 +380,7 @@ pub fn pictures(app: Now, of: Vec<Of>) -> R<Vec<Option<String>>> {
 #[tauri::command(async)]
 pub fn save_picture(app: Now, request: Request<'_>) -> R<String> {
     let note = request.headers().get("note").and_then(|n| n.to_str().ok());
-    let note = files::unescape(note.ok_or_else(|| fail(Code::Missing, "no note"))?);
+    let note = format::unescape(note.ok_or_else(|| fail(Code::Missing, "no note"))?);
     let save = |bytes: &[u8]| {
         let saved = app.change(|c| Ok((c.save_picture(&note, bytes)?, By::App)));
         saved.map(|s| s.0)

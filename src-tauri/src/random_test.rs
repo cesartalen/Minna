@@ -469,7 +469,7 @@ fn play(seed: u64, steps: usize) {
             }
             _ => {
                 // The program dies in the middle of something.
-                core.test.stop = 1 + w.r.below(6) as u8;
+                core.test.stop = 1 + w.r.below(7) as u8;
                 let _ = writeln!(w.log, "crash at {}", core.test.stop);
                 let before = w.files();
                 w.person(&mut core);

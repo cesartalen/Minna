@@ -24,6 +24,9 @@ const put = (path, text) => {
 };
 const fresh = (name) => join(place, `${name}-${Date.now()}`);
 
+/** The page may only open a folder that the person has chosen, now or an earlier time. */
+const choose = (data, folder) => put(join(data, "app.json"), JSON.stringify({ folder }));
+
 async function open(data, args = []) {
   mkdirSync(data, { recursive: true });
   const port = await freePort();
@@ -65,12 +68,14 @@ async function open(data, args = []) {
   const call = (command, args) => page.evaluate(([c, a]) => window.test.call(c, a), [command, args]);
   const begin = (command, args) => page.evaluate(([c, a]) => window.test.begin(c, a), [command, args]);
   const until = (like) => page.evaluate((l) => window.test.until(l), like);
+  /** The folder may have been read before anybody listened. */
+  const ready = (start) => start.status.phase === "ready" || until("e.event === 'status' && e.value.phase === 'ready'");
   const close = async () => {
     await browser.close().catch(() => {});
     app.kill();
     await ended;
   };
-  return { page, call, begin, until, close, began, ended };
+  return { page, call, begin, until, ready, close, began, ended };
 }
 
 test("notes, others, undo, pictures, plugins and a second start", { timeout: 120_000 }, async (t) => {
@@ -80,14 +85,19 @@ test("notes, others, undo, pictures, plugins and a second start", { timeout: 120
   put(join(notes, "The house/drawings/t.svg"), "<svg/>");
   put(join(notes, ".minna/plugins/lamp/plugin.json"), '{"id":"lamp","name":"Lamp","api":1}');
   put(join(notes, ".minna/plugins/lamp/main.js"), "export const start = () => 'lit';");
+  choose(data, notes);
   const app = await open(data);
   const { call, begin, until, page } = app;
   try {
+    // A plugin can ask as well as the page.
+    const elsewhere = join(data, "not chosen");
+    put(join(elsewhere, "secret.md"), "x");
+    for (const command of ["inspect_folder", "open_folder"]) assert.equal((await call(command, { path: elsewhere, events: "__CHANNEL__:1" })).error.code, "folder");
     const look = await call("inspect_folder", { path: notes });
     assert.deepEqual([look.notes, look.refused], [1, ""]);
     const start = await begin("open_folder", { path: notes });
     assert.ok(start.folder.endsWith("my notes") && !start.folder.includes("?"));
-    await until("e.event === 'status' && e.value.phase === 'ready'");
+    await app.ready(start);
     const [boiler] = await call("read", { ids: ["the house/boiler"] });
     assert.match(boiler.text, /^# Boiler/);
     assert.equal((await call("questions"))[0].front, "What is E4?");
@@ -186,12 +196,14 @@ function many() {
 test("5,000 notes within the budgets", { timeout: 600_000 }, async (t) => {
   const root = many();
   const data = fresh("many");
+  choose(data, root);
   const first = await open(data);
-  const from = Date.now();
-  await first.begin("open_folder", { path: root });
-  await first.until("e.event === 'changed' && e.value.notes.length");
+  const from = first.began;
+  let start;
+  do start = await first.begin("start");
+  while (start.notes.length < 5000 && (await sleep(50), true));
   const names = Date.now() - from;
-  await first.until("e.event === 'status' && e.value.phase === 'ready'").catch(() => first.until("e.event === 'status' && e.value.phase === 'ready'"));
+  await first.ready(start);
   t.diagnostic(`first reading: names after ${names} ms, all after ${Date.now() - from} ms`);
   assert.ok(Date.now() - from < 60_000);
 

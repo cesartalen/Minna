@@ -1,6 +1,7 @@
 //! The disk: listing, reading, encodings, swapping files, the bin, pictures.
 
 use crate::{
+    format,
     names::{self, key},
     types::{Code, R, fail},
 };
@@ -546,7 +547,7 @@ pub fn bin(path: &Path) -> R<()> {
 /// A picture in the folder as a data: address. None: missing, too big, not a picture, or outside the folder.
 /// `link` is as written in the note: from the note's folder, else from the top.
 pub fn picture(root: &Path, note: &str, link: &str) -> Option<String> {
-    let link = unescape(link.split(['?', '#']).next()?);
+    let link = format::unescape(link.split(['?', '#']).next()?);
     let ending = key(link.rsplit_once('.')?.1);
     let kind = match &*ending {
         "png" | "gif" | "webp" | "avif" => &*ending,
@@ -555,8 +556,7 @@ pub fn picture(root: &Path, note: &str, link: &str) -> Option<String> {
         _ => return None,
     };
     let folder = note.rsplit_once('/').map_or("", |x| x.0);
-    let near = join(folder, &link);
-    let top = join("", link.trim_start_matches('/'));
+    let (near, top) = (format::join(folder, &link), format::join("", &link));
     let bytes = [near, top].into_iter().flatten().find_map(|path| {
         let file = File::open(names::inside(root, &path).ok()?).ok()?;
         if file.metadata().ok()?.len() > PICTURE_LIMIT {
@@ -592,45 +592,6 @@ pub fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
         ] => Some("webp"),
         _ => None,
     }
-}
-
-/// A link as seen from a folder, as a path from the top. None if it leads out.
-pub fn join(folder: &str, link: &str) -> Option<String> {
-    let mut parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
-    if link.starts_with('/') || link.contains(['\\', ':']) {
-        return None;
-    }
-    for part in link.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            _ => parts.push(part),
-        }
-    }
-    Some(parts.join("/"))
-}
-
-/// %20 and the like. Left as it is where it is not valid.
-pub fn unescape(link: &str) -> String {
-    let bytes = link.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = |at: usize| (*bytes.get(at)? as char).to_digit(16);
-        match (bytes[i], hex(i + 1), hex(i + 2)) {
-            (b'%', Some(a), Some(b)) => {
-                out.push((a * 16 + b) as u8);
-                i += 3;
-            }
-            (byte, ..) => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| link.into())
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -929,6 +890,5 @@ mod tests {
             assert_eq!(get("a/n", bad), None, "{bad:?}");
         }
         assert_eq!(base64(b"ab"), "YWI=");
-        assert_eq!(unescape("50%25 %zz å%C3%A5"), "50% %zz åå");
     }
 }

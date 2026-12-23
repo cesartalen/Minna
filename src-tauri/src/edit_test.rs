@@ -393,11 +393,6 @@ fn texts_come_in_order_and_unread_ones_are_named() {
 fn dates_are_added_where_they_belong() {
     assert_eq!(with_date("a", "D"), "---\ndate: D\n---\na");
     assert_eq!(with_date("a\r\nb", "D"), "---\r\ndate: D\r\n---\r\na\r\nb");
-    assert!(
-        begins_with_day("2026-12-22 x")
-            && !begins_with_day("2026-12-2")
-            && !begins_with_day("abcd-ef-gh")
-    );
 }
 
 #[test]
@@ -724,5 +719,25 @@ fn a_new_note_is_kept_while_the_folder_is_away() {
     drop(core);
     let core = bench.ready();
     assert!(core.text("inbox/Coffee").ends_with("# Coffee"));
+    assert_eq!(unsaved(&core.db).unwrap(), []);
+}
+
+#[test]
+fn only_the_capitals_of_a_folder_cannot_be_changed_through_a_note() {
+    let bench = Bench::new("folder-capitals");
+    bench.write("A/One.md", "1");
+    let mut core = bench.ready();
+    assert_eq!(core.rename("A/One", "a/One").unwrap_err().code, Code::Taken);
+    assert_eq!(core.rename("A/One", "a/one").unwrap().id, "A/one");
+    assert_eq!(core.rename("A/one", "A/one").unwrap().change, "");
+}
+
+#[test]
+fn parts_that_met_a_conflict_are_not_offered_as_a_text() {
+    let bench = Bench::new("parts-conflict");
+    bench.write("a/n.md", "1");
+    bench.write(".minna/parts.md", "## A\nid: a\nfolders: a\n");
+    let mut core = bench.ready();
+    assert!(!core.set_parts(1_000_000, &[]).unwrap().ok);
     assert_eq!(unsaved(&core.db).unwrap(), []);
 }

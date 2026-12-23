@@ -200,7 +200,7 @@ fn events_come_before_the_answer_and_in_order() {
     assert_eq!((again.notes.len(), again.unsaved.len()), (31, 1));
     assert_eq!(
         again.folder.as_deref(),
-        Some(&*shown(&fs::canonicalize(bench.root()).unwrap()))
+        Some(&*folder::shown(&fs::canonicalize(bench.root()).unwrap()))
     );
     page.app.save(|c| c.create("", "# Last\n")).unwrap();
     assert!(heard.try_iter().any(|e: Value| e["event"] == "changed" && e["value"]["seq"].as_u64() > Some(again.seq)));
@@ -357,6 +357,12 @@ fn the_status_is_away_as_soon_as_a_save_finds_it() {
     let bench = Bench::new("away-at-once");
     bench.write("a.md", "a");
     let page = Page::open(&bench);
+    let status = page.app.folder().unwrap().unwrap().status();
+    assert_eq!(
+        (status.done, status.total),
+        (1, 1),
+        "not the files for agents"
+    );
     let head = page
         .app
         .change(|c| Ok((c.head_of("a"), By::App)))
@@ -373,4 +379,29 @@ fn the_status_is_away_as_soon_as_a_save_finds_it() {
     let start = Instant::now();
     page.until("status", |v| v["phase"] == "ready");
     assert!(start.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn only_a_folder_that_was_chosen_is_opened() {
+    let (one, two) = (Bench::new("chosen"), Bench::new("not-chosen"));
+    let app = App::new(one.data(), false);
+    let ok = |path: &Path| app.is_chosen(path).is_ok();
+    assert!(!ok(&one.root()) && !ok(&two.root()));
+    lock(&app.picked).push(one.root());
+    assert!(ok(&one.root()) && !ok(&two.root()));
+    // As `inspect_folder` writes it.
+    assert!(ok(Path::new(&folder::inspect(&one.root()).unwrap().path)));
+    app.open(&one.root()).unwrap();
+    app.stop();
+    let later = App::new(one.data(), false);
+    assert!(later.is_chosen(&one.root()).is_ok() && later.is_chosen(&two.root()).is_err());
+    // Both commands ask.
+    for name in ["open_folder", "inspect_folder"] {
+        let body = between(
+            include_str!("commands.rs"),
+            &format!("pub fn {name}("),
+            "\n}",
+        );
+        assert!(body.contains("app.is_chosen(&path)?;"), "{name}");
+    }
 }

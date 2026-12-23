@@ -176,7 +176,7 @@ impl Core {
             return Err(fail(Code::Name, "a name with another meaning").about(&at(1)));
         }
         let mut text = text.to_string();
-        if !begins_with_day(&name) && !parsed.meta.contains_key("date") {
+        if format::day(&name).is_none() && !parsed.meta.contains_key("date") {
             let today = store::day(&self.db, self.now() / 1000)?;
             text = with_date(&text, &today);
         }
@@ -207,7 +207,7 @@ impl Core {
             let away = result.as_ref().is_err_and(is_away);
             if away || matches!(result, Ok(Outcome::Done(_))) {
                 self.db.execute(
-                    "DELETE FROM unsaved WHERE base IS NULL AND content IN (?,?)",
+                    "DELETE FROM unsaved WHERE content IN (?,?)",
                     [sent.as_bytes(), text.as_bytes()],
                 )?;
             }
@@ -301,7 +301,14 @@ impl Core {
             }
             None => String::new(),
         };
-        self.write(PARTS, base, &format::write_parts(&old, list))
+        let saved = self.write(PARTS, base, &format::write_parts(&old, list))?;
+        if !saved.ok
+            && let Some(row) = self.told.remove(&names::path(PARTS))
+        {
+            // Not something the person has written, so nothing to offer them.
+            self.db.execute("DELETE FROM unsaved WHERE id=?", [row])?;
+        }
+        Ok(saved)
     }
 
     /// Err(Saved): somebody else was first. Ok: the change, for `undo`.
@@ -361,6 +368,10 @@ impl Core {
             ..Renamed::default()
         };
         if moved == head {
+            // A folder is written in one way, for all that is in it.
+            if answer.id != new {
+                return Err(fail(Code::Taken, "the folder is written in another way").about(new));
+            }
             return Ok(answer);
         }
         let change = self.change_of(moved)?;
@@ -544,18 +555,6 @@ fn file_name(title: &str) -> String {
     }
     // CON, NUL and the like.
     format!("Note {name}")
-}
-
-fn begins_with_day(name: &str) -> bool {
-    let day = name.as_bytes().get(..10);
-    let digit = |(i, b): (usize, &u8)| {
-        if i == 4 || i == 7 {
-            *b == b'-'
-        } else {
-            b.is_ascii_digit()
-        }
-    };
-    day.is_some_and(|d| d.iter().enumerate().all(digit))
 }
 
 /// Adds `date:` to the front matter, which is made if there is none.

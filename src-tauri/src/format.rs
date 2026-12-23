@@ -2,7 +2,10 @@
 //! Pure, no files and no database. Line based, so a line that cannot be understood affects only itself.
 //! Nothing here may go back over text it has passed: files are up to 4 MB and written by anybody.
 
-use crate::types::{Asked, Kind, Meta, Note, Part, Parts, Picture, Problem, Question, Range, Span};
+use crate::{
+    names,
+    types::{Asked, Kind, Meta, Note, Part, Parts, Picture, Problem, Question, Range, Span},
+};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"];
@@ -416,43 +419,41 @@ fn picture(l: &Found) -> Option<Picture> {
 /// The id a link in the text may lead to. Not looked up yet.
 fn leads_to(l: &Found, folder: &str) -> Option<String> {
     if l.wiki {
-        return (!l.to.is_empty() && picture(l).is_none()).then(|| no_ending(l.to).to_string());
+        return (!l.to.is_empty() && picture(l).is_none()).then(|| names::id(l.to).to_string());
     }
     let path = path_of(l.to, folder)?;
-    (no_ending(&path).len() < path.len()).then(|| no_ending(&path).to_string())
+    (names::id(&path).len() < path.len()).then(|| names::id(&path).to_string())
 }
 
 /// A relative address as a path from the top, with its ending.
 fn path_of(to: &str, folder: &str) -> Option<String> {
-    let path = decode(to.split('#').next()?);
+    let path = unescape(to.split('#').next()?);
     if path.is_empty() || path.contains(':') || path.starts_with("//") {
         return None;
     }
-    let mut parts: Vec<&str> = match path.starts_with('/') {
+    join(folder, &path)
+}
+
+/// A link as seen from a folder, or from the top if it begins with "/", as a path from the top. None if it leads out.
+pub fn join(folder: &str, link: &str) -> Option<String> {
+    let mut parts: Vec<&str> = match link.starts_with('/') {
         true => vec![],
         false => folder.split('/').filter(|s| !s.is_empty()).collect(),
     };
-    for p in path.split('/') {
-        match p {
+    for part in link.split('/') {
+        match part {
             "" | "." => {}
             ".." => {
                 parts.pop()?;
             }
-            _ => parts.push(p),
+            _ => parts.push(part),
         }
     }
     Some(parts.join("/"))
 }
 
-pub fn no_ending(s: &str) -> &str {
-    match s.len().checked_sub(3).and_then(|i| s.split_at_checked(i)) {
-        Some((name, ending)) if ending.eq_ignore_ascii_case(".md") => name,
-        _ => s,
-    }
-}
-
 /// `%20` and the like. What is not a whole letter stays as written.
-pub fn decode(s: &str) -> String {
+pub fn unescape(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -494,8 +495,8 @@ pub fn links(id: &str, t: &str) -> Vec<Link> {
         let name = unlink(unquote(value).1);
         let from = at + (name.as_ptr() as usize - value.as_ptr() as usize);
         out.push(Link {
-            at: from..from + no_ending(name).len(),
-            to: bare(no_ending(name)),
+            at: from..from + names::id(name).len(),
+            to: bare(names::id(name)),
             relative: false,
         });
     }
@@ -504,13 +505,13 @@ pub fn links(id: &str, t: &str) -> Vec<Link> {
         for k in marked(l.text) {
             let from = l.start + (k.to.as_ptr() as usize - l.text.as_ptr() as usize);
             let (to, end) = match k.wiki {
-                true => (Some(no_ending(k.to).to_string()), no_ending(k.to).len()),
+                true => (Some(names::id(k.to).to_string()), names::id(k.to).len()),
                 false => (path_of(k.to, folder), k.to.find('#').unwrap_or(k.to.len())),
             };
             if let Some(to) = to.filter(|to| !to.is_empty()) {
                 out.push(Link {
                     at: from..from + end,
-                    to: no_ending(&to).to_string(),
+                    to: names::id(&to).to_string(),
                     relative: !k.wiki,
                 });
             }
@@ -953,7 +954,7 @@ fn places(rest: &str, line: usize) -> Vec<Place> {
             q.rfind(['"', '“', '”']).map_or("", |i| q[..i].trim())
         });
         out.push(Place {
-            to: no_ending(l.to).to_string(),
+            to: names::id(l.to).to_string(),
             label: label.to_string(),
             quote: quote.unwrap_or("").to_string(),
             line,
@@ -1233,7 +1234,7 @@ pub fn reasons(t: &str) -> Vec<(String, String)> {
             .trim_start()
             .trim_start_matches([':', '-', '–', '—'])
             .trim();
-        (!why.is_empty()).then(|| (no_ending(link.to).to_string(), why.to_string()))
+        (!why.is_empty()).then(|| (names::id(link.to).to_string(), why.to_string()))
     };
     lines(t, 0).filter_map(one).collect()
 }
@@ -1389,7 +1390,7 @@ mod tests {
             .iter()
             .filter(|f| !f.0.starts_with('.') && f.0.ends_with(".md"))
         {
-            let id = no_ending(path);
+            let id = names::id(path);
             let p = parse(id, text, "2026-01-01");
             for q in &p.questions {
                 match q.kind {

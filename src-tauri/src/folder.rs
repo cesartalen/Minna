@@ -1,7 +1,7 @@
 //! Choosing a folder: what is there, may it be used, and the first files in it.
 
 use crate::{
-    names,
+    files, names,
     types::{Look, R},
 };
 use std::{
@@ -54,28 +54,20 @@ fn writable(dir: &Path) -> bool {
     fs::metadata(dir).is_ok_and(|m| !m.permissions().readonly())
 }
 
-/// Is the text of the file only in the cloud? Then reading it would fetch it.
-#[cfg(windows)]
-fn in_cloud(meta: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
-    meta.file_attributes() & RECALL_ON_DATA_ACCESS != 0
-}
-#[cfg(not(windows))]
-fn in_cloud(_: &fs::Metadata) -> bool {
-    false
+/// A path as people write it, without `\\?\`.
+pub fn shown(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(&path).into(),
+    }
 }
 
 /// Changes nothing, and stops counting at 20,000 notes, or 200,000 files of any kind.
 pub fn inspect(path: &Path) -> R<Look> {
     let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let shown = real.to_string_lossy();
-    let shown = match shown.strip_prefix(r"\\?\UNC\") {
-        Some(rest) => format!(r"\\{rest}"),
-        None => shown.trim_start_matches(r"\\?\").to_string(),
-    };
     let mut look = Look {
-        path: shown,
+        path: shown(&real),
         refused: refused(path).into(),
         ..Look::default()
     };
@@ -102,7 +94,7 @@ pub fn inspect(path: &Path) -> R<Look> {
                 open.push((entry.path(), false));
             } else if name.ends_with(".md") && !(top && names::own(&name)) {
                 look.notes += 1;
-                look.cloud |= entry.metadata().is_ok_and(|m| in_cloud(&m));
+                look.cloud |= entry.metadata().is_ok_and(|m| files::cloud(&m));
             }
         }
     }

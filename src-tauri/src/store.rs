@@ -105,6 +105,8 @@ pub struct Core {
     pub(crate) refused: HashSet<String>,
     /// Rows in `unsaved` whose text the page itself sent and still has, by `names::key`.
     pub(crate) told: HashMap<String, i64>,
+    /// What `write_down_kept` last wrote: row, time and size.
+    pub(crate) written_down: Option<Vec<(i64, i64, i64)>>,
     /// The names behind the references the page has been given.
     pub(crate) told_names: Names,
     /// To do at the end of the transaction: names changed, an index file changed.
@@ -273,6 +275,7 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         missing: HashMap::new(),
         refused: HashSet::new(),
         told: HashMap::new(),
+        written_down: None,
         told_names: Names::default(),
         fresh_names: false,
         fresh_index: false,

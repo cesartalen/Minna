@@ -218,7 +218,8 @@ impl Core {
                 again = true;
                 continue;
             }
-            self.record_gone(&row)?;
+            let author = self.author();
+            self.record_gone(&row, author)?;
         }
         self.moved_and_edited()?;
         Ok(again)
@@ -410,13 +411,12 @@ impl Core {
         Ok(lost)
     }
 
-    fn record_gone(&mut self, row: &Row) -> R<()> {
+    pub(crate) fn record_gone(&mut self, row: &Row, author: Author) -> R<()> {
         let (state, _) = self.state(row.id)?;
         let to = State {
             gone: true,
             ..state
         };
-        let author = self.author();
         self.record(
             Put {
                 note: Some(row.id),

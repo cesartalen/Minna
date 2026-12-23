@@ -2,10 +2,11 @@
 //! History and reviews cannot be made again from the folder, so everything that can still be read is brought along.
 
 use crate::{
-    store,
+    files, store,
     types::{Code, CoreError, R, Repaired, fail},
 };
 use rusqlite::{Connection, ErrorCode, OpenFlags, types::Value};
+use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -126,8 +127,67 @@ fn replace(dir: &Path) -> R<(Connection, Repaired)> {
         // As much as can be read. What cannot is no reason to stop.
         let _ = bring(&aside, &db);
     }
+    bring_kept(dir, &db)?;
     let _ = fs::remove_file(dir.join("damaged"));
     Ok((db, how))
+}
+
+/// A text that waits for the person, in `kept/<row>.json`.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    path: String,
+    new: bool,
+    at: i64,
+    text: String,
+}
+
+/// Makes `kept` say what the table `unsaved` does.
+pub fn write_down(dir: &Path, db: &Connection) -> R<()> {
+    let kept = dir.join("kept");
+    fs::create_dir_all(&kept)?;
+    let mut names = vec![];
+    let mut query = db.prepare("SELECT id,path,base IS NULL,at,content FROM unsaved")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let content: Vec<u8> = row.get(4)?;
+        let one = Kept {
+            path: row.get(1)?,
+            new: row.get(2)?,
+            at: row.get(3)?,
+            text: files::decode(&content)
+                .map_or_else(|| String::from_utf8_lossy(&content).into_owned(), |d| d.0),
+        };
+        let name = format!("{}.json", row.get::<_, i64>(0)?);
+        files::write_flushed(&kept.join("new"), &serde_json::to_vec(&one)?)?;
+        fs::rename(kept.join("new"), kept.join(&name))?;
+        names.push(name);
+    }
+    for entry in fs::read_dir(&kept)?.flatten() {
+        if !names.iter().any(|n| **n == *entry.file_name()) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Those that the database in `dir` does not have any more.
+fn bring_kept(dir: &Path, db: &Connection) -> R<()> {
+    for entry in fs::read_dir(dir.join("kept"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let one = fs::read(entry.path()).ok();
+        let Some(one) = one.and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) else {
+            continue;
+        };
+        db.execute(
+            "INSERT INTO unsaved(path,base,content,at,stuck)
+             SELECT ?1,iif(?2,NULL,x''),?3,?4,1 WHERE NOT EXISTS (SELECT 1 FROM unsaved WHERE path=?1 AND content=?3)",
+            rusqlite::params![one.path, one.new, one.text.as_bytes(), one.at],
+        )?;
+    }
+    Ok(())
 }
 
 /// Takes unsaved text, logs and settings from a damaged database, row by row until it cannot be read any more.
@@ -200,7 +260,7 @@ pub fn daily(dir: &Path) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notes::tests::Bench;
+    use crate::{notes::tests::Bench, store::Core};
     use serde_json::json;
 
     /// A folder's database with some of everything, closed.
@@ -316,6 +376,44 @@ mod tests {
         assert_eq!((count(&core.db, "log"), count(&core.db, "unsaved")), (3, 2));
         assert_eq!(store::settings(&core.db, "app").unwrap()["look"], "green");
         assert_eq!(count(&core.db, "note"), 300);
+    }
+
+    #[test]
+    fn kept_texts_survive_a_database_that_cannot_be_read() {
+        let bench = Bench::new("kept-files");
+        bench.write("a.md", "a");
+        let mut core = bench.ready();
+        let write = |core: &mut Core, text: &str| {
+            assert!(!core.write("a", -1, text).unwrap().ok);
+            core.told.clear();
+            core.write_down_kept().unwrap();
+        };
+        write(&mut core, "typed");
+        write(&mut core, "and more å");
+        let first = crate::edit::unsaved(&core.db).unwrap()[0].key.clone();
+        write(&mut core, "said no to");
+        let last = crate::edit::unsaved(&core.db).unwrap()[2].key.clone();
+        core.forget(&last).unwrap();
+        core.write_down_kept().unwrap();
+        assert_eq!(first, "1");
+        let dir = core.dir.clone();
+        drop(core);
+        fs::write(dir.join("minna.db"), "no database ".repeat(1000)).unwrap();
+        let mut core = bench.ready();
+        let kept = |core: &Core| -> Vec<String> {
+            crate::edit::unsaved(&core.db)
+                .unwrap()
+                .into_iter()
+                .map(|u| u.text)
+                .collect()
+        };
+        assert_eq!(core.repaired, Repaired::Empty);
+        assert_eq!(kept(&core), ["typed", "and more å"]);
+        core.write_down_kept().unwrap();
+        core.set("a", "typed");
+        core.write_down_kept().unwrap();
+        assert_eq!(kept(&core), ["and more å"]);
+        assert_eq!(fs::read_dir(dir.join("kept")).unwrap().count(), 1);
     }
 
     #[test]

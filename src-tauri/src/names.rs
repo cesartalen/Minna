@@ -10,7 +10,35 @@ use std::{
 
 /// Two names are the same when their keys are, since the disk does not tell capital letters apart.
 pub fn key(path: &str) -> String {
-    path.to_lowercase()
+    if path.is_ascii() {
+        return path.to_ascii_lowercase();
+    }
+    path.chars().map(small).collect()
+}
+
+/// The small letter, but only where the disk takes the two for the same: `ẞ` and `ß` are two names, and so are `K` and the
+/// sign for kelvin.
+fn small(letter: char) -> char {
+    let mut small = letter.to_lowercase();
+    match (small.next(), small.next()) {
+        (Some(small), None) if same(small, letter) => small,
+        _ => letter,
+    }
+}
+
+#[cfg(windows)]
+fn same(small: char, large: char) -> bool {
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlUpcaseUnicodeChar(letter: u16) -> u16;
+    }
+    // SAFETY: it takes and gives a number, and works for all of them.
+    let upper = |c: char| u16::try_from(c as u32).map(|c| unsafe { RtlUpcaseUnicodeChar(c) });
+    upper(small).is_ok_and(|s| upper(large) == Ok(s))
+}
+#[cfg(not(windows))]
+fn same(small: char, large: char) -> bool {
+    small.to_uppercase().eq([large])
 }
 
 /// "The house/Boiler service.md" to "The house/Boiler service". Data files keep their ending.
@@ -201,6 +229,24 @@ impl Names {
 mod tests {
     use super::*;
     use crate::notes::tests::Bench;
+
+    /// Every letter that has a small one, on the real disk.
+    #[test]
+    fn two_names_have_one_key_when_the_disk_has_one_file() {
+        let bench = Bench::new("keys");
+        let mut wrong = vec![];
+        let letters = ('\u{80}'..='\u{ffff}').filter(|c| c.to_lowercase().ne([*c]));
+        for (i, large) in letters.enumerate() {
+            let small: String = large.to_lowercase().collect();
+            bench.write(&format!("{i}/x{large}"), "");
+            let one = bench.read(&format!("{i}/x{small}")).is_some();
+            if one != (key(&large.to_string()) == key(&small)) {
+                wrong.push(large);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(key("ÅÄÖ/ÉTÉ É.md"), "åäö/été é.md");
+    }
 
     #[test]
     fn names_that_are_refused() {

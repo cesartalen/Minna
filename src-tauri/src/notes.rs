@@ -4,7 +4,7 @@ use crate::{
     files::{self, OnDisk},
     format,
     names::{self, Names, id, key},
-    search,
+    repair, search,
     store::{self, Core, Row},
     types::{By, Changed, Code, Note, Problem, Question, R, Rename, Stale, fail},
 };
@@ -287,7 +287,10 @@ impl Core {
         before: Option<&State>,
         at: i64,
     ) -> R<Option<i64>> {
-        let plain = put.author == Author::User && put.part_of.is_none() && put.undoes.is_none();
+        let plain = put.author == Author::User
+            && put.part_of.is_none()
+            && put.undoes.is_none()
+            && !put.to.gone;
         let Some(before) = before.filter(|b| !b.gone && plain && *b.path == put.to.path) else {
             return Ok(None);
         };
@@ -738,8 +741,15 @@ impl Core {
             self.look_at(&live.path)?;
             return Ok(Outcome::Conflict);
         }
-        discard(&full)?;
+        // If the program stops before it is recorded, it was still the person who did it.
+        store::set(&self.db, "core", "removing", Some(&live.path))?;
+        let result = discard(&full);
         drop(still);
+        if let Err(e) = result {
+            store::set(&self.db, "core", "removing", None)?;
+            return Err(e);
+        }
+        self.step(7, &live.path)?;
         let to = State {
             gone: true,
             ..live.clone()
@@ -749,7 +759,11 @@ impl Core {
             to: &to,
             ..put
         };
-        self.within(|c| c.record(put, (0, 0))).map(Outcome::Done)
+        self.within(|c| {
+            store::set(&c.db, "core", "removing", None)?;
+            c.record(put, (0, 0))
+        })
+        .map(Outcome::Done)
     }
 
     /// A new note, or one that was gone.
@@ -990,6 +1004,15 @@ impl Core {
     /// After a stop in the middle of a save. Before the first look at the folder.
     pub fn recover(&mut self) -> R<()> {
         self.here()?;
+        if let Some(path) = store::get(&self.db, "core", "removing")? {
+            store::set(&self.db, "core", "removing", None)?;
+            let row = self.files.get(&key(&path)).cloned();
+            if let Some(row) = row
+                && !there(&names::inside(&self.root, &path)?)
+            {
+                self.within(|c| c.record_gone(&row, Author::User))?;
+            }
+        }
         let mut all = vec![];
         {
             let mut query = self
@@ -1090,6 +1113,23 @@ impl Core {
                 let _ = fs::remove_file(entry.path());
             }
         }
+        Ok(())
+    }
+}
+
+impl Core {
+    /// The texts that wait for the person, also as files beside the database. They are nowhere else, and it may be damaged.
+    pub fn write_down_kept(&mut self) -> R<()> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT id,at,length(content) FROM unsaved ORDER BY id")?;
+        let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let now: Vec<(i64, i64, i64)> = rows.collect::<Result<_, _>>()?;
+        if self.written_down.as_ref() == Some(&now) {
+            return Ok(());
+        }
+        repair::write_down(&self.dir, &self.db)?;
+        self.written_down = Some(now);
         Ok(())
     }
 }

@@ -215,7 +215,9 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
         }
         Ok((about, files)) => {
             out.api = about.api;
-            let name = about.name.unwrap_or_default();
+            // Letters that turn the writing direction could make it look like another name.
+            let turns = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            let name = about.name.unwrap_or_default().replace(turns, "");
             let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
             if !name.is_empty() {
                 out.name = crate::format::cut(&name, 60).to_string();
