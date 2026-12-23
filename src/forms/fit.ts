@@ -13,12 +13,12 @@ export type Name = keyof typeof FULL;
 const LEVELS = ["poster", "brief", "brief", "full", "full"] as const;
 
 /** As the page wants it, smallest first. A phone is narrow but tall, which is room enough. */
-export const sizes = (form: Name, poster: string, brief: string, full: string): [string, number, number][] => {
+export const sizes = (form: Name, poster = "", brief = "", full = ""): [string, number, number][] => {
   const [w, h] = FULL[form];
   const all: [string, number, number][] = [[poster, 0, 0], [brief, 140, 250], [brief, 225, 128], [full, Math.min(w, 320), 560], [full, w, h]];
   return all.map(([title, w, h]) => [title, w * zoom(), h * zoom()]);
 };
-export const level = (form: Name, w: number, h: number) => LEVELS[sizes(form, "", "", "").findLastIndex((s) => w >= s[1] && h >= s[2])] ?? "poster";
+export const level = (form: Name, w: number, h: number) => LEVELS[sizes(form).findLastIndex((s) => w >= s[1] && h >= s[2])] ?? "poster";
 export const least = (form: Name): Size => {
   const more = zoom() * [0.94, 1, 1.12][app.look.dense]!;
   return [LEAST[form][0] * more, LEAST[form][1] * more];

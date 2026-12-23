@@ -465,7 +465,7 @@ test("the colour of a day leaves the name of its month whole", async () => {
     await page.evaluate(() => minna.app.pick = { label: "July", from: "", notes: minna.notes.of("diary").filter((n) => n.date.startsWith("2026-07")).map((n) => n.id) });
     await page.waitForTimeout(500);
     const is = await letters();
-    assert.ok(was > 100 && is >= was * 0.98, `${box}: ${is} of ${was} dots are left`);
+    assert.ok(was > 100 && is >= was, `${box}: ${is} of ${was} dots are left`);
     await page.evaluate(() => (minna.app.pick = null));
     await page.waitForTimeout(300);
   }
