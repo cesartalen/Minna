@@ -2,10 +2,10 @@
   import { arrows } from "../arrows.ts";
   import { notes, questions } from "../notes.svelte.ts";
   import { get, run } from "../registry.svelte.ts";
-  import { app, choose } from "../state.svelte.ts";
+  import { app, choose, remember } from "../state.svelte.ts";
   import type { Question, Sheet } from "../types.ts";
   import { date, today } from "../ui.ts";
-  import { folderOf, notesOf, to } from "./about.ts";
+  import { folderOf, ids, notesOf, to } from "./about.ts";
   import Empty from "./Empty.svelte";
   import { level, now, shrink } from "./fit.ts";
   import Form from "./Form.svelte";
@@ -19,9 +19,9 @@
   const part = $derived(notes.part(sheet.part ?? ""));
   const own = $derived(notesOf(sheet));
   const mine = $derived.by(() => {
-    const ids = new Set(own.map((n) => n.id));
+    const mine = new Set(own.map((n) => n.id));
     const also = new Set(part?.about ? notes.gather(part.about)?.questions : []);
-    return questions.all.filter((q) => ids.has(q.note) || also.has(q.id));
+    return questions.all.filter((q) => mine.has(q.note) || also.has(q.id));
   });
   const pairs = $derived(mine.filter((q) => q.kind === "pair"));
   /** Phrases to say, or questions about the notes. */
@@ -96,7 +96,9 @@
       return list.length ? [{ title, low, list }] : [];
     }),
   );
-  let many = $state(40);
+  /** Kept, since one may come back to a word far down. */
+  const more = $derived(`words:${sheet.id}`);
+  const many = $derived(Number(app.remembered[more] ?? 40));
   const readings = $derived(speech ? own.filter((n) => said(n) && !pairs.some((q) => q.note === n.id)) : []);
 </script>
 
@@ -120,11 +122,11 @@
 {/snippet}
 {#snippet section(name: string, list: Question[], first: boolean)}
   {#each pieces(list, 40) as some, i}
-    <Later height={some.length * 75} now={first && !i}>
+    <Later of={ids(some)} height={some.length * 75} now={first && !i}>
       <section>
         <h3 dir="auto">{i ? "" : soft(name)}</h3>
         <div>
-          <div role="list" aria-label={name}>{#each some as q, j (q.id)}<div role="listitem" {...place(list, i * 40 + j)}>{@render line(q)}</div>{/each}</div>
+          <div role="list" aria-label={name}>{#each some as q, j (q.id)}<div role="listitem" {...place(q.id, list, i * 40 + j)}>{@render line(q)}</div>{/each}</div>
           {#if speech && conversations[name] && (i + 1) * 40 >= list.length}
             <ul class="talk" aria-label="{name}, a conversation">{#each conversations[name] as t}<li data-whole dir="auto" class={{ me: t.me }} {lang}>{t.text}</li>{/each}</ul>
           {/if}
@@ -158,15 +160,15 @@
             {#each piles as { title, low, list } (title)}
               <div class={{ mid: low === 0.45, done: low === 0.8 }}>
                 <h3>{title}</h3>
-                <ul>{#each list.slice(0, many) as q (q.id)}<li><button {lang} data-note={leads(q)} dir="auto" style:font-weight={weight(q)} onclick={() => say(q)}>{soft(q.front)}</button> <span dir="auto">{soft(q.back)}</span></li>{/each}</ul>
+                <ul>{#each list.slice(0, many) as q (q.id)}<li data-place={q.id}><button {lang} data-note={leads(q)} dir="auto" style:font-weight={weight(q)} onclick={() => say(q)}>{soft(q.front)}</button> <span dir="auto">{soft(q.back)}</span></li>{/each}</ul>
               </div>
             {/each}
           </div>
-          {#if piles.some((p) => p.list.length > many)}<button class="link all" onclick={() => (many += 300)}>Show more words</button>{/if}
+          {#if piles.some((p) => p.list.length > many)}<button class="link all" onclick={() => remember(more, many + 300)}>Show more words</button>{/if}
         {/if}
         {#if readings.length}
           <div class="bar"><h2>Your notes</h2></div>
-          <div class="notes">{#each readings.slice(0, 60) as n (n.id)}<button {...to(n)}><b dir="auto">{soft(n.title)}</b> <span dir="auto">{said(n)}</span></button>{/each}</div>
+          <div class="notes">{#each readings.slice(0, 60) as n (n.id)}<button data-place={n.id} {...to(n)}><b dir="auto">{soft(n.title)}</b> <span dir="auto">{said(n)}</span></button>{/each}</div>
         {/if}
       </div>
     </div>

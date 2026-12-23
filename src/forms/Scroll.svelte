@@ -1,3 +1,10 @@
+<script module lang="ts">
+  /** How far down, and which thing one was reading, by its `data-place`, with its distance to the top. */
+  type Place = [top: number, what: string, away: number];
+  /** Where every form was left, also in the middle of a scroll. `remembered` has it as well, for the next start. */
+  const places = new Map<string, Place>();
+</script>
+
 <script lang="ts">
   import { setContext, untrack, type Snippet } from "svelte";
   import { app, remember } from "../state.svelte.ts";
@@ -22,53 +29,77 @@
   /** Goes up when a piece was drawn that had not been measured. While one scrolls that waits until it rests. */
   let drawn = $state(0);
   setContext("drew", () => rest || drawn++);
+  const left = () => places.get(key) ?? (app.remembered[key] as Place | undefined);
+  /** Is drawn from the start, wherever it is: only then its place is known. */
+  const sought = $derived((void less, untrack(left))?.[1]);
+  setContext("sought", () => sought);
+  const pieces = new Set<() => void>();
+  setContext("pieces", pieces);
 
+  /** What one reads stays where it is when something above it changes. Browsers do that by themselves, but Chromium does not in what has `container-type`. */
+  let held: { e: HTMLElement; away: number } | undefined;
+  /** Where it was scrolled to from here. As long as it is there nobody has scrolled, and what is held is the same. */
+  let set = 0;
+  /** Somebody has scrolled since it was opened. Until then lines are as they were left. */
+  let moved = false;
+  function hold(box: HTMLElement) {
+    const { top, height, bottom } = box.getBoundingClientRect();
+    const under = (y: number) => (e: Element) => e.getBoundingClientRect().bottom > y;
+    const seen = box.scrollTop ? find(box, "[data-place]").filter((e) => under(top)(e) && e.getBoundingClientRect().top < bottom) : [];
+    const e = seen.find(under(top + height * 0.3)) ?? seen.at(-1);
+    held = e && { e, away: below(box, e) };
+    if (!less) places.set(key, [box.scrollTop, e?.dataset.place ?? "", held?.away ?? 0]);
+  }
+  function keep(box: HTMLElement) {
+    // Where one jumped to nothing was drawn yet. Now there may be.
+    if (!held && moved) hold(box);
+    if (!held) return;
+    const { away } = held;
+    if (!held.e.isConnected) {
+      // Drawn anew in another place.
+      const e = box.querySelector<HTMLElement>(`[data-place="${CSS.escape(held.e.dataset.place!)}"]`);
+      if (!e) return;
+      held = { e, away };
+    }
+    const off = below(box, held.e) - away;
+    if (Math.abs(off) > 0.5) box.scrollTop += off;
+    set = box.scrollTop;
+    // It could not stay, since the end has come nearer.
+    if (moved && Math.abs(below(box, held.e) - away) > 1) hold(box);
+  }
   function onscroll(e: Event) {
     const box = e.currentTarget as HTMLElement;
+    if (!box.clientHeight) return; // it has gone, and this comes late and says 0
     unclip(box);
-    if (!sought()) hold(box);
+    // In a smooth scroll this event tells where it was a frame ago. On a slow computer that is far from what is seen.
+    requestAnimationFrame(() => {
+      if (!box.clientHeight || Math.abs(box.scrollTop - set) <= 1) return;
+      moved = true;
+      set = -9;
+      hold(box);
+    });
     onmove?.(box);
     clearTimeout(rest);
     rest = setTimeout(() => {
       rest = undefined;
-      if (sought()) hold(box); // it is not there any more
       whole(box);
-      evenTop(box);
-      const was = app.remembered[key] as Place | undefined;
-      if (!less && Math.abs(box.scrollTop - (was?.[0] ?? 0)) >= 1) remember(key, box.scrollTop ? [Math.round(box.scrollTop), held?.note ?? "", held?.away ?? 0] : null);
+      if (moved) evenTop(box);
+      save();
     }, 100);
   }
-  /**
-   * What one reads stays where it is when something above it changes. Browsers do that by themselves, but Chromium
-   * does not in what has `container-type`. A note is also found again when it has been drawn anew, or on another visit.
-   */
-  let held: { e?: HTMLElement; note?: string; away: number } | undefined;
-  /** On another visit the note that was held may not be drawn yet. */
-  const sought = () => held?.note && !held.e;
-  /** How far down, and what was held: what is above it is not always drawn, nor as high as before. */
-  type Place = [top: number, note: string, away: number];
-  function hold(box: HTMLElement) {
-    held = undefined;
-    const r = box.getBoundingClientRect();
-    if (box.scrollTop)
-      // In the first column if there are several, since the others are divided anew at another width.
-      for (const [across, share] of [[200, 0.3], [200, 0.45], [r.width * 0.4, 0.3], [r.width * 0.4, 0.45], [r.width * 0.4, 0.6]] as const) {
-        const at = document.elementFromPoint(r.left + across, r.top + r.height * share);
-        const e = at?.closest<HTMLElement>("[data-note]") ?? at?.closest<HTMLElement>("button, p, li");
-        if (e && box.contains(e) && !e.closest("[data-over]")) return void (held = { e, note: e.dataset.note, away: Math.round(below(box, e)) });
-      }
+  function save() {
+    const now = places.get(key);
+    if (!less && now && now[0] !== (app.remembered[key] as Place | undefined)?.[0]) remember(key, now[0] ? now : null);
   }
   function steady(text: HTMLElement) {
     const box = text.parentElement!;
     let still: typeof rest;
     const observer = new ResizeObserver(() => {
+      if (!box.clientHeight) return; // it has gone
+      text.style.paddingBottom = "";
+      keep(box);
       clearTimeout(still);
-      still = setTimeout(() => rest || evenTop(box), 150);
-      const all = held?.e?.isConnected ? [held.e] : held?.note ? find(box, "[data-note]").filter((e) => e.dataset.note === held!.note && !e.closest("[data-over]")) : [];
-      // A note may be in several places.
-      const [off = 0] = all.map((e) => below(box, e) - held!.away).sort((a, b) => Math.abs(a) - Math.abs(b));
-      if (Math.abs(off) > 1) box.scrollTop += off;
-      if (all.length || !sought()) hold(box);
+      still = setTimeout(() => rest || !moved || evenTop(box), 150);
     });
     observer.observe(text);
     return () => {
@@ -96,11 +127,21 @@
   }
   function back(box: HTMLElement) {
     if (less) return;
-    const [top, note, away] = (untrack(() => app.remembered[key]) as Place | undefined) ?? [0, "", 0];
+    const [top, what, away] = untrack(left) ?? [0, "", 0];
+    // What is below may take more room than one knew. Until it is drawn one must still get as far down.
+    if (top) (box.firstElementChild as HTMLElement).style.paddingBottom = "100vh";
     box.scrollTop = top;
-    held = { note, away };
-    untrack(() => onmove?.(box));
+    const e = top ? box.querySelector<HTMLElement>(`[data-place="${CSS.escape(what)}"]`) : null;
+    held = e ? { e, away } : undefined;
+    moved = false;
+    keep(box);
+    set = box.scrollTop;
+    untrack(() => {
+      if (top) for (const look of pieces) look();
+      onmove?.(box);
+    });
     return () => {
+      if (rest) save();
       clearTimeout(rest);
       rest = undefined;
     };

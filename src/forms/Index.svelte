@@ -85,10 +85,10 @@
         {#each letters as [c, words] (c)}
           <section data-letter={c} class={{ hit: c === hit }}>
             <h2>{c}</h2>
-            <div role="list" aria-label={c}>{#each pieces(words, 60) as some, i}<Later height={some.length * 24} now={(!i && early.has(c)) || some.includes(first!)}>
+            <div role="list" aria-label={c}>{#each pieces(words, 60) as some, i}<Later of={some.map(key)} height={some.length * 24} now={(!i && early.has(c)) || some.includes(first!)}>
               <div class={{ columns: words.length > 1 }}>
                 {#each some as e, j (key(e))}
-                  <div class="entry" dir="auto" role="listitem" {...place(words, i * 60 + j)}>
+                  <div class="entry" dir="auto" role="listitem" {...place(key(e), words, i * 60 + j)}>
                     <button class="term" data-drag="find:{e.term}" onclick={() => word(e)}>{soft(e.term, 10)}</button>
                     {#each e.refs as r}<button data-note={r.note} onclick={() => run("open", r.note)}>{r.label}</button>{/each}
                     {#if e.see.length}<div class="quiet">see {#each e.see as s}<button class="see" onclick={() => run("find", s)}>{s}</button>{/each}</div>{/if}
