@@ -1,4 +1,4 @@
-import { mount, unmount } from "svelte";
+import { flushSync, mount, unmount } from "svelte";
 import { app, leaf, openPage, uid } from "../state.svelte.ts";
 import type { Node } from "../types.ts";
 import Card from "./Card.svelte";
@@ -153,6 +153,7 @@ function begin(what: string) {
   drag.held = held;
   getSelection()?.removeAllRanges();
   const card = mount(Card, { target: document.body, props: { name: held.name } });
+  flushSync();
   let [x, y] = [0, 0];
   let now: Drop | null = null;
   const look = () => {

@@ -7,7 +7,7 @@
   import { arrows } from "../arrows.ts";
   import { notes } from "../notes.svelte.ts";
   import { app, openPage } from "../state.svelte.ts";
-  import type { Leaf } from "../types.ts";
+  import type { Leaf, Pick } from "../types.ts";
   import { icons } from "../ui.ts";
   import { answer, bring, lits, whereIs, type Answer } from "./answers.ts";
   import { drag } from "./drag.svelte.ts";
@@ -72,7 +72,7 @@
   }
   /** Marks whatever carries data-note, also inside a plugin's own form. */
   function marks(el: HTMLElement) {
-    let was = app.pick;
+    let was: Pick | null = null;
     const mark = () => {
       const { pick } = app;
       const chosen = new Set(pick && !itself(sheet, pick) ? pick.notes : []);

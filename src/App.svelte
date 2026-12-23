@@ -70,7 +70,7 @@
   {const { text, action } = $derived(app.message)}
   <div class={["message", { up: app.pick }]} role="status" popover="manual" {@attach (el) => el.showPopover()}>
     <span>{text}</span>
-    {#if action}<button onclick={() => { app.message = null; action.run(); }}>{action.title}</button>{/if}
+    {#if action}<button onclick={() => { const { run } = action; app.message = null; run(); }}>{action.title}</button>{/if}
     <button aria-label="Close" onclick={() => (app.message = null)}>×</button>
   </div>
 {/if}
