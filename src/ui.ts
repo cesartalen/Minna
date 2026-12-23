@@ -35,9 +35,14 @@ export const icons = {
 const two = (n: number) => String(n).padStart(2, "0");
 /** The person's own day, not the one in London. */
 export const today = (now = new Date()): Day => `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+// Making a format takes far longer than using it, and a year has hundreds of days.
+const formats = new Map<string, Intl.DateTimeFormat>();
 /** "22 December", or with other options: `date(day, { month: "long" })`. */
-export const date = (day: Day, options: Intl.DateTimeFormatOptions = { day: "numeric", month: "long" }) =>
-  new Date(`${day}T12:00`).toLocaleDateString("en-GB", options); // noon, so that no time zone moves the day
+export const date = (day: Day, options: Intl.DateTimeFormatOptions = { day: "numeric", month: "long" }) => {
+  const key = JSON.stringify(options);
+  if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat("en-GB", options));
+  return formats.get(key)!.format(new Date(`${day}T12:00`)); // noon, so that no time zone moves the day
+};
 
 /** Splits a text into marked and unmarked runs: `{#each marked(hit.text, hit.marks) as run}`. */
 export function marked(text: string, marks: Range[]) {
