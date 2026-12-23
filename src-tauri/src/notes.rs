@@ -83,14 +83,23 @@ pub struct Delta {
     pub stale: Stale,
 }
 
+/// Which note a text belongs to when no file has its path.
+#[derive(Clone, Copy)]
+enum Whose {
+    /// A new one, even if a note with this name was here before and is gone.
+    New,
+    Note(i64),
+    /// After a crash only the path is known.
+    AsPath,
+}
+
 /// One text on its way to the disk: a row in `unsaved`.
 struct Pending {
     row: i64,
     path: String,
     base: Option<Vec<u8>>,
     content: Vec<u8>,
-    /// A note of its own, even if a note with this name was here before and is gone.
-    fresh: bool,
+    whose: Whose,
     author: Author,
     part_of: Option<i64>,
     undoes: Option<i64>,
@@ -833,7 +842,7 @@ impl Core {
             path,
             base,
             content: put.to.content.clone(),
-            fresh: put.note.is_none(),
+            whose: put.note.map_or(Whose::New, Whose::Note),
             author: put.author,
             part_of: put.part_of,
             undoes: put.undoes,
@@ -938,8 +947,12 @@ impl Core {
         let replaced = read(old)?.map(|d| d.bytes);
         self.within(|c| {
             let mut note = c.files.get(&key(&p.path)).map(|r| r.id);
-            if note.is_none() && !p.fresh {
-                note = c.gone(&p.path)?;
+            if note.is_none() {
+                note = match p.whose {
+                    Whose::New => None,
+                    Whose::Note(note) => Some(note),
+                    Whose::AsPath => c.gone(&p.path)?,
+                };
             }
             let known = match note {
                 Some(note) => Some(c.state(note)?.0)
@@ -1017,7 +1030,7 @@ impl Core {
                     path: row.get(1)?,
                     base: row.get(2)?,
                     content: row.get(3)?,
-                    fresh: false,
+                    whose: Whose::AsPath,
                     author: Author::User,
                     part_of: None,
                     undoes: None,
