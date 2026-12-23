@@ -6,10 +6,14 @@ interface Step { say: string; page?: string; was?: Arrangement; changes?: string
 
 export const look: Arrangement["look"] = { id: "clear", mode: "auto", hue: 262, ink: false, face: "plain", read: "book", paint: false, size: 1, dense: 1 };
 
+/** How much larger than usual text is, by `look.size`. The same as --tz, for those that must know which size fits. */
+export const zoom = () => [0.94, 1, 1.08, 1.17][app.arrangement.look.size]!;
+
 export const uid = () => Math.random().toString(36).slice(2, 10);
 export const leaf = (...tabs: Sheet[]): Leaf => ({ t: "leaf", id: uid(), on: 0, tabs });
 
-function first(parts: Part[]): Arrangement {
+/** How everything looks on the first day. */
+export function first(parts: Part[]): Arrangement {
   const column = (some: Part[]): Node[] => {
     const kids = some.map((p) => leaf({ id: uid(), part: p.id }));
     return kids.length > 1 ? [{ t: "col", size: kids.map(() => 1 / kids.length), kids }] : kids;
@@ -29,9 +33,8 @@ class State {
   message = $state.raw<Message | null>(null);
   /** The id of the piece shown in the dialog. */
   dialog = $state.raw<string | null>(null);
-  get page() {
-    return String(this.remembered.page ?? "today");
-  }
+  /** Derived, so that remembering something else does not count as a change of page. */
+  page = $derived(String(this.remembered.page ?? "today"));
 }
 /** Everything the window shows, apart from what is in the folder. Not called `state`, which Svelte would mix up with `$state`. */
 export const app = new State();
@@ -47,17 +50,15 @@ function newest(steps: Step[]) {
 
 let kept: Record<string, unknown> = {};
 let timer: ReturnType<typeof setTimeout> | undefined;
-function keep() {
+/** Writes what is new at once. Wait for it before another folder is opened. */
+export async function keep() {
   clearTimeout(timer);
   timer = undefined;
   const { arrangement, remembered, steps, undone } = app;
   const now = { arrangement, remembered, steps, undone };
-  for (const [key, value] of Object.entries(now)) {
-    if (kept[key] === value) continue;
-    const json = Array.isArray(value) ? newest(value) : value;
-    core.setSetting("app", key, json as unknown as Json).catch(trouble);
-  }
+  const fresh = Object.entries(now).filter(([key, value]) => kept[key] !== value);
   kept = now;
+  await Promise.all(fresh.map(([key, value]) => core.setSetting("app", key, (Array.isArray(value) ? newest(value) : value) as unknown as Json).catch(trouble)));
 }
 /** Many changes in a row, such as scrolling, are written once. */
 const keepSoon = () => (timer ??= setTimeout(keep, 200));
@@ -98,6 +99,23 @@ export function change(say: string, edit: (draft: Arrangement) => void) {
   app.arrangement = draft;
   if (say) step({ say, page: app.page, was });
   else keepSoon();
+}
+
+/** Makes one undo step of all that `run` does, such as a new part and the page it is put on. */
+export async function together(say: string, run: () => Promise<void>) {
+  const { page, arrangement } = app;
+  const before = app.steps.at(-1);
+  try {
+    await run();
+  } finally {
+    const from = app.steps.lastIndexOf(before!) + 1;
+    const made = app.steps.slice(from);
+    if (made.length > 1) {
+      const changes = made.flatMap((s) => s.changes ?? []);
+      app.steps = [...app.steps.slice(0, from), { say, page, was: arrangement, ...(changes.length && { changes }) }];
+      keepSoon();
+    }
+  }
 }
 
 async function hop(from: "steps" | "undone", to: "steps" | "undone") {

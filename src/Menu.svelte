@@ -40,6 +40,7 @@
   }
   /** From the field down to the first line, and Enter takes that line. */
   function onkeydown(e: KeyboardEvent) {
+    if (e.key === "Escape") e.stopPropagation(); // it closes the menu and nothing more
     if (!(e.target as Element).matches("input") || e.isComposing) return;
     const first = (e.currentTarget as Element).querySelector<HTMLElement>(".mi:not(:disabled)");
     if (e.key !== "Enter" && e.key !== "ArrowDown") return;
