@@ -55,6 +55,8 @@ function newest(steps: Step[]) {
 let kept: Record<string, unknown> = {};
 /** Nothing is written before it has been read, or the first day would be written over everything the person has made. */
 let ready = false;
+/** The last time failed, and that has been said. */
+let failing = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** Writes what is new at once. Wait for it before another folder is opened. */
 export async function keep() {
@@ -68,11 +70,13 @@ export async function keep() {
   await Promise.all(
     fresh.map(([key, value]) =>
       core.setSetting("app", key, (Array.isArray(value) ? newest(value) : value) as unknown as Json).catch((e) => {
-        delete kept[key]; // so the next time tries again
-        trouble(e);
+        delete kept[key];
+        if (!failing) trouble(e);
       }),
     ),
   );
+  failing = fresh.some(([key]) => !(key in kept));
+  if (failing) timer ??= setTimeout(keep, 5000);
 }
 /** `run` opens another folder. From then on nothing is written, since how things lie belongs to the one before. */
 export async function leaving(run: () => Promise<unknown>) {
@@ -174,23 +178,31 @@ export async function together(say: string, run: () => Promise<void>) {
   }
 }
 
+const WHY = {
+  busy: "is used by another program. Try again in a moment.",
+  touched: "has been changed since, so it was left as it is.",
+  taken: "was left as it is, since another note has its name now.",
+};
 async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   const s = app[from].at(-1);
   if (!s) return;
   app.message = null;
   const back: Step = { say: s.say, page: app.page };
+  let busy: string[] = [];
   // The files first: if they cannot be changed now, nothing else is either, and the step is still there to try again.
   if (s.changes) {
     try {
       const { done, refused } = await core.undo(s.changes);
-      if (!done.length && refused.some((r) => r.why === "busy")) return trouble({ code: "busy" });
+      if (refused.length) say(refused.map((r) => `“${r.note.split("/").pop()}” ${WHY[r.why]}`).join(" "));
+      busy = refused.flatMap((r) => (r.why === "busy" ? r.change : []));
+      if (busy.length && !done.length) return;
       if (done.length) back.changes = done.map((d) => d.by);
-      if (refused.length) say(`${refused.map((r) => `“${r.note.split("/").pop()}”`).join(", ")} has been changed since, so it was left as it is.`);
     } catch (e) {
       return trouble(e);
     }
   }
-  app[from] = app[from].filter((x) => x !== s);
+  // What was busy is a step of its own, to try again.
+  app[from] = app[from].flatMap((x) => (x !== s ? x : busy.length ? { say: s.say, page: s.page, changes: busy } : []));
   if (s.was) {
     back.was = app.arrangement;
     app.arrangement = s.was;
