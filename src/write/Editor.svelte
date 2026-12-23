@@ -177,7 +177,11 @@
       w.enter(field);
       [page, ed] = [root, editor];
       look();
-      if (draft && app.page === "form:write") editor.focusEnd();
+      if (draft && app.page === "form:write") {
+        editor.focusEnd();
+        // A page that was just on its way out takes no focus before the next frame.
+        if (document.activeElement !== root) requestAnimationFrame(() => editor.focusEnd());
+      }
       return () => {
         clear();
         clearTimeout(later);
@@ -197,6 +201,16 @@
     was = editing;
   });
 
+  /** Letters typed when nothing else takes them belong here, and are no commands. */
+  function stray(e: KeyboardEvent) {
+    if (!ed || !page || !editing || !(draft || onleave) || e.defaultPrevented || e.key.length > 1 || e.key === " " || e.ctrlKey || e.metaKey || e.altKey) return;
+    const at = document.activeElement as HTMLElement;
+    if (at.isContentEditable || at.matches("input, textarea, select") || at.closest("[popover], dialog") || app.dialog || !page.checkVisibility()) return;
+    e.stopPropagation();
+    if (page.contains(getSelection()?.anchorNode ?? null)) page.focus({ preventScroll: true });
+    else ed.focusEnd();
+  }
+
   const HELD: Partial<Record<ErrorCode, string>> = {
     busy: "Another program is using the file.",
     full: "The disk is full.",
@@ -205,6 +219,8 @@
     big: "This note is too long to save.",
   };
 </script>
+
+<svelte:document onkeydown={stray} />
 
 {#snippet body(w: Writing)}
   <div class={["text", { titled: draft }]}>

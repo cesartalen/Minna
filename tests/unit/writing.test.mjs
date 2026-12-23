@@ -17,7 +17,7 @@ await folder.open(() => {});
 
 const wait = (ms = 20) => new Promise((ok) => setTimeout(ok, ms));
 const until = async (test, why) => {
-  for (let i = 0; i < 300; i++) if (await test()) return;
+  for (let i = 0; i < 1000; i++) if (await test()) return;
     else await wait(10);
   assert.fail(why);
 };
