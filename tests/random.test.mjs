@@ -11,21 +11,28 @@ const SEED = Number(process.env.SEED ?? 1);
 const ROUNDS = Number(process.env.ROUNDS ?? 60);
 const ACTIONS = 25;
 
-let browser, page, cdp;
-const errors = [];
+/** A key press waits for the screen, so several pages take turns. */
+const PAGES = 6;
+
+let browser;
+const pages = [];
 before(async () => {
   const [{ output }] = [await build({ configFile: false, mode: "demo", logLevel: "warn", plugins: [svelte()], build: { target: "esnext", write: false, minify: false, rollupOptions: { input: "tests/random.ts", preserveEntrySignatures: "strict", output: { inlineDynamicImports: true } } } })].flat();
   browser = await chromium.connect(process.env.BROWSER, { timeout: 15_000 });
+  for (let i = 0; i < PAGES; i++) pages.push(await fresh(output.find((o) => o.isEntry).code));
+});
+async function fresh(body) {
   const context = await browser.newContext({ viewport: { width: 1000, height: 800 } });
-  page = await context.newPage();
-  page.setDefaultTimeout(8000);
+  const page = await context.newPage();
+  const errors = [];
+  page.setDefaultTimeout(20_000);
   page.on("pageerror", (e) => errors.push(e.stack));
   const html = '<!doctype html><style>body{margin:0;height:100vh;overflow:auto;font:19px/1.6 serif}.ed{white-space:pre-wrap;max-width:34em;margin:auto;padding:1em;outline:0;min-height:80vh}li{list-style:none;position:relative;margin-left:2em}.box{position:absolute;left:-1em;width:.8em;height:.8em;border:1px solid}td,th{border:1px solid;min-width:2em}</style><main></main>';
-  await page.route("http://localhost/**", (route) => (route.request().url().endsWith("a.js") ? route.fulfill({ contentType: "text/javascript", body: output.find((o) => o.isEntry).code }) : route.fulfill({ contentType: "text/html", body: html })));
+  await page.route("http://localhost/**", (route) => (route.request().url().endsWith("a.js") ? route.fulfill({ contentType: "text/javascript", body }) : route.fulfill({ contentType: "text/html", body: html })));
   await page.goto("http://localhost/");
   await page.evaluate(async () => (window.R = await import("http://localhost/a.js")));
-  cdp = await context.newCDPSession(page);
-});
+  return { page, errors, cdp: await context.newCDPSession(page) };
+}
 after(() => browser?.close()); // only our connection to it
 
 const BLOCKS = [
@@ -39,7 +46,8 @@ const PASTES = ["plain å", "two\r\nlines", "old\rmac", "one para\n\nnext para",
 const TYPED = ["a", "b", "word", "å", " ", " ", "x y", "*", "_", "`", "~", "[", "]", "|", "#", "&", "&amp;", "\\", "-", "- ", "1. ", ">", "<b>", "```", "---", "| b", "===", "+Shift", "\u200b", "👍🏽", "a\u030a", ":", "[x]: "];
 
 const none = (s) => s.replace(/\s+/g, "");
-const letters = (lines) => lines.join("\n").replace(/\n/g, "");
+// In code a picture is what is written.
+const letters = (lines) => lines.join("").replace(/\n/g, "").replaceAll("\ufffc", "![photo](pictures/a.png)");
 const lastGrapheme = (s) => [...new Intl.Segmenter().segment(s)].at(-1)?.segment.length ?? 0;
 const firstGrapheme = (s) => [...new Intl.Segmenter().segment(s)][0]?.segment.length ?? 0;
 /** The lines in front of the choice, what is before it in its line, what is after it, and the lines that follow. */
@@ -64,7 +72,7 @@ function meant(head, typed) {
 }
 
 let count = 0;
-async function round(seed) {
+async function round(seed, { page, cdp, errors }) {
   let x = (seed * 7919 + 17) & 0x7fffffff;
   const random = (k) => ((x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff) >>> 8) % k;
   const some = (list) => list[random(list.length)];
@@ -89,7 +97,7 @@ async function round(seed) {
   /** What must be there, line by line outside of the choice, and letter by letter in it. `ways`: any of these will do. */
   const expect = (was, ways, loose = letters) => {
     const { a, before, after: rest } = around(was);
-    if (/^H/.test(was.kinds[a[0]])) loose = (l) => none(l.join("")); // one line, so a break is a space
+    if (/^H/.test(was.kinds[a[0]])) loose = (l) => none(letters(l)); // one line, so a break is a space
     const plain = (lines) => loose(lines);
     if (!ways.some((way) => plain(now.lines) === plain([...before, way, ...rest]))) wrong(`the letters are\n${JSON.stringify(now.lines)}\nand not\n${ways.map((way) => JSON.stringify([...before, way, ...rest])).join("\nor\n")}\nit was ${JSON.stringify(was.lines)} ${was.from} ${was.to}`);
     if (JSON.stringify(now.lines.slice(0, before.length)) !== JSON.stringify(before)) wrong("a line before was changed");
@@ -133,7 +141,7 @@ async function round(seed) {
       const side = back ? head : tail;
       if (!side) {
         // What joins a heading has its breaks as spaces.
-        const same = /H\d/.test(was.kinds.join()) ? (l) => none(l.join("")) : letters;
+        const same = /H\d/.test(was.kinds.join()) ? (l) => none(letters(l)) : letters;
         return same(now.lines) === same(was.lines) || wrong(`letters are gone or new, it was ${JSON.stringify(was.lines)} and is ${JSON.stringify(now.lines)}`);
       }
       const most = key.startsWith("Control") ? side.length : back ? lastGrapheme(side) : firstGrapheme(side);
@@ -148,7 +156,7 @@ async function round(seed) {
       await look();
       if (/^```\w*$|^\|([^|]+\|)+$/.test(was.lines[a[0]])) return;
       if (was.kinds[a[0]] === "TABLE") return key === "Enter" || true;
-      expect(was, [head + tail], was.kinds[a[0]].endsWith("RAW") ? (l) => none(l.join("")) : letters);
+      expect(was, [head + tail], was.kinds[a[0]].endsWith("RAW") ? (l) => none(letters(l)) : letters);
     },
     async paste() {
       const data = some(PASTES);
@@ -157,7 +165,7 @@ async function round(seed) {
       log.push(`paste ${JSON.stringify(data)}`);
       await page.evaluate((text) => R.clip("paste", text), data);
       await look();
-      expect(was, [head + data + tail], (l) => none(l.join("")));
+      expect(was, [head + data + tail], (l) => none(letters(l)));
     },
     async cut() {
       const was = now;
@@ -172,9 +180,7 @@ async function round(seed) {
       log.push("and paste");
       await page.evaluate(() => R.clip("paste"));
       await look();
-      // In code a picture is what is written.
-      const whole = (lines) => none(letters(lines)).replaceAll("\ufffc", "![photo](pictures/a.png)");
-      if (whole(now.lines) !== whole(was.lines)) wrong(`cut and pasted it is\n${JSON.stringify(now.lines)}\nand was\n${JSON.stringify(was.lines)}`);
+      if (none(letters(now.lines)) !== none(letters(was.lines))) wrong(`cut and pasted it is\n${JSON.stringify(now.lines)}\nand was\n${JSON.stringify(was.lines)}`);
     },
     async compose() {
       const was = now;
@@ -233,7 +239,7 @@ async function round(seed) {
       if (/^[a-z]/.test(key)) await page.evaluate((key) => R.act((ed) => ed.turn(key === "check" ? { type: "li", check: false } : { type: key })), key);
       else await press(key);
       await look();
-      const spaced = (l) => none(l.join("")); // a heading is one line
+      const spaced = (l) => none(letters(l)); // a heading is one line
       if (spaced(now.lines) !== spaced(was.lines)) wrong(`only the look should change, but\n${JSON.stringify(was.lines)}\nis\n${JSON.stringify(now.lines)}`);
     },
     async save() {
@@ -290,15 +296,19 @@ async function round(seed) {
 
 test(`${ROUNDS} rounds of random writing, seed ${SEED}`, async () => {
   const faults = [];
-  for (let i = Number(process.env.FROM ?? 0); i < ROUNDS; i++) {
-    try {
-      await round(SEED * 100000 + i);
-    } catch (e) {
-      faults.push(e.message);
-      if (process.env.SHOW) console.log(e.message);
-      if (faults.length > Number(process.env.FAULTS ?? 0)) break;
-    }
-  }
+  let next = Number(process.env.FROM ?? 0);
+  await Promise.all(
+    pages.map(async (on) => {
+      while (next < ROUNDS && faults.length <= Number(process.env.FAULTS ?? 0)) {
+        try {
+          await round(SEED * 100000 + next++, on);
+        } catch (e) {
+          faults.push(e.message);
+          if (process.env.SHOW) console.log(e.message);
+        }
+      }
+    }),
+  );
   console.log(`${count} actions in ${ROUNDS} rounds`);
   assert.equal(faults.length, 0, faults.join("\n\n----------------\n\n"));
 });
