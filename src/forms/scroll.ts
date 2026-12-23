@@ -42,7 +42,7 @@ export function whole(box: HTMLElement) {
     const scale = enlarged(e);
     if (!box.scrollTop && r.top + 90 * scale < edge.bottom && r.bottom > edge.bottom) e.style.height = `${(edge.bottom - r.top) / scale}px`;
   }
-  if (box.scrollTop && !box.querySelector("[data-over]")) evenTop(box, edge);
+  if (box.scrollTop) evenTop(box, edge.top);
   if (box.scrollHeight - box.scrollTop - box.clientHeight < 3) return;
   const columns = find(box, "[data-column]").filter((e) => e.getBoundingClientRect().bottom > edge.bottom);
   for (const area of [...columns, box]) {
@@ -54,16 +54,15 @@ export function whole(box: HTMLElement) {
 export function unclip(box: HTMLElement) {
   for (const e of [box, ...find(box, "[data-column]")]) if (e.style.clipPath) e.style.clipPath = "";
 }
-const evened = new WeakMap<Element, number>();
-/** Moves a line that is cut at the top in or out, whichever is nearer. Once only, since two columns may never agree. */
-function evenTop(box: HTMLElement, edge: DOMRect) {
-  if (Math.abs((evened.get(box) ?? -9) - box.scrollTop) < 2) return;
-  const cut = linesIn(box, edge.top - 90, edge.top + 90).find(([top, bottom]) => top < edge.top - 1 && bottom > edge.top + 1);
-  if (!cut) return;
-  const [out, back] = [cut[1] - edge.top + 2, cut[0] - edge.top - 4];
-  const top = box.scrollTop + (-back < out ? back : out) / enlarged(box);
-  evened.set(box, top);
-  box.scrollTo({ top, behavior: calm() ? "instant" : "smooth" });
+/** Goes to the nearest place where no line is cut at the top, or by what stays there. */
+function evenTop(box: HTMLElement, top: number) {
+  const over = find(box, "[data-over]");
+  const edge = over[0]?.getBoundingClientRect().bottom ?? top;
+  const lines = linesIn(box, edge - 90, edge + 90, over);
+  const whole = (y: number) => !lines.some(([top, bottom]) => top < y - 1 && bottom > y + 1);
+  if (whole(edge)) return;
+  const [to] = lines.flatMap(([top, bottom]) => [top - 4, bottom + 2]).filter(whole).sort((a, b) => Math.abs(a - edge) - Math.abs(b - edge));
+  if (to) box.scrollBy({ top: (to - edge) / enlarged(box), behavior: calm() ? "instant" : "smooth" });
 }
 /** Where to end so that no line is cut. */
 function lastLine(area: HTMLElement, edge: number, not: HTMLElement[]) {

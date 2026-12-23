@@ -46,6 +46,18 @@ const say = async (words) => {
   await page.keyboard.insertText(words);
 };
 
+test("Ctrl F finds too, also from a text, and the help says so", async () => {
+  await start();
+  await page.keyboard.press("Control+f");
+  await until(() => document.activeElement.id === "find");
+  await page.keyboard.insertText("boiler");
+  await page.locator("#found .row", { hasText: "Boiler service" }).first().waitFor();
+  await page.keyboard.press("Control+f");
+  assert.equal(await page.evaluate(() => getSelection().toString()), "boiler");
+  await page.evaluate(() => (minna.app.dialog = "help"));
+  await page.locator("dt", { hasText: "/ or Ctrl F" }).waitFor();
+});
+
 test("finding: why it matches, the page answers, nothing typed is lost", async () => {
   await start();
   await say("boiler");

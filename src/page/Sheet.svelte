@@ -68,7 +68,8 @@
   const room_ = () => ({ w: at.w, h: at.h - head() });
   let inner = $state.raw(untrack(room_));
   const follow = (late: boolean) => {
-    if (at.h <= head() + 1) return;
+    // Its turn may come while the sheet fades away.
+    if (left || at.h <= head() + 1) return;
     inner = room_();
     // Set anew after it has only been scaled, it comes forward instead of jumping.
     if (late && !calm.current) body.animate({ opacity: [0.5, 1] }, { duration: 220, easing: "ease-out" });
@@ -167,7 +168,10 @@
   style:height="{at.h}px"
   style:z-index={at.z}
   onoutrostart={() => (left = true)}
-  onintrostart={() => left && visit++}
+  onintrostart={() => {
+    if (left) visit++;
+    left = false;
+  }}
   in:fade={{ duration: calm.current ? 0 : 300 }}
   out:fade={{ duration: calm.current ? 0 : 160 }}
 >

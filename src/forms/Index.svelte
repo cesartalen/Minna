@@ -3,7 +3,7 @@
   import { core } from "../core.ts";
   import { notes } from "../notes.svelte.ts";
   import { run } from "../registry.svelte.ts";
-  import { app, choose, trouble } from "../state.svelte.ts";
+  import { app, choose, trouble, zoom } from "../state.svelte.ts";
   import type { NoteId, Sheet } from "../types.ts";
   import { notesOf, placed } from "./about.ts";
   import Brief from "./Brief.svelte";
@@ -13,7 +13,7 @@
   import Poster from "./Poster.svelte";
   import { jump } from "./scroll.ts";
   import Scroll from "./Scroll.svelte";
-  import { alphabetical, pieces, said, soft } from "./words.ts";
+  import { alphabetical, pieces, place, said, soft } from "./words.ts";
 
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
   const size = $derived(level("index", w, h));
@@ -41,11 +41,14 @@
     return new Set(letters.filter(([, words]) => (room > 0 ? (room -= words.length, true) : false)).map(([c]) => c));
   });
   const has = $derived(new Set(letters.map(([c]) => c)));
-  const LATIN = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
-  /** In some languages every word may have a sign of its own: then only those that lead somewhere, and they scroll. */
-  const many = $derived(new Set([...LATIN, ...has]).size > 30);
+  /** Letters that lead nowhere are left out where there is no room for all. If that is not enough, as with a sign for every word, they scroll. */
+  const room = $derived(Math.floor((h / zoom() - 16) / 17));
+  const every = $derived(new Set([..."ABCDEFGHIJKLMNOPQRSTUVWXYZ", ...has]));
+  const signs = $derived(every.size > room ? has : every);
 
   const lit = (e: Entry) => !!app.pick && e.refs.some((r) => app.pick!.notes.includes(r.note));
+  /** Drawn even when far away, so that the sheet can go there. */
+  const first = $derived(entries.find(lit));
   const some = $derived([...entries.filter(lit), ...entries.filter((e) => !lit(e))].filter((e) => e.refs.length).slice(0, 60));
 
   let list: HTMLElement | undefined = $state();
@@ -77,15 +80,15 @@
   </Brief>
 {:else}
   <div class="both">
-    <Scroll {sheet} name="index" {w} {h} of={[letters]} scales={[1.2, 1.1]}>
+    <Scroll {sheet} name="index" {w} {h} of={[letters]} scales={[2, 1.7, 1.5, 1.35, 1.2, 1.1]}>
       <div class="index" bind:this={list} {@attach arrows}>
         {#each letters as [c, words] (c)}
           <section data-letter={c} class={{ hit: c === hit }}>
             <h2>{c}</h2>
-            <div>{#each pieces(words, 60) as some, i}<Later height={some.length * 24} now={(!i && early.has(c)) || (!!app.pick && some.some(lit))}>
-              <div class="columns">
-                {#each some as e (key(e))}
-                  <div class="entry" dir="auto">
+            <div role="list" aria-label={c}>{#each pieces(words, 60) as some, i}<Later height={some.length * 24} now={(!i && early.has(c)) || some.includes(first!)}>
+              <div class={{ columns: words.length > 1 }}>
+                {#each some as e, j (key(e))}
+                  <div class="entry" dir="auto" role="listitem" {...place(words, i * 60 + j)}>
                     <button class="term" data-drag="find:{e.term}" onclick={() => word(e)}>{soft(e.term, 10)}</button>
                     {#each e.refs as r}<button data-note={r.note} onclick={() => run("open", r.note)}>{r.label}</button>{/each}
                     {#if e.see.length}<div class="quiet">see {#each e.see as s}<button class="see" onclick={() => run("find", s)}>{s}</button>{/each}</div>{/if}
@@ -97,8 +100,8 @@
         {/each}
       </div>
     </Scroll>
-    <nav class={{ many }} aria-label="Letters" {@attach arrows}>
-      {#each new Set([...(many ? [] : LATIN), ...has]) as c}<button disabled={!has.has(c)} aria-current={c === hit || undefined} onclick={() => go(c)}>{c}</button>{/each}
+    <nav class={{ many: signs.size > room }} aria-label="Letters" {@attach arrows}>
+      {#each signs as c}<button disabled={!has.has(c)} aria-current={c === hit || undefined} onclick={() => go(c)}>{c}</button>{/each}
     </nav>
   </div>
 {/if}
@@ -118,7 +121,7 @@
   .entry .term { color: var(--ink); font-size: 17px; font-weight: 680; letter-spacing: -.01em; }
   .entry .see { display: inline; color: var(--blue); margin-right: 8px; }
   nav { display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: none; padding: 8px 0; border-left: 1px solid var(--line); }
-  nav button { flex: 1; min-height: 0; text-align: center; font-size: 14px; line-height: 1; font-weight: 700; border-radius: 0; }
+  nav button { flex: 1; min-height: 0; max-height: 40px; text-align: center; font-size: 14px; line-height: 1; font-weight: 700; border-radius: 0; }
   .many button { flex: none; height: 24px; }
   nav button:is(:hover:not(:disabled), [aria-current]) { color: var(--bg); background: var(--blue); }
   nav button:disabled { color: var(--sub); font-weight: 400; }

@@ -11,9 +11,10 @@
   import Empty from "./Empty.svelte";
   import { level } from "./fit.ts";
   import Later from "./Later.svelte";
+  import Newspaper from "./Newspaper.svelte";
   import Poster from "./Poster.svelte";
   import Scroll from "./Scroll.svelte";
-  import { group, more, pieces, said, soft } from "./words.ts";
+  import { group, more, pieces, place, said, soft } from "./words.ts";
 
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
   const size = $derived(level("list", w, h));
@@ -29,6 +30,9 @@
     const at = (name: string) => (name === "Not placed yet" ? -1 : (order.indexOf(name) + 1 || 999));
     return some.length > 1 ? some.sort(([a], [b]) => at(a) - at(b)) : some.map(([, list]) => ["", list] as [string, Note[]]);
   });
+
+  /** Drawn even when far away, so that the sheet can go there. The others are drawn when one comes to them. */
+  const first = $derived(app.pick && groups.flatMap(([, list]) => list).find(picked));
 
   /** Words longer than a line are broken. */
   const letters = $derived(Math.min(15, Math.floor((w / zoom() - (w / zoom() < 225 ? 40 : 110)) / 10)));
@@ -46,11 +50,14 @@
 {#snippet inside(n: Note)}
   <b dir="auto">{soft(n.title, letters)}</b> <time datetime={n.date}>{day(n)}</time>
   {#if said(n)}<span dir="auto">{said(n)}</span>{/if}
-  {#if more(n)}<span class="more" dir="auto" data-more hidden>{more(n)}</span>{/if}
+  {#if !reads && more(n)}<span class="more" dir="auto" data-more hidden>{more(n)}</span>{/if}
 {/snippet}
 
 {#if !all.length}
   <Empty {sheet} {w} {h} />
+{:else if size === "full" && all.length === 1 && !app.pick?.only}
+  <!-- One note is no list. It has the page, as a paper with one story. -->
+  <Newspaper {sheet} {w} {h} />
 {:else if size === "poster"}
   <Poster {sheet} {w} {h} text={lift(all)[0]!.title} />
 {:else if size === "brief"}
@@ -64,13 +71,15 @@
       <div class="list" {@attach arrows}>
         {#each groups as [name, list], g (name)}
           {#if name}<h2>{name}</h2>{/if}
+          <div role="list" aria-label={name || part?.title}>
           {#each pieces(list, 50) as some, i}
-            <Later height={some.length * 62} now={(!g && !i) || (!!app.pick && some.some(picked))}>
-              {#each some as n (n.id)}
-                <button class="row" data-note={n.id} aria-current={(reads && n === read) || undefined} onclick={() => show(n)}>{@render inside(n)}</button>
+            <Later height={some.length * 62} now={(!g && !i) || some.includes(first!)}>
+              {#each some as n, j (n.id)}
+                <div role="listitem" {...place(list, i * 50 + j)}><button class="row" data-note={n.id} aria-current={(reads && n === read) || undefined} onclick={() => show(n)}>{@render inside(n)}</button></div>
               {/each}
             </Later>
           {/each}
+          </div>
         {/each}
       </div>
     </Scroll>
