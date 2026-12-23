@@ -39,10 +39,14 @@ export const view = <P extends object>(id: string, title: string, C: Component<a
   id,
   title,
   mount(target, first) {
-    let now = $state.raw<P>(first);
-    const props = Object.defineProperties({}, Object.fromEntries(Object.keys(first).map((k) => [k, { enumerable: true, get: () => now[k as keyof P] }])));
+    const props = {} as P;
+    // Each is a signal of its own, so that a new width does not work out again what depends on the sheet.
+    for (const k in first) {
+      let now = $state.raw(first[k]);
+      Object.defineProperty(props, k, { enumerable: true, get: () => now, set: (next) => void (now = next) });
+    }
     const component = mount(C, { target, props });
-    return { update: (next) => void (now = next), stop: () => void unmount(component) };
+    return { update: (next) => void Object.assign(props, next), stop: () => void unmount(component) };
   },
 });
 
