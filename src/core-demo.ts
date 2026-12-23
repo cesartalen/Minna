@@ -217,6 +217,12 @@ function search(query: string, loose = false): Found {
     if (!t.refs.length) via = { term: t.term, see: t.see };
   }
   if (!score.size && !loose) return search(query, true);
+  // Nothing has all of it. Then a word few notes have says more than one that many have.
+  if (!score.size && want.length > 1)
+    for (const x of want) {
+      const some = world.notes.filter((n) => words(`${n.title} ${n.question} ${n.gist} ${body(world.texts[n.id]!)}`).some((w) => like(w, x, false)));
+      for (const n of some) add(n.id, Math.log(world.notes.length / some.length) * (words(n.title).some((w) => like(w, x, false)) ? 3 : 1));
+    }
   const show = via ? via.see.flatMap(words) : want;
   const hits = [...score].sort((a, b) => b[1] - a[1]).slice(0, 50).map(([note]) => {
     const phrase = world.questions.find((q) => q.note === note && q.kind === "pair" && all(`${q.front} ${q.back}`));

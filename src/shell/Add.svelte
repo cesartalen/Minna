@@ -9,7 +9,7 @@
   import { icons } from "../ui.ts";
   import { finder } from "./finder.svelte.ts";
   import { asides, put, putWord, shell } from "./shell.svelte.ts";
-  import { count, fold, named, size } from "./wishes.ts";
+  import { cap, count, fold, named, size } from "./wishes.ts";
 
   /** What can be put on the page: a part, a note, one of the other things, or everything about a word. */
   let words = $state("");
@@ -36,7 +36,7 @@
 {#if word}
   {#if about && size(about) > 1}<button class="mi" onclick={() => putWord(word)}><Icon of="plus" /><span>Everything about “{word}”</span><small>{count(size(about), "thing")}</small></button>{/if}
   {#each found as n (n.id)}{@render line(`note:${n.id}`, "note", n.title, (s) => s.note === n.id)}{/each}
-  {#if !parts.length && !found.length && search.answer?.words === word}<p>Nothing for “{word}”.</p>{/if}
+  {#if !parts.length && !found.length && search.answer?.words === word}<p>Nothing about “{word}” yet.</p><button class="mi" onclick={() => putWord(word)}><Icon of="plus" /><span>Start a part for “{cap(word)}”</span></button>{/if}
 {:else if other.length}
   <h2>Other things</h2>
   {#each other as { id, title } (id)}{@render line(`form:${id}`, glyph(id), title, (s) => s.form === id && !s.part)}{/each}

@@ -25,7 +25,7 @@ export const list = <K extends Kind>(kind: K): Entries[K][] =>
 export const run = (command: string, arg?: unknown) => get("command", command)?.run(arg);
 
 /** Where more than one has added the same thing: { "piece:shell": ["minna", "atlas"] }. */
-export const rivals = () => Object.fromEntries(Object.entries(stacks).flatMap(([key, stack]) => (stack.length > 1 ? [[key, stack.map((x) => x.by)]] : [])));
+export const rivals = () => Object.fromEntries(Object.entries(stacks).map(([key, stack]) => [key, [...new Set(stack.map((x) => x.by))]] as const).filter(([, by]) => by.length > 1));
 
 /** Takes out an entry that failed, so the one under it is shown instead. Tells whose it was. */
 export function drop(entry: unknown) {
