@@ -1,8 +1,8 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import Map from "../page/Map.svelte";
-  import { app, go, openPage } from "../state.svelte.ts";
-  import { nameOf, pages, shell } from "./shell.svelte.ts";
+  import { app, openPage } from "../state.svelte.ts";
+  import { nameOf, pages, shell, visit } from "./shell.svelte.ts";
   const all = $derived(app.page.includes(":") ? [...pages(), openPage()] : pages());
   function here(el: HTMLElement) {
     if (app.page) el.querySelector("[aria-current]")?.scrollIntoView({ inline: "nearest", block: "nearest" });
@@ -12,7 +12,7 @@
 <nav aria-label="Pages">
   <div {@attach here}>
     {#each all as page (page.id)}
-      <button aria-current={openPage().id === page.id ? "page" : undefined} onclick={() => { shell.over = false; go(page.id); }}><Map root={page.root} />{nameOf(page)}</button>
+      <button aria-current={openPage().id === page.id ? "page" : undefined} onclick={() => visit(page.id)}><Map root={page.root} />{nameOf(page)}</button>
     {/each}
   </div>
   <button aria-expanded={shell.over} onclick={() => (shell.over = !shell.over)}><Icon of="lines" />Everything</button>
