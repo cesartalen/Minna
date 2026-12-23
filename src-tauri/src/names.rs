@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn references() {
-        let was = vec!["old/Tea.md".to_string(), "b.md".to_string()];
+        let was = ["old/Tea.md".to_string(), "b.md".to_string()];
         let none: &[String] = &[];
         let all = [
             ("x/A.md", none),

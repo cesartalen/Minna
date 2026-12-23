@@ -159,6 +159,8 @@ pub type Range = [usize; 2];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+// "asked" is its name in the contract.
+#[allow(clippy::enum_variant_names)]
 pub enum Asked {
     #[default]
     Pair,
