@@ -155,7 +155,8 @@
   {:else if ready && memory.cards && small}
     <div class="ask">
       <div class="box"><p class="big" {@attach fit(w, h)}>{q ? q.front : spoken}</p></div>
-      {#if q && h > 130}<div class="acts"><button class="btn light" onclick={() => minna.run("quiz", part)}>{at ? "Go on" : "Answer"}</button></div>{/if}
+      {#if q && h > 130}<div class="acts"><button class="btn light" onclick={() => minna.run("quiz", part)}>{at ? "Go on" : "Answer"}</button></div>
+      {:else if !q && waiting.length && h > 130}<div class="acts"><button class="btn light" onclick={again}>{NUMBERS[waiting.length]} more</button></div>{/if}
     </div>
   {:else if ready && memory.cards && q}
     {#key q.id}
@@ -250,7 +251,7 @@
   li button.ok { font-weight: 760; }
   li button:hover { color: var(--blue); }
   li span { display: block; margin-top: 2px; font-size: 15px; line-height: 23px; color: var(--sub); }
-  .short :is(.source, .dots) { display: none; }
+  .short :is(.source, .dots, ul) { display: none; }
   .short :is(.ask, .reply) { gap: 6px; padding-block: 10px 12px; }
   .short .ask { padding-top: 0; }
   .short .acts .btn { height: 40px; }
