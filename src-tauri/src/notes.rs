@@ -1013,11 +1013,12 @@ impl Core {
                 self.within(|c| c.record_gone(&row, Author::User))?;
             }
         }
+        // The newest first: if there are several for one note, that is the one the person wrote last.
         let mut all = vec![];
         {
-            let mut query = self
-                .db
-                .prepare("SELECT id,path,base,content FROM unsaved WHERE stuck=0 ORDER BY id")?;
+            let mut query = self.db.prepare(
+                "SELECT id,path,base,content FROM unsaved WHERE stuck=0 ORDER BY id DESC",
+            )?;
             let mut rows = query.query([])?;
             while let Some(row) = rows.next()? {
                 all.push(Pending {

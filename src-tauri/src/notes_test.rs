@@ -700,3 +700,19 @@ fn a_removal_cut_off_before_it_was_recorded_is_the_persons() {
     assert!(!core.files.contains_key("a.md"));
     assert_eq!(core.authors(note), ["user", "found"]);
 }
+
+#[test]
+fn the_newest_of_several_texts_is_saved_at_the_start() {
+    let bench = Bench::new("newest");
+    bench.write("a.md", "a");
+    let mut core = bench.ready();
+    core.hold("a.md", Some(b"a"), b"first", false).unwrap();
+    // The page was loaded again in between.
+    core.told.clear();
+    core.hold("a.md", Some(b"a"), b"second", false).unwrap();
+    drop(core);
+    let core = bench.ready();
+    assert_eq!(bench.read("a.md").unwrap(), "second");
+    let kept = crate::edit::unsaved(&core.db).unwrap();
+    assert_eq!((kept.len(), &*kept[0].text), (1, "first"));
+}
