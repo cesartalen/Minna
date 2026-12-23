@@ -104,7 +104,6 @@ test("Escape puts it back, and a click is still a click", async () => {
 });
 
 test("a page dropped on a page is copied, and the original stays", async () => {
-  await page.evaluate(() => document.querySelector("nav button:nth-of-type(2)").setAttribute("data-drag", "page:lisbon"));
   await hold(page.locator("[data-drag='page:lisbon']"), "news", [0.95, 0.5]);
   assert.equal(await card().innerText(), "Back to Lisbon\na copy of its sheet, to the right of News");
   await release();
