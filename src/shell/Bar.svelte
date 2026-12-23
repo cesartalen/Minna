@@ -7,17 +7,19 @@
   import { app, openPage } from "../state.svelte.ts";
   import { date, today } from "../ui.ts";
   import Add from "./Add.svelte";
+  import { pageName } from "../page/sheets.ts";
   import Picked from "./Picked.svelte";
-  import { duplicate, nameOf, pages, removePage, rename, shell } from "./shell.svelte.ts";
+  import { duplicate, pages, remove, rename, shell } from "./shell.svelte.ts";
 
   const page = $derived(openPage());
-  const name = $derived(nameOf(page));
+  const name = $derived(pageName(page));
   const own = $derived(!page.id.includes(":"));
   const named = $derived(own || page.id.startsWith("part:"));
   const free = $derived(page.layout === "free");
   const layouts = $derived(list("layout"));
   /** Something lies over or beside the page, so there is a way back. */
   const back = $derived((app.remembered.open as { page?: string } | null)?.page === page.id);
+  shell.adding = null; // asked for while another bar was here
   let title = $state<HTMLInputElement>();
 
   function done() {
@@ -73,7 +75,7 @@
       {/if}
       <button class="mi" onclick={() => { close(); duplicate(page); }}><Icon of={own ? "copy" : "plus"} /><span>{own ? "Make a copy of this page" : "Keep this as a page"}</span></button>
       {#if named}<button class="mi" onclick={() => { close(); requestAnimationFrame(() => title?.select()); }}><Icon of="pen" /><span>Rename</span></button>{/if}
-      {#if own && pages().length > 1}<hr /><button class="mi del" onclick={() => { close(); removePage(page); }}><Icon of="close" /><span>Remove this page</span></button>{/if}
+      {#if own && pages().length > 1}<hr /><button class="mi del" onclick={() => { close(); remove(page); }}><Icon of="close" /><span>Remove this page</span></button>{/if}
     {/snippet}
   </Menu>
 </div>

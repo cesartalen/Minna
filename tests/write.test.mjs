@@ -151,6 +151,7 @@ for (const [code, words] of [["busy", "Another program is using the file."], ["f
       return;
     }
     await page.reload(); // the core works again
+    await ready();
     await folderHas(boiler, "Not lost at all");
   });
 
@@ -159,6 +160,7 @@ test("reloading in the middle of a sentence, in a note and in a new one", async 
   await edit();
   await page.keyboard.type(" In the middle of a sen");
   await page.reload();
+  await ready();
   await folderHas(boiler, "In the middle of a sen");
 
   await page.evaluate(() => document.activeElement.blur());

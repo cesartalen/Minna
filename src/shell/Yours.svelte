@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
+  import { arrows } from "../arrows.ts";
   import Icon from "../Icon.svelte";
   import { list, run } from "../registry.svelte.ts";
   import { app, change, look as usual } from "../state.svelte.ts";
   import type { Entries, LookValues } from "../types.ts";
-  import { shell } from "./shell.svelte.ts";
+  import { shell, toPage } from "./shell.svelte.ts";
 
   /** The panel for how everything looks. Each choice shows at once and can be undone. */
   const now = $derived(app.arrangement.look);
@@ -19,16 +21,28 @@
     root.setProperty("--h", (e.target as HTMLInputElement).value);
     root.setProperty("--c", "1");
   }
-  const hue = (e: Event) =>
-    change("The colour", (draft) => {
-      draft.look.hue = Number((e.target as HTMLInputElement).value);
-      draft.look.ink = false;
-    });
+  let next: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function hue() {
+    clearTimeout(timer);
+    if (next !== undefined) change("The colour", (draft) => void Object.assign(draft.look, { hue: next, ink: false }));
+    next = undefined;
+  }
+  /** Arrow keys give one change each. A row of them is one step to undo. */
+  function hueSoon(e: Event) {
+    next = Number((e.target as HTMLInputElement).value);
+    clearTimeout(timer);
+    timer = setTimeout(hue, 600);
+  }
+  onDestroy(() => {
+    hue();
+    void toPage();
+  });
 </script>
 
 {#snippet few<K extends keyof LookValues>(title: string, key: K, some: [LookValues[K], string][])}
   <h3 id="yours-{key}">{title}</h3>
-  <div class="seg" role="radiogroup" aria-labelledby="yours-{key}">
+  <div class="seg" role="radiogroup" aria-labelledby="yours-{key}" {@attach arrows}>
     {#each some as [value, name] (value)}<button role="radio" aria-checked={now[key] === value} onclick={() => set(key, value, title)}>{name}</button>{/each}
   </div>
 {/snippet}
@@ -38,7 +52,7 @@
 
 <aside aria-label="Make it yours">
   <header><h2>Make it yours</h2><button class="tool sq" aria-label="Close" onclick={() => (shell.yours = false)}><Icon of="close" /></button></header>
-  <div class="looks">
+  <div class="looks" role="group" aria-label="Looks" {@attach arrows}>
     {#each list("look") as l (l.id)}
       {const v = $derived(with_(l))}
       <button aria-pressed={chosen(l)} style:background={paint(l, "--bg") ?? (dark(l) ? "#15191f" : "#fff")} style:color={paint(l, "--ink") ?? (dark(l) ? "#edf0f4" : "#0c1117")} onclick={() => run("look", l.id)}>
@@ -47,7 +61,7 @@
     {/each}
   </div>
   <h3>Colour</h3>
-  <input type="range" min="0" max="359" value={now.hue} aria-label="Colour" oninput={pull} onchange={hue} />
+  <input type="range" min="0" max="359" value={now.hue} aria-label="Colour" oninput={pull} onchange={hueSoon} onblur={hue} />
   {@render check("Use colour", !now.ink, () => set("ink", !now.ink, "Colour on or off"))}
   {@render check("A colour for every part", now.paint, () => set("paint", !now.paint, "A colour for every part"))}
   {@render few("Light", "mode", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]])}

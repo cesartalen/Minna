@@ -3,11 +3,11 @@
   import { focus, opened } from "../page/open.svelte.ts";
   import { leaves } from "../page/tree.ts";
   import Slot from "../Slot.svelte";
-  import { openPage } from "../state.svelte.ts";
+  import { app, openPage } from "../state.svelte.ts";
   import Folder from "./Folder.svelte";
   import Notice from "./Notice.svelte";
   import Phone from "./Phone.svelte";
-  import { shell } from "./shell.svelte.ts";
+  import { shell, toPage } from "./shell.svelte.ts";
 
   const page = $derived(openPage());
   let stage = $state<HTMLElement>();
@@ -28,12 +28,12 @@
     else if (shell.over) shell.over = false;
     else return;
     e.preventDefault();
-    if (document.activeElement === document.body) stage?.focus();
+    void toPage();
   }
 </script>
 
-{#if !notes.folder}
-  <main class="first"><Folder /></main>
+{#if !notes.folder || app.halted}
+  <main class="first"><Folder whole /></main>
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="shell" {onkeydown}>
