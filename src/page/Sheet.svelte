@@ -202,7 +202,7 @@
   header { height: var(--head); display: flex; align-items: center; padding: 0 6px 0 0; }
   .grip { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; padding-left: var(--p); cursor: grab; touch-action: none; user-select: none; }
   .grip:focus-visible { outline-offset: -2px; }
-  .tool + .grip { padding-left: 6px; }
+  .tool:not(.phone) + .grip { padding-left: 6px; }
   .tools { flex: none; display: flex; gap: 2px; }
   .panel :is(.grip, [role="tab"], .tools :global(.tool)):focus-visible, .panel .body :global(:focus-visible) { outline-color: #fff; }
   h2, [role="tab"] { min-width: 0; font-size: 15px; font-weight: 680; letter-spacing: -.012em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -240,6 +240,7 @@
     section { scroll-snap-align: start; scroll-snap-stop: always; box-shadow: none; }
     .grip { touch-action: auto; }
     header .phone { display: inline-flex; }
+    .tool.phone + .grip { padding-left: 6px; }
     .tools :is(.keep, .hov) { display: none; }
   }
 </style>
