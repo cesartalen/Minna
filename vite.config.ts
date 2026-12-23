@@ -1,8 +1,32 @@
+import { readFile } from "node:fs/promises";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import { defineConfig } from "vite";
+import { defineConfig, type Connect, type Plugin } from "vite";
+
+/** All CSS of the app goes in one layer, so any rule of a plugin wins without !important. */
+const layer: Plugin = {
+  name: "layer",
+  transform: (code, id) => (/\.css$/.test(id) ? { code: `@layer minna {${code}}`, map: null } : undefined),
+};
+
+/** In the real app the core serves plugins. In a browser the examples in `tests/plugins` stand in for them. */
+const serve: Connect.NextHandleFunction = async (req, res, next) => {
+  const [, id, file] = /^\/plugins\/([a-z0-9-]+)\/\d+\/(main\.(?:js|css))$/.exec(req.url ?? "") ?? [];
+  if (!id || !file) return next();
+  try {
+    const code = await readFile(`tests/plugins/${id}/${file}`);
+    res.setHeader("content-type", file.endsWith("js") ? "text/javascript" : "text/css").end(code);
+  } catch {
+    next();
+  }
+};
+const plugins: Plugin = {
+  name: "plugins",
+  configureServer: (server) => void server.middlewares.use(serve),
+  configurePreviewServer: (server) => void server.middlewares.use(serve),
+};
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(), layer, plugins],
   clearScreen: false,
   server: {
     port: 5199,

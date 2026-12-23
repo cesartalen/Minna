@@ -13,7 +13,6 @@
   "app": {
     "windows": [],
     "security": {
-      "freezePrototype": true,
       "capabilities": ["main"],
       "csp": {
         "default-src": "'none'",

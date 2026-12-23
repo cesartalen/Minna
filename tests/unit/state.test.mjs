@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { load } from "./load.mjs";
+
+const { core } = await load("core.ts");
+const state = await load("state.svelte.ts");
+const { app, change, changePage, go, redo, undo } = state;
+const folder = await load("notes.svelte.ts");
+const { notes } = folder;
+await folder.open(() => {});
+const settled = () => new Promise((ok) => setTimeout(ok, 20));
+const boiler = "The house/Boiler service";
+
+test("undo and redo the arrangement, and go back to the page it was on", async () => {
+  const was = app.arrangement;
+  change("nothing", () => {});
+  assert.equal(app.steps.length, 0);
+  change("Another hue", (draft) => void (draft.look.hue = 10));
+  go("part:diary");
+  await undo();
+  assert.equal(app.arrangement, was);
+  assert.equal(app.page, "today");
+  await redo();
+  assert.equal(app.arrangement.look.hue, 10);
+  change("A third", (draft) => void (draft.look.hue = 20));
+  assert.equal(app.undone.length, 0);
+});
+
+test("a part's own page is made when it is first changed", async () => {
+  go("part:diary");
+  assert.equal(state.openPage().root.tabs[0].part, "diary");
+  assert.ok(!app.arrangement.pages.some((p) => p.id === "part:diary"));
+  changePage("Closing", (page) => void (page.root = null));
+  assert.equal(state.openPage().root, null);
+  await undo();
+  assert.equal(state.openPage().root.tabs[0].part, "diary");
+});
+
+test("texts asked for together are fetched together, and only once", async () => {
+  const read = core.read;
+  const calls = [];
+  core.read = (ids) => (calls.push(ids), read(ids));
+  const ids = notes.of("house").map((n) => n.id);
+  assert.ok(ids.every((id) => notes.text(id) === undefined));
+  await settled();
+  assert.deepEqual(calls, [ids]);
+  assert.match(notes.text(boiler), /E4/);
+  assert.equal(notes.text("no/such note"), undefined);
+  await settled();
+  assert.equal(notes.text("no/such note"), "");
+  assert.equal(calls.length, 2);
+  core.read = read;
+});
+
+test("saves in a row are no conflict and one undo step", async () => {
+  const was = notes.text(boiler);
+  const steps = app.steps.length;
+  const saved = await Promise.all(["one", "two", "three"].map((word) => notes.save(boiler, `${was}${word}\n`)));
+  assert.ok(saved.every((s) => s.ok));
+  assert.equal(app.steps.length, steps + 1);
+  await undo();
+  await settled();
+  notes.text(boiler);
+  await settled();
+  assert.equal(notes.text(boiler), was);
+});
+
+test("undo of a removal, a new name and parts", async () => {
+  await notes.remove(boiler);
+  assert.equal(notes.get(boiler), undefined);
+  await undo();
+  assert.ok(notes.get(boiler));
+  await notes.rename(boiler, "The house/Heating");
+  assert.equal(notes.get(boiler).id, "The house/Heating", "found by its earlier name");
+  await undo();
+  assert.equal(notes.get(boiler).id, boiler);
+  await notes.setParts("A new name", notes.parts.map((p) => ({ ...p, title: `${p.title}!` })));
+  assert.equal(notes.parts[0].title, "News!");
+  await undo();
+  assert.equal(notes.parts[0].title, "News");
+});
+
+test("a change made elsewhere is a conflict, not lost", async () => {
+  notes.text(boiler);
+  await settled();
+  const { head, text } = (await core.read([boiler]))[0];
+  await core.write(boiler, head, `${text}\nFrom elsewhere.\n`);
+  const saved = await notes.save(boiler, "mine");
+  assert.equal(saved.ok, false);
+  assert.match(saved.text, /From elsewhere/);
+});
+
+test("what belongs, and what leads where", () => {
+  assert.equal(notes.partOf(notes.get("Diary/2026-07-02")).id, "diary");
+  assert.equal(notes.partOf(notes.get("The kitchen/When to salt")).id, "rest");
+  assert.ok(notes.links("How things work/Why there are two tides").some((n) => n.id === "Diary/2026-07-02"));
+  assert.deepEqual(notes.landmarks.map((n) => n.title), ["Kitchen renovation", "A week in Lisbon", "Started learning Italian"]);
+});

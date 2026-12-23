@@ -17,11 +17,11 @@ mod types;
 use std::{path::PathBuf, thread, time::Duration};
 use tauri::{Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, window::Color};
 
-/// Paper and ink per theme. The same values are in `src/app.css`.
+/// Paper and ink per theme. The same values are --col and --ink in `src/app.css`.
 fn colours(theme: Theme) -> (Color, Color) {
     match theme {
-        Theme::Dark => (Color(0x14, 0x18, 0x20, 255), Color(0xe8, 0xec, 0xf2, 255)),
-        _ => (Color(0xf5, 0xf7, 0xfa, 255), Color(0x0b, 0x11, 0x18, 255)),
+        Theme::Dark => (Color(0x0f, 0x13, 0x17, 255), Color(0xed, 0xf0, 0xf4, 255)),
+        _ => (Color(0xf5, 0xf7, 0xf9, 255), Color(0x0c, 0x11, 0x17, 255)),
     }
 }
 

@@ -1,14 +1,84 @@
 <script lang="ts">
+  import { MediaQuery } from "svelte/reactivity";
+  import { core } from "./core.ts";
+  import { failed } from "./plugins.svelte.ts";
+  import { get, list } from "./registry.svelte.ts";
+  import Slot from "./Slot.svelte";
+  import { app, trouble } from "./state.svelte.ts";
+  import { hex } from "./ui.ts";
+
+  const night = new MediaQuery("prefers-color-scheme: dark");
+  const serif = '"Text Serif", Georgia, serif';
+
+  // A look is variables on the root, and everything else follows by itself. What is undefined is as in app.css.
+  $effect(() => {
+    const v = app.arrangement.look;
+    const look = get("look", v.id) ?? get("look", "clear");
+    const dark = v.mode === "dark" || (v.mode === "auto" && night.current);
+    const vars: Record<string, string | undefined> = {
+      "--h": `${v.hue}`,
+      "--c": v.ink ? "0" : "1",
+      "--tz": `${[0.94, 1, 1.08, 1.17][v.size]}`,
+      "--p": ["18px", undefined, "34px"][v.dense],
+      "--head": ["38px", undefined, "48px"][v.dense],
+      "--face": v.face === "book" ? serif : undefined,
+      "--wide": v.face === "narrow" ? "78%" : undefined,
+      "--read": v.read === "plain" ? "inherit" : undefined,
+      ...look?.vars,
+      ...(dark ? look?.dark : {}),
+    };
+    const root = document.documentElement;
+    root.dataset.theme = dark ? "dark" : "light";
+    for (const [name, value] of Object.entries(vars)) if (value) root.style.setProperty(name, value);
+    const now = getComputedStyle(root);
+    core.colours(hex(now.getPropertyValue("--col")), hex(now.getPropertyValue("--ink"))).catch(trouble);
+    return () => Object.keys(vars).forEach((name) => root.style.removeProperty(name));
+  });
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.isComposing) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const key = `${ctrl ? "Ctrl " : ""}${e.altKey ? "Alt " : ""}${e.shiftKey && e.key.length > 1 ? "Shift " : ""}${e.key}`.toLowerCase();
+    // While somebody writes, plain letters are text, and undo is the field's own.
+    const field = (e.target as Element).closest("input, textarea, select, [contenteditable]");
+    if (field && (!ctrl || key === "ctrl z" || key === "ctrl y")) return;
+    if (app.dialog && !ctrl) return;
+    const command = list("command").find((c) => c.key?.toLowerCase() === key);
+    if (!command) return;
+    e.preventDefault();
+    command.run();
+  }
+
+  /** A plugin's own address is in the error, so it can be named. */
+  function onerror(error: unknown) {
+    const id = /\/plugins\/([a-z0-9-]+)\//.exec((error as Error)?.stack ?? "")?.[1];
+    if (id) failed(id, error);
+  }
 </script>
 
-<main>
-  <h1>Minna</h1>
-</main>
+<svelte:window {onkeydown} onerror={(e) => onerror((e as unknown as ErrorEvent).error)} onunhandledrejection={(e) => onerror(e.reason)} />
+
+<Slot kind="piece" id="shell" />
+
+<!-- Outside the shell, so that no shell can lose them. -->
+{#if app.dialog}
+  <dialog {@attach (el) => el.showModal()} onclose={() => (app.dialog = null)}>
+    <Slot kind="piece" id={app.dialog} />
+  </dialog>
+{/if}
+{#if app.message}
+  {const { text, action } = $derived(app.message)}
+  <div class="message" role="status" popover="manual" {@attach (el) => el.showPopover()}>
+    <span>{text}</span>
+    {#if action}<button onclick={() => { app.message = null; action.run(); }}>{action.title}</button>{/if}
+    <button aria-label="Close" onclick={() => (app.message = null)}>×</button>
+  </div>
+{/if}
 
 <style>
-  main {
-    display: grid;
-    place-items: center;
-    min-height: 100vh;
-  }
+  dialog { margin: auto; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 28px 32px; border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 24px 80px #0006; }
+  dialog::backdrop { background: #0a142870; }
+  .message { position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 46px; max-width: calc(100vw - 24px); padding: 6px 8px 6px 18px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }
+  .message button { padding: 6px 10px; font-weight: 700; }
+  .message button:focus-visible { outline-color: var(--bg); }
 </style>

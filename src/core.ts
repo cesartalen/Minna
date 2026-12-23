@@ -1,0 +1,450 @@
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+
+/**
+ * The contract between Minna's core (Rust) and everything in the page. Two implementations: Tauri commands,
+ * and one in memory with example notes. Nothing else in the page knows about files, SQLite or Tauri.
+ *
+ * ORDER
+ *  1. Register `on` first, then call `start`. Events with `seq` <= `start().seq` are already in what start gave: skip them.
+ *  2. Events come one at a time with growing `seq`. The page's copy of the notes is changed by events only,
+ *     never by what a command returns.
+ *  3. When a call that changes something resolves, its `changed` event has already been delivered. (The Tauri side
+ *     gets `seq` back from the command and waits for that event before it resolves.)
+ *  4. Changing calls run one at a time, in the order they were made. Reading calls may answer in any order,
+ *     so a search box must drop an answer that is not for its latest question.
+ *
+ * ERRORS  Every promise may reject with a `CoreError`. Things a person can meet in normal use (somebody else changed
+ *  the note, an undo is no longer possible) are ordinary results, not errors. After an error nothing is half done.
+ *
+ * BATCHES No call takes one note where many could be wanted. A page of days, news and questions for 5,000 notes is
+ *  `start` + `questions` + one `read` of the notes in view.
+ */
+
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+/**
+ * A file's path in the folder with "/" and without ".md": "The house/Boiler service". Files of Minna's own have ids too
+ * (".minna/index", ".minna/data/atlas/places.json", which keeps its ending) but are never in `notes`. An id from the core
+ * is always written as on disk, so ids can be compared with ===. In calls, capital letters do not matter.
+ */
+export type NoteId = string;
+/** "2026-12-22", in the person's own time zone. */
+export type Day = string;
+/** Milliseconds since 1970. */
+export type Time = number;
+/** [from, to) in the string given by `read`, counted as JavaScript counts. */
+export type Range = [from: number, to: number];
+
+export type ErrorCode =
+  | "missing"   // no such note, change, version or plugin
+  | "taken"     // the name is used by another note
+  | "name"      // not a name we accept: empty, too long, "..", "CON", a colon, outside the folder, through a link
+  | "busy"      // another program holds the file. Tried for 2 seconds. The text is kept, see `unsaved`
+  | "readonly"  // the file or folder cannot be written, or the note has a `problem`
+  | "full"      // no room on the disk
+  | "big"       // over a limit named in the comment of the call
+  | "folder"    // the folder is away (drive unplugged, renamed) or may not be used. Nothing is reported as removed
+  | "running"   // another Minna already has this folder open. It has been brought to the front
+  | "newer"     // the database was made by a newer Minna. It is left alone
+  | "changed"   // plugins: the code is no longer what the person was shown
+  | "inside";   // a fault of ours. `message` is for the log
+export interface CoreError { code: ErrorCode; message: string; id?: NoteId }
+
+// ------------------------------------------------------------------ what is in the folder
+
+export interface Note {
+  id: NoteId;
+  /** Earlier ids that no other note has taken since. Page layouts that hold an old id look here. */
+  was: NoteId[];
+  /** Grows with every change of the text or the name. Give it back as `base` when writing. 0: not read yet. */
+  head: number;
+  /** `title`, else the first "# " heading, else the first line (at most 200 letters), else the file name. */
+  title: string;
+  /** True when the title is only the beginning of the text, so the page must not show it twice. */
+  untitled: boolean;
+  /** "" at the top. "The house/Papers" for deeper ones. A folder is what v32 calls a topic. */
+  folder: string;
+  /** `date`, else a date first in the file name, else the oldest of the file's own dates when first seen. */
+  date: Day;
+  /** news: has a `source`. day: the file name begins with a date. "inbox/" is always note. */
+  kind: "note" | "day" | "news";
+  /** `from` and `to`: a landmark in the year. `to` is null while it goes on. */
+  span: { from: Day; to: Day | null } | null;
+  question: string;
+  gist: string;
+  /** News: where it is from, and why it was picked. */
+  source: string;
+  because: string;
+  /** `near`, then links in the text. Resolved, each once, without those that lead nowhere. One way: the page turns them round. */
+  near: NoteId[];
+  /** All front matter as written, names in small letters, also what has a field of its own above. */
+  meta: Record<string, string | string[]>;
+  /** The first 200 letters after the title, without marks and questions. For rows that have no gist. */
+  start: string;
+  /** Number of words. Minutes to read = words / 200. */
+  words: number;
+  /** The first picture in the text: `link` for `pictures`, `text` is its description. */
+  picture: { link: string; text: string } | null;
+  /** Listed but not read: over 4 MB, refused by the disk, still in the cloud, or not text. It cannot be written. */
+  problem: "" | "big" | "refused" | "cloud" | "binary";
+}
+
+export interface Text {
+  id: NoteId;
+  head: number;
+  /** The whole file with front matter, every character as on disk. Encoding is the core's business and is kept on saving. */
+  text: string;
+}
+
+export interface Question {
+  /** Stays the same when the note is renamed, and when the answer or, in the same place, the front is reworded. */
+  id: string;
+  note: NoteId;
+  /** pair: `front :: back`. asked: `Q:` and `A:`. note: the note's own `question` and `gist`. */
+  kind: "pair" | "asked" | "note";
+  front: string;
+  back: string;
+  /** The nearest heading above, not counting the title: "At the café". "" for a plain word list. */
+  when: string;
+  /** asked: the paragraph above it, which is where the answer comes from. */
+  from: string;
+  /** Links on the line itself. */
+  near: NoteId[];
+  /** The line or lines in the text. null for kind note. */
+  at: Range | null;
+}
+
+/** One word in `.minna/index.md`, in the file's order. Lines about the same word are joined. */
+export interface Term {
+  term: string;
+  refs: { note: NoteId; label: string; /** Where the quoted words are. null: they are gone, open the note at its top. */ at: Range | null }[];
+  /** Other words to look under. */
+  see: string[];
+}
+
+/** From `.minna/parts.md`, in its order. Without the file: one part per top folder. */
+export interface Part {
+  /** `id:`, else the name in small letters. Never changed by a new name. */
+  id: string;
+  title: string;
+  /** What belongs: these folders and all below them. ["*"]: every folder no other part names. */
+  folders: string[];
+  /** Or everything about these words. Ask `gather` what that is. Empty when folders decide. */
+  about: string;
+  /** A form's id. "": let the page choose. */
+  form: string;
+  why: string;
+  /** "it": the language of the fronts of its questions. "" for the person's own. */
+  lang: string;
+}
+
+// ------------------------------------------------------------------ starting
+
+export interface Status {
+  /** names: ids and file names only. reading: notes fill in, newest first. ready: all is read. away: the folder is gone for now. */
+  phase: "names" | "reading" | "ready" | "away";
+  done: number;
+  total: number;
+}
+
+export interface Unsaved {
+  /** Text that was typed but could not be saved, also after a crash. It stays until `write`, `create` or `forget`. */
+  key: string;
+  /** null: the note was new. */
+  id: NoteId | null;
+  text: string;
+  at: Time;
+}
+
+export interface Start {
+  /** null: no folder chosen yet. All lists are empty. */
+  folder: string | null;
+  seq: number;
+  status: Status;
+  notes: Note[];
+  parts: Parts;
+  unsaved: Unsaved[];
+  /** Start without plugins from the folder. failed: `started` was never called last time. asked: --safe or the key. */
+  safe: "" | "failed" | "asked";
+  /** The database was damaged. backup: yesterday's copy is in use. empty: history and logs begin again. The old file is kept. */
+  repaired: "" | "backup" | "empty";
+}
+export interface Parts { head: number; list: Part[]; /** Lines that could not be understood, from 1. */ bad: number[] }
+export interface Look { path: string; notes: number; /** Counting stops at 20,000. */ more: boolean; cloud: boolean; /** Why it cannot be used, or "". */ refused: "" | "drive" | "home" | "readonly" | "missing" }
+
+// ------------------------------------------------------------------ changing
+
+/** Every changing call resolves with the `seq` of its event. */
+export interface Done { seq: number }
+export type Saved =
+  /** `change`: give it to `undo`. It stays the same for all saves of one sitting. "" when the text was already the same. */
+  | (Done & { ok: true; id: NoteId; head: number; change: string })
+  /** Somebody else was first. Nothing was written. `text` is what the note is now (null: it was removed), also in the history,
+   *  and the text you sent is in `unsaved`. Merge, then write again with this `head`. If it was removed: `create`. */
+  | { ok: false; id: NoteId; head: number; text: string | null };
+/** `left`: notes that refer to it but could not be changed just then. They still work, through `was`. */
+export interface Renamed extends Done { id: NoteId; updated: NoteId[]; left: NoteId[]; /** Undoes the move and the references with it. */ change: string }
+
+// ------------------------------------------------------------------ what others did
+
+export interface Piece {
+  /** Whole paragraphs. before null: added. after null: taken away. */
+  before: string | null;
+  after: string | null;
+  /** Where `after` is in the note now. null if it is not there any more. This is what marks words the person did not write. */
+  at: Range | null;
+  /** The same paragraph was taken from this note in the same run: moved, not written by the agent. */
+  from: NoteId | null;
+}
+/** What one run did to one note. A run is outside changes with less than 10 minutes between them. */
+export interface Change {
+  id: string;
+  run: number;
+  at: Time;
+  /** app: made here, listed so that a removed note can be brought back. outside: an agent, another editor or another computer. */
+  by: "app" | "outside";
+  /** The note now. For a removed note the id it had. */
+  note: NoteId;
+  title: string;
+  kind: "new" | "edited" | "moved" | "removed";
+  /** moved: the id before. The text may have changed too. */
+  from: NoteId | null;
+  /** edited and moved. At most 20, each at most 4,000 letters; `cut` when there is more. Empty for new and removed. */
+  pieces: Piece[];
+  cut: boolean;
+  /** From `.minna/runs/`. Only with a reason may the page say "the agent"; otherwise "changed outside Minna". */
+  why: string;
+  /** The change that undid this one. Undo that one to redo. */
+  undone: string | null;
+}
+export interface Undone extends Done {
+  done: { change: string; /** The new change, for redo. */ by: string; note: NoteId }[];
+  /** Touched since, so left alone. Show both. `before`: what undo would have given, null if that is no note at all. */
+  refused: { change: string; note: NoteId; why: "touched" | "taken" | "busy"; before: string | null; now: string | null }[];
+}
+export interface Version { version: number; at: Time; by: "app" | "outside" | "undo" | "found"; id: NoteId; gone: boolean; size: number }
+
+// ------------------------------------------------------------------ finding
+
+export interface Hit {
+  note: NoteId;
+  /** Set when the best place is a question, so a phrase can be shown as itself. */
+  question: string | null;
+  /** The sentence that matched, at most 300 letters, and the words in it to mark. */
+  text: string;
+  marks: Range[];
+  at: Range | null;
+}
+export interface Found {
+  /** Best first, at most 50. */
+  hits: Hit[];
+  /** Found only by way of the index: "Heating man" leads to ["Lena", "Boiler"]. */
+  via: { term: string; see: string[] } | null;
+  /** Nothing matched as written, so spelling was forgiven. */
+  loose: boolean;
+}
+/** Everything about some words. core: they are in the title. rest: in the text, the index, or near one of the core (days and news). */
+export interface Gathered { core: NoteId[]; rest: NoteId[]; questions: string[] }
+
+// ------------------------------------------------------------------ plugins
+
+export interface PluginInfo {
+  /** The folder's name in `.minna/plugins/`: small letters, digits and "-". */
+  id: string;
+  name: string;
+  api: number;
+  bundled: boolean;
+  /** new: never answered. changed: other code than the approved; the approved copy keeps running. broken: see `error`. */
+  state: "new" | "on" | "off" | "changed" | "broken";
+  error: string;
+  /** Names the exact bytes the person is being asked about. "" when there is nothing to ask. */
+  offer: string;
+  /** Where the approved copy is served: "/plugins/lamp/3/". Holds main.js, and main.css if `css`. null: not approved. */
+  url: string | null;
+  css: boolean;
+  /** Turned on in this order. */
+  since: Time | null;
+}
+export interface LogEntry { id: number; at: Time; data: Json }
+
+// ------------------------------------------------------------------ events
+
+export interface Changed {
+  seq: number;
+  /** app: a call from this page. outside: the folder. index: the first reading, or a note that was only filled in. */
+  by: "app" | "outside" | "index";
+  /** Apply in this order: `renamed`, then `removed`, then `notes`. */
+  renamed: { from: NoteId; to: NoteId }[];
+  removed: NoteId[];
+  /** New and changed ones, whole. Also those whose `near` or `was` changed because of another note. At most 500 per event. */
+  notes: Note[];
+  /** Ids of the core's own files that changed: ".minna/index", ".minna/data/atlas/places.json". */
+  files: NoteId[];
+  /** Set when parts changed. */
+  parts: Parts | null;
+  /** Ask again if you show them. */
+  stale: { questions: boolean; index: boolean; changes: boolean; plugins: boolean };
+}
+export interface Events {
+  changed: Changed;
+  /** At most five a second. */
+  status: Status;
+  /** Saving, reading or watching failed with nobody waiting for the answer. */
+  trouble: CoreError;
+}
+
+// ------------------------------------------------------------------ the core
+
+export interface Core {
+  /** Synchronous: nothing sent after it returns is missed. Returns the way to stop listening. */
+  on<K extends keyof Events>(event: K, run: (value: Events[K]) => void): () => void;
+
+  /** Answers from the database at once, before the folder is looked at. Call again after a reload of the page. */
+  start(): Promise<Start>;
+  /** The first frame with plugins has stood for three seconds. Until then the next start is a safe one. */
+  started(): Promise<void>;
+  /** Shows the window. */
+  painted(): Promise<void>;
+  /** The title bar, and the window's colour at the next start. "#rrggbb". */
+  colours(paper: string, ink: string): Promise<void>;
+
+  /** The system's folder dialog. null: cancelled. */
+  pickFolder(): Promise<string | null>;
+  /** Looks and changes nothing, so the person can say yes to a folder they already have. */
+  inspectFolder(path: string): Promise<Look>;
+  /** Leaves the old folder, if any, and gives what `start` gives. Creates `.minna` and, if missing, AGENTS.md. Errors: folder, running, newer. */
+  openFolder(path: string): Promise<Start>;
+
+  /** Texts in the order asked for; null: missing or with a problem. At most 1,000 ids, else "big". A note not read yet is read now. */
+  read(ids: NoteId[]): Promise<(Text | null)[]>;
+  /** Pictures as data: addresses, in the order asked for, null if missing or over 10 MB. Only png, jpg, gif, webp, avif and svg in the folder. */
+  pictures(of: { note: NoteId; link: string }[]): Promise<(string | null)[]>;
+  /** All of them. About 1 MB for 5,000 questions: ask once, and again when `stale.questions`. */
+  questions(): Promise<Question[]>;
+  index(): Promise<{ list: Term[]; bad: number[] }>;
+  /** Of at most 100 parts or words at once, in the same order. */
+  gather(about: string[]): Promise<Gathered[]>;
+  search(query: string): Promise<Found>;
+  /** "This may belong with": at most `count` notes, never news. Takes unfinished text; `except` is the note being written. */
+  related(text: string, count: number, except?: NoteId): Promise<NoteId[]>;
+
+  /** The whole text. Same text: ok and no new version. All saves of one sitting become one version. Also for `.minna/data/`,
+   *  where a missing file is made when `base` is 0. Errors: missing, busy, readonly, full, big (4 MB). */
+  write(id: NoteId, base: number, text: string): Promise<Saved>;
+  /** The name comes from the first line, with " 2" and so on if taken. The core adds `date:` unless the name begins with one. */
+  create(folder: string, text: string): Promise<Saved>;
+  /** To another name or folder, which is made if needed. References in other notes, the index and parts follow, all as one change.
+   *  Only capital letters may differ. Errors: taken, name, missing, busy. */
+  rename(id: NoteId, to: NoteId): Promise<Renamed>;
+  /** To the system's bin, and kept in the history. Bring back with `undo` of the change in the answer. */
+  remove(id: NoteId, base: number): Promise<(Done & { ok: true; change: string }) | Extract<Saved, { ok: false }>>;
+  /** Writes `.minna/parts.md`: known lines are replaced, everything else in the file stays. */
+  setParts(base: number, list: Part[]): Promise<Saved>; // its `change` can be undone, though `changes` lists only notes
+  /** The person does not want this unsaved text. */
+  forget(key: string): Promise<void>;
+
+  /** Newest first, at most 500; `more` if there are older ones. */
+  changes(since: Time, by?: "app" | "outside"): Promise<{ list: Change[]; more: boolean }>;
+  /** One, several, or a whole run. Newest first inside, each note by itself. A removed note comes back; a taken name gets " 2". */
+  undo(changes: string[]): Promise<Undone>;
+  /** All versions of a note, newest first, also of a removed one. */
+  history(id: NoteId): Promise<Version[]>;
+  versionText(version: number): Promise<string>;
+
+  /** Kept on this device for this folder, apart from the notes. `owner`: "app" or a plugin's id. The page writes `arrangement` and `remembered` here. */
+  settings(owner: string): Promise<Record<string, Json>>;
+  /** null takes it away. At most 1 MB. The last call for a key wins. */
+  setSetting(owner: string, key: string, value: Json): Promise<void>;
+  /** Append only, on disk when it resolves. At most 64 kB an entry. There is no call that changes or removes entries. */
+  logAppend(owner: string, data: Json[]): Promise<LogEntry[]>;
+  /** Oldest first, at most 20,000. Ask again with the last `id` until fewer come. */
+  logRead(owner: string, after?: number): Promise<LogEntry[]>;
+
+  /** Bundled ones first. Reads the folder now, so the offers are what is there. */
+  plugins(): Promise<PluginInfo[]>;
+  /** A person has said yes to this offer. The core keeps those bytes and serves only them. Error "changed" if the folder differs now. */
+  pluginAllow(id: string, offer: string): Promise<PluginInfo>;
+  pluginDeny(id: string): Promise<PluginInfo>;
+}
+
+// ------------------------------------------------------------------ the real one, over Tauri
+
+type Told = { [K in keyof Events]: { event: K; value: Events[K] } }[keyof Events];
+const listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { changed: new Set(), status: new Set(), trouble: new Set() };
+
+/** The highest `seq` heard, and the answers that wait for theirs. */
+let heard = 0;
+let waiting: { seq: number; go: () => void }[] = [];
+function hear(seq: number) {
+  heard = Math.max(heard, seq);
+  const ready = waiting.filter((w) => w.seq <= heard);
+  waiting = waiting.filter((w) => w.seq > heard);
+  for (const w of ready) w.go();
+}
+
+function tell({ event, value }: Told) {
+  for (const run of listeners[event]) (run as (value: Told["value"]) => void)(value);
+  if (event === "changed") hear(value.seq);
+}
+
+/** The core sends its events here. A channel keeps their order and needs no permission of its own. */
+async function begin(command: string, args = {}) {
+  const events = new Channel<Told>();
+  events.onmessage = tell;
+  const start = await invoke<Start>(command, { ...args, events });
+  hear(start.seq);
+  return start;
+}
+
+/** Calls that change something go one at a time, and answer after their event. */
+let last: Promise<unknown> = Promise.resolve();
+function change<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  const next = last.then(async () => {
+    const done = await invoke<T & { seq?: number }>(command, args);
+    if (done?.seq && done.seq > heard) await new Promise<void>((go) => waiting.push({ seq: done.seq!, go }));
+    return done;
+  });
+  last = next.catch(() => {});
+  return next;
+}
+
+const tauri: Core = {
+  on(event, run) {
+    listeners[event].add(run);
+    return () => void listeners[event].delete(run);
+  },
+  start: () => begin("start"),
+  started: () => invoke("started"),
+  painted: () => invoke("painted"),
+  colours: (paper, ink) => invoke("colours", { paper, ink }),
+  pickFolder: () => invoke("pick_folder"),
+  inspectFolder: (path) => invoke("inspect_folder", { path }),
+  openFolder: (path) => begin("open_folder", { path }),
+  read: (ids) => invoke("read", { ids }),
+  pictures: (of) => invoke("pictures", { of }),
+  questions: () => invoke("questions"),
+  index: () => invoke("index"),
+  gather: (about) => invoke("gather", { about }),
+  search: (query) => invoke("search", { query }),
+  related: (text, count, except) => invoke("related", { text, count, except }),
+  write: (id, base, text) => change("write", { id, base, text }),
+  create: (folder, text) => change("create", { folder, text }),
+  rename: (id, to) => change("rename", { id, to }),
+  remove: (id, base) => change("remove", { id, base }),
+  setParts: (base, list) => change("set_parts", { base, list }),
+  forget: (key) => change("forget", { key }),
+  changes: (since, by) => invoke("changes", { since, by }),
+  undo: (changes) => change("undo", { changes }),
+  history: (id) => invoke("history", { id }),
+  versionText: (version) => invoke("version_text", { version }),
+  settings: (owner) => invoke("settings", { owner }),
+  setSetting: (owner, key, value) => change("set_setting", { owner, key, value }),
+  logAppend: (owner, data) => change("log_append", { owner, data }),
+  logRead: (owner, after) => invoke("log_read", { owner, after }),
+  plugins: () => invoke("plugins"),
+  pluginAllow: (id, offer) => change("plugin_allow", { id, offer }),
+  pluginDeny: (id) => change("plugin_deny", { id }),
+};
+
+/** An ordinary browser gets the example notes. They are left out of the real app. */
+export const core: Core = import.meta.env.MODE === "production" || isTauri() ? tauri : (await import("./core-demo.ts")).demo;
