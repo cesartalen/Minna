@@ -180,10 +180,10 @@ export const choose = (pick: Pick | null) => {
 // ------------------------------------------------------------------ messages
 
 let away: ReturnType<typeof setTimeout> | undefined;
-export function say(text: string, action?: Message["action"]) {
+export function say(text: string, ...actions: Message["actions"]) {
   clearTimeout(away);
-  app.message = { text, action };
-  away = setTimeout(() => (app.message = null), action ? 8000 : 5000);
+  app.message = { text, actions };
+  away = setTimeout(() => (app.message = null), actions.length ? 8000 : 5000);
 }
 
 const SAID: Partial<Record<CoreError["code"], string>> = {

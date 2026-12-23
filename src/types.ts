@@ -36,7 +36,8 @@ export interface Arrangement {
 }
 /** What is chosen, and the notes that belong to it. `from` is the sheet it was chosen in. */
 export interface Pick { label: string; notes: NoteId[]; word?: string; from?: string; only?: boolean }
-export interface Message { text: string; action?: { title: string; run(): void } }
+/** At most two buttons. */
+export interface Message { text: string; actions: { title: string; run(): void }[] }
 
 // ------------------------------------------------------------------ what a plugin, and the app itself, can add
 
@@ -97,7 +98,7 @@ export interface Minna {
   /** Kept on this device, without undo. Begin the key with the plugin's id. null takes it away. */
   remember(key: string, value: Json): void;
   /** A message at the foot of the window. */
-  say(text: string, action?: Message["action"]): void;
+  say(text: string, ...actions: Message["actions"]): void;
   readonly notes: {
     /** Newest first. */
     readonly all: Note[];
