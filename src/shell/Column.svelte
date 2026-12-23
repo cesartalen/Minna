@@ -1,29 +1,77 @@
 <script lang="ts">
+  import { arrows } from "../arrows.ts";
+  import Icon from "../Icon.svelte";
+  import Menu from "../Menu.svelte";
   import { notes } from "../notes.svelte.ts";
   import { run } from "../registry.svelte.ts";
-  import { go, openPage, app } from "../state.svelte.ts";
-  const made = $derived(app.arrangement.pages.filter((p) => !p.id.includes(":")));
+  import { app, go } from "../state.svelte.ts";
+  import Find from "./Find.svelte";
+  import Item from "./Item.svelte";
+  import Name from "./Name.svelte";
+  import { asides, pages, shell } from "./shell.svelte.ts";
+  import Topic from "./Topic.svelte";
+
+  const shows = $derived(shell.phone ? shell.over || shell.finding : app.arrangement.column || shell.finding);
+  const visit = (page: string) => {
+    shell.over = false;
+    go(page);
+  };
 </script>
 
-{#snippet item(id: string, name: string)}
-  <button aria-current={openPage().id === id ? "page" : undefined} onclick={() => go(id)}>{name}</button>
-{/snippet}
-
-<nav aria-label="Pages and parts">
-  <h1>Minna</h1>
-  {#each made as p (p.id)}{@render item(p.id, p.name)}{/each}
-  <h2>Parts</h2>
-  {#each notes.parts as p (p.id)}{@render item(`part:${p.id}`, p.title)}{/each}
-  <button class="foot" onclick={() => run("settings")}>Settings</button>
-</nav>
+<aside class={{ finding: shell.finding }} hidden={!shows}>
+  <header>
+    <Name />
+    <button class="tool sq" title="Hide this column" aria-label="Hide this column" onclick={() => (shell.phone ? (shell.over = false) : run("column"))}><Icon of="column" /></button>
+  </header>
+  <Find />
+  {#if !shell.finding}
+    <nav aria-label="Pages and parts">
+      <div class="head">
+        <h2 id="pages">Pages</h2>
+        <Menu title="New page" kind="sq">{#snippet button()}<Icon of="plus" />{/snippet}{#snippet children(close)}<Topic page {close} />{/snippet}</Menu>
+      </div>
+      <ul aria-labelledby="pages" {@attach arrows}>
+        {#each pages() as page, i (page.id)}<Item id={page.id} name={page.name} {page} at={i} of={pages().length} />{/each}
+      </ul>
+      <div class="head">
+        <h2 id="parts">Parts</h2>
+        <Menu title="New part" kind="sq">{#snippet button()}<Icon of="plus" />{/snippet}{#snippet children(close)}<Topic {close} />{/snippet}</Menu>
+      </div>
+      <ul aria-labelledby="parts" {@attach arrows}>
+        {#each notes.parts as part, i (part.id)}<Item id="part:{part.id}" name={part.title} {part} at={i} of={notes.parts.length} />{/each}
+      </ul>
+      <div class="foot" role="group" aria-label="Other things" {@attach arrows}>
+        {#each asides() as { id, title } (id)}
+          <button data-drag="form:{id}" aria-current={app.page === `form:${id}` ? "page" : undefined} onclick={() => visit(`form:${id}`)}>{title}{id === "index" ? ", A to Z" : ""}</button>
+        {/each}
+        <button aria-expanded={shell.yours} onclick={() => run("yours")}>Make it yours</button>
+        <button onclick={() => run("settings")}>Settings</button>
+        <button onclick={() => run("help")}>How this works</button>
+      </div>
+    </nav>
+  {/if}
+</aside>
 
 <style>
-  nav { width: 228px; padding: 14px 12px; display: flex; flex-direction: column; overflow: auto; background: var(--col); border-right: 1px solid var(--line); }
-  h1 { padding: 0 8px 20px; font-size: 27px; line-height: 32px; font-weight: 800; letter-spacing: -.055em; }
-  h2 { padding: 16px 8px 4px; font-size: 13px; font-weight: 550; color: var(--sub); }
-  button { flex: none; height: 36px; padding: 0 8px; font-size: 16px; font-weight: 550; letter-spacing: -.01em; }
-  button:hover { background: var(--hover); }
-  [aria-current] { background: var(--soft); color: var(--blue); }
-  .foot { margin-top: auto; font-size: 14px; color: var(--sub); }
-  @media (max-width: 760px) { nav { width: 120px; } }
+  aside { width: 228px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--col); border-right: 1px solid var(--line); }
+  .finding { width: 344px; }
+  header { flex: none; display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 12px 0 20px; }
+  header .tool { color: var(--sub); }
+  nav { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 0 12px 12px; overflow: auto; scrollbar-width: none; }
+  .head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 32px; margin-top: 12px; padding-left: 8px; color: var(--sub); }
+  .head:first-child { margin-top: 0; }
+  .head :global(.tool) { width: 28px; height: 28px; }
+  h2 { font-size: 13px; font-weight: 550; }
+  .foot { display: grid; margin-top: auto; padding-top: 18px; }
+  .foot button { height: 31px; padding: 0 8px; font-size: 14px; color: var(--sub); touch-action: pan-y; }
+  .foot button:hover { color: var(--ink); background: var(--hover); }
+  .foot :is([aria-current], [aria-expanded="true"]) { color: var(--blue); font-weight: 600; }
+  @media (max-width: 1180px) { aside:not(.finding) { width: 206px; } }
+  @media (max-width: 760px) {
+    aside, aside:not(.finding) { position: fixed; z-index: 20; inset: 0 0 calc(59px + env(safe-area-inset-bottom)); width: auto; border: 0; }
+    .finding { bottom: 0; z-index: 21; }
+    header .tool { width: 44px; height: 44px; }
+    .head :global(.tool) { width: 44px; height: 40px; }
+    .foot button { height: 44px; font-size: 16px; }
+  }
 </style>

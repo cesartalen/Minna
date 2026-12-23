@@ -1,10 +1,11 @@
 import { tick } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
+import { core } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
-import { bestSpot, copy, drop, find, insert, leaves, neat, shown, type Side } from "../page/tree.ts";
+import { bestSpot, copy, drop, leaves, neat, type Side } from "../page/tree.ts";
 import { get, list, run } from "../registry.svelte.ts";
-import { app, change, changePage, go, leaf, openPage, say, together, trouble, uid } from "../state.svelte.ts";
-import type { Arrangement, Leaf, Node, Page, Part, Sheet } from "../types.ts";
+import { app, change, changePage, go, openPage, say, together, trouble, uid } from "../state.svelte.ts";
+import type { Arrangement, Node, Page, Part, Sheet } from "../types.ts";
 import { fold, named, newPage, newPart, plain, type Wish, type World } from "./wishes.ts";
 
 class Shell {
@@ -14,9 +15,17 @@ class Shell {
   over = $state(false);
   /** The column shows what was found instead of pages and parts. */
   finding = $state(false);
+  /** Ends the search. The words go with it. */
+  leave() {
+    this.finding = false;
+    this.words = "";
+  }
+  /** What is written in the search field. */
+  words = $state("");
   /** The menu "Add", and beside what it adds. */
-  adding = $state.raw<{ leaf?: string; side?: Side } | null>(null);
-  /** The page being renamed in the bar. */
+  adding = $state.raw<{ beside?: string; side?: Side } | null>(null);
+  /** How much room the page has. */
+  page = $derived(openPage());
   size: [w: number, h: number] = [1000, 740];
   #phone = new MediaQuery("max-width: 760px");
   get phone() {
@@ -61,7 +70,7 @@ export function world(): World {
 }
 /** What a word is about, waiting for the core if need be. */
 async function known(words: string) {
-  const [about] = await notes.core.gather([fold(words)]);
+  const [about] = await core.gather([fold(words)]);
   return { ...world(), gather: () => about };
 }
 
@@ -117,51 +126,38 @@ export async function makePage(words: string) {
   await grant({ say: `Making the page ${made.page.name}`, ...made });
 }
 
-const isThis = (a: Omit<Sheet, "id">) => (b: Sheet) => a.part ? a.part === b.part : a.note ? a.note === b.note : a.query ? a.query === b.query : !b.part && !b.note && a.form === b.form;
-/** Puts something on the open page. What is there already is shown, not put there twice, unless a place was asked for. */
-export async function put(sheet: Omit<Sheet, "id">, part?: Part) {
-  const { page } = world();
+/** Puts something on the open page, where the menu "Add" was opened for. The page itself knows what is there already. */
+export function put(what: string) {
   const at = shell.adding;
   shell.adding = null;
   shell.over = false;
-  const had = leaves(page.root).find((l) => l.tabs.some(isThis(sheet)));
-  const old = had?.tabs.find(isThis(sheet));
-  if (had && old && (!at?.leaf || at.leaf === had.id)) {
-    if (shown(had) !== old) changePage("Showing a sheet", (p) => void (find(p.root, had.id)!.on = had.tabs.indexOf(old)));
-    return flash([had.id]);
-  }
-  const l = leaf(old ?? { id: uid(), ...sheet });
-  const rest = old ? drop(page.root, old.id) : page.root;
-  const root = at?.leaf ? insert(rest, at.leaf, at.side ?? "right", l) : bestSpot(rest, l, shell.size);
-  await together("Adding to the page", async () => {
-    if (part) await setParts("Making a part", [...notes.parts, part]);
-    changePage("Adding to the page", (p) => void (p.root = root));
-  }).catch(trouble);
-  await flash([l.id]);
+  run("put", { what, ...at });
 }
+/** Everything about a word, as a part made for it. */
 export async function putWord(words: string) {
   const part = newPart(words, await known(words));
-  await put({ part: part.id }, part);
+  await together(`Adding ${part.title}`, async () => {
+    await setParts(`Making the part ${part.title}`, [...notes.parts, part]);
+    put(`part:${part.id}`);
+  }).catch(trouble);
 }
 
-/** Puts sheets on a page that need not be the open one, as copies, or moved there from the open page. */
-export function send(to: string, root: Node, from?: { leaf: string; sheet: string | null }) {
-  const page = app.arrangement.pages.find((p) => p.id === to);
-  if (!page) return;
-  const had = new Set(leaves(page.root).flatMap((l) => l.tabs).flatMap((s) => s.part ?? []));
-  const block = leaves(root).reduce<Node | null>((n, l) => (l.tabs.every((s) => s.part && had.has(s.part)) && leaves(root).length > 1 ? without(n, l) : n), from ? root : copy(root, uid));
+/** Copies sheets to a page in the column. What came from the open page, `moved`, is taken from there. */
+export function send(to: string, root: Node, moved: boolean) {
+  const page = app.arrangement.pages.find((p) => p.id === to)!;
+  const without = (n: Node | null, sheets: Sheet[]) => sheets.reduce((n, s) => drop(n, s.id), n);
+  const sheets = leaves(root).flatMap((l) => l.tabs);
+  const had = new Set(leaves(page.root).flatMap((l) => l.tabs.flatMap((s) => s.part ?? [])));
+  const block = without(root, sheets.filter((s) => s.part && had.has(s.part)));
   if (!block) return say(`Everything is on ${page.name} already.`);
+  const fresh = copy(block, uid);
   change(`Putting something on ${page.name}`, (draft) => {
+    if (moved) for (const p of draft.pages) if (p.id === app.page) p.root = without(p.root, sheets);
     const target = draft.pages.find((p) => p.id === to)!;
-    if (from) {
-      const open = draft.pages.find((p) => p.id === app.page);
-      if (open) for (const l of leaves(root)) for (const s of l.tabs) open.root = drop(open.root, s.id);
-    }
-    target.root = block.t === "leaf" || !target.root ? bestSpot(target.root, block, shell.size) : neat({ t: "row", size: [0.6, 0.4], kids: [target.root, block] });
+    target.root = !target.root || fresh.t === "leaf" ? bestSpot(target.root, fresh, shell.size) : neat({ t: "row", size: [0.6, 0.4], kids: [target.root, fresh] });
   });
   say(`It is on ${page.name} now.`, { title: "Go there", run: () => go(to) });
 }
-const without = (n: Node | null, l: Leaf) => l.tabs.reduce((n, s) => drop(n, s.id), n);
 
 // ------------------------------------------------------------------ pages and parts themselves
 
@@ -190,10 +186,10 @@ export function rename(id: string, name: string) {
 export function duplicate(page: Page) {
   const id = uid();
   const name = page.id.includes(":") ? nameOf(page) : `${page.name}, copy`;
-  // The layouts keep places by leaf id, so those are renamed in their data too.
-  const ids = new Map(leaves(page.root).flatMap((l) => [l.id, ...l.tabs.map((s) => s.id)]).map((old) => [old, uid()]));
-  const made: Page = JSON.parse(JSON.stringify(page), (_, v) => (typeof v === "string" ? (ids.get(v) ?? v) : v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [ids.get(k) ?? k, x])) : v));
-  change(`Copying ${nameOf(page)}`, (draft) => void draft.pages.push({ ...made, id, name }));
+  // The layouts keep places by leaf id in `data`, so the ids are changed there too.
+  const ids = leaves(page.root).flatMap((l) => [l.id, ...l.tabs.map((s) => s.id)]);
+  const made = [...new Set(ids)].reduce((json, old) => json.replaceAll(`"${old}"`, `"${uid()}"`), JSON.stringify(page));
+  change(`Copying ${nameOf(page)}`, (draft) => void draft.pages.push({ ...JSON.parse(made), id, name }));
   go(id);
 }
 export function removePage(page: Page) {
