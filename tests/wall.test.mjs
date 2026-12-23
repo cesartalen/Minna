@@ -302,3 +302,191 @@ test("on a phone the sheets come one at a time", async () => {
   await page.getByRole("tab", { name: "Italian" }).waitFor();
   assert.equal(await tool("See all").count(), 0);
 });
+
+const stage = () => page.getByRole("group", { name: "The wall" });
+/** The wall with these on it, looked at from its corner. */
+const set = async (at, areas = []) => {
+  await page.evaluate(([at, areas]) => minna.changePage("Set", (p) => {
+    const kids = Object.keys(at).map((id) => ({ t: "leaf", id, on: 0, tabs: [{ id: `${id} sheet`, part: id }] }));
+    p.root = kids.length > 1 ? { t: "row", size: kids.map(() => 1 / kids.length), kids } : (kids[0] ?? null);
+    p.data = { free: { at: Object.fromEntries(Object.entries(at).map(([id, [x, y, w, h]], i) => [id, { x, y, w, h, z: i + 1 }])), areas } };
+  }), [at, areas]);
+  await rest();
+};
+const place = (id, name, x, y, w, h, has = []) => ({ id, name, x, y, w, h, has });
+
+test("what is taken hold of near the window's edge stays put, and the wall rolls first at the very edge", async () => {
+  const s = await stage().boundingBox();
+  await set({ news: [0, 0, 500, 400], italian: [560, 0, 420, 300], house: [0, 900, 400, 300], rest: [1400, 0, 300, 300] });
+  const where = () => page.evaluate(() => new DOMMatrix(document.querySelector(".layer").style.transform).e);
+  const [x, y] = await handle("italian");
+  const before = await where();
+  const near = s.x + s.width - 14;
+  await drag([x, y], [near - x, 0], { hold: async () => { await page.waitForTimeout(500); assert.equal(await where(), before); } });
+  // Taken hold of at the edge itself, it does not go there either.
+  const now = await box("italian");
+  assert.ok(now.x > 700);
+  const grips = [s.x + s.width - 3, now.y + 20];
+  await drag(grips, [0, 12], { hold: async () => { await page.waitForTimeout(400); assert.equal(await where(), before); } });
+  // Pulled there, it rolls, and not away at once.
+  const again = await handle("news");
+  await drag(again, [s.x + s.width - 2 - again[0], 0], { hold: async () => {
+    await page.waitForTimeout(150);
+    const slow = before - (await where());
+    assert.ok(slow >= 0 && slow < 60, `${slow}`);
+    await page.waitForTimeout(900);
+    assert.ok(before - (await where()) > slow + 60);
+  } });
+});
+
+test("what is written on the wall is there after a reload, and becomes that very note", async () => {
+  await set({ news: [0, 0, 300, 240] });
+  const s = await stage().boundingBox();
+  await page.mouse.dblclick(s.x + 560, s.y + 420);
+  await page.waitForFunction(() => document.activeElement.isContentEditable);
+  await page.keyboard.type("Not saved yet");
+  await page.reload();
+  const here = page.locator(".here [contenteditable]");
+  await here.waitFor();
+  assert.match(await here.innerText(), /Not saved yet/);
+  assert.equal(await page.evaluate(() => document.activeElement === document.body), true, "nothing takes the focus");
+  await here.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(", and more");
+  await page.waitForTimeout(1500); // now it is saved
+  await page.reload();
+  await page.locator("[data-leaf]").nth(1).waitFor();
+  await page.waitForFunction(() => minna.notes.all.some((n) => n.title.startsWith("Not saved yet")));
+  const same = () => page.evaluate(() => minna.notes.all.filter((n) => n.title.startsWith("Not saved")).length);
+  assert.equal(await same(), 1);
+  await page.locator("[data-leaf]", { hasText: "Not saved yet, and more" }).waitFor();
+  assert.equal(Object.keys((await free()).at).length, 2);
+});
+
+test("keys in a text field on the wall never touch the tidy page behind it", async () => {
+  await page.evaluate(() => minna.run("put", "form:quiz"));
+  await rest();
+  const guess = page.getByRole("textbox", { name: "Your guess" });
+  await guess.click();
+  const tree = () => page.evaluate(() => JSON.stringify(minna.openPage().root));
+  const before = await tree();
+  for (const keys of ["Control+Alt+ArrowRight", "Alt+Shift+ArrowLeft"]) await page.keyboard.press(keys);
+  await page.evaluate(() => { for (const way of ["left", "right", "top", "bottom"]) { minna.run(`move-${way}`); minna.run(`size-${way}`); } minna.run("even"); });
+  assert.equal(await tree(), before);
+});
+
+test("a place is named by its tab, and Escape leaves both the naming and the making of one", async () => {
+  await set({ news: [80, 120, 400, 300] }, [place("a", "Plans", 40, 80, 900, 480, ["news"])]);
+  const s = await stage().boundingBox();
+  await page.mouse.click(s.x + 700, s.y + 300); // in the place, where nothing lies
+  await rest();
+  const naming = page.getByRole("textbox", { name: "Name of this place" });
+  assert.equal(await naming.count(), 0);
+  await tool("Name a place").click();
+  assert.equal(await tool("Name a place").getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("Escape");
+  assert.equal(await tool("Name a place").getAttribute("aria-pressed"), "false");
+  await page.getByRole("button", { name: "Plans", exact: true }).click();
+  await naming.waitFor();
+  await page.keyboard.press("Escape");
+  await rest();
+  assert.equal((await free()).areas[0].name, "Plans");
+});
+
+test("a new place is brought into sight with its name", async () => {
+  await zoom([700, 400], -100, 5);
+  await grip("house").focus();
+  await rest();
+  await tool("Name a place").focus();
+  await page.keyboard.press("Enter");
+  await rest();
+  const [t, s] = [await page.locator(".tab").boundingBox(), await stage().boundingBox()];
+  assert.ok(t.x >= s.x && t.y >= s.y && t.x + t.width <= s.x + s.width && t.y + t.height <= s.y + s.height);
+});
+
+test("a note begun in a small place belongs to it, and Enter begins one without the mouse", async () => {
+  await set({ news: [0, 0, 300, 240] }, [place("a", "Small", 500, 100, 220, 160)]);
+  const s = await stage().boundingBox();
+  const b = await page.locator(".area").boundingBox();
+  await page.mouse.dblclick(b.x + b.width - 40, b.y + b.height - 40);
+  await page.waitForFunction(() => document.activeElement.isContentEditable);
+  await page.keyboard.type("In the small one");
+  await page.keyboard.press("Escape");
+  await rest();
+  assert.equal((await free()).areas[0].has.length, 1);
+  await stage().focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement.isContentEditable);
+  await page.keyboard.type("Without a mouse");
+  const at = Object.values((await free()).at);
+  const c = await page.locator("[data-leaf] .here").boundingBox();
+  assert.ok(at.length === 3 && c.x >= s.x && c.x + c.width <= s.x + s.width);
+});
+
+test("a key in the middle of a pull ends it, and nothing has moved", async () => {
+  await drag(await handle("diary"), [40, 30]);
+  const before = await free();
+  const [x, y] = await handle("house");
+  for (const key of ["Control+z", "Delete"]) {
+    await drag([x, y], [-150, 60], { hold: async () => { await page.keyboard.press(key); await page.mouse.move(x - 200, y + 90); } });
+    assert.deepEqual(await free(), before);
+  }
+  await undo();
+  assert.notDeepEqual((await free()).at.diary, before.at.diary);
+});
+
+test("a sheet pulled over the column and back is held where it was", async () => {
+  const [x, y] = await handle("italian");
+  const b = await box("italian");
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 100, y + 100, { steps: 4 });
+  await page.mouse.move(60, y + 100, { steps: 8 });
+  await page.waitForTimeout(80);
+  await page.keyboard.down("Alt");
+  await page.mouse.move(x - 60, y + 130, { steps: 8 });
+  await page.waitForTimeout(80);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await rest();
+  const now = await box("italian");
+  assert.ok(Math.abs(now.x - (b.x - 60)) <= 9 && Math.abs(now.y - (b.y + 130)) <= 9, JSON.stringify([b, now])); // an edge may hold on to it
+});
+
+test("from afar the wall reads as names, and a heading that only waits stays a heading", async () => {
+  const at = Object.fromEntries(["news", "italian", "diary", "house", "rest"].map((id, i) => [id, [i * 1300, (i % 2) * 1100, 400, 320]]));
+  await set(at);
+  await tool("See all").click();
+  await rest();
+  const names = page.locator(".whole");
+  assert.equal(await names.count(), 5);
+  const cut = await names.evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.innerText));
+  assert.deepEqual(cut, []);
+  await set({ news: [0, 0, 500, 400], italian: [560, 0, 420, 300], house: [0, 440, 400, 200] });
+  await tool(/percent/).click();
+  await rest();
+  await page.evaluate(() => minna.choose({ label: "One", notes: minna.notes.of("news").slice(0, 1).map((n) => n.id), only: true }));
+  await rest();
+  assert.equal(await names.count(), 0);
+  assert.ok((await box("house")).h < 60);
+});
+
+test("two fingers come closer, and one that comes to a held sheet changes nothing", async () => {
+  const cdp = await context.newCDPSession(page);
+  await set({ news: [300, 300, 400, 300] });
+  const s = await stage().boundingBox();
+  const touch = (type, ...at) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at.map(([x, y], id) => ({ x: s.x + x, y: s.y + y, id })) });
+  await touch("touchStart", [60, 60]);
+  await touch("touchStart", [60, 60], [160, 60]);
+  for (let i = 1; i <= 5; i++) await touch("touchMove", [60 - i * 6, 60], [160 + i * 14, 60]);
+  await touch("touchEnd");
+  await rest();
+  assert.equal(await tool(/percent/).innerText(), "200%");
+});
+
+test("remembered places to look from go with their pages", async () => {
+  await zoom([700, 400], -100, 1);
+  await page.evaluate(() => { minna.remember("wall", { ...minna.app.remembered.wall, gone: { x: 0, y: 0, zoom: 1 } }); });
+  await zoom([700, 400], -100, 1);
+  assert.deepEqual(await page.evaluate(() => Object.keys(minna.app.remembered.wall)), ["today"]);
+});

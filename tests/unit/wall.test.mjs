@@ -155,6 +155,8 @@ test("whatever the wall looks like, tidying leaves nothing on top of anything an
     let f = free(at);
     for (let i = 0; i < random(4); i++) f = wall.frame(f, `k${i}`, { x: random(2500), y: random(1500), w: 300 + random(900), h: 300 + random(700) });
     const { at: now, areas } = wall.straighten(f);
+    assert.deepEqual(wall.straighten({ at: now, areas }), { at: now, areas }, `round ${round}: pressed again`);
+    for (const [id, p] of Object.entries(now)) assert.ok(p.w >= f.at[id].w && p.h >= f.at[id].h && p.w - f.at[id].w <= 72 && p.h - f.at[id].h <= 72, `round ${round}: ${id} keeps its size`);
     const sheets = Object.values(now);
     sheets.forEach((p, i) => sheets.slice(i + 1).forEach((q) => assert.ok(!over(p, q), `round ${round}`)));
     areas.forEach((a, i) => areas.slice(i + 1).forEach((b) => assert.ok(!over(wall.whole(a), wall.whole(b)), `round ${round}`)));
@@ -164,4 +166,23 @@ test("whatever the wall looks like, tidying leaves nothing on top of anything an
         assert.ok(a.has.includes(id) ? inside : !over(p, wall.whole(a)), `round ${round}: ${id} and ${a.id}`);
       }
   }
+});
+
+test("a note begun in a place belongs there, however small the place is", () => {
+  const f = wall.frame(free({}), "small", { x: 0, y: 0, w: 200, h: 140 });
+  const now = wall.put(f, { n: { x: 150, y: 100, w: 400, h: 340 } }, "small");
+  assert.deepEqual(now.areas[0].has, ["n"]);
+  assert.ok(now.areas[0].w >= 550 + MARGIN);
+});
+
+test("what lies on top is counted from 1 again before it reaches the names", () => {
+  let f = free({ a: place(0, 0, 200, 200), b: place(300, 0, 200, 200), c: place(600, 0, 200, 200) });
+  for (let i = 0; i < 2500; i++) f = i % 2 ? wall.raise(f, "a") : wall.put(f, { b: f.at.b });
+  assert.ok(f.at.a.z < 1010 && f.at.a.z > f.at.b.z && f.at.b.z > f.at.c.z);
+});
+
+test("a new sheet stays in sight if it can", () => {
+  const f = free({ a: place(372, 134, 460, 520) });
+  const at = wall.spot(f, [400, 320], { x: 0, y: 0, w: 1205, h: 788 });
+  assert.deepEqual([at.x, at.y], [372 + 460 + GAP, 134]);
 });
