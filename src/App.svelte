@@ -81,4 +81,6 @@
   .message { position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 46px; max-width: calc(100vw - 24px); padding: 6px 8px 6px 18px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }
   .message button { padding: 6px 10px; font-weight: 700; }
   .message button:focus-visible { outline-color: var(--bg); }
+  /* Above the bar along the bottom, where the buttons for what is chosen stand. */
+  @media (max-width: 760px) { .message { bottom: calc(74px + env(safe-area-inset-bottom)); width: max-content; } }
 </style>
