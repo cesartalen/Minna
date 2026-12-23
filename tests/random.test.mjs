@@ -38,7 +38,7 @@ after(() => browser?.close()); // only our connection to it
 const BLOCKS = [
   "Plain words here", "One **bold words** and *slanted* end", "Press `Ctrl C` now", "See [[Paint colours|the colours]] and [[Lena]] too", "A [link to it](https://example.com/a_(b)) in text",
   "Escaped \\*stars\\* and \\[x\\] a_b_c 2 * 3", "Line one\nline **two**\nline three", "Zero\u200bwidth\u200bแม่น้ำ\u200bhere", "Emoji 👩‍👩‍👧 and 👍🏽 and 🇸🇪 end", "a\u030angstro\u0308m and ångström",
-  "***both*** ~~gone~~ __other__ _under_", "Word &amp; word &lt;b&gt;", "**[[Lena]] `code` x**", "# Heading *one*", "## Sharp C \\#", "Under\n===",
+  "***both*** ~~gone~~ __other__ _under_", "Word &amp; word &lt;b&gt;", "**[[Lena]] `code` x**", "# Heading *one*", "## Sharp C \\#", "Under\n===", "## Closed ##", "~~~\ntilde\n~~~", "* [X] star\n+ plus", "3) three\n4) four",
   "- one item\n- Buy **milk** today\n  - deep `x y` item\n- last", "1. first\n2. second", "- [ ] to do\n- [x] done **it**", "- item one\n  goes on here", "> quote **one**\n> quote two",
   "```js\nlet a = `x`;\n\n  b();\n```", "| a b | **c** |\n|---|---|\n| `1 2` | [[Lena|x y]] |\n| å | e\\|f |", "***", "Shopping:\n- milk", "![photo](pictures/a.png)", "Before ![photo](pictures/a.png) after",
 ];
