@@ -297,20 +297,22 @@ class Drafts {
     remember("draft", null);
     if (before) await tidy(before);
   }
-  /** Saved, and on to whatever was there before. */
+  /** Saved. Gives the note, unless nothing was written. */
   async done() {
     const w = this.now;
     this.now = null;
     remember("draft", null);
-    go(String(app.remembered.before ?? "today"));
-    if (!w) return;
-    await tidy(w);
-    const { id } = w;
-    if (id && !w.gone) kept(w);
+    if (w) await tidy(w);
+    return w && !w.gone && w.id ? w : null;
   }
 }
 export const drafts = new Drafts();
-const kept = (w: Writing) => say(w.folder === "inbox" ? "Kept in your inbox." : `Kept in ${w.folder}.`, { title: "Open", run: () => run("open", w.id) });
+export const kept = (w: Writing) =>
+  say(
+    w.folder === "inbox" ? "Kept in your inbox." : `Kept in ${w.folder}.`,
+    ...(app.page.startsWith("form:") ? [] : [{ title: "Put it here", run: () => run("put", `note:${w.id}`) }]),
+    { title: "Open", run: () => run("open", w.id) },
+  );
 /** One thought, kept as it is. */
 export async function jot(text: string) {
   const w = new Writing(null, { text: "" });

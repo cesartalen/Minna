@@ -672,6 +672,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   });
   listen("input", (e) => {
     if (composing) return;
+    touched ??= els[selection()?.f.b ?? -1] ?? null; // some programs type without asking first
     sync();
     if ((e as InputEvent).inputType === "insertText") meant((e as InputEvent).data);
   });
@@ -862,7 +863,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
 
   function edit(yes: boolean) {
     if (!yes) sync();
-    root.contentEditable = String(yes);
+    root.contentEditable = yes ? "true" : "inherit"; // "false" would still look like a field to those who ask
     root.spellcheck = yes;
     for (const [name, value] of [["role", "textbox"], ["aria-multiline", "true"], ["aria-label", "Text"]] as const) yes ? root.setAttribute(name, value) : root.removeAttribute(name);
   }

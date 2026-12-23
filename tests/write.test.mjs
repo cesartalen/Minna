@@ -26,14 +26,22 @@ const boiler = "The house/Boiler service";
 const show = async (id) => {
   await page.evaluate((id) => minna.run("open", id), id);
   await page.locator("section.beside .ed").waitFor();
+  await page.waitForTimeout(400); // it has slid in
 };
-const edit = async (at = "section.beside .ed p >> nth=0") => {
+/** Begins writing at the end of a paragraph, by default the short "A: 1.5 bar". */
+const edit = async (at = "section.beside .ed p >> nth=3") => {
   await page.locator("section.beside").getByRole("button", { name: "Edit" }).click();
   await page.locator(at).click();
   await page.keyboard.press("End");
 };
 const inFolder = (id = boiler) => page.evaluate(async (id) => (await minna.core.read([id]))[0]?.text ?? null, id);
-const folderHas = (id, words) => page.waitForFunction(async ([id, words]) => (await minna.core.read([id]))[0]?.text.includes(words), [id, words]);
+const folderHas = async (id, words) => {
+  for (let i = 0; i < 80; i++) {
+    if ((await inFolder(id))?.includes(words)) return;
+    await page.waitForTimeout(100);
+  }
+  assert.fail(`“${words}” never reached ${id}: ${await inFolder(id)}`);
+};
 const elsewhere = (id, from, to) =>
   page.evaluate(async ([id, from, to]) => {
     const [{ head, text }] = await minna.core.read([id]);
@@ -50,7 +58,7 @@ test("a note is read as a page: its title once, no front matter, who changed wha
   assert.equal(await page.locator("section.beside h1").count(), 1);
   assert.doesNotMatch(words, /---|gist:|date:|near:/);
   for (const part of ["The house, 14 October 2026", "E4 means low pressure. Top up to 1.5 bar.", "Reworded by the agent", "Goes with", "In your diary", "In the news", "Remove this note"]) assert.ok(words.includes(part), part);
-  assert.equal(await page.locator("section.beside .ed").getAttribute("contenteditable"), "false");
+  assert.equal(await page.locator("section.beside .ed").getAttribute("contenteditable"), null);
   // What hangs under a paragraph lies between it and the next, over neither.
   const [p, cap] = await page.evaluate(() => ["section.beside .ed p:last-of-type", "section.beside aside.hung"].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()));
   assert.ok(Math.abs(cap.top - p.bottom) < 1, `${cap.top} ${p.bottom}`);
@@ -97,7 +105,7 @@ test("changed by others while somebody writes: put together, and shown where bot
   await edit();
   await page.keyboard.type(" Mine");
   await elsewhere(boiler, "Open the small valve", "Slowly open the small valve");
-  await page.waitForFunction(() => /Mine[^]*Slowly open/.test(document.querySelector("section.beside .ed").textContent));
+  await page.waitForFunction(() => /Slowly open[^]*Mine/.test(document.querySelector("section.beside .ed").textContent));
   await page.keyboard.type(" too.");
   await folderHas(boiler, "Mine too.");
 
@@ -118,7 +126,7 @@ test("changed by others while somebody writes: put together, and shown where bot
   await page.locator(".clash").getByRole("button", { name: "Keep both" }).click();
   await folderHas(boiler, "Theirs.");
   const now = await inFolder();
-  assert.match(now, /Mine too\. Again\.\n\n.*Theirs\./);
+  assert.match(now, /1\.5 bar Mine too\. Again\.\n\nQ: .*\nA: 1\.5 bar Theirs\.\n/);
   assert.equal(await page.locator(".clash").count(), 0);
 });
 
@@ -178,7 +186,7 @@ test("a page to write on: the caret is there, the first line is the title, relat
   // Nothing written is no note.
   const count = await page.evaluate(() => minna.notes.all.length);
   await page.evaluate(() => minna.run("write"));
-  await page.locator(".hint").waitFor();
+  await page.waitForFunction(() => document.querySelector(".hint") && document.activeElement?.matches(".titled .ed"));
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => minna.app.page === "lisbon");
   assert.equal(await page.evaluate(() => minna.notes.all.length), count);
@@ -188,6 +196,25 @@ test("a page to write on: the caret is there, the first line is the title, relat
   await page.keyboard.press("Control+Enter");
   await say("Kept in The house.");
   assert.ok(await inFolder("The house/Keys"));
+});
+
+test("letters typed with the hand somewhere else land in the open text, and a sheet to write on becomes the note", async () => {
+  await page.evaluate(() => minna.run("write"));
+  await page.locator(".hint").waitFor();
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.type("not enough pressure");
+  assert.equal(await page.locator(".titled .ed").innerText(), "not enough pressure");
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Put it here" }).click();
+  await page.locator("section").filter({ hasText: "In your inbox" }).waitFor();
+
+  await page.evaluate(() => minna.run("put", "form:write"));
+  await page.locator(".hint").waitFor();
+  await page.waitForTimeout(300); // its heading has taken the focus
+  await page.keyboard.type("Next");
+  await page.keyboard.press("Escape");
+  await page.locator("section .small b", { hasText: "Next" }).waitFor();
+  assert.equal(await page.locator(".write").count(), 0);
 });
 
 test("a quick note from the bar", async () => {
@@ -286,7 +313,7 @@ test("20,000 words in the app: open, type and save", async () => {
   assert.ok(times[30] < 50);
 });
 
-test("enough contrast in every look, and nothing cut, from phone to large", async () => {
+test("enough contrast in light and dark, and nothing cut, from phone to large", async () => {
   const pages = [() => minna.run("open", "The house/Boiler service"), () => minna.go("form:night"), () => minna.run("write", "A title")];
   for (const colorScheme of ["light", "dark"])
     for (const viewport of [{ width: 390, height: 844 }, { width: 1024, height: 700 }, { width: 1920, height: 1080 }]) {

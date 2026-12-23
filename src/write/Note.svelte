@@ -91,7 +91,7 @@
     {#if level === "brief"}
       <span class="meta">{meta}</span>
       <span class="room" bind:clientHeight={room}><span class="start" style:-webkit-line-clamp={lines}>{note.gist || said(note.start)}</span></span>
-      <span class="link">Read it all</span>
+      {#if note.gist || note.start}<span class="link">Read it all</span>{/if}
     {/if}
   </button>
 {:else}
