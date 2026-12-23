@@ -118,11 +118,12 @@ class Notes {
   };
 
   /** `base` is the head of the text it was made from: by default the one `text` gave last. A conflict writes nothing. */
-  save = (id: NoteId, text: string, base = texts.get(id)?.head): Promise<Saved> => {
+  save = (id: NoteId, text: string, base?: number): Promise<Saved> => {
     const mine = written.get(id);
+    const seen = texts.get(id)?.head;
     const next = saving.then(async () => {
-      // Our own save that was still on its way is no conflict.
-      if (written.get(id) !== mine) base = written.get(id);
+      // Our own save that was still on its way is no conflict, unless somebody says exactly what they had seen.
+      base ??= written.get(id) !== mine ? written.get(id) : seen;
       base ??= (await core.read([id]))[0]?.head ?? 0;
       const saved = await core.write(id, base, text);
       if (saved.ok) {

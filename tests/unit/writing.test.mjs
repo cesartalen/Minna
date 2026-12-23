@@ -1,0 +1,275 @@
+// What somebody writes, with a core that misbehaves on purpose.
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const box = new Map();
+globalThis.localStorage = new Proxy(
+  { getItem: (k) => box.get(k) ?? null, setItem: (k, v) => void box.set(k, String(v)), removeItem: (k) => void box.delete(k) },
+  { ownKeys: () => [...box.keys()], getOwnPropertyDescriptor: (_, k) => (box.has(k) ? { enumerable: true, configurable: true, value: box.get(k) } : undefined) },
+);
+const { load } = await import("./load.mjs");
+const { core } = await load("core.ts");
+const { app } = await load("state.svelte.ts");
+const folder = await load("notes.svelte.ts");
+const { notes } = folder;
+const { Writing, writing, drafts, recover } = await load("write/writing.svelte.ts");
+await folder.open(() => {});
+
+const wait = (ms = 20) => new Promise((ok) => setTimeout(ok, ms));
+const until = async (test, why) => {
+  for (let i = 0; i < 300; i++) if (await test()) return;
+    else await wait(10);
+  assert.fail(why);
+};
+const boiler = "The house/Boiler service";
+const inFolder = async (id = boiler) => (await core.read([id]))[0]?.text;
+const kept = () => [...box.keys()].filter((k) => k.startsWith("minna writing"));
+/** A field without a page: it shows what it is told, and types when asked. */
+const field = (w) => {
+  let text = w.text;
+  const f = { text: () => text, saved() {}, outside: (t) => void (text = t), type: (t) => ((text = t), w.typed(f)) };
+  w.enter(f);
+  return f;
+};
+const opened = async (id) => {
+  const w = writing(id);
+  await until(() => w.text !== undefined, "not read");
+  return [w, field(w)];
+};
+/** Something else for one call of the core, as many times as asked. */
+const instead = (name, run, times = 1) => {
+  const real = core[name];
+  core[name] = (...args) => (times-- > 0 ? run(real, ...args) : real(...args));
+  return () => (core[name] = real);
+};
+const real = core.write;
+const elsewhere = async (id, edit) => {
+  const [{ head, text }] = await core.read([id]);
+  await core.write(id, head, edit(text));
+};
+const fails = (code) => async () => {
+  throw { code, message: code };
+};
+
+test("typing is saved after a pause, as one undo step, and undo is seen in the field", async () => {
+  const [w, f] = await opened(boiler);
+  const was = f.text();
+  const steps = app.steps.length;
+  f.type(`${was}one`);
+  assert.equal(await inFolder(), was, "not at once");
+  assert.equal(kept().length, 1, "but kept");
+  await until(async () => (await inFolder()) === `${was}one`, "not saved");
+  f.type(`${was}one two`);
+  await w.save();
+  assert.equal(app.steps.length, steps + 1);
+  assert.equal(kept().length, 0);
+  const { undo } = await load("state.svelte.ts");
+  await undo();
+  await until(() => f.text() === was, "undo is not shown");
+  await w.leave(f);
+});
+
+test("somebody who never pauses is saved all the same", async () => {
+  const [w, f] = await opened("Diary/2026-12-20");
+  const was = f.text();
+  const from = Date.now();
+  while (Date.now() - from < 5600) {
+    f.type(`${f.text()}x`);
+    await wait(100);
+  }
+  assert.ok((await inFolder("Diary/2026-12-20")).length > was.length + 20);
+  await w.leave(f);
+});
+
+test("a busy file, a full disk and a folder that is away: kept, told, and saved when it can be", async () => {
+  for (const code of ["busy", "full", "folder", "readonly", "inside"]) {
+    const [w, f] = await opened(boiler);
+    const back = instead("write", fails(code), 2);
+    const text = `${f.text()}${code} `;
+    f.type(text);
+    await w.save();
+    assert.equal(w.trouble, code);
+    assert.equal(JSON.parse(box.get(kept()[0])).text, text);
+    f.type(`${text}and more`);
+    if (code === "busy") await until(() => !w.trouble, "never tried again");
+    else {
+      await w.save();
+      assert.equal(w.trouble, code);
+      w.again();
+      await until(() => !w.trouble, "not tried when the folder came back");
+    }
+    assert.equal(await inFolder(), `${text}and more`);
+    await until(() => !kept().length, "still kept");
+    back();
+    await w.leave(f);
+  }
+});
+
+test("changed somewhere else meanwhile: both are kept, and nothing is asked", async () => {
+  const [w, f] = await opened(boiler);
+  f.type(`${f.text()}\nMine at the end.\n`);
+  await elsewhere(boiler, (t) => t.replace("# Boiler service\n", "# Boiler service\n\nTheirs at the top.\n"));
+  await w.save();
+  await until(async () => /Theirs at the top\.[^]*Mine at the end\./.test(await inFolder()), "lost");
+  assert.equal(f.text(), await inFolder());
+  assert.equal(w.clashes.length, 0);
+  await w.leave(f);
+});
+
+test("the same paragraph changed on both sides: shown until somebody chooses, also after more typing and a reload", async () => {
+  const [w, f] = await opened("The house/Paint colours");
+  const id = "The house/Paint colours";
+  const start = f.text();
+  const line = start.trimEnd().split("\n").at(-1);
+  f.type(start.replace(line, `Mine. ${line}`));
+  await elsewhere(id, (t) => t.replace(line, `Theirs. ${line}`));
+  await w.save();
+  assert.deepEqual(w.clashes, [{ mine: `Mine. ${line}`, theirs: `Theirs. ${line}` }]);
+  assert.match(await inFolder(id), /Mine\. /);
+  f.type(f.text().replace("Mine.", "Mine still."));
+  assert.equal(w.clashes[0].mine, `Mine still. ${line}`, "it follows");
+  await w.save();
+  await w.leave(f);
+  const [again, g] = await opened(id);
+  assert.notEqual(again, w);
+  assert.equal(again.clashes.length, 1);
+  again.settle(again.clashes[0], "both");
+  await again.save();
+  assert.ok((await inFolder(id)).includes(`Mine still. ${line}\n\nTheirs. ${line}`));
+  assert.equal(app.remembered[`clash ${id}`], undefined);
+  g.type(start);
+  await again.leave(g);
+  assert.equal(await inFolder(id), start);
+});
+
+test("the core answers late, and somebody types on meanwhile", async () => {
+  const [w, f] = await opened(boiler);
+  const was = f.text();
+  const back = instead("write", async (real, ...args) => (await wait(80), real(...args)), 3);
+  f.type(`${was}a`);
+  const saving = w.save();
+  await wait(20);
+  f.type(`${was}ab`);
+  await saving;
+  assert.equal(f.text(), `${was}ab`, "the late answer took back a letter");
+  await w.save();
+  assert.equal(await inFolder(), `${was}ab`);
+  back();
+  await w.leave(f);
+});
+
+test("two sheets with the same note are one text", async () => {
+  const [w, a] = await opened(boiler);
+  const b = field(w);
+  a.type(`${a.text()}from a `);
+  assert.equal(b.text(), a.text());
+  b.type(`${b.text()}from b `);
+  assert.equal(a.text(), b.text());
+  await w.save();
+  assert.match(await inFolder(), /from a from b $/);
+  await Promise.all([w.leave(a), w.leave(b)]);
+});
+
+test("removed or renamed somewhere else in the middle of a sentence", async () => {
+  const id = "The kitchen/When to salt";
+  const [w, f] = await opened(id);
+  const text = `${f.text()}Half a sent`;
+  f.type(text);
+  const { head } = notes.get(id);
+  await core.remove(id, head);
+  await until(() => w.id && w.id !== null && !w.dirty, "not written again");
+  assert.equal(notes.get(w.id).folder, "The kitchen");
+  assert.ok((await inFolder(w.id)).endsWith("Half a sent"));
+  assert.match(app.message.text, /kept as a new note/);
+  await core.rename(w.id, "The kitchen/Salt");
+  f.type(`${f.text()}ence.`);
+  await w.save();
+  assert.match(await inFolder("The kitchen/Salt"), /Half a sentence\.$/);
+  await w.leave(f);
+});
+
+test("a clean note that is removed is just gone", async () => {
+  const [w] = await opened("The kitchen/Sunday ragù");
+  await notes.remove("The kitchen/Sunday ragù");
+  assert.equal(w.gone, true);
+  assert.equal(notes.get("The kitchen/Sunday ragù"), undefined);
+});
+
+test("a new note: kept from the first letter, made once its name is known, one undo step, and none if it is emptied", async () => {
+  const count = notes.all.length;
+  const steps = app.steps.length;
+  const w = drafts.current();
+  const f = field(w);
+  f.type("# L");
+  assert.equal(JSON.parse(box.get(kept()[0])).text, "# L");
+  await wait(1200);
+  assert.equal(notes.all.length, count, "not a file called L");
+  f.type("# Lena and the tank\n\nShe");
+  await until(() => w.id, "never made");
+  assert.equal(w.id, "inbox/Lena and the tank");
+  await until(() => /^---\ndate: /.test(f.text()), "the date is not seen");
+  f.type(`${f.text()} said so.`);
+  await w.save();
+  assert.match(await inFolder(w.id), /^---\ndate: .+\n---\n# Lena and the tank\n\nShe said so\.$/);
+  assert.equal(app.steps.length, steps + 1);
+  assert.equal(app.remembered.draft, w.id);
+  f.type("");
+  await drafts.done();
+  await until(() => notes.all.length === count, "an empty note was left");
+});
+
+test("closed in the middle of a sentence: a note and a new note come back, once", async () => {
+  const where = "minna writing Documents/Minna ";
+  const base = await inFolder();
+  box.set(`${where}a`, JSON.stringify({ id: boiler, base, text: `${base}Cut off in mid sen`, folder: "inbox" }));
+  box.set(`${where}b`, JSON.stringify({ id: null, base: "", text: "# Half a thou", folder: "inbox" }));
+  await elsewhere(boiler, (t) => t.replace("# Boiler service\n", "# Boiler service\n\nThe agent was here.\n"));
+  const count = notes.all.length;
+  await recover();
+  await until(() => !kept().length, "still kept");
+  assert.match(await inFolder(), /The agent was here\.[^]*Cut off in mid sen$/);
+  assert.equal(notes.all.length, count + 1);
+  assert.equal(drafts.current().id, "inbox/Half a thou");
+  // The note had been made, but the window closed before that was known.
+  box.set(`${where}c`, JSON.stringify({ id: null, base: "", text: "# Half a thou", folder: "inbox" }));
+  await recover();
+  assert.equal(notes.all.length, count + 1);
+  assert.equal(kept().length, 0);
+});
+
+test("a storm: a core that is late, busy, or was changed first, and no word is lost", async () => {
+  let seed = 5;
+  const random = (k) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >>> 8) % k;
+  const id = "How things work/Compound interest";
+  const [w, f] = await opened(id);
+  const back = instead(
+    "write",
+    async (real, note, head, text) => {
+      await wait(random(15));
+      if (!random(4)) throw { code: ["busy", "full", "folder"][random(3)], message: "" };
+      const saved = await real(note, head, text);
+      await wait(random(15));
+      return saved;
+    },
+    Infinity,
+  );
+  const all = [];
+  for (let i = 0; i < 60; i++) {
+    all.push(`mine${i}.`);
+    f.type(`${f.text()}\nmine${i}.\n`);
+    if (!random(3)) {
+      all.push(`theirs${i}.`);
+      const [{ head, text }] = await core.read([id]);
+      await real(id, head, text.replace(/\n# (.*)\n/, `\n# $1\n\ntheirs${i}.\n`));
+    }
+    void w.save();
+    await wait(random(12));
+  }
+  back();
+  w.again();
+  await until(() => !w.dirty && !w.trouble, "never at rest");
+  const now = await inFolder(id);
+  for (const word of all) assert.ok(now.includes(word), `${word} is gone`);
+  assert.equal(w.clashes.length, 0);
+  assert.equal(f.text(), now);
+});

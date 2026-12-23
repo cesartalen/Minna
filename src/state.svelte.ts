@@ -6,6 +6,9 @@ interface Step { say: string; page?: string; was?: Arrangement; changes?: string
 
 export const look: Arrangement["look"] = { id: "clear", mode: "auto", hue: 262, ink: false, face: "plain", read: "book", paint: false, size: 1, dense: 1 };
 
+/** How much larger than usual text is, by `look.size`. The same as --tz, for those that must know which size fits. */
+export const zoom = () => [0.94, 1, 1.08, 1.17][app.arrangement.look.size]!;
+
 export const uid = () => Math.random().toString(36).slice(2, 10);
 export const leaf = (...tabs: Sheet[]): Leaf => ({ t: "leaf", id: uid(), on: 0, tabs });
 

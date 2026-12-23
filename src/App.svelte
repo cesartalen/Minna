@@ -4,7 +4,7 @@
   import { failed } from "./plugins.svelte.ts";
   import { get, list } from "./registry.svelte.ts";
   import Slot from "./Slot.svelte";
-  import { app, trouble } from "./state.svelte.ts";
+  import { app, trouble, zoom } from "./state.svelte.ts";
   import { hex } from "./ui.ts";
 
   const night = new MediaQuery("prefers-color-scheme: dark");
@@ -18,7 +18,7 @@
     const vars: Record<string, string | undefined> = {
       "--h": `${v.hue}`,
       "--c": v.ink ? "0" : "1",
-      "--tz": `${[0.94, 1, 1.08, 1.17][v.size]}`,
+      "--tz": `${zoom()}`,
       "--p": ["18px", undefined, "34px"][v.dense],
       "--head": ["38px", undefined, "48px"][v.dense],
       "--face": v.face === "book" ? serif : undefined,
@@ -68,7 +68,7 @@
 {/if}
 {#if app.message}
   {const { text, action } = $derived(app.message)}
-  <div class="message" role="status" popover="manual" {@attach (el) => el.showPopover()}>
+  <div class={["message", { up: app.pick }]} role="status" popover="manual" {@attach (el) => el.showPopover()}>
     <span>{text}</span>
     {#if action}<button onclick={() => { const { run } = action; app.message = null; run(); }}>{action.title}</button>{/if}
     <button aria-label="Close" onclick={() => (app.message = null)}>×</button>
@@ -82,6 +82,9 @@
   .message { position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 46px; max-width: calc(100vw - 24px); padding: 6px 8px 6px 18px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }
   .message button { padding: 6px 10px; font-weight: 700; }
   .message button:focus-visible { outline-color: var(--bg); }
-  /* Above the bar along the bottom, where the buttons for what is chosen stand. */
-  @media (max-width: 760px) { .message { bottom: calc(74px + env(safe-area-inset-bottom)); width: max-content; } }
+  /* Above the pages along the bottom, and above what is chosen. */
+  @media (max-width: 760px) {
+    .message { bottom: calc(70px + env(safe-area-inset-bottom)); width: max-content; }
+    .up { bottom: calc(122px + env(safe-area-inset-bottom)); }
+  }
 </style>

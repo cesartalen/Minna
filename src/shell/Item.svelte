@@ -3,9 +3,9 @@
   import Menu from "../Menu.svelte";
   import { target, type Over } from "../page/drag.svelte.ts";
   import Map from "../page/Map.svelte";
-  import { app, go } from "../state.svelte.ts";
+  import { app } from "../state.svelte.ts";
   import type { Page, Part } from "../types.ts";
-  import { duplicate, move, nameOf, pages, put, removePage, removePart, rename, send, shell } from "./shell.svelte.ts";
+  import { duplicate, move, nameOf, pages, put, removePage, removePart, rename, send, shell, visit } from "./shell.svelte.ts";
 
   /** A page or a part in the column. `id` is the id of its page. */
   let { id, name, at, of, page, part }: { id: string; name: string; at: number; of: number; page?: Page; part?: Part } = $props();
@@ -52,7 +52,7 @@
   {#if naming}
     <input value={name} aria-label="Name" autocomplete="off" spellcheck="false" onblur={done} {onkeydown} {@attach (el) => el.select()} />
   {:else}
-    <button data-drag={token} aria-current={here ? "page" : undefined} onclick={() => { shell.over = false; go(id); }} ondblclick={() => (naming = true)}>
+    <button data-drag={token} aria-current={here ? "page" : undefined} onclick={() => visit(id)} ondblclick={() => (naming = true)}>
       {#if page}<Map root={page.root} />{/if}<b>{name}</b>
     </button>
     <Menu title="More for {name}" kind="sq">

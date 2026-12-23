@@ -29,6 +29,32 @@ interface World extends Demo {
 }
 
 const demo_ = json as unknown as Demo;
+// The example folder has no drawings yet, so notes get theirs here: [file, what it shows].
+const drawings = import.meta.glob<string>("./drawings/*.svg", { eager: true, query: "?raw", import: "default" });
+const drawn: Record<string, [link: string, text: string]> = {
+  "Tidal turbine": ["tides", "A month of tides. The highest come when the Sun and Moon line up."],
+  "Why there are two tides": ["tides", "A month of tides. The highest come when the Sun and Moon line up."],
+  "Bakers compare": ["crumbs", "Ninety loaves, ninety crumbs."],
+  "Guessing wrong": ["recall", "Every time you recall something, you forget it more slowly."],
+  "Why we forget": ["recall", "Every time you recall something, you forget it more slowly."],
+  "Lisbon adds early ferries": ["river", "The first boat leaves before six."],
+  "A week in Lisbon": ["river", "First light over the water."],
+};
+for (const n of demo_.notes) {
+  const found = Object.entries(drawn).find(([title]) => n.title.startsWith(title))?.[1];
+  if (!found) continue;
+  n.picture = { link: `drawings/${found[0]}.svg`, text: found[1] };
+  // Also in the text, under the title, and what is said about places further down follows.
+  const text = demo_.texts[n.id]!;
+  const at = /^# .*\n/m.exec(text)!;
+  const line = `\n![${found[1]}](${n.picture.link})\n`;
+  const from = at.index + at[0].length;
+  demo_.texts[n.id] = text.slice(0, from) + line + text.slice(from);
+  const move = (range: Range | null) => range && range[0] >= from && (range[0] += line.length, range[1] += line.length);
+  demo_.questions.forEach((q) => q.note === n.id && move(q.at));
+  demo_.index.forEach((t) => t.refs.forEach((r) => r.note === n.id && move(r.at)));
+  demo_.changes.forEach((c) => c.note === n.id && c.pieces.forEach((p) => move(p.at)));
+}
 const KEY = `minna demo 2 ${JSON.stringify(demo_).length}`; // other example notes begin again
 const store = globalThis.localStorage as Storage | undefined; // not in Node
 
@@ -76,7 +102,7 @@ function written(note: Note, text: string): Note {
   const all = body(text);
   const heading = /^# +(.+)/m.exec(all);
   const title = heading?.[1] ?? all.split("\n")[0]!;
-  const start = all.replace(/^#.*$/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const start = all.replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
   const date = /^date: (.+)$/m.exec(text)?.[1] ?? note.date;
   return placed({ ...note, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !heading, start, date, words: all.split(/\s+/).length });
 }
@@ -256,7 +282,7 @@ export const demo: Core = {
   },
 
   read: async (ids) => ids.map((id) => world.files[id] ?? (noteOf(id) ? { id, head: noteOf(id)!.head, text: world.texts[id]! } : null)),
-  pictures: async (of) => of.map(() => null),
+  pictures: async (of) => of.map(({ link }) => (drawings[`./${link}`] ? `data:image/svg+xml,${encodeURIComponent(drawings[`./${link}`]!)}` : null)),
   questions: async () => world.questions,
   index: async () => ({ list: world.index, bad: [] }),
   gather: async (about) => about.map(gather),
