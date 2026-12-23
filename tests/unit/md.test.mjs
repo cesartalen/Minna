@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { load } from "./load.mjs";
 
-const { parse, stringify, runs, inline, merge, reshape, source } = await load("write/md.ts");
+const { parse, stringify, runs, inline, make, merge, reshape, source, textOf: read, withText: put } = await load("write/md.ts");
 const odd = readFileSync("tests/odd.txt", "utf8").replace(/\r\n/g, "\n");
 
 /** How many texts in it cannot be written back exactly, and are shown as their source. */
@@ -45,6 +45,44 @@ test("hostile text does not hang", () => {
   }
 });
 
+const words = (rs) => rs.map((r) => r.t).join("");
+test("20,000 random texts with any marks, in every kind of block, are read back with every letter", () => {
+  let seed = 5;
+  const random = (k) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >>> 8) % k;
+  const bits = ["a", "b", "å", "a\u030a", "👩‍👩‍👧", "\u200b", "\ufeff", " ", " ", "  ", "    ", "\t", "\n", "\n", "*", "**", "_", "`", "``", "```", "~~", "~~~", "[", "]", "]]", "[[", "|", "\\", "&amp;", "&", "<b>", "#", " #", "---", "- ", "1. ", "[ ] ", "[x]: ", "> ", "$", "===", "--- | ---", "a | b", "\u00a0", "(", ")", "!"];
+  const lines = (s) => s.split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
+  for (let k = 0; k < 20000; k++) {
+    const eol = random(3) ? "\n" : "\r\n";
+    const type = ["p", "p", "h", "li", "li", "quote", "code", "cell"][random(8)];
+    const rs = Array.from({ length: 1 + random(7) }, () => ({
+      t: Array.from({ length: 1 + random(4) }, () => bits[random(bits.length)]).join(""),
+      ...(!random(4) && { b: "**" }), ...(!random(5) && { i: "*" }), ...(!random(8) && { s: "~~" }), ...(!random(5) && { c: "`" }), ...(!random(8) && { a: "(https://a.b)" }), ...(!random(8) && { w: "Note" }),
+    }));
+    const as = type === "code" ? [{ t: words(rs) }] : rs;
+    const old = type === "cell" ? parse("|a|b|\n|-|-|").blocks[0] : make({ type, check: random(2) ? undefined : false, eol });
+    const b = put(old, 0, as, eol);
+    const say = JSON.stringify({ type, eol, rs, file: source(b) });
+    const want = type === "h" || type === "cell" ? words(rs).replace(/\n/g, " ") : words(rs);
+    assert.equal(words(read(b, 0, eol)), want, say);
+    const beside = [make({ type: "p", rs: [{ t: "x | y" }] }), make({ type: "li", rs: [{ t: "- | -" }] })];
+    const file = stringify({ front: "", blocks: [beside[0], b, beside[1]], end: "", eol });
+    const back = parse(file);
+    assert.equal(stringify(back), file);
+    assert.equal(words(read(back.blocks[0])), "x | y", say);
+    assert.equal(words(read(back.blocks.at(-1))), "- | -", say);
+    const now = back.blocks.slice(1, -1);
+    if (!lines(want) && type === "p") continue;
+    assert.equal(now[0].type, old.type, say);
+    if (type === "cell") assert.equal(words(read(now[0], 1)), "b", say);
+    if (type === "cell") assert.equal(words(read(now[0], 0)).trim(), want.trim(), say);
+    else if (type === "code") assert.equal(words(read(now[0], 0, eol)), want, say);
+    else {
+      assert.equal(now[0].check, b.check, say);
+      assert.equal(lines(now.map((x) => words(read(x, 0, eol))).join("\n")), lines(want), say);
+    }
+  }
+});
+
 const text = (...p) => `${p.join("\n\n")}\n`;
 test("both sides' paragraphs are kept", () => {
   assert.deepEqual(merge(text("a", "b", "c"), text("a", "B", "c"), text("a", "b", "c", "d")), { text: text("a", "B", "c", "d"), clashes: [] });
@@ -55,8 +93,8 @@ test("both sides' paragraphs are kept", () => {
 test("the same paragraph changed twice: mine stays, theirs is told, and what was beside it is taken in", () => {
   const { text: out, clashes } = merge(text("a", "b", "c"), text("a", "mine", "c"), text("A", "theirs", "C"));
   assert.equal(out, text("A", "mine", "C"));
-  assert.deepEqual(clashes, [{ mine: "mine", theirs: "theirs" }]);
-  assert.deepEqual(merge(text("a", "b"), text("a", "mine"), text("a")).clashes, [{ mine: "mine", theirs: "" }]);
+  assert.deepEqual(clashes, [{ mine: "mine", theirs: "theirs", at: 1 }]);
+  assert.deepEqual(merge(text("a", "b"), text("a", "mine"), text("a")).clashes, [{ mine: "mine", theirs: "", at: 1 }]);
 });
 test("nothing that either side wrote is lost, in 3,000 random merges", () => {
   let seed = 3;

@@ -27,7 +27,7 @@ const kept = () => [...box.keys()].filter((k) => k.startsWith("minna writing"));
 /** A field without a page: it shows what it is told, and types when asked. */
 const field = (w) => {
   let text = w.text;
-  const f = { text: () => text, saved() {}, outside: (t) => void (text = t), type: (t) => ((text = t), w.typed(f)) };
+  const f = { text: () => text, composing: () => false, editing: () => false, outside: (t) => void (text = t), type: (t) => ((text = t), w.typed(f)) };
   w.enter(f);
   return f;
 };
@@ -124,7 +124,7 @@ test("the same paragraph changed on both sides: shown until somebody chooses, al
   f.type(start.replace(line, `Mine. ${line}`));
   await elsewhere(id, (t) => t.replace(line, `Theirs. ${line}`));
   await w.save();
-  assert.deepEqual(w.clashes, [{ mine: `Mine. ${line}`, theirs: `Theirs. ${line}` }]);
+  assert.deepEqual(w.clashes, [{ mine: `Mine. ${line}`, theirs: `Theirs. ${line}`, at: 2 }]);
   assert.match(await inFolder(id), /Mine\. /);
   f.type(f.text().replace("Mine.", "Mine still."));
   assert.equal(w.clashes[0].mine, `Mine still. ${line}`, "it follows");

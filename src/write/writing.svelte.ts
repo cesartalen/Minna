@@ -1,10 +1,10 @@
 import { core, type CoreError, type ErrorCode, type NoteId } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { run } from "../registry.svelte.ts";
-import { app, go, remember, say, uid } from "../state.svelte.ts";
+import { app, remember, say, uid } from "../state.svelte.ts";
 import type { Json } from "../types.ts";
 import type { Editor } from "./editor.ts";
-import { merge, pairs, parse, source, type Clash } from "./md.ts";
+import { merge, pairs, parse, source, type Block, type Clash } from "./md.ts";
 
 /**
  * Keeps what somebody writes. The text is saved to the folder when they pause, and until that is done every letter is
@@ -16,7 +16,7 @@ const TITLE = 4000; // ms: a file is named after its first line, so a new one wa
 const PATIENCE = 30_000; // ms: the longest wait before trying again
 
 /** An editor that shows the text. */
-type Field = Pick<Editor, "text" | "saved" | "outside">;
+type Field = Pick<Editor, "text" | "outside" | "composing"> & { editing(): boolean };
 interface Kept { id: NoteId | null; base: string; text: string; folder: string }
 
 const store = globalThis.localStorage as Storage | undefined; // not in Node
@@ -37,6 +37,8 @@ export class Writing {
   clashes = $state.raw<Clash[]>([]);
   /** Removed from the folder, with nothing here that was not saved. */
   gone = $state.raw(false);
+  /** Removed from the folder while somebody has it open to write in. It is a note again with the next letter. */
+  adrift = $state.raw(false);
   fields = new Set<Field>();
 
   /** The text both sides had last, and its head in the core. */
@@ -49,6 +51,8 @@ export class Writing {
   #tries = 0;
   /** Tells whether it must be done again at once. */
   #saving: Promise<boolean> | undefined;
+  /** Others wrote during a composition, which must not be disturbed. It is read when that is done. */
+  #held = false;
   /** It has become another note than the one that was opened, which the person should know. */
   #moved = false;
 
@@ -82,20 +86,26 @@ export class Writing {
   /** Something was typed in `from`. */
   typed(from: Field) {
     const text = from.text();
-    from.saved();
-    if (text === this.text) return;
-    if (this.clashes.length) this.#follow(text);
-    this.text = text;
-    for (const field of this.fields) if (field !== from) field.outside(text);
-    this.#keep();
-    this.#soon();
+    if (text !== this.text) {
+      this.#show(text, from);
+      this.#keep();
+      this.#soon();
+    }
+    if (this.#held && !from.composing()) {
+      this.#held = false;
+      void this.#look();
+    }
   }
   /** Puts another text in place of this one, such as the other version of a paragraph. */
   put(text: string) {
-    this.text = text;
-    for (const field of this.fields) field.outside(text);
+    this.#show(text);
     this.#keep();
     return this.save();
+  }
+  #show(text: string, from?: Field) {
+    if (this.clashes.length) this.#follow(text);
+    this.text = text;
+    for (const field of this.fields) if (field !== from) field.outside(text);
   }
 
   /** Saves what is here now. Resolves when that is done, or cannot be done yet. */
@@ -113,6 +123,7 @@ export class Writing {
       this.#clashed([]);
     }
     this.id = null;
+    this.adrift = false;
     this.trouble = "";
     this.#folder = folder;
     this.#moved = true;
@@ -147,22 +158,22 @@ export class Writing {
     this.#since = undefined;
     const text = this.text!;
     const fresh = !this.id;
+    const id = this.id && (notes.get(this.id)?.id ?? this.id);
     let again = false;
+    // It may have been renamed while it was on its way.
+    const missing = () => (this.id === id ? this.#removed() : true);
     try {
-      const saved = this.id ? await notes.save(notes.get(this.id)?.id ?? this.id, text, this.#head) : await notes.create(text, this.#folder);
+      const saved = id ? await notes.save(id, text, this.#head) : await notes.create(text, this.#folder);
       this.trouble = "";
       this.#tries = 0;
       if (saved.ok) {
         [this.#base, this.#head] = [text, saved.head];
         if (fresh) this.#named(saved.id);
-      } else if (saved.text === null) return this.#removed();
-      else {
-        this.#take(saved.text, saved.head);
-        again = true;
-      }
+      } else if (saved.text === null) return missing();
+      else again = this.#take(saved.text, saved.head);
     } catch (e) {
       const { code = "inside" } = (e ?? {}) as Partial<CoreError>;
-      if (code === "missing" && this.id) return this.#removed();
+      if (code === "missing" && id) return missing();
       if (code === "inside") console.error(e);
       this.trouble = code;
       this.#tries++;
@@ -199,44 +210,46 @@ export class Writing {
       this.trouble = ((e ?? {}) as Partial<CoreError>).code ?? "inside";
     }
   }
+  /** Not now, if somebody is in the middle of a composed word. */
   #take(theirs: string, head: number) {
+    if ([...this.fields].some((field) => field.composing())) return !(this.#held = true);
     this.#head = head;
+    this.adrift = false;
     this.trouble = "";
     if (this.text === undefined) {
       this.#base = this.text = theirs;
-      return;
+      return true;
     }
-    if (theirs === this.#base) return;
     const { text, clashes } = merge(this.#base, this.text, theirs);
     this.#base = theirs;
-    this.clash(clashes);
-    if (text === this.text) return;
-    this.text = text;
-    for (const field of this.fields) field.outside(text);
+    if (text !== this.text) this.#show(text);
+    if (clashes.length) this.#clashed([...this.clashes, ...clashes]);
+    return true;
   }
 
   // ---------------------------------------------------------------- the same paragraph changed twice
 
-  clash(more: Clash[]) {
-    if (more.length) this.#clashed([...this.clashes, ...more]);
-  }
   #clashed(all: Clash[]) {
     this.clashes = all;
     if (this.id) remember(`clash ${this.id}`, all.length ? (all as unknown as Json) : null);
   }
-  /** The person goes on writing in the paragraph that waits for an answer. */
+  /** The paragraph that waits for an answer may be moved, and be written in. */
   #follow(text: string) {
     const [was, now] = [this.text!, text].map((t) => parse(t).blocks.map(source)) as [string[], string[]];
-    const after = new Map(pairs(was, now).map(([i, j]) => [was[i]!, now[j]!]));
-    const all = this.clashes.map((c) => ({ ...c, mine: after.get(c.mine) ?? c.mine }));
-    if (all.some((c, i) => c.mine !== this.clashes[i]!.mine)) this.#clashed(all);
+    const after = new Map(pairs(was, now));
+    const all = this.clashes.map((c) => {
+      const at = after.get(was[c.at] === c.mine ? c.at : was.indexOf(c.mine));
+      return at === undefined ? c : { ...c, at, mine: now[at]! };
+    });
+    if (all.some((c, i) => c.mine !== this.clashes[i]!.mine || c.at !== this.clashes[i]!.at)) this.#clashed(all);
   }
   settle(clash: Clash, choice: "mine" | "theirs" | "both") {
     this.#clashed(this.clashes.filter((c) => c !== clash));
     const { mine, theirs } = clash;
     if (choice === "mine") return;
     const file = parse(this.text!);
-    const i = mine ? file.blocks.findIndex((b) => source(b) === mine) : -1;
+    const is = (b: Block | undefined) => !!b && source(b) === mine;
+    const i = !mine ? -1 : is(file.blocks[clash.at]) ? clash.at : file.blocks.findIndex(is);
     const text = this.text!;
     if (i < 0) return void this.put(`${text.trimEnd()}\n\n${theirs}\n`); // mine is not there any more, so nothing can be replaced
     const at = file.front.length + file.blocks.slice(0, i).reduce((n, b) => n + source(b).length + b.sep.length, 0);
@@ -249,10 +262,16 @@ export class Writing {
   moved(to: NoteId) {
     open.delete(this.id!);
     open.set(to, this);
+    const waits = this.clashes;
+    this.#clashed([]);
     this.id = to;
+    if (waits.length) this.#clashed(waits);
+    this.#keep();
   }
+  /** It is not in the folder any more. */
   lost() {
     if (this.dirty) return void this.save();
+    if ([...this.fields].some((field) => field.editing())) return void (this.adrift = true);
     if (this.id) open.delete(this.id);
     this.gone = true;
   }
@@ -297,28 +316,29 @@ class Drafts {
     remember("draft", null);
     if (before) await tidy(before);
   }
-  /** Saved. Gives the note, unless nothing was written. */
+  /** Gives what was written, if anything. Without an `id` it could not be saved yet. */
   async done() {
     const w = this.now;
     this.now = null;
     remember("draft", null);
     if (w) await tidy(w);
-    return w && !w.gone && w.id ? w : null;
+    return w && !w.gone && (w.id || w.dirty) ? w : null;
   }
 }
 export const drafts = new Drafts();
 export const kept = (w: Writing) =>
-  say(
-    w.folder === "inbox" ? "Kept in your inbox." : `Kept in ${w.folder}.`,
-    ...(app.page.startsWith("form:") ? [] : [{ title: "Put it here", run: () => run("put", `note:${w.id}`) }]),
-    { title: "Open", run: () => run("open", w.id) },
-  );
+  !w.id
+    ? say("Kept on this device, and saved to your folder as soon as it can be.")
+    : say(
+        w.folder === "inbox" ? "Kept in your inbox." : `Kept in ${w.folder}.`,
+        ...(app.page.startsWith("form:") ? [] : [{ title: "Put it here", run: () => run("put", `note:${w.id}`) }]),
+        { title: "Open", run: () => run("open", w.id) },
+      );
 /** One thought, kept as it is. */
 export async function jot(text: string) {
   const w = new Writing(null, { text: "" });
   await w.put(text);
-  if (w.id) kept(w);
-  else say("Kept on this device, and saved to your folder as soon as it can be.");
+  kept(w);
 }
 /** A note that was begun and then emptied again is no note. */
 async function tidy(w: Writing) {
@@ -334,6 +354,8 @@ export function recover() {
   return Promise.all(
     keys.map(async (key) => {
       const kept = JSON.parse(store!.getItem(key)!) as Kept;
+      // The core may have kept the same text, which then needs no asking about.
+      notes.unsaved = notes.unsaved.filter((u) => u.id !== kept.id || u.text !== kept.text);
       const own = key.slice(place().length);
       if (kept.id) return void new Writing(kept.id, kept, own);
       const w = new Writing(null, kept, own);

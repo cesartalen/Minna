@@ -42,6 +42,8 @@ export interface Plan { type: Type; rs?: Run[]; level?: number; depth?: number; 
 const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
 const RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const STARTS = /^ {0,3}(#{1,6}[ \t]|>|```|~~~|([-*_])([ \t]*\2){2,}[ \t]*$)/;
+/** Front matter, and empty lines at the top. */
+const FRONT = /^\uFEFF?(---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*)?(?:[ \t]*\r?\n)*/;
 export const DEEPEST = 5;
 const width = (s: string) => s.replace(/\t/g, "    ").length;
 const lined = (s: string) => s.match(/[^\n]*\n|[^\n]+$/g) ?? [];
@@ -51,7 +53,7 @@ const blank = (line: string | undefined) => line !== undefined && !line.trim();
 // ------------------------------------------------------------------ files and blocks
 
 export function parse(src: string): File {
-  const front = /^\uFEFF?(---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*)?(?:[ \t]*\r?\n)*/.exec(src)![0];
+  const front = FRONT.exec(src)![0];
   const lines = lined(src.slice(front.length));
   const blocks: Block[] = [];
   let n = 0;
@@ -138,9 +140,10 @@ export function parse(src: string): File {
     if (b.type === "table") b.rows = rows(whole);
     blocks.push(b);
   }
-  const end = blocks.at(-1)?.sep ?? "";
+  let end = blocks.at(-1)?.sep ?? "";
   if (blocks.length) blocks.at(-1)!.sep = "";
-  else blocks.push({ type: "p", pre: "", text: "", post: "", sep: "" });
+  if (blocks[0] && isEmpty(blocks[0])) end = source(blocks.pop()!); // spaces and nothing else
+  if (!blocks.length) blocks.push({ type: "p", pre: "", text: "", post: "", sep: "" });
   return { front, blocks, end, eol: /\r\n/.test(src) ? "\r\n" : "\n" };
 }
 
@@ -177,25 +180,30 @@ function rows(src: string): Row[] {
 export const source = (b: Block) =>
   b.rows && b.type === "table" ? b.rows.map((r) => r.cells.map((c) => c.pre + c.text).join("") + r.post).join("") : b.pre + b.text + b.post;
 
-/** Blocks that need no empty line between them. */
-const tight = (a: Block, b: Block) =>
-  (a.type === "li" && b.type === "li") || a.type === "h" || a.type === "code" || a.type === "hr" || (b.type === "h" && /^ {0,3}#/.test(b.pre)) || b.type === "code" || b.type === "li" || (b.type === "hr" && !/^ {0,3}-/.test(b.pre));
+/** Whether two blocks are still two with only a line break between them. */
 function apart(a: Block, b: Block) {
+  if (a.type === "li" && b.type === "li") return true;
   const s = source(a);
-  const { blocks } = parse(`x\n\n${s}\n${source(b)}`);
+  const { blocks } = parse(`${a.depth === undefined ? "x" : "- x"}\n\n${s}\n${source(b)}`);
   return blocks.length > 2 && source(blocks[1]!) === s;
 }
+/** An empty paragraph is a place to write, and not in the file. */
+export const isEmpty = (b: Block) => b.type === "p" && !source(b).trim();
+/** What is read back from this has the same blocks, without the empty paragraphs. */
 export function stringify({ front, blocks, end, eol }: File) {
-  let out = front;
-  blocks.forEach((b, i) => {
+  const all = blocks.filter((b) => !isEmpty(b));
+  let out = "";
+  all.forEach((b, i) => {
     out += source(b);
-    const next = blocks[i + 1];
+    const next = all[i + 1];
     if (!next) return;
+    if (b.type === "code" && !b.post) out += eol + /[`~]+/.exec(b.pre)![0]; // it went on to the end of the file
     const breaks = b.sep.split("\n").length - 1;
-    const need = breaks > 1 || tight(b, next) || apart(b, next) ? 1 : 2;
-    out += breaks >= need ? b.sep : b.type === "li" && next.type === "li" ? eol : eol + eol;
+    out += breaks > 1 || (breaks && apart(b, next)) ? b.sep : b.type === "li" && next.type === "li" ? eol : eol + eol;
   });
-  return out + end;
+  // A line at the very top must not be the beginning of front matter.
+  if (/^---/.test(out) && FRONT.exec(front + out)![0] !== front) out = out.replace("---", "***");
+  return front + out + end;
 }
 
 // ------------------------------------------------------------------ text
@@ -240,7 +248,7 @@ function closing(s: string, i: number, mark: string) {
 const PIECES = new RegExp(
   [
     "(\\\\[!-/:-@\\[-`{-~])",
-    "(&(?:amp|lt|gt|quot|nbsp);)",
+    "(&(?:amp|lt|gt|quot|nbsp|#32|#9);)",
     "(`+)(?!`)(.+?)(?<!`)\\3(?!`)",
     "(!\\[[^\\]\\n]*\\]\\([^)\\n]*\\)|!\\[\\[[^\\]\\n]+\\]\\])",
     "\\[\\[([^\\]|\\n]+)(?:\\|([^\\]\\n]+))?\\]\\]",
@@ -250,7 +258,7 @@ const PIECES = new RegExp(
   ].join("|"),
   "gu",
 );
-const ENTITY: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&nbsp;": "\u00a0" };
+const ENTITY: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&nbsp;": "\u00a0", "&#32;": " ", "&#9;": "\t" };
 export const MARKS: Mark[] = ["b", "i", "s", "c", "a", "w"];
 const same = (x: Run, y: Run) => MARKS.every((k) => x[k] === y[k]);
 /** Adds a run, joined with the one before when nothing tells them apart. */
@@ -312,6 +320,7 @@ export function runs(text: string, kind: Kind, eol = "\n"): Run[] {
 
 const ORDER = ["a", "b", "i", "s"] as const;
 type Open = [mark: (typeof ORDER)[number], as: string];
+const isBreak = (r: Run) => r.t === "\n";
 function write(rs: Run[], escape = false) {
   let out = "";
   const open: Open[] = [];
@@ -323,7 +332,7 @@ function write(rs: Run[], escape = false) {
   const parts = rs.flatMap((r) => ((r.b || r.i || r.s) && !r.c && !r.e ? r.t.split(/^(\s+)|(\s+)$/).filter(Boolean).map((t) => ({ ...r, t })) : [r]));
   parts.forEach((r, i) => {
     let want = ORDER.flatMap((k): Open[] => (r[k] ? [[k, r[k]]] : []));
-    if (!r.t.trim() && !r.c && !r.e) {
+    if (!r.t.trim() && !r.c && (!r.e || isBreak(r))) {
       const [p, q] = [parts[i - 1], parts[i + 1]];
       want = want.filter(([k, as]) => p?.[k] === as && q?.[k] === as && p.t.trim() && q.t.trim());
     }
@@ -342,54 +351,145 @@ function write(rs: Run[], escape = false) {
     }
     if (r.e) out += r.e;
     else if (r.w) out += r.w === r.t ? `[[${r.w}]]` : `[[${r.w}|${r.t}]]`;
-    else if (r.c && !/^`|`$/.test(r.t)) {
+    else if (r.c) {
       const ticks = r.t.match(/`+/g) ?? [];
       const fence = ticks.some((t) => t.length === r.c!.length) ? "`".repeat(Math.max(...ticks.map((t) => t.length)) + 1) : r.c;
       out += fence + r.t + fence;
-    } else out += escape ? r.t.replace(/[\\*_`~[\]]/g, "\\$&") : r.t;
+    } else out += escape ? r.t.replace(/[\\*_`~[\]]|&(?=(?:amp|lt|gt|quot|nbsp|#32|#9);)/g, "\\$&") : r.t;
   });
   while (open.length) close();
   return out;
 }
 
+export const letters = (rs: Run[]) => rs.map((r) => r.t).join("");
+/** Spaces at the beginning of a line in a list item belong to its place there. */
+const said = (rs: Run[], kind: Kind) => letters(rs).replace(kind === "li" ? /(?<=\n)[ \t]+/g : /^$/, "");
 /** Every letter with its marks, to compare what two lists of runs mean. */
-function meaning(rs: Run[]) {
+function meaning(rs: Run[], kind: Kind) {
   let s = "";
   for (const r of rs) {
     const marks = `${r.b ? "b" : ""}${r.i ? "i" : ""}${r.s ? "s" : ""}${r.c ? "c" : ""}${r.a ?? ""}${r.w ?? ""}\u0001`;
     for (const letter of r.t) s += letter + (/\s/.test(letter) ? "\u0001" : marks);
   }
-  return s;
+  return kind === "li" ? s.replace(/(\n\u0001)([ \t]\u0001)+/g, "$1") : s;
 }
 
-const BLOCKISH = /^ {0,3}(#{1,6}[ \t]|>|```|~~~|[-*+][ \t]|\d+[.)][ \t]|([-*_])([ \t]*\2){2,}[ \t]*$|=+[ \t]*$|-+[ \t]*$|<[a-z!/?]|\$\$)/i;
+export const END = 1e9;
+export function cut(rs: Run[], from: number, to = END) {
+  const out: Run[] = [];
+  let at = 0;
+  for (const r of rs) {
+    const [s, e] = [Math.max(from - at, 0), Math.min(to - at, r.t.length)];
+    if (e > s) out.push(e - s === r.t.length ? r : { ...r, t: r.t.slice(s, e) });
+    at += r.t.length;
+  }
+  return out;
+}
+/**
+ * Runs as they can be written, with every letter still there. A break stands in no link and no code, and what would end
+ * a link's name or a piece of code stands beside it. Runs that nothing tells apart are one.
+ */
+function fit(rs: Run[], kind: Kind) {
+  const out: Run[] = [];
+  const add = (r: Run) => {
+    const last = out.at(-1);
+    if (r.c && last?.c && !last.e) r = { ...r, c: last.c };
+    if (last && !r.e && !last.e && same(last, r)) last.t += r.t;
+    else if (r.t) out.push({ ...r });
+  };
+  // An empty line ends a paragraph for whoever reads the file, and no mark goes over it.
+  if (kind === "p" || kind === "li") for (const { 0: gap, index } of [...letters(rs).matchAll(/\n(?:\s*\n)+/g)]) rs = [...cut(rs, 0, index), { t: gap }, ...cut(rs, index + gap.length)];
+  const oneLine = kind === "h" || kind === "cell";
+  for (let r of rs) {
+    if (r.t === PICTURE && r.e) r = { ...r, a: undefined, w: undefined, c: undefined };
+    if (oneLine && r.t.includes("\n")) r = { ...r, t: r.t.replace(/\n/g, " "), e: undefined };
+    if (r.w) r = { ...r, a: undefined, c: undefined };
+    const apart = r.w ? /([\]\n]+)/ : r.c ? /(\n|^`+|`+$)/ : r.a ? /(\n)/ : null;
+    if (!apart) add(r);
+    else r.t.split(apart).forEach((t, i) => add(i % 2 ? { ...r, t, w: undefined, c: undefined, a: undefined } : { ...r, t }));
+  }
+  return out;
+}
+
+const BLOCKISH = /^( {4}| {0,3}(\t|#{1,6}[ \t]|>|```|~~~|[-*+][ \t]|\d+[.)][ \t]|([-*_])([ \t]*\3)*[ \t]*$|=+[ \t]*$|<[a-z!/?]|\$\$|\[[^\]]+\]:|\[[ x]\][ \t]|[-:|][-:| \t]*$))/i;
+const shield = (line: string) =>
+  !BLOCKISH.test(line) ? line : /^( {4}| *\t)/.test(line) ? (line[0] === "\t" ? "&#9;" : "&#32;") + line.slice(1) : line.replace(/^( *)(\d+)?/, "$1$2\\");
+/** A line must not become another kind of block, nor a cell end too early. */
+function guard(s: string, kind: Kind) {
+  const all = (test: (b: Block, i: number) => boolean) => parse(`x\n\n${kind === "li" ? "- " : kind === "h" ? "# " : ""}${s}`).blocks.slice(1).every((b, i, some) => test(b, i) && (i === some.length - 1 || /\n\s*\n/.test(b.sep)));
+  if (kind === "cell") return s.replace(/(\\.|\[\[[^\]]*\]\]|(`+)(?!`).*?(?<!`)\2(?!`))|\|/g, (_, whole) => whole || "\\|");
+  if (kind === "h") return all((b) => !b.post) ? s : s.replace(/#+[ \t]*$/, "\\$&");
+  if (kind === "quote" || all((b, i) => (kind === "li" && !i ? b.type === "li" && b.check === undefined : b.type === "p"))) return s;
+  return s.split(kind === "li" ? /(\r?\n[ \t]*)/ : /(\r?\n)/).map(shield).join("");
+}
+/** Whether a cell is still one cell, whatever is in the next. */
+const holds = (s: string) => {
+  const { cells } = rows(`|${s}|\` \`\` ]]|`)[0]!;
+  return cells.length === 2 && cells[0]!.text === s.trim();
+};
 const BREAK = { quote: /^\r?\n {0,3}> ?$/, li: /^\r?\n[ \t]*$/ };
 /** Runs as Markdown. It is read back to check it: escapes are added only when the text would otherwise mean something else. */
 export function inline(rs: Run[], kind: Kind, eol = "\n") {
   if (kind === "code" || kind === "raw") return rs.map((r) => r.e || r.t.replace(/\n/g, eol)).join("");
-  if (kind === "h") rs = rs.map((r) => (/\n/.test(r.t) ? { ...r, t: r.t.replace(/\n/g, " "), e: undefined } : r)); // one line
   const plain = newline(kind, eol);
   const fits = kind === "quote" || kind === "li" ? BREAK[kind] : /^\r?\n$/;
-  rs = rs
-    .map((r) => (r.t === "\n" && r.e && !fits.test(r.e) ? { ...r, e: undefined } : r)) // moved here from another kind of block
-    .filter((r) => r.t)
+  rs = fit(rs, kind)
+    .map((r) => (isBreak(r) && r.e && !fits.test(r.e) ? { ...r, e: undefined } : r)) // moved here from another kind of block
     .flatMap((r) => (r.e || plain === "\n" ? [r] : r.t.split(/(\n)/).filter(Boolean).map((t) => ({ ...r, t, ...(t === "\n" && { e: plain }) }))));
 
-  const want = meaning(rs);
-  const styled = (i: string) => rs.map((r) => ({ ...r, b: r.b && "**", i: r.i && i }));
-  const tries = [() => write(rs), () => write(styled("*")), () => write(styled("_"), true)];
-  let s: string | undefined;
+  const want = meaning(rs, kind);
+  const only = (i: string, ...kept: Mark[]) => rs.map(({ t, e, ...r }) => ({ t, e, ...Object.fromEntries(kept.map((k) => [k, k === "b" ? r.b && "**" : k === "i" ? r.i && i : r[k]])) }));
+  const tries = [() => write(rs), () => write(rs, true), () => write(only("*", ...MARKS)), () => write(only("_", ...MARKS), true), () => write(only("*", ...MARKS), true)];
   for (const attempt of tries) {
-    const out = attempt();
-    if (meaning(runs(out, kind, eol)) !== want) continue;
-    s = out;
-    break;
+    const s = guard(attempt(), kind);
+    if (meaning(runs(s, kind, eol), kind) === want && (kind !== "cell" || holds(s))) return s;
   }
-  s ??= write(styled("*"), true);
-  if (kind === "cell") return s.replace(/\r?\n/g, " ").replace(/(\\.|\[\[[^\]]*\]\]|`[^`]*`)|\|/g, (_, whole) => whole || "\\|");
-  if (kind !== "p") return s;
-  // A line of a paragraph must not become another kind of block.
-  return s.replace(/^( {4,}|\t)[ \t]*/, "").split(/(\r?\n)/).map((l) => (BLOCKISH.test(l) ? l.replace(/^( *)(\d+)?/, "$1$2\\") : l)).join("");
+  // Marks that cannot be written together: the letters matter most.
+  const all = said(rs, kind);
+  for (const kept of [["b", "s", "c", "a", "w"], ["c", "a", "w"], ["w"]] as Mark[][]) {
+    const s = guard(write(only("*", ...kept), true), kind);
+    if (said(runs(s, kind, eol), kind) === all && (kind !== "cell" || holds(s))) return s;
+  }
+  return guard(write(only("*"), true), kind);
+}
+
+/** The text of a block or a cell while it is shown. A space can be bold here, but not in the file. */
+const live = new WeakMap<{ text: string }, Run[]>();
+export const cells = (b: Block): { text: string }[] => (b.rows ? b.rows.flatMap((r) => r.cells) : b.type === "hr" ? [] : [b]);
+export const kind = (b: Block): Kind => (b.type === "table" ? "cell" : b.type);
+export function textOf(b: Block, c = 0, eol = "\n"): Run[] {
+  const it = cells(b)[c];
+  if (!it) return [];
+  if (!live.has(it)) live.set(it, runs(it.text, kind(b), eol));
+  return live.get(it)!;
+}
+/** The block with another text in it, or in one of its cells. */
+export function withText(b: Block, c: number, some: Run[], eol = "\n"): Block {
+  const k = kind(b);
+  const rs = fit(some, k);
+  const text = inline(rs, k, eol);
+  const keep = <T extends { text: string }>(it: T) => {
+    const now = runs(text, k, eol);
+    if (meaning(now, k) === meaning(rs, k)) live.set(it, rs);
+    else if (letters(now) !== letters(rs)) live.set(it, rs.map(({ t, e }) => ({ t, e })));
+    return it;
+  };
+  if (b.rows) {
+    let n = 0;
+    return { ...b, rows: b.rows.map((r) => ({ ...r, cells: r.cells.map((x) => (n++ === c ? keep({ ...x, text }) : x)) })) };
+  }
+  const next: Block = { ...b, text };
+  if (b.type === "code") {
+    if (text && b.post && !/^\r?\n/.test(b.post)) next.post = eol + b.post;
+    // The fence is longer than any in the text.
+    const mark = /[`~]+/.exec(b.pre)![0];
+    const ends = (text.match(new RegExp(`^[ \\t]*${mark[0]}{3,}(?=[ \\t]*\\r?$)`, "gm")) ?? []).map((x) => x.trim().length);
+    const fence = mark[0]!.repeat(Math.max(mark.length, ...ends.map((n) => n + 1)));
+    if (fence !== mark) [next.pre, next.post] = [b.pre.replace(mark, fence), next.post.replace(/[`~]+/, fence)];
+  }
+  // A heading with a line under it, which not every text can have.
+  if (b.type === "h" && !b.pre.includes("#") && parse(source(next)).blocks[0]!.level !== b.level) return { ...make({ type: "h", level: b.level, rs, eol }), sep: b.sep };
+  return keep(next);
 }
 
 // ------------------------------------------------------------------ new blocks
@@ -401,20 +501,16 @@ export function make({ type, rs = [], level = 1, depth = 0, ordered = false, che
   if (type === "li") Object.assign(b, { depth, ordered, pre: `${"  ".repeat(depth)}${ordered ? "1." : "-"} ${check === undefined ? "" : check ? "[x] " : "[ ] "}`, ...(check !== undefined && { check }) });
   if (type === "quote") b.pre = "> ";
   if (type === "hr") b.pre = "***";
-  if (type === "code") {
-    const ticks = rs.map((r) => r.t).join("").match(/`+/g) ?? [];
-    const fence = "`".repeat(Math.max(3, ...ticks.map((x) => x.length + 1)));
-    b.pre = fence + eol;
-    b.post = eol + fence;
-  }
+  if (type === "code") Object.assign(b, { pre: "```" + eol, post: eol + "```" });
   if (type === "table") {
     const wide = Math.max(...cells.map((r) => r.length));
     b.rows = cells.map((r, i) => ({
       cells: Array.from({ length: wide }, (_, j) => ({ pre: j ? " | " : "| ", text: inline(r[j] ?? [], "cell") })),
       post: ` |${i ? "" : `${eol}|${" --- |".repeat(wide)}`}${i < cells.length - 1 ? eol : ""}`,
     }));
-  } else b.text = inline(rs, type, eol);
-  return b;
+    return b;
+  }
+  return type === "hr" ? b : withText(b, 0, rs, eol);
 }
 
 /** A table with another row or column, or one less. Only the lines it must touch are written anew. null: nothing is left of it. */
@@ -519,10 +615,10 @@ function collect(root: Element): Found[] {
           continue;
         }
       }
-      const weight = /font-weight:\s*(\w+)/i.exec(style)?.[1] ?? "";
+      const weight = /(?:^|[;\s])font-weight:\s*(\w+)/i.exec(style)?.[1] ?? ""; // not Word's mso-bidi-font-weight
       const k = { ...marks };
       if ((/^(B|STRONG)$/.test(tag) && !/^(normal|[1-4]00)$/.test(weight)) || (/^(bold|[6-9]00)$/.test(weight) && !/^H/.test(tag))) k.b = "**";
-      if (/^(I|EM|CITE)$/.test(tag) || /font-style:\s*italic/i.test(style)) k.i = "*";
+      if (/^(I|EM|CITE)$/.test(tag) || /(?:^|[;\s])font-style:\s*italic/i.test(style)) k.i = "*";
       if (/^(S|DEL|STRIKE)$/.test(tag)) k.s = "~~";
       if (/^(CODE|KBD|SAMP)$/.test(tag) && c.type !== "code") k.c = "`";
       const url = tag === "A" && safe(e.getAttribute("href") ?? "");
@@ -585,6 +681,8 @@ export function hunks(a: string[], b: string[]): Hunk[] {
 /** The same number of blocks on both sides: each is a change of its own. */
 const each = (h: Hunk): Hunk[] => (h.to - h.from === h.put.length ? h.put.map((put, i) => ({ from: h.from + i, to: h.from + i + 1, at: h.at + i, put: [put] })) : [h]);
 
+export const differences = (a: string[], b: string[]) => hunks(a, b).flatMap(each);
+
 /** Which blocks in `a` are the same as, or an edited version of, a block in `b`. */
 export function pairs(a: string[], b: string[]) {
   const out: [number, number][] = [];
@@ -599,43 +697,34 @@ export function pairs(a: string[], b: string[]) {
   return out;
 }
 
-/** The same paragraph, changed on both sides. "" if it was taken away. */
-export interface Clash { mine: string; theirs: string }
-/** Blocks `put` stand where blocks [from, to) were. */
-export interface Swap { from: number; to: number; put: Block[] }
+/** The same paragraph, changed on both sides. "" if it was taken away. `at`: which block `mine` is, or -1. */
+export interface Clash { mine: string; theirs: string; at: number }
 /**
  * Puts what others did since `base` into `mine`, by whole blocks. Where both changed the same block mine stays, and the
- * other version is in the answer. Whoever shows `mine` makes the changes: they come last first, so earlier places hold.
+ * other version is in the answer.
  */
-export function weave(base: string[], mine: File, theirs: File, swap: (s: Swap) => void): Clash[] {
-  const A = hunks(base, mine.blocks.map(source)).flatMap(each);
-  const others = theirs.blocks.map(source);
-  const swaps: Swap[] = [];
-  const clashes: Clash[] = [];
-  const crosses = (a: Hunk, h: Hunk) =>
-    (a.from < h.to && h.from < a.to) || (a.from === h.from && a.to === h.to) || (a.from === a.to && a.from > h.from && a.from < h.to) || (h.from === h.to && h.from > a.from && h.from < a.to);
-  for (const h of hunks(base, others).flatMap(each)) {
-    const hit = A.find((a) => crosses(a, h));
-    const shift = A.filter((a) => a.to <= h.from && a !== hit).reduce((n, a) => n + a.put.length - (a.to - a.from), 0);
-    const put = theirs.blocks.slice(h.at, h.at + h.put.length);
-    if (!hit) swaps.push({ from: h.from + shift, to: h.to + shift, put });
-    else if (hit.put.join("\0") !== h.put.join("\0")) clashes.push({ mine: hit.put.join("\n\n"), theirs: stringify({ front: "", blocks: put, end: "", eol: theirs.eol }) });
-  }
-  for (const s of swaps.reverse()) swap(s);
-  for (const [i, j] of pairs(mine.blocks.map(source), others)) {
-    const { sep } = theirs.blocks[j]!;
-    if (mine.blocks[i]!.sep !== sep) mine.blocks[i] = { ...mine.blocks[i]!, sep };
-  }
-  Object.assign(mine, { front: theirs.front, end: theirs.end, eol: theirs.eol });
-  return clashes;
-}
-/** The same for texts that no editor shows. */
 export function merge(base: string, mine: string, theirs: string): { text: string; clashes: Clash[] } {
   if (mine === base || mine === theirs) return { text: theirs, clashes: [] };
   if (theirs === base) return { text: mine, clashes: [] };
-  const file = parse(mine);
-  const clashes = weave(parse(base).blocks.map(source), file, parse(theirs), ({ from, to, put }) => void file.blocks.splice(from, to - from, ...put));
-  return { text: stringify(file), clashes };
+  const [was, file, other] = [parse(base).blocks.map(source), parse(mine), parse(theirs)];
+  const A = differences(was, file.blocks.map(source));
+  const others = other.blocks.map(source);
+  const swaps: [from: number, count: number, put: Block[]][] = [];
+  const found: { hit: Hunk; block: Block | undefined; theirs: string }[] = [];
+  const crosses = (a: Hunk, h: Hunk) =>
+    (a.from < h.to && h.from < a.to) || (a.from === h.from && a.to === h.to) || (a.from === a.to && a.from > h.from && a.from < h.to) || (h.from === h.to && h.from > a.from && h.from < a.to);
+  for (const h of differences(was, others)) {
+    const hit = A.find((a) => crosses(a, h));
+    const shift = A.filter((a) => a.to <= h.from && a !== hit).reduce((n, a) => n + a.put.length - (a.to - a.from), 0);
+    const put = other.blocks.slice(h.at, h.at + h.put.length);
+    if (!hit) swaps.push([h.from + shift, h.to - h.from, put]);
+    else if (hit.put.join("\0") !== h.put.join("\0")) found.push({ hit, block: hit.put.length ? file.blocks[hit.at] : undefined, theirs: stringify({ front: "", blocks: put, end: "", eol: other.eol }) });
+  }
+  // Last first, so that earlier places hold.
+  for (const [from, count, put] of swaps.reverse()) file.blocks.splice(from, count, ...put);
+  const clashes = found.map(({ hit, block, theirs }) => ({ mine: hit.put.join("\n\n"), theirs, at: block ? file.blocks.indexOf(block) : -1 }));
+  for (const [i, j] of pairs(file.blocks.map(source), others)) file.blocks[i] = { ...file.blocks[i]!, sep: other.blocks[j]!.sep };
+  return { text: stringify({ ...file, front: other.front, end: other.end, eol: other.eol }), clashes };
 }
 
 /** Where a place in the old text is in the new one. */

@@ -37,7 +37,7 @@
     if (own) go(String(app.remembered.before ?? "today"));
     const made = await drafts.done();
     if (!made) return;
-    if (own) return kept(made);
+    if (own || !made.id) return kept(made);
     const become = (n: Node): void =>
       n.t === "leaf" ? n.tabs.forEach((s) => s.id === sheet.id && Object.assign(s, { form: "note", note: made.id })) : n.kids.forEach(become);
     changePage("Writing here", (page) => page.root && become(page.root));

@@ -5,7 +5,7 @@
   import { run } from "../registry.svelte.ts";
   import { app, go, say } from "../state.svelte.ts";
   import { mount, type Editor } from "./editor.ts";
-  import { find, picture } from "./links.ts";
+  import { addPicture, find, picture } from "./links.ts";
   import type { Clash } from "./md.ts";
   import { differing, latest, said, when } from "./said.ts";
   import Tools from "./Tools.svelte";
@@ -29,8 +29,10 @@
     under?: Snippet<[headed: boolean]>;
     /** The person is done, by Escape. */
     onleave?(): void;
+    /** What is written here is another note now, because the one it was is gone. */
+    onmoved?(to: NoteId): void;
   }
-  let { note, draft, editing = true, flow = false, under, onleave }: Props = $props();
+  let { note, draft, editing = true, flow = false, under, onleave, onmoved }: Props = $props();
 
   const id = $derived(note && (notes.get(note)?.id ?? note));
   const w = $derived(draft ?? (id ? untrack(() => writing(id)) : undefined));
@@ -50,7 +52,7 @@
     headed = page.firstElementChild?.tagName === "H1";
     blank = page.childElementCount === 1 && !page.textContent && !page.querySelector("img, .box");
     const end = page.lastElementChild as HTMLElement;
-    const next: Hung[] = w.clashes.map((clash) => ({ at: ed!.shown(clash.mine) ?? end, clash }));
+    const next: Hung[] = w.clashes.map((clash) => ({ at: ed!.shown(clash.mine, clash.at) ?? end, clash }));
     for (const change of outside)
       for (const piece of change.pieces) {
         const at = piece.after && ed.shown(piece.after);
@@ -154,9 +156,14 @@
         picture: (written, img) => picture(w.id ?? "", written, img),
         onchange() {
           w.typed(field);
+          if (!editing) void w.save(); // a box that was ticked while reading, which can be undone at once
           changed();
         },
-        onclash: (c) => w.clash(c),
+        async onpicture(file) {
+          if (!w.id) await w.save(); // it lies beside the note, so there must be one
+          if (w.id) return addPicture(w.id, file);
+          say("The picture could not be saved, because the note is not in your folder yet.");
+        },
         onleave: () => onleave?.(),
         onlink(to) {
           if ("url" in to) return void window.open(to.url, "_blank", "noopener");
@@ -167,7 +174,8 @@
       });
       const field = {
         text: editor.text,
-        saved: editor.saved,
+        composing: editor.composing,
+        editing: () => editing,
         outside(text: string) {
           editor.outside(text);
           changed();
@@ -189,6 +197,12 @@
       };
     });
   $effect(() => ed?.edit(editing));
+  $effect(() => {
+    if (w?.adrift && !editing) w.lost();
+  });
+  $effect(() => {
+    if (!draft && id && w?.id && w.id !== id && !notes.get(id)) onmoved?.(w.id);
+  });
   /** Reading becomes writing where the person is looking. */
   let was = untrack(() => editing);
   $effect(() => {
@@ -249,6 +263,9 @@
       </aside>
     {/each}
   </div>
+  {#if w.adrift}
+    <div class="held" role="status"><p><b>This note was just removed outside Minna.</b> Write on, and it is kept as a new note.</p></div>
+  {/if}
   {#if w.trouble}
     <div class="held" role="status">
       <p><b>{HELD[w.trouble] ?? "This could not be saved just now."}</b> {w.trouble === "readonly" || w.trouble === "big" ? "What you wrote is kept on this device." : "What you wrote is kept on this device, and saved as soon as it can be."}</p>

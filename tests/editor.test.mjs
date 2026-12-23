@@ -11,7 +11,7 @@ const LINES = "p,h1,h2,h3,li>div,blockquote,pre>code,td,th,.raw";
 
 let browser, page, errors;
 before(async () => {
-  const [{ output }] = await build({ configFile: false, logLevel: "warn", build: { write: false, minify: false, lib: { entry: "src/write/editor.ts", formats: ["iife"], name: "Editor" } } });
+  const [{ output }] = await build({ configFile: false, logLevel: "warn", build: { write: false, minify: false, lib: { entry: "tests/editor.ts", formats: ["iife"], name: "Editor" } } });
   browser = await chromium.connect(process.env.BROWSER, { timeout: 15_000 });
   const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, permissions: ["clipboard-read", "clipboard-write"] });
   page = await context.newPage();
@@ -25,10 +25,10 @@ beforeEach(() => (errors = []));
 
 const mount = (text, options = {}) =>
   page.evaluate(([text, options]) => {
-    Object.assign(window, { clashes: [], links: [], left: 0, xss: 0 });
+    Object.assign(window, { base: text, clashes: [], links: [], left: 0, xss: 0 });
     const root = document.createElement("div");
     document.querySelector("#app").replaceChildren(root);
-    window.E = Editor.mount(root, text, { onclash: (c) => clashes.push(...c), onlink: (to) => links.push(to), onleave: () => left++, ...options });
+    window.E = Editor.mount(root, text, { onlink: (to) => links.push(to), onleave: () => left++, ...options });
     root.focus();
   }, [text, options]);
 const text = () => page.evaluate(() => E.text());
@@ -88,7 +88,13 @@ const compose = async (...steps) => {
     await cdp.detach();
   };
 };
-const outside = (text) => page.evaluate((text) => E.outside(text), text);
+const outside = (theirs) =>
+  page.evaluate((theirs) => {
+    const { text, clashes: more } = Editor.merge(base, E.text(), theirs);
+    base = theirs;
+    clashes.push(...more);
+    E.outside(text);
+  }, theirs);
 const check = (name, run) =>
   test(name, async () => {
     await run();
@@ -434,7 +440,7 @@ check("composition in a word, an empty note, bold, a link, a cell and a list", a
   assert.match(now, /\*\*bo日\*\* c[^]*k日 \|[^]*- one日/);
   assert.equal(now.replace(/日/g, "").replace("|Lena", ""), file);
 });
-check("composition over blocks, one that is cancelled, and a change from outside in the middle", async () => {
+check("composition over blocks, and one that is cancelled", async () => {
   await mount(S);
   await caret("Fir|st", "La|st");
   await (await compose("に", "にほ"))("日");
@@ -444,14 +450,6 @@ check("composition over blocks, one that is cancelled, and a change from outside
   await (await compose("に", "にほ", ""))("");
   await type("x");
   await same(S.replace("First", "Firstx"));
-  await mount(S);
-  await caret("First| para");
-  const end = await compose("に", "にほ");
-  const theirs = S.replace("Last one.", "Agent text.");
-  await outside(theirs);
-  await end("日");
-  await type("x");
-  await same(theirs.replace("First", "First日x"));
 });
 
 check("others change the note while somebody types: the caret stays, undo follows along", async () => {
@@ -467,12 +465,10 @@ check("others change the note while somebody types: the caret stays, undo follow
   await mount(S);
   await caret("First| para");
   await type("1");
-  await page.evaluate(() => E.saved());
   const file = (await text()).replace("Last", "Agent");
   await outside(file);
   await type("2");
   await same(file.replace("First1", "First12"));
-  assert.equal(await page.evaluate(() => clashes.length), 0);
 });
 check("the same paragraph changed on both sides: mine stays, theirs is told", async () => {
   await mount(S);
@@ -481,7 +477,7 @@ check("the same paragraph changed on both sides: mine stays, theirs is told", as
   await outside(S.replace("First para", "Agent para"));
   await type("cd");
   await same(S.replace("First", "Firstabcd"));
-  assert.deepEqual(await page.evaluate(() => clashes), [{ mine: "Firstab para here.", theirs: "Agent para here." }]);
+  assert.deepEqual(await page.evaluate(() => clashes), [{ mine: "Firstab para here.", theirs: "Agent para here.", at: 1 }]);
 });
 check("a change around the caret, and one in the front matter only", async () => {
   await mount(S);
@@ -600,7 +596,6 @@ check("8 rounds of 50 random actions: the file reads back as what was seen", asy
       else
         await page.evaluate((i) => {
           const t = E.text();
-          E.saved();
           E.outside(t.replace(/\n\n/, `\n\nagent ${i}\n\n`));
         }, i);
     }
@@ -610,7 +605,7 @@ check("8 rounds of 50 random actions: the file reads back as what was seen", asy
     assert.ok(order, "no empty list is left");
     await mount(now);
     await same(now);
-    assert.equal(await seen(), what, `round ${round}`);
+    assert.equal(await seen(), what, `round ${round}: ${now}`);
   }
 });
 check("60 random edits are all undone", async () => {

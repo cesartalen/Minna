@@ -1,5 +1,6 @@
-import { core } from "../core.ts";
+import { core, type CoreError } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
+import { say } from "../state.svelte.ts";
 import type { Note, NoteId } from "../types.ts";
 
 const last = (id: string) => id.slice(id.lastIndexOf("/") + 1).toLowerCase();
@@ -33,4 +34,14 @@ async function show() {
     img.classList.toggle("drawing", got[i]!.startsWith("data:image/svg"));
     img.hidden = false;
   });
+}
+/** Keeps a picture beside the note, and gives how it is written. */
+export async function addPicture(note: NoteId, picture: File) {
+  try {
+    const name = picture.name.replace(/\.\w+$/, "").replace(/[[\]\n]/g, " ");
+    return `![${name === "image" ? "" : name}](${encodeURI(await core.savePicture(note, picture))})`;
+  } catch (e) {
+    const { code } = (e ?? {}) as Partial<CoreError>;
+    say(code === "big" ? "That picture is too large. The most is 10 MB." : code === "name" ? "Only png, jpg, gif and webp pictures can be put in a note." : "That picture could not be saved. Try again in a moment.");
+  }
 }
