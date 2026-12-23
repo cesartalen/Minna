@@ -227,11 +227,17 @@ impl World {
                     let _ = writeln!(self.log, "at the same time: {}", &theirs[..12]);
                     self.must.insert(theirs.into());
                 }
+                // It may just have been found under another name and with other words, and is another row then.
+                let now = result.as_ref().ok();
+                let now = now.and_then(|s| core.files.get(&names::key(&names::path(&s.id))));
+                let (was, note) = (note, now.map_or(note, |r| r.id));
                 // The page's next text for a note takes the place of one that waits, and in one sitting of the last one.
-                if let Some(old) = self.waiting.remove(&note)
-                    && old != text.as_bytes()
-                {
-                    self.must.remove(&old);
+                for note in [was, note] {
+                    if let Some(old) = self.waiting.remove(&note)
+                        && old != text.as_bytes()
+                    {
+                        self.must.remove(&old);
+                    }
                 }
                 if matches!(&result, Ok(saved) if !saved.ok) {
                     self.waiting.insert(note, text.clone().into());
