@@ -193,6 +193,7 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   app.message = null;
   const back: Step = { say: s.say, page: app.page };
   let busy: string[] = [];
+  let gone = "";
   // The files first: if they cannot be changed now, nothing else is either, and the step is still there to try again.
   if (s.changes) {
     try {
@@ -201,6 +202,8 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
       busy = refused.flatMap((r) => (r.why === "busy" ? r.change : []));
       if (busy.length && !done.length) return;
       if (done.length) back.changes = done.map((d) => d.by);
+      // What was undone may be the whole note, which should not leave unseen.
+      if (done.length === 1 && !(await core.read([done[0]!.note])).length) gone = ". The note is not in your folder now.";
     } catch (e) {
       return trouble(e);
     }
@@ -214,7 +217,7 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   if (s.page && s.page !== app.page) go(s.page);
   if (back.was || back.changes) {
     app[to] = [...app[to], back];
-    if (!app.message) say(`${to === "undone" ? "Undone" : "Done again"}: ${s.say}`);
+    if (!app.message) say(`${to === "undone" ? "Undone" : "Done again"}: ${s.say}${gone}`, ...(to === "undone" ? [{ title: "Redo", run: redo }] : []));
   }
   keepSoon();
 }
