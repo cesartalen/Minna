@@ -14,7 +14,7 @@ beforeEach(async () => {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(app.url);
-  await page.locator(".row").first().waitFor();
+  await page.locator("[data-leaf]").first().waitFor();
 });
 afterEach(async () => {
   await context.close();

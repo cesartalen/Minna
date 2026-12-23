@@ -81,8 +81,7 @@ export function shows(view: View, r: Rect, [w, h]: Size): View {
 
 /** The wall begins as the tidy page, floated apart. */
 export function first(root: Node | null, [w, h]: Size): Record<string, Place> {
-  const space: Size = root?.t === "leaf" ? [Math.min(w, 720), Math.min(h, 600)] : [w, h];
-  const laid = Object.entries(layout(root, space[0] - GAP - 1, space[1] - GAP - 1).at);
+  const laid = Object.entries(layout(root, w - GAP - 1, h - GAP - 1).at);
   return Object.fromEntries(laid.map(([id, r], i) => [id, { x: r.x + GAP, y: r.y + GAP, w: r.w + 1 - GAP, h: r.h + 1 - GAP, z: i + 1 }]));
 }
 /** A free spot in line with something, as near the middle of `seen` as can be, and rather after what is there than before it. */
@@ -105,8 +104,11 @@ export function kept(free: Free, ids: Set<string>): Free {
   return { at, areas: free.areas.map((a) => ({ ...a, has: a.has.filter((id) => ids.has(id)) })) };
 }
 
-/** The area that something let go of here would belong to. */
-export const areaAt = (areas: Area[], r: Rect) => areas.findLast((a) => inside(a, middle(r)));
+/** The area that something let go of here would belong to: the one it is in as long as it lies there, else the topmost. */
+export const areaAt = (areas: Area[], r: Rect, id = "") => {
+  const some = areas.filter((a) => inside(a, middle(r)));
+  return some.find((a) => a.has.includes(id)) ?? some.at(-1);
+};
 /** A frame always shows around what is in it. */
 const hugged = (a: Area, at: Record<string, Place>): Area => {
   const has = around(a.has.flatMap((id) => at[id] ?? []));
@@ -118,7 +120,7 @@ export function put(free: Free, some: Record<string, Rect>): Free {
   const over = Object.entries(some).sort(([a], [b]) => (free.at[a]?.z ?? 0) - (free.at[b]?.z ?? 0));
   const at = { ...free.at, ...Object.fromEntries(over.map(([id, r]) => [id, { x: r.x, y: r.y, w: r.w, h: r.h, z: ++z }])) };
   const areas = free.areas.map((a) => {
-    const has = [...a.has.filter((id) => !some[id]), ...over.flatMap(([id, r]) => (areaAt(free.areas, r)?.id === a.id ? [id] : []))];
+    const has = [...a.has.filter((id) => !some[id]), ...over.flatMap(([id, r]) => (areaAt(free.areas, r, id)?.id === a.id ? [id] : []))];
     return hugged({ ...a, has }, at);
   });
   return { at, areas };
@@ -137,10 +139,11 @@ export const sizeArea = (free: Free, id: string, w: number, h: number): Free => 
   ...free,
   areas: free.areas.map((a) => (a.id === id ? hugged({ ...a, w: Math.max(200, w), h: Math.max(140, h) }, free.at) : a)),
 });
-/** A new frame, around the sheets that lie in it and in no other. */
+/** A new frame. The sheets it is pulled around belong to it from now on. */
 export function frame(free: Free, id: string, r: Rect): Free {
-  const has = Object.entries(free.at).flatMap(([id, p]) => (inside(r, middle(p)) && !free.areas.some((a) => a.has.includes(id)) ? [id] : []));
-  return { ...free, areas: [...free.areas, hugged({ x: r.x, y: r.y, w: r.w, h: r.h, id, name: "", has }, free.at)] };
+  const has = Object.entries(free.at).flatMap(([id, p]) => (inside(r, middle(p)) ? [id] : []));
+  const others = free.areas.map((a) => ({ ...a, has: a.has.filter((id) => !has.includes(id)) }));
+  return { ...free, areas: [...others, hugged({ x: r.x, y: r.y, w: r.w, h: r.h, id, name: "", has }, free.at)] };
 }
 
 /** Room for a new frame and its name: what lies beside it moves away just enough, and all that lies further out moves along. */

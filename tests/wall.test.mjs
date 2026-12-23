@@ -122,11 +122,12 @@ test("zooming goes towards the pointer, is remembered, and settles in the middle
 test("the wall itself is pulled along, and rolls with the wheel outside what rolls itself", async () => {
   await zoom([700, 400], -100, 2);
   const before = await box("news");
-  const stage = await page.getByRole("group", { name: "The wall" }).boundingBox();
-  await page.mouse.move(stage.x + 8, stage.y + 8);
+  await page.mouse.move(before.x + 300, before.y + before.h + 10);
   await page.mouse.wheel(0, 120);
   await rest();
   assert.ok((await box("news")).y < before.y - 60);
+  await drag([before.x + 300, before.y + before.h + 10 - 120], [0, 50]);
+  assert.ok((await box("news")).y > before.y - 100, "pulled back");
   const now = await box("news");
   await page.mouse.move(now.x + 100, now.y + now.h - 40);
   await page.mouse.wheel(0, 60);
@@ -155,7 +156,7 @@ test("a named place takes its own along, and nothing it lands on", async () => {
   assert.deepEqual(then.at.news, now.at.news);
   assert.ok(then.at.house.y > now.at.house.y + 60);
   // Out of it, and in again.
-  await drag(await handle("rest"), [-500, 60]);
+  await drag(await handle("rest"), [-500, 60], { hold: () => page.getByText("Leaves At home").waitFor() });
   assert.deepEqual((await free()).areas[0].has, ["house"]);
   await undo();
   assert.equal((await free()).areas[0].has.length, 2);
@@ -168,6 +169,36 @@ test("a named place takes its own along, and nothing it lands on", async () => {
   await page.getByRole("button", { name: "Take away the place Rooms" }).click();
   now = await free();
   assert.deepEqual([now.areas.length, Object.keys(now.at).length], [0, 5]);
+});
+
+test("a double click where nothing lies begins a note there, and an empty one is gone again", async () => {
+  await zoom([700, 400], 100, 3);
+  const { x, y } = await page.getByRole("group", { name: "The wall" }).boundingBox();
+  await page.mouse.dblclick(x + 40, y + 60);
+  await page.waitForFunction(() => document.activeElement.isContentEditable);
+  await page.keyboard.type("A thought");
+  await page.keyboard.press("Escape");
+  await page.getByRole("region", { name: "A thought" }).or(page.locator("[data-leaf] b", { hasText: "A thought" })).first().waitFor();
+  assert.equal(Object.keys((await free()).at).length, 6);
+  await rest();
+  await tool("See all").click();
+  await rest();
+  await page.mouse.dblclick(x + 20, y + 20);
+  await page.waitForFunction(() => document.activeElement.isContentEditable);
+  await page.keyboard.press("Escape");
+  await rest();
+  assert.equal(await page.locator("[data-leaf]").count(), 6);
+});
+
+test("a sheet too small to use is a handle, and a click comes closer", async () => {
+  await zoom([700, 400], 100, 9);
+  const small = await box("house");
+  await drag([small.x + 10, small.y + small.h / 2], [60, 90]);
+  assert.equal((await says()).at(-1), "Moving The house");
+  const now = await box("house");
+  await page.mouse.click(now.x + 10, now.y + now.h / 2);
+  await rest();
+  assert.equal(await tool(/percent/).innerText(), "100%");
 });
 
 test("tidying up leaves nothing on top of anything", async () => {
@@ -205,11 +236,10 @@ test("something from elsewhere lands where it is let go of, or in a free spot in
   assert.ok(b.x >= stage.x && b.y >= stage.y && b.x + b.w <= stage.x + stage.width, "brought into sight");
   // A row in a list is a note that can be pulled out.
   await tool("See all").click();
-  await rest();
-  const row = sheet("house").locator("[data-note]").nth(1);
-  await row.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1200);
+  const row = sheet("news").locator("[data-note]").first();
   const r = await row.boundingBox();
-  await drag([r.x + 40, r.y + 10], [-300, 80], { hold: () => page.getByText("anywhere on the wall").waitFor() });
+  await drag([r.x + 40, r.y + 10], [160, 200], { hold: () => page.getByText("anywhere on the wall").waitFor() });
   assert.equal(Object.keys((await free()).at).length, 7);
 });
 

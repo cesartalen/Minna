@@ -8,8 +8,10 @@
   import { belonging, formOf, head, itself, least, nameOf, sizeOf } from "../page/sheets.ts";
   import Thread from "../page/Thread.svelte";
   import { bestSpot, drop, leaves, shown, type Rect } from "../page/tree.ts";
-  import { app, changePage, remember, say, uid } from "../state.svelte.ts";
+  import { app, changePage, leaf, remember, say, uid } from "../state.svelte.ts";
   import type { Json, Leaf, Page } from "../types.ts";
+  import { Writing } from "../write/writing.svelte.ts";
+  import { here } from "./here.ts";
   import * as wall from "./wall.ts";
   import type { Area, Free, Guide, Place, Sides, View } from "./wall.ts";
 
@@ -72,7 +74,7 @@
     untrack(() => {
       const begins = !Object.keys(base.at).length && !base.areas.length;
       let next = base;
-      if (begins) next = { ...base, at: wall.first(page.root, [W, H - 52]) };
+      if (begins) next = wall.put(base, all.length === 1 ? { [all[0]!.id]: { x: 0, y: 0, w: size(all[0]!)[0], h: size(all[0]!)[1] } } : wall.first(page.root, [W, H - 52]));
       else for (const l of fresh) next = wall.put(next, { [l.id]: wall.spot(next, size(l), window_()) });
       const given = { ...seen.given, ...Object.fromEntries(fresh.map((l) => [l.id, next.at[l.id]!])) };
       if (begins) view = wall.centred(view, wall.extent(next), room);
@@ -152,8 +154,11 @@
     el.addEventListener("wheel", onwheel, { passive: false });
     return () => el.removeEventListener("wheel", onwheel);
   };
+  let before = "";
   $effect(() => {
-    if (W && H) untrack(() => (view = wall.held(view, wall.extent(base), room)));
+    const size = `${W} ${H}`;
+    if (W && H && size !== before) untrack(() => (view = before === "" ? wall.held(view, wall.extent(base), room) : wall.centred(view, wall.extent(base), room)));
+    before = size;
   });
   // What changes places by itself, as when tidying up or undoing, glides there.
   let was: Free | undefined;
@@ -174,6 +179,8 @@
   let chip = $state.raw<{ x: number; y: number; text: string } | null>(null);
   /** The leaf or area that is pulled. */
   let active = $state.raw("");
+  /** The area that what is pulled would join. */
+  let into = $state.raw("");
 
   /** Follows a pull in the wall's own measure. Near the edges the wall rolls along. `end` tells whether anything moved. */
   function follow(e: PointerEvent, move: (dx: number, dy: number, e: PointerEvent) => void, end: (moved: boolean, ok: boolean) => void, rolls = true) {
@@ -208,7 +215,7 @@
       },
       (ok) => {
         cancelAnimationFrame(frame);
-        [guides, chip, active] = [[], null, ""];
+        [guides, chip, active, into] = [[], null, "", ""];
         if (moved) soon(0);
         end(moved, ok);
       },
@@ -226,6 +233,8 @@
     return to.r;
   }
 
+  /** Too small to use: all of it is a handle, and a click comes closer. */
+  const tiny = (r: Rect) => r.w < 110 || r.h < head() + 34;
   const outside = (e: PointerEvent) => {
     const r = box.getBoundingClientRect();
     return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
@@ -253,12 +262,20 @@
         active = id;
         const r = lined(wall.pulled(start, sides, dx, dy), others, sides, now);
         hold = wall.put(from, { [id]: r });
-        if (sides === wall.ALL) return;
+        const at = { x: now.clientX, y: now.clientY };
+        if (sides === wall.ALL) {
+          // Said before it joins a place or leaves one.
+          const [was, to] = [from, hold].map((f) => f.areas.find((a) => a.has.includes(id)));
+          into = to && to.id !== was?.id ? to.id : "";
+          chip = to?.id === was?.id ? null : { ...at, text: to ? `Joins ${to.name || "this place"}` : `Leaves ${was!.name || "this place"}` };
+          return;
+        }
         const sheet = shown(byId.get(id)!);
         const called = formOf(sheet)?.sizes?.[sizeOf(sheet, r.w * view.zoom, r.h * view.zoom)]?.[0];
-        chip = { x: now.clientX, y: now.clientY, text: called ?? `${r.w} by ${r.h}` };
+        chip = { ...at, text: called ?? `${r.w} by ${r.h}` };
       },
       (moved, ok) => {
+        if (!moved && ok && tiny(rects[id] ?? start)) go(wall.centred(wall.zoomed(view, 1, [e.clientX - box.getBoundingClientRect().x, e.clientY - box.getBoundingClientRect().y]), wall.extent(base), room));
         if (moved && ok && hold) commit(`${sides === wall.ALL ? "Moving" : "Sizing"} ${name(id)}`, hold);
         else hold = null;
       },
@@ -290,6 +307,7 @@
     const on = e.target as Element;
     if (e.button === 1 || (!e.button && !placing && (on === box || on === layer))) {
       const from = view;
+      quiet = true;
       box.focus({ preventScroll: true });
       pans = true;
       e.preventDefault();
@@ -308,6 +326,7 @@
       const side = on.closest<HTMLElement>("[data-side]")?.dataset.side;
       const grip = on.closest<HTMLElement>("[data-drag]");
       if (id && side) pullSheet(e, id, SIDES[side]!);
+      else if (id && on.matches(".whole")) pullSheet(e, id, wall.ALL);
       else if (id && grip?.dataset.drag === `leaf:${id}` && !on.closest("button")) {
         // The keys go on from here, but the ring waits for them.
         quiet = true;
@@ -329,6 +348,21 @@
     const id = (e.target as Element).closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
     const p = id && base.at[id];
     if (p && Object.values(base.at).some((o) => o.z > p.z && !wall.apart(o, p, 0))) commit("", { ...base, at: { ...base.at, [id]: { ...p, z: wall.top(base.at) + 1 } } });
+  }
+
+  /** A double click where nothing lies begins a note there. */
+  function ondblclick(e: MouseEvent) {
+    if (e.target !== box && e.target !== layer && !(e.target as Element).matches(".area, .empty")) return;
+    const { x, y } = point(e);
+    const sheet = { id: uid(), form: "here" };
+    const l = leaf(sheet);
+    here.set(sheet.id, new Writing(null, { text: "" }));
+    const at = { x: Math.round(x - 20), y: Math.round(y - 20), w: 400, h: 340 };
+    changePage("Writing on the wall", (p) => {
+      p.root = bestSpot(p.root, l, [W, H], undefined, least);
+      (p.data ??= {}).free = wall.put(base, { [l.id]: at }) as unknown as Json;
+    });
+    go(wall.shows(view.zoom < 0.8 ? wall.zoomed(view, 1, [e.clientX - box.getBoundingClientRect().x, e.clientY - box.getBoundingClientRect().y]) : view, at, room));
   }
 
   // ---------------------------------------------------------------- places with a name
@@ -508,6 +542,7 @@
   style:background-position="{-view.x * view.zoom}px {-view.y * view.zoom}px"
   {onpointerdown}
   {onclick}
+  {ondblclick}
   {onkeydown}
   {onfocusin}
   onfocusout={settle}
@@ -520,7 +555,7 @@
     {#each free.areas as a (a.id)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
-        class={["area", { active: active === a.id || a.id === "new" }]}
+        class={["area", { active: active === a.id || a.id === "new", into: into === a.id }]}
         style:transform="translate({a.x * drawn}px, {a.y * drawn}px)" style:width="{a.w * drawn}px" style:height="{a.h * drawn}px"
         onpointerdown={(e) => !placing && pullArea(e, a)}
       >
@@ -555,6 +590,7 @@
       {#if rects[l.id]}
         <Sheet leaf={l} at={rects[l.id]!}>
           {#each Object.keys(SIDES) as side (side)}<i class="side {side}" data-side={side}></i>{/each}
+          {#if tiny(rects[l.id]!)}<span class="whole" title="{name(l.id)}. Click to come closer">{rects[l.id]!.w > 40 ? name(l.id) : ""}</span>{/if}
         </Sheet>
       {/if}
     {/each}
@@ -585,7 +621,7 @@
 <style>
   .stage { position: relative; overflow: clip; min-height: 0; background: var(--wall) radial-gradient(color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1.2px); cursor: grab; touch-action: none; }
   .stage:focus-visible { outline-offset: -3px; }
-  .quiet :global([data-drag]:focus-visible) { outline: none; }
+  .quiet:focus-visible, .quiet :global([data-drag]:focus-visible) { outline: none; }
   .pans, .pans :global(*) { cursor: grabbing; }
   .placing, .placing :global(*) { cursor: crosshair !important; }
   .empty { position: absolute; inset: 0; overflow: auto; cursor: default; }
@@ -594,6 +630,7 @@
 
   .area { position: absolute; left: 0; top: 0; z-index: 0; border-radius: 0 6px 6px; background: color-mix(in srgb, var(--blue) 7%, var(--wall)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--blue) 45%, var(--wall)); touch-action: none; }
   .active { background: color-mix(in srgb, var(--blue) 12%, var(--wall)); box-shadow: inset 0 0 0 2.5px var(--blue); }
+  .into { box-shadow: inset 0 0 0 5px var(--blue); }
   .tab { position: absolute; left: 0; top: 0; z-index: 9000; display: flex; align-items: center; height: 1.4em; border-radius: 6px 6px 0 0; background: var(--blue); color: var(--bg); }
   .name, .tab input { min-width: 0; height: 100%; padding: 0 .5em; font: 900 1em/1.2 Head, "Arial Narrow", sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .name { flex: 0 1 auto; cursor: grab; touch-action: none; }
@@ -603,6 +640,9 @@
   .tab .tool { width: 28px; height: 28px; margin-right: 4px; opacity: 0; }
   .tab:is(:hover, :focus-within) .tool { opacity: 1; }
 
+  .whole { position: absolute; inset: 0; padding: 4px 6px; overflow: hidden; font: 650 12.5px/14px var(--face); font-stretch: 75%; cursor: grab; touch-action: none; user-select: none; }
+  .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; }
+  .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
   .side { position: absolute; touch-action: none; }
   .top { top: 0; left: 0; right: 0; height: 5px; cursor: ns-resize; }
   .bottom { bottom: 0; left: 0; right: 0; height: 6px; cursor: ns-resize; }

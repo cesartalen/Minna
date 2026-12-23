@@ -55,7 +55,6 @@ test("the wall begins as the tidy page, floated apart", () => {
   assert.equal(at.a.x, GAP);
   assert.equal(at.b.x + at.b.w, 1000 - GAP);
   assert.equal(at.a.h, 700 - 2 * GAP);
-  assert.ok(wall.first(leaf("a"), [1600, 900]).a.w < 800, "one alone does not fill the wall");
   assert.deepEqual(wall.first(null, [1000, 700]), {});
 });
 
@@ -93,7 +92,9 @@ test("a frame always shows around what is in it", () => {
   assert.deepEqual(rect(f.areas[0]), { x: -MARGIN, y: -MARGIN, w: 700 + 2 * MARGIN, h: 260 + 2 * MARGIN });
   f = wall.sizeArea(f, "k", 10, 10);
   assert.equal(f.areas[0].w, 700 + 2 * MARGIN);
-  assert.deepEqual(wall.frame(f, "l", { x: -50, y: -50, w: 900, h: 900 }).areas[1].has, [], "one that has an area keeps it");
+  f = wall.put(wall.frame(f, "l", { x: 390, y: 50, w: 340, h: 240 }), {});
+  assert.deepEqual(f.areas.map((a) => a.has), [["a"], ["b"]], "what a new frame is pulled around belongs to it");
+  assert.deepEqual(wall.put(f, { a: place(420, 70) }).areas.map((a) => a.has), [["a"], ["b"]], "still in its own, though another lies on top");
 });
 
 test("what is put down lies on top, and what is gone is forgotten", () => {
