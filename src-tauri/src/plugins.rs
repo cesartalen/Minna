@@ -16,7 +16,8 @@ use std::{
 };
 
 /// Come with the app and are on until somebody turns them off. Their code is in the page, so they have no `url`.
-const BUNDLED: [(&str, &str); 1] = [("flashcards", "Flashcards")];
+/// `build.rs` lists what is in `src/plugins`.
+const BUNDLED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 const API: i64 = 1;
 const MOST_BYTES: u64 = 5_000_000;
 const MOST_FILES: usize = 1000;
@@ -516,7 +517,11 @@ mod tests {
     fn bundled_ones_are_on_until_turned_off() {
         let bench = Bench::new("bundled");
         let core = bench.open();
-        let (db, root, id) = (&core.db, &core.root, BUNDLED[0].0);
+        // None until the first one is in `src/plugins`.
+        let Some((id, _)) = BUNDLED.first() else {
+            return;
+        };
+        let (db, root) = (&core.db, &core.root);
         assert_eq!(list(db, root).unwrap()[0].state, "on");
         assert_eq!(deny(db, root, id).unwrap().state, "off");
         assert_eq!(list(db, root).unwrap()[0].state, "off");

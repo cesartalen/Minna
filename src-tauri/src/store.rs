@@ -230,7 +230,10 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         return Err(fail(Code::Running, "another Minna has this folder open"));
     }
     fs::write(dir.join("folder"), root.to_string_lossy().as_bytes())?;
-    folder::welcome(&root)?;
+    if let Err(e) = folder::welcome(&root) {
+        // The text for agents is no reason to keep somebody from their notes.
+        eprintln!("the text for agents: {}", e.message);
+    }
     let (db, repaired) = repair::open(&dir)?;
     let mut core = Core {
         root,
@@ -285,7 +288,8 @@ pub fn parts(db: &Connection) -> R<Parts> {
         .optional()?;
     let mut top: Vec<String> = vec![];
     let mut query = db.prepare_cached(
-        "SELECT DISTINCT substr(path, 1, instr(path,'/')-1) FROM note WHERE gone=0 AND instr(path,'/')>1 AND path NOT LIKE '.%'",
+        "SELECT DISTINCT CASE instr(path,'/') WHEN 0 THEN '' ELSE substr(path, 1, instr(path,'/')-1) END
+         FROM note WHERE gone=0 AND path NOT LIKE '.%' AND key NOT IN ('agents.md','claude.md')",
     )?;
     for name in query.query_map([], |r| r.get::<_, String>(0))? {
         top.push(name?);

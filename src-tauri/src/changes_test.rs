@@ -612,3 +612,30 @@ fn history_of_a_note() {
         Code::Missing
     );
 }
+
+#[test]
+fn an_id_from_before_two_changes_were_joined() {
+    let text = "A line that is long enough to be counted.\n\nAnother line that is long enough.\n";
+    let (b, mut core) = bench("joined", &[("a.md", text)]);
+    b.write("new/b.md", format!("---\ngist: g\n---\n{text}"));
+    core.look_now().unwrap();
+    let early = list(&core)[0].id.clone();
+    b.take_out("a.md");
+    core.look_now().unwrap();
+    let all = list(&core);
+    assert_eq!((all.len(), all[0].kind), (1, Did::Moved));
+    let mut ids = vec![early, all[0].id.clone()];
+    // Whichever of them is left, both lead to it, once.
+    ids.extend(
+        core.db
+            .prepare("SELECT id FROM version WHERE author='outside'")
+            .unwrap()
+            .query_map([], |r| r.get::<_, i64>(0))
+            .unwrap()
+            .map(|id| id.unwrap().to_string()),
+    );
+    let r = undo(&mut core, &ids).unwrap();
+    assert_eq!((r.done.len(), r.refused.len()), (1, 0));
+    assert_eq!(b.read("a.md").as_deref(), Some(text));
+    assert!(b.read("new/b.md").is_none());
+}

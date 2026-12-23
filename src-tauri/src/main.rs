@@ -223,6 +223,7 @@ fn main() {
             commands::open_folder,
             commands::read,
             commands::pictures,
+            commands::save_picture,
             commands::questions,
             commands::index,
             commands::gather,

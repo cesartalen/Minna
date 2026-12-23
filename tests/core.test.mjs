@@ -73,7 +73,7 @@ async function open(data, args = []) {
   return { page, call, begin, until, close, began, ended };
 }
 
-test("notes, others, undo, pictures, plugins and a second start", { timeout: 120_000 }, async () => {
+test("notes, others, undo, pictures, plugins and a second start", { timeout: 120_000 }, async (t) => {
   const data = fresh("data");
   const notes = join(data, "my notes");
   put(join(notes, "The house/Boiler.md"), "# Boiler\nLow pressure, code E4.\n\nQ: What is E4?\nA: Low pressure.\n![tides](drawings/t.svg)\n");
@@ -92,6 +92,21 @@ test("notes, others, undo, pictures, plugins and a second start", { timeout: 120
     assert.match(boiler.text, /^# Boiler/);
     assert.equal((await call("questions"))[0].front, "What is E4?");
     assert.match((await call("pictures", { of: [{ note: boiler.id, link: "drawings/t.svg" }] }))[0], /^data:image\/svg/);
+
+    // A picture goes as it is, not as a list of numbers.
+    const paste = (first) =>
+      page.evaluate(async ([note, first]) => {
+        const bytes = new Uint8Array(9_000_000);
+        bytes.set(first);
+        const at = performance.now();
+        const link = await window.__TAURI_INTERNALS__.invoke("save_picture", bytes, { headers: { note: encodeURIComponent(note) } }).catch((e) => e.code);
+        return [link, performance.now() - at];
+      }, [boiler.id, first]);
+    const [link, took] = await paste([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    assert.match(link, /^pictures\/\d{4}-\d\d-\d\d\.png$/);
+    t.diagnostic(`a picture of 9 MB: ${Math.round(took)} ms`);
+    assert.equal(readFileSync(join(notes, "The house", link)).length, 9_000_000);
+    assert.equal((await paste([1, 2, 3]))[0], "name");
 
     const made = await call("create", { folder: "inbox", text: "# Tea\nSee [[Boiler]].\n" });
     assert.ok(made.ok && made.seq);

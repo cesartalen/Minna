@@ -369,11 +369,13 @@ impl Core {
             None => self.earlier_of(note)?,
         };
         let moved = live.filter(|b| key(&b.path) != new_key);
-        // A kept text goes with its note. A new note with that name has nothing to do with it.
-        if let Some(kept) = moved.and_then(|b| self.told.remove(&key(&b.path))) {
-            self.told.insert(new_key.clone(), kept);
-        } else if live.is_none() && !to.gone {
+        // A kept text goes with its note. Another note that gets that name has nothing to do with it.
+        let kept = moved.and_then(|b| self.told.remove(&key(&b.path)));
+        if moved.is_some() || (live.is_none() && !to.gone) {
             self.told.remove(&new_key);
+        }
+        if let Some(kept) = kept {
+            self.told.insert(new_key.clone(), kept);
         }
         if to.gone {
             self.earlier.retain(|_, owner| *owner != note);
@@ -799,7 +801,7 @@ impl Core {
     }
 
     /// The path with its folder made, and written as the disk writes it: "the HOUSE/x" when "The house" is there.
-    fn real_path(&self, path: &str) -> R<String> {
+    pub(crate) fn real_path(&self, path: &str) -> R<String> {
         let full = names::inside(&self.root, path)?;
         let (Some(parent), Some(name)) = (full.parent(), path.rsplit('/').next()) else {
             return Err(fail(Code::Name, format!("no name: {path:?}")));

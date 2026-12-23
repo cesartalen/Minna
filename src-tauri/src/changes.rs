@@ -420,15 +420,22 @@ pub fn undo(core: &mut Core, changes: &[String]) -> R<Undone> {
     core.look_now()?;
     let mut ids: Vec<(i64, i64)> = vec![];
     for change in changes {
-        let newest = change.parse::<i64>().ok().map(|c| {
-            core.db
-                .prepare_cached("SELECT max(id) FROM version WHERE change=? AND author<>'found'")?
-                .query_row([c], |r| r.get::<_, Option<i64>>(0))
-                .map(|newest| newest.map(|n| (n, c)))
-        });
-        match newest.transpose()?.flatten() {
-            Some(found) => ids.push(found),
-            None => return Err(missing("change")),
+        // A look may join two changes, when a note turns out to have been moved and edited. Then the id the page has is
+        // still that of a version.
+        let found: Option<(Option<i64>, Option<i64>)> = match change.parse::<i64>() {
+            Ok(id) => core
+                .db
+                .prepare_cached(
+                    "SELECT max(id),change FROM version WHERE author<>'found' AND change=ifnull(
+                       (SELECT change FROM version WHERE change=?1 LIMIT 1),(SELECT change FROM version WHERE id=?1))",
+                )?
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?,
+            Err(_) => None,
+        };
+        match found {
+            Some((Some(newest), Some(change))) => ids.push((newest, change)),
+            _ => return Err(missing("change")),
         }
     }
     ids.sort_unstable();

@@ -611,3 +611,89 @@ fn a_refused_text_survives_a_rename_and_an_undo() {
     assert_eq!(kept(&core), [""; 0]);
     core.check_all();
 }
+
+#[test]
+fn pictures_are_saved_beside_the_note() {
+    let bench = Bench::new("save-picture");
+    bench.write("The house/A.md", "a");
+    bench.write("top.md", "t");
+    bench.write("x/c.md", "c");
+    let mut core = bench.ready();
+    let at = 1_766_400_000_000;
+    core.test.clock = Some(at);
+    let day = store::day(&core.db, at / 1000).unwrap();
+    let png = b"\x89PNG\r\n\x1a\nabc";
+    let on_disk = |path: &str| std::fs::read(bench.root().join(path)).unwrap();
+
+    // Never in the place of another, whoever made it. The note's name in any capitals.
+    assert_eq!(
+        core.save_picture("the HOUSE/a", png).unwrap(),
+        format!("pictures/{day}.png")
+    );
+    bench.write(&format!("The house/pictures/{day}-2.png"), "theirs");
+    let link = core.save_picture("The house/A", png).unwrap();
+    assert_eq!(link, format!("pictures/{day}-3.png"));
+    assert_eq!(on_disk(&format!("The house/{link}")), png);
+    assert_eq!(
+        on_disk(&format!("The house/pictures/{day}-2.png")),
+        b"theirs"
+    );
+    assert_eq!(
+        core.save_picture("top", b"GIF89a..").unwrap(),
+        format!("pictures/{day}.gif")
+    );
+    assert!(
+        core.save_picture("top", b"\xff\xd8\xff\xe0")
+            .unwrap()
+            .ends_with(".jpg")
+    );
+    assert!(
+        core.save_picture("top", b"RIFF\x01\x02\x03\x04WEBPVP8 ")
+            .unwrap()
+            .ends_with(".webp")
+    );
+    assert!(
+        files::picture(&core.root, "The house/A", &link)
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+
+    // The link follows when the note moves.
+    let head = core.head_of("The house/A");
+    core.write("The house/A", head, &format!("![]({link})"))
+        .unwrap();
+    core.rename("The house/A", "z/B").unwrap();
+    let text = core.text("z/B");
+    let moved = format::parse("z/B", &text, "").note.picture.unwrap().link;
+    assert!(
+        files::picture(&core.root, "z/B", &moved).is_some(),
+        "{text}"
+    );
+
+    let mut code = |note: &str, bytes: &[u8]| core.save_picture(note, bytes).unwrap_err().code;
+    for bad in [
+        &b""[..],
+        b"<svg>",
+        b"MZ",
+        b"\x89PNG",
+        b"RIFFxxxxWAVE",
+        b"x\x89PNG\r\n\x1a\n",
+    ] {
+        assert_eq!(code("top", bad), Code::Name);
+    }
+    let mut big = png.to_vec();
+    big.resize((10 << 20) + 1, 0);
+    assert_eq!(code("top", &big), Code::Big);
+    assert_eq!(code("nobody", png), Code::Missing);
+    assert_eq!(code("../top", png), Code::Missing);
+    assert_eq!(code(".minna/AGENTS", png), Code::Name);
+
+    // `pictures` that leads out of the folder, or somewhere else in it.
+    let out = bench.base.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    bench.junction("x/pictures", &out);
+    assert_eq!(code("x/c", png), Code::Name);
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    let tmp = std::fs::read_dir(bench.root().join(".minna/tmp")).unwrap();
+    assert_eq!(tmp.count(), 0, "nothing is left behind");
+}

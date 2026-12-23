@@ -15,7 +15,7 @@ use std::{
 
 /// A larger text is listed but not read.
 pub const LIMIT: u64 = 4 << 20;
-const PICTURE_LIMIT: u64 = 10 << 20;
+pub const PICTURE_LIMIT: u64 = 10 << 20;
 
 /// Nanoseconds since 1970.
 pub fn nanos(time: SystemTime) -> i64 {
@@ -407,6 +407,31 @@ pub fn picture(root: &Path, note: &str, link: &str) -> Option<String> {
         Some(bytes)
     })?;
     Some(format!("data:image/{kind};base64,{}", base64(&bytes)))
+}
+
+/// What a picture really is, by its first bytes: the ending for its name. None: not one we save.
+pub fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some("png"),
+        [0xff, 0xd8, 0xff, ..] => Some("jpg"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("gif"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some("webp"),
+        _ => None,
+    }
 }
 
 /// A link as seen from a folder, as a path from the top. None if it leads out.

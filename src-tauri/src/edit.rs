@@ -11,6 +11,7 @@ use crate::{
     types::{Code, Note, Part, Problem, Question, R, Renamed, Saved, Text, Unsaved, fail},
 };
 use rusqlite::{Connection, OptionalExtension};
+use std::path::Path;
 
 impl Core {
     fn row(&self, id: &str) -> Option<&Row> {
@@ -209,6 +210,69 @@ impl Core {
             }
         }
         Err(fail(Code::Taken, "too many notes with this name").about(&at(1)))
+    }
+
+    /// A pasted or dropped picture, in `pictures/` beside the note. Gives the link to put in the text.
+    pub fn save_picture(&mut self, note: &str, bytes: &[u8]) -> R<String> {
+        self.here()?;
+        if bytes.len() as u64 > files::PICTURE_LIMIT {
+            return Err(fail(Code::Big, "a picture may be 10 MB").about(note));
+        }
+        let ending = files::picture_kind(bytes);
+        let ending =
+            ending.ok_or_else(|| fail(Code::Name, "not a png, jpg, gif or webp").about(note))?;
+        let path = self.known(note)?.path;
+        if names::own(&path) {
+            return Err(fail(Code::Name, "this note is Minna's own").about(note));
+        }
+        let folder = path
+            .rsplit_once('/')
+            .map_or(String::new(), |p| format!("{}/", p.0));
+        let day = store::day(&self.db, self.now() / 1000)?;
+        // No kept text has row 0, so what a stop leaves behind is removed at the next start.
+        let tmp = names::inside(&self.root, ".minna/tmp/0.new.tmp")?;
+        files::write_flushed(&tmp, bytes)?;
+        let result = self.place_picture(&tmp, &folder, &day, ending);
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result.map_err(|e| e.about(note))
+    }
+
+    fn place_picture(&self, tmp: &Path, folder: &str, day: &str, ending: &str) -> R<String> {
+        for n in 1..10_000 {
+            let last = if n > 1 {
+                format!("-{n}")
+            } else {
+                String::new()
+            };
+            let path = self.real_path(&format!("{folder}pictures/{day}{last}.{ending}"))?;
+            // `pictures` may be a link to another place in the folder. Then it is not beside the note.
+            let link = match path.get(folder.len()..) {
+                Some(link)
+                    if key(&path).starts_with(&key(folder)) && link.matches('/').count() == 1 =>
+                {
+                    link
+                }
+                _ => {
+                    return Err(fail(
+                        Code::Name,
+                        "the folder for pictures is somewhere else",
+                    ));
+                }
+            };
+            let to = names::inside(&self.root, &path)?;
+            if to.exists() {
+                continue;
+            }
+            match files::patiently(|| files::move_new(tmp, &to)) {
+                Ok(()) => return Ok(link.to_string()),
+                // Somebody else was first.
+                Err(_) if to.exists() => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(fail(Code::Taken, "too many pictures from one day"))
     }
 
     /// The person said no to a text that was kept.

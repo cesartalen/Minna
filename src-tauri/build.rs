@@ -11,6 +11,7 @@ const COMMANDS: &[&str] = &[
     "open_folder",
     "read",
     "pictures",
+    "save_picture",
     "questions",
     "index",
     "gather",

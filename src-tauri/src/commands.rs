@@ -18,7 +18,10 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{State, WebviewWindow, ipc::Channel};
+use tauri::{
+    State, WebviewWindow,
+    ipc::{Channel, InvokeBody, Request},
+};
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "event", content = "value", rename_all = "lowercase")]
@@ -358,6 +361,23 @@ pub fn pictures(app: Now, of: Vec<Of>) -> R<Vec<Option<String>>> {
     };
     let picture = |of: &Of| files::picture(&folder.root, &of.note, &of.link);
     Ok(of.iter().map(picture).collect())
+}
+
+/// The body is the picture itself, since a list of numbers takes seconds for a big one, and the header `note` the note's id
+/// as `encodeURIComponent` writes it.
+#[tauri::command(async)]
+pub fn save_picture(app: Now, request: Request<'_>) -> R<String> {
+    let note = request.headers().get("note").and_then(|n| n.to_str().ok());
+    let note = files::unescape(note.ok_or_else(|| fail(Code::Missing, "no note"))?);
+    let save = |bytes: &[u8]| {
+        let saved = app.change(|c| Ok((c.save_picture(&note, bytes)?, By::App)));
+        saved.map(|s| s.0)
+    };
+    match request.body() {
+        InvokeBody::Raw(bytes) => save(bytes),
+        // What Tauri makes of it when its quick way is closed.
+        InvokeBody::Json(list) => save(&Vec::<u8>::deserialize(list)?),
+    }
 }
 
 #[tauri::command(async)]
