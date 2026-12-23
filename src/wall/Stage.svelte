@@ -64,7 +64,10 @@
     return new Set(pick?.only ? all.filter(none).map((l) => l.id) : []);
   });
 
+  /** What was pulled lies there already, and need not glide. */
+  let lies = false;
   const commit = (what: string, to: Free) => {
+    if (hold) lies = true;
     changePage(what, (p) => void ((p.data ??= {}).free = to as unknown as Json));
     hold = null;
   };
@@ -103,7 +106,8 @@
   let was: Free | undefined;
   $effect.pre(() => {
     const now = base;
-    if (was && was !== now) {
+    if (lies) lies = false;
+    else if (was && was !== now) {
       settles = true;
       const timer = setTimeout(() => (settles = false), 350);
       was = now;
@@ -198,6 +202,11 @@
   const tiny = (id: string) => {
     const { w, h } = rects[id]!;
     return !shut.has(id) && (drawn < 0.75 ? w < 190 || h < 140 : w < 110 || h < head() + 34);
+  };
+  /** So far outside the window that it can wait. */
+  const away = (id: string) => {
+    const { x, y, w, h } = look.window;
+    return !!free.at[id] && wall.apart(free.at[id]!, { x, y, w, h }, 160 / view.zoom);
   };
   /** Its name, as large as it can be there: from afar the wall reads as a map of names. */
   const called = ({ w, h }: Rect, name: string) => {
@@ -608,7 +617,7 @@
     {/each}
     {#each all as l (l.id)}
       {#if rects[l.id]}
-        <Sheet leaf={l} at={rects[l.id]!}>
+        <Sheet leaf={l} at={rects[l.id]!} unseen={tiny(l.id) || away(l.id)}>
           {#each Object.keys(SIDES) as side (side)}<i class="side {side}" data-side={side}></i>{/each}
           {#if tiny(l.id)}
             {const { w, h } = $derived(rects[l.id]!)}
@@ -666,7 +675,7 @@
   .tab .tool:hover { opacity: 1; background: #ffffff30; }
 
   .whole { position: absolute; inset: 0; padding: .28em .4em; overflow: hidden; font: 900 12px/1.02 Head, "Arial Narrow", sans-serif; overflow-wrap: anywhere; cursor: grab; touch-action: none; user-select: none; }
-  .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; }
+  .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; content-visibility: hidden; }
   .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
   .side { position: absolute; touch-action: none; }
   .top { top: 0; left: 0; right: 0; height: 5px; cursor: ns-resize; }
