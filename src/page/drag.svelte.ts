@@ -206,10 +206,12 @@ function begin(what: string, cancel: () => void) {
       drag.held = null;
       if (whole && app.pick === whole && !(ok && now?.drop)) app.pick = pick;
       void unmount(card);
-      // The press that began the drag must not also open what it began on.
+      // The press that began the drag must not also open what it began on. The next press may.
       const swallow = (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); };
       addEventListener("click", swallow, { capture: true, once: true });
-      setTimeout(() => removeEventListener("click", swallow, true), 60);
+      const free = () => removeEventListener("click", swallow, true);
+      addEventListener("pointerdown", free, { capture: true, once: true });
+      setTimeout(free, 60);
       if (ok) now?.drop?.();
     },
   };
