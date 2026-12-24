@@ -521,3 +521,40 @@ fn a_text_that_has_to_wait_for_its_turn_is_kept_at_once() {
     });
     assert_eq!(kept(), []);
 }
+
+#[cfg(windows)]
+#[test]
+fn a_note_waits_no_longer_for_six_that_never_open_than_for_one() {
+    let bench = Bench::new("six");
+    let names = ["s1", "s2", "s3", "s4", "s5", "s6", "well"];
+    for name in names {
+        bench.write(&format!("{name}.md"), name);
+    }
+    let page = Page::open(&bench);
+    let folder = page.app.folder().unwrap().unwrap();
+    let heads = names.map(|n| folder.core().unwrap().head_of(n));
+    let stuck = |n: &&str| crate::notes::tests::Stuck::new(&bench.root().join(format!("{n}.md")));
+    let _stuck: Vec<_> = names[..6].iter().map(stuck).collect();
+    let start = Instant::now();
+    let saves: Vec<_> = (0..7)
+        .map(|i| {
+            // The healthy one comes last.
+            thread::sleep(Duration::from_millis(if i == 6 { 200 } else { 0 }));
+            answer(&page, move |app| {
+                let saved = app.typed(Some(names[i]), "typed", |c| {
+                    c.write(names[i], heads[i], "typed")
+                });
+                (saved, Instant::now())
+            })
+        })
+        .collect();
+    let mut saves: Vec<_> = saves.into_iter().map(|s| s()).collect();
+    let (well, at) = saves.pop().unwrap();
+    assert!(well.unwrap().ok);
+    let took = at - start;
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    for (saved, _) in saves {
+        assert_eq!(saved.unwrap_err().code, Code::Busy);
+    }
+    assert_eq!(edit::unsaved(&folder.reader().db).unwrap().len(), 6);
+}
