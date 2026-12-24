@@ -93,7 +93,7 @@ impl Core {
         let content = encoding::encode(text, how);
         fits(content.len()).map_err(|e| e.about(id))?;
         // The page's own text, which was on its way when it was told to try again.
-        let own = self.page.followed.get(&row.id) == Some(&(base, head));
+        let own = self.page.is_own(row.id, base, head);
         let base = if own { head } else { base };
         if head != base || row.head == 0 {
             self.hold(&row.path, Some(&now.content), &content, true)?;
