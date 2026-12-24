@@ -70,6 +70,90 @@ export function depthIn(list: number[], { type, pre, text }: Block) {
   return list.length ? Math.min(list.length - 1, DEEPEST) : undefined;
 }
 
+// ------------------------------------------------------------------ the steps of a list
+
+const indent = (b: Block) => /^[ \t]*/.exec(b.type === "p" ? b.pre + b.text : b.pre)![0];
+/** How far in the words of an item begin, box and all, which is where others look for what belongs to it. */
+function inside({ pre }: Block) {
+  const [, before, sign, space] = ITEM.exec(pre)!;
+  const n = width(space!);
+  return width(before!) + sign!.length + (n > 0 && n < 5 ? n : 1);
+}
+/** Reads a list from the top, as it is shown here and as every other program reads it. */
+function reader(blocks: Block[] = [], list: number[] = [], open: number[] = []) {
+  const read = (b: Block) => {
+    const depth = depthIn(list, b);
+    const w = width(indent(b));
+    if (depth === undefined) return void (open.length = 0), { depth, alike: true };
+    const was = open.length;
+    while (open.length && w < open.at(-1)!) open.pop();
+    const alike = w - (open.at(-1) ?? 0) < 4 && (b.type === "li" ? Math.min(open.length, DEEPEST) === depth : was === open.length);
+    if (b.type === "li") open.push(inside(b));
+    return { depth, alike };
+  };
+  blocks.forEach(read);
+  return { read, open, list, state: () => JSON.stringify([list, open]), copy: () => reader([], [...list], [...open]) };
+}
+/** An item with this depth, in line with those above it, and its other lines with it. A step is four spaces, which holds below any sign. */
+export function placed(b: Block, depth: number, above: Block[]): Block {
+  const near = above.findLast((x) => (x.type === "li" ? x.depth! <= depth : x.depth === undefined));
+  const parent = near?.type === "li" && near.depth! < depth;
+  const at = near?.type !== "li" ? "" : indent(near) + (parent ? " ".repeat(Math.max(4, inside(near) - width(indent(near)))) : "");
+  const next: Block = { ...b, depth, pre: at + b.pre.trimStart(), fresh: true };
+  if (parent) next.pre = next.pre.replace(/\d+/, "1");
+  if (at !== indent(b)) next.text = b.text.replace(new RegExp(`\\n[ \\t]{0,${inside(b)}}`, "g"), `\n${" ".repeat(inside(next))}`);
+  return next;
+}
+/**
+ * `some` as they can stand instead of `count` blocks at `i`, and after them those below that have to move, since what they
+ * belonged to has. What others read wrongly already is left as it is.
+ */
+export function settled(blocks: Block[], i: number, count: number, some: Block[]): Block[] {
+  let start = i;
+  while (blocks[start - 1] && (blocks[start - 1]!.depth !== undefined || isEmpty(blocks[start - 1]!))) start--;
+  const above = blocks.slice(start, i);
+  // An empty paragraph parts a list here, but is not in the file.
+  const [was, now, saved] = [reader(above), reader(above), reader(above.filter((b) => !isEmpty(b)))];
+  const wrong = new Set<string>();
+  for (const b of blocks.slice(i, i + count)) if (!was.read(b).alike) wrong.add(indent(b));
+  const out: Block[] = [];
+  const put = (b: Block, want?: number, free = false) => {
+    const { depth, alike } = now.copy().read(b);
+    const right = want ?? depth;
+    if (b.type === "li" && (depth !== right || saved.copy().read(b).depth !== right || !(alike || free))) b = placed(b, right!, [...blocks.slice(0, start), ...above, ...out]);
+    else if (b.pre && depth !== undefined && !alike && !free) b = { ...b, pre: " ".repeat(now.open.at(-1) ?? 0) };
+    if (!isEmpty(b)) saved.read(b);
+    out.push(now.read(b).depth === b.depth ? b : { ...b, depth });
+  };
+  const came: { at: number; now: number }[] = []; // what came beside each other stays so
+  for (const b of some) {
+    const at = width(indent(b));
+    while (came.length && came.at(-1)!.at > at) came.pop();
+    const near = came.at(-1)?.at === at ? came.at(-1)!.now : undefined;
+    const beside = [...above, ...out].some((x) => x.type === "li" && indent(x) === indent(b));
+    put(b, near, beside || wrong.has(indent(b)));
+    if (b.type !== "li") came.length = 0;
+    else if (near === undefined) came.push({ at, now: out.at(-1)!.depth! });
+  }
+  let last = out.length;
+  const levels: { was: number; now: number }[] = [];
+  for (let k = i + count; blocks[k]?.depth !== undefined && (was.state() !== now.state() || saved.state() !== now.state()); k++) {
+    const b = blocks[k]!;
+    const { depth, alike } = was.read(b);
+    let want: number | undefined;
+    if (b.type === "li") {
+      while (levels.length && levels.at(-1)!.was > depth!) levels.pop();
+      const near = levels.at(-1);
+      const deepest = Math.min(now.list.length, DEEPEST);
+      want = near?.was === depth ? near!.now : Math.min(near ? near.now + depth! - near.was : depth!, deepest);
+      if (near?.was !== depth) levels.push({ was: depth!, now: want });
+    }
+    put(b, want, !alike);
+    if (out.at(-1) !== b) last = out.length;
+  }
+  return out.slice(0, last);
+}
+
 // ------------------------------------------------------------------ files and blocks
 
 export function parse(src: string): File {
@@ -216,7 +300,9 @@ export function stringify({ front, blocks, end, eol }: File) {
     const breaks = b.sep.split("\n").length - 1;
     // Only right after its question is it an answer.
     const answers = (b.fresh || next.fresh) && b.type === "p" && next.type === "p" && /(^|\n)Q: .*$/.test(b.text) && /^A: /.test(next.text);
-    out += answers ? eol : breaks > 1 || (breaks && apart(b, next)) ? b.sep : b.type === "li" && next.type === "li" ? eol : eol + eol;
+    // An empty item, or one that begins at another number than 1, would be part of the words above it.
+    const quiet = (b.fresh || next.fresh) && next.type === "li" && b.text.trim() && (b.type === "p" || (b.type === "li" && next.depth! > b.depth!)) && (/^[ \t]*(\r?\n|$)/.test(next.text) || (next.ordered && !/^\s*1\D/.test(next.pre)));
+    out += answers ? eol : quiet && breaks < 2 ? eol + eol : breaks > 1 || (breaks && apart(b, next)) ? b.sep : b.type === "li" && next.type === "li" ? eol : eol + eol;
   });
   // A line at the very top must not be the beginning of front matter.
   if (/^---/.test(out) && FRONT.exec(front + out)![0] !== front) out = out.replace("---", "***");
@@ -250,12 +336,17 @@ function skip(s: string, i: number) {
 /** Where the mark opened before `i` ends, or -1. A scanner and no regular expression: those can take minutes on hostile text. */
 function closing(s: string, i: number, mark: string) {
   const letter = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
+  let one = false; // a single star is open in what is bold
   for (let j = i; j < s.length; ) {
-    if (!s.startsWith(mark, j)) j = skip(s, j);
-    else if (mark === "*" && s[j + 1] === "*") {
+    if (!s.startsWith(mark, j)) {
+      if (mark === "**" && s[j] === "*" && !/\s/.test((one ? s[j - 1] : s[j + 1]) ?? " ")) one = !one;
+      j = skip(s, j);
+    } else if (mark === "*" && s[j + 1] === "*") {
+      // One star ends it, and two begin what is bold.
+      if (j > i && s[j + 2] === "*" && !/\s/.test(s[j - 1]!)) return j;
       const k = s.indexOf("**", j + 2);
       j = k < 0 ? j + 2 : k + 2;
-    } else if (mark === "**" && s[j + 2] === "*") j++;
+    } else if (mark === "**" && s[j + 2] === "*" && one) [j, one] = [j + 1, false];
     else if (j > i && !/\s/.test(s[j - 1]!) && !(mark[0] === "_" && letter(s[j + mark.length]))) return j;
     else j += mark.length;
   }
@@ -289,26 +380,35 @@ export function push(out: Run[], r: Run) {
 export const PICTURE = "\ufffc";
 /** Lines after the first in a quote or a list item begin with something that is not text. */
 const goingOn: Partial<Record<Kind, RegExp>> = { quote: /^ {0,3}> ?/, li: /^[ \t]+/ };
-const newline = (kind: Kind, eol: string) => eol + (kind === "quote" ? "> " : kind === "li" ? "  " : "");
+/** `far`: where the words of the item begin. */
+const newline = (kind: Kind, eol: string, far = "  ") => eol + (kind === "quote" ? "> " : kind === "li" ? far : "");
 export type Kind = Type | "cell";
 
-export function runs(text: string, kind: Kind, eol = "\n"): Run[] {
+export function runs(text: string, kind: Kind, eol = "\n", far?: string): Run[] {
   const out: Run[] = [];
   if (kind === "code" || kind === "raw") {
     for (const t of text.split(/(\r?\n)/)) push(out, /\n/.test(t) ? { t: "\n", ...(t !== eol && { e: t }) } : { t });
     return out;
   }
-  const plain = newline(kind, eol);
+  const plain = newline(kind, eol, far);
   const inner = (s: string, marks: Omit<Run, "t">) => {
     let at = 0;
     const endless = new Set<string>(); // a mark with no end is not looked for twice
-    for (const x of s.matchAll(PIECES)) {
-      if (x.index < at) continue;
-      const [all, escaped, entity, ticks, code, picture, note, name, label, address, mark, line] = x;
+    let next = 0;
+    for (let x; (PIECES.lastIndex = next), (x = PIECES.exec(s)); next = Math.max(at, next)) {
+      let all = x[0];
+      let mark = x[10];
+      const [, escaped, entity, ticks, code, picture, note, name, label, address, , line] = x;
+      // Three stars: what ends first is innermost.
+      if (mark === "**" && s[x.index + 2] === "*" && !marks.i) {
+        const [two, one] = [closing(s, x.index + 2, "**"), closing(s, x.index + 1, "*")];
+        if (two >= 0 && one > two && closing(s.slice(0, two), x.index + 3, "*") < 0 && s[two + 2] !== "*") all = mark = "*";
+      }
+      next = x.index + all.length;
       const k = mark && (mark === "~~" ? "s" : mark.length === 2 ? "b" : "i");
       const from = x.index + all.length;
-      const to = !k || marks[k] || endless.has(mark) ? -1 : closing(s, from, mark);
-      if (k && to < 0) {
+      const to = !mark || !k || marks[k] || endless.has(mark) ? -1 : closing(s, from, mark);
+      if (mark && to < 0) {
         endless.add(mark);
         continue;
       }
@@ -320,7 +420,7 @@ export function runs(text: string, kind: Kind, eol = "\n"): Run[] {
       else if (picture) push(out, { ...marks, t: PICTURE, e: picture });
       else if (note) push(out, { ...marks, t: name || note, w: note });
       else if (label) inner(label, { ...marks, a: address! });
-      else if (k) {
+      else if (mark && k) {
         inner(s.slice(from, to), { ...marks, [k]: mark });
         at = to + mark.length;
       } else {
@@ -434,6 +534,7 @@ function fit(rs: Run[], kind: Kind) {
 const BLOCKISH = /^( {4}| {0,3}(\t|#{1,6}([ \t]|$)|>|```|~~~|[-*+][ \t]|(\+|\d+[.)])([ \t]|$)|([-*_])([ \t]*\6)*[ \t]*$|=+[ \t]*$|<[a-z!/?]|\$\$|\[[^\]]+\]:|\[[ x]\]([ \t]|$)|[-:|][-:| \t]*$))/i;
 const shield = (line: string) =>
   !BLOCKISH.test(line) ? line : /^( {4}| *\t)/.test(line) ? (line[0] === "\t" ? "&#9;" : "&#32;") + line.slice(1) : line.replace(/^( *)(\d+)?/, "$1$2\\");
+const isMore = (line: string) => STARTS.test(line) || ITEM.test(line) || /^ {0,3}(<[a-z!/?]|\[(\\.|[^\\\]])+\]:|(-+|=+)[ \t]*$)/i.test(line);
 /** A line must not become another kind of block, nor a cell end too early. */
 function guard(s: string, kind: Kind) {
   const all = (test: (b: Block, i: number) => boolean) => parse(`x\n\n${kind === "li" ? "- " : kind === "h" ? "# " : ""}${s}`).blocks.slice(1).every((b, i, some) => test(b, i) && (i === some.length - 1 || /\n\s*\n/.test(b.sep)));
@@ -449,17 +550,17 @@ const holds = (s: string) => {
 };
 const BREAK = { quote: /^\r?\n {0,3}> ?$/, li: /^\r?\n[ \t]*$/ };
 /** Runs as Markdown. It is read back to check it: escapes are added only when the text would otherwise mean something else. */
-export function inline(rs: Run[], kind: Kind, eol = "\n") {
+export function inline(rs: Run[], kind: Kind, eol = "\n", far?: string) {
   // Written once more it must be the same, or it would not be itself after the next letter.
-  for (let s = once(rs, kind, eol), i = 0; ; i++) {
-    const again = once(runs(s, kind, eol), kind, eol);
+  for (let s = once(rs, kind, eol, far), i = 0; ; i++) {
+    const again = once(runs(s, kind, eol, far), kind, eol, far);
     if (again === s || i > 3) return s;
     s = again;
   }
 }
-function once(rs: Run[], kind: Kind, eol: string) {
+function once(rs: Run[], kind: Kind, eol: string, far?: string) {
   if (kind === "code" || kind === "raw") return rs.map((r) => r.e || r.t.replace(/\n/g, eol)).join("");
-  const plain = newline(kind, eol);
+  const plain = newline(kind, eol, far);
   const fits = kind === "quote" || kind === "li" ? BREAK[kind] : /^\r?\n$/;
   rs = fit(rs, kind)
     .map((r) => (isBreak(r) && r.e && !fits.test(r.e) ? { ...r, e: undefined } : r)) // moved here from another kind of block
@@ -482,20 +583,27 @@ function once(rs: Run[], kind: Kind, eol: string) {
 }
 
 export const cells = (b: Block): (Block | Cell)[] => (b.rows ? b.rows.flatMap((r) => r.cells) : b.type === "hr" ? [] : [b]);
+export const farIn = (b: Block) => (b.type === "li" ? " ".repeat(inside(b)) : undefined);
 export const kind = (b: Block): Kind => (b.type === "table" ? "cell" : b.type);
 export function textOf(b: Block, c = 0, eol = "\n"): Run[] {
   const it = cells(b)[c];
   if (!it) return [];
   const k = kind(b);
-  if (it.live?.text !== it.text || it.live.kind !== k) it.live = { text: it.text, kind: k, rs: runs(it.text, k, eol) };
+  if (it.live?.text !== it.text || it.live.kind !== k) it.live = { text: it.text, kind: k, rs: runs(it.text, k, eol, farIn(b)) };
   return it.live.rs;
 }
 /** The block with another text in it, or in one of its cells. */
 export function withText(b: Block, c: number, some: Run[], eol = "\n"): Block {
   const k = kind(b);
   const rs = fit(some, k);
-  const text = inline(rs, k, eol);
-  const now = runs(text, k, eol);
+  let text = inline(rs, k, eol, farIn(b));
+  // Words in an item or a quote that look like a list or a heading are one to others, though not here.
+  const parts = (s: string) => s.split(k === "li" ? /(\r?\n[ \t]*)/ : /(\r?\n {0,3}> ?)/);
+  if ((k === "li" || k === "quote") && !parts(b.text).some(isMore)) {
+    const words = parts(text).map((s) => (isMore(s) ? shield(s) : s)).join("");
+    if (meaning(runs(words, k, eol), k) === meaning(runs(text, k, eol), k)) text = words; // or a mark would be a word
+  }
+  const now = runs(text, k, eol, farIn(b));
   const shown = meaning(now, k) === meaning(rs, k) ? rs : letters(now) === letters(rs) ? now : rs.map(({ t, e }) => ({ t, e }));
   const live: Live = { text, kind: k, rs: shown };
   if (b.rows) {
@@ -526,7 +634,7 @@ export function withText(b: Block, c: number, some: Run[], eol = "\n"): Block {
 export function make({ type, rs = [], level = 1, depth = 0, ordered = false, check, cells = [], eol = "\n" }: Plan): Block {
   const b: Block = { type, pre: "", text: "", post: "", sep: "" };
   if (type === "h") Object.assign(b, { level, pre: `${"#".repeat(level)} ` });
-  if (type === "li") Object.assign(b, { depth, ordered, pre: `${"  ".repeat(depth)}${ordered ? "1." : "-"} ${check === undefined ? "" : check ? "[x] " : "[ ] "}`, ...(check !== undefined && { check }) });
+  if (type === "li") Object.assign(b, { depth, ordered, pre: `${"    ".repeat(depth)}${ordered ? "1." : "-"} ${check === undefined ? "" : check ? "[x] " : "[ ] "}`, ...(check !== undefined && { check }) });
   if (type === "quote") b.pre = "> ";
   if (type === "hr") b.pre = "***";
   if (type === "code") Object.assign(b, { pre: "```" + eol, post: eol + "```" });
