@@ -16,6 +16,8 @@ const SKIPPED = /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|IFRAME|OBJECT|EMBED|SVG|MATH|H
 const INLINE = /^(A|ABBR|ACRONYM|B|BDI|BDO|BIG|CITE|CODE|DATA|DEL|DFN|EM|FONT|I|INS|KBD|LABEL|MARK|NOBR|Q|S|SAMP|SMALL|SPAN|STRIKE|STRONG|SUB|SUP|TIME|TT|U|VAR|WBR|.*:.*|SCRIPT|STYLE|TEMPLATE|NOSCRIPT|META|LINK)$/;
 /** Apart, but in the same line. */
 const BESIDE = /^(IMG|PICTURE|VIDEO|AUDIO|CANVAS|SVG|MATH|IFRAME|OBJECT|EMBED|BUTTON|INPUT|SELECT|TEXTAREA|RUBY|RB|RT|RP|.*-.*)$/i;
+/** Is what it is wherever it stands. */
+const BLOCK = /^(H[1-6]|P|[UO]L|LI|BLOCKQUOTE|PRE)$/;
 type Found = Plan & { rs: Run[]; /** Code by its look only, which one line of is just words. */ look?: boolean };
 /** What is around the text that is being read. */
 interface Around { type?: Type; depth?: number; ordered?: boolean; at?: Partial<Found> }
@@ -105,7 +107,9 @@ function collect(root: Element, plain: { text: string; at: number }): Found[] {
       const { display, position, cssFloat, marginLeft, marginRight, fontWeight, fontStyle, fontFamily, whiteSpace } = e.style ?? {};
       const word = /mso-list:\s*(ignore|[^;]*level(\d))/i.exec(written); // Word's lists are paragraphs
       if (display === "none" || e.hidden || (word && !word[2])) continue;
-      const beside = BESIDE.test(tag) || /^inline-/.test(display) || /absolute|fixed/.test(position) || /left|right/.test(cssFloat) || parseFloat(marginLeft) > 0 || parseFloat(marginRight) > 0;
+      const inline = INLINE.test(tag) && /^(inline|contents|)$/.test(display);
+      const moved = /absolute|fixed/.test(position) || /left|right/.test(cssFloat) || parseFloat(marginLeft) > 0 || parseFloat(marginRight) > 0;
+      const beside = BESIDE.test(tag) || (inline && moved) || (/^inline-/.test(display) && !BLOCK.test(tag));
       if (beside) apart = true;
       if (SKIPPED.test(tag)) continue;
       if (tag === "BR") {
@@ -140,7 +144,7 @@ function collect(root: Element, plain: { text: string; at: number }): Found[] {
       if (/^(CODE|KBD|SAMP)$/.test(tag) && c.type !== "code") k.c = "`";
       const url = tag === "A" && safe(e.getAttribute("href") ?? "");
       if (url) k.a = address(url);
-      if (beside || (INLINE.test(tag) && /^(inline|contents|)$/.test(display))) {
+      if (beside || inline) {
         walk(e, k, c);
         if (beside) apart = true;
         continue;

@@ -1368,6 +1368,22 @@ check("styles are read from what is pasted, whatever the policy is", async () =>
   await from('<p>Price <span style="display: none">old 99</span>120</p>', "Price 120");
   await from(`<div style="font-family: Consolas, 'Courier New', monospace;white-space: pre;"><div><span style="color: #c586c0;">if</span> (a) {</div><div>    b();</div><div>}</div></div>`, "```\nif (a) {\n    b();\n}\n```");
 });
+check("a block with a margin, or one that floats, is still what it is", async () => {
+  const from = async (html, want) => {
+    await mount("");
+    await paste({ "text/html": html, "text/plain": "" });
+    await same(want, html);
+  };
+  const inch = "margin-left:.5in";
+  for (const style of ["margin: 0 24px", "margin-left: 1.6em", "float: left", "position: absolute", "display: inline-block"]) {
+    await from(`<h2 style="${style}">Title</h2><p style="${style}">One.</p><p style="${style}">Two.</p>`, "## Title\n\nOne.\n\nTwo.");
+    await from(`<ol style="${style}"><li style="${style}">a<ol style="${style}"><li style="${style}">b</li></ol></li><li>c</li></ol>`, "1. a\n  1. b\n1. c");
+    await from(`<div>Hi</div><blockquote style="${style}">Said before.</blockquote>`, "Hi\n\n> Said before.");
+    await from(`<pre style="${style}">a\n  b</pre>`, "```\na\n  b\n```");
+  }
+  await from(`<p style="${inch};mso-list:l0 level1 lfo1">Top</p><p style="${inch};mso-list:l0 level2 lfo1">Under A</p><p style="${inch};mso-list:l0 level2 lfo1">Under B</p>`, "- Top\n  - Under A\n  - Under B");
+  await from('<p>Anna<span style="margin-left: 8px">12</span><span style="float: right">Lund</span></p>', "Anna 12 Lund");
+});
 check("cells that are merged keep the others in their columns", async () => {
   const from = async (rows, want) => {
     await mount("");
