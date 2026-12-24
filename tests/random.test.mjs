@@ -125,10 +125,10 @@ async function round(seed, { page, cdp, errors }) {
     now = await page.evaluate(() => R.state()).catch((e) => wrong(e.message));
     if (errors.length) wrong(errors.splice(0).join("\n"));
     if (now.problems.length) wrong(now.problems.join("\n"));
-    // Only depth and the first letter: a mark beside a sign is read in different ways. An item that begins with an empty line or a
+    // Only depth and the first letter: a mark beside a sign is read in different ways. An item that begins with two empty lines or a
     // space is odd to others, and what somebody else wrote in the middle may be too.
     const plain = (items) => items.map((item) => item.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/[^\p{L}\p{N}]+/gu, " ").trim().slice(0, 3)).join("\n");
-    if (elsewhere && !now.composing && !others && !/^[ \t]*([-*+]|\d+[.)]) (\[.\] )?(\s|$)/m.test(now.text) && plain(elsewhere(now.text)) !== plain(now.items)) wrong(`elsewhere the items are\n${plain(elsewhere(now.text))}\nand here\n${plain(now.items)}`);
+    if (elsewhere && !now.composing && !others && !/^[ \t]*([-*+]|\d+[.)]) (\[.\] )?([ \t]+\S|[ \t]*\r?\n[ \t]+\r?\n)/m.test(now.text) && plain(elsewhere(now.text)) !== plain(now.items)) wrong(`elsewhere the items are\n${plain(elsewhere(now.text))}\nand here\n${plain(now.items)}`);
   };
   /** What must be there, line by line outside of the choice, and letter by letter in it. `ways`: any of these will do. */
   const expect = (was, ways, loose = letters, writes = false) => {
