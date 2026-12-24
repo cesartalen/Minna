@@ -81,8 +81,6 @@ fn every_call_in_the_contract_exists_and_is_allowed() {
         );
     }
     assert!(called.len() > 25, "{called:?}");
-    // Its argument is the picture itself. The page may not call it yet.
-    called.remove("save_picture");
     let built = between(include_str!("../build.rs"), "= &[", "];");
     let built: BTreeSet<String> = built
         .split('"')
@@ -101,14 +99,11 @@ fn every_call_in_the_contract_exists_and_is_allowed() {
     let allowed: BTreeSet<String> = allowed
         .map(|p| p.as_str().unwrap()["allow-".len()..].replace('-', "_"))
         .collect();
-    let all = {
-        let mut all = called.clone();
-        all.insert("save_picture".into());
-        all
-    };
-    assert_eq!(all, built);
-    assert_eq!(all, handled);
-    assert_eq!(all, allowed);
+    assert_eq!(called, built);
+    assert_eq!(called, handled);
+    assert_eq!(called, allowed);
+    // Its argument is the picture itself.
+    called.remove("save_picture");
 
     // The names of the arguments too: Tauri turns snake_case into camelCase, and all of ours are single words.
     let ours = include_str!("commands.rs");
