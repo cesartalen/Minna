@@ -99,14 +99,7 @@ impl Core {
             content,
             ..now.clone()
         };
-        let put = Put {
-            note: Some(row.id),
-            base,
-            to: &to,
-            author: Author::User,
-            part_of: None,
-            undoes: None,
-        };
+        let put = Put::new(Some(row.id), base, &to, Author::User);
         let result = self.put(put);
         if result.as_ref().is_err_and(is_away) {
             // The page has the text too, but it may not be there when the drive is.
@@ -127,14 +120,7 @@ impl Core {
         };
         let note = self.gone(path)?;
         let base = self.head(note)?;
-        let put = Put {
-            note,
-            base,
-            to: &to,
-            author: Author::User,
-            part_of: None,
-            undoes: None,
-        };
+        let put = Put::new(note, base, &to, Author::User);
         match self.put(put).map_err(|e| e.about(id))? {
             Outcome::Done(version) => self.done(self.note_of(version)?, version, 0),
             _ => {
@@ -194,14 +180,7 @@ impl Core {
                 gone: false,
                 content: text.clone().into_bytes(),
             };
-            let put = Put {
-                note: None,
-                base: 0,
-                to: &to,
-                author: Author::User,
-                part_of: None,
-                undoes: None,
-            };
+            let put = Put::new(None, 0, &to, Author::User);
             let result = self.put(put);
             // If this was a kept text, it is a note now. And if it is kept once more, once is enough.
             let away = result.as_ref().is_err_and(is_away);
@@ -296,9 +275,7 @@ impl Core {
     pub fn set_parts(&mut self, base: i64, list: &[Part]) -> R<Saved> {
         const PARTS: &str = ".minna/parts";
         let old = match self.row(PARTS).map(|r| r.id) {
-            Some(note) => {
-                files::decode(&self.state(note)?.0.content).map_or(String::new(), |d| d.0)
-            }
+            Some(note) => files::text(&self.state(note)?.0.content),
             None => String::new(),
         };
         let saved = self.write(PARTS, base, &format::write_parts(&old, list))?;
@@ -316,14 +293,7 @@ impl Core {
         let row = self.known(id)?;
         let (now, _) = self.state(row.id)?;
         let to = State { gone: true, ..now };
-        let put = Put {
-            note: Some(row.id),
-            base,
-            to: &to,
-            author: Author::User,
-            part_of: None,
-            undoes: None,
-        };
+        let put = Put::new(Some(row.id), base, &to, Author::User);
         match self.put(put).map_err(|e| e.about(id))? {
             Outcome::Done(version) => Ok(Ok(self.change_of(version)?.to_string())),
             _ => Ok(Err(self.conflict(id, &row.path)?)),
@@ -346,14 +316,7 @@ impl Core {
             path,
             ..now.clone()
         };
-        let put = Put {
-            note: Some(row.id),
-            base: head,
-            to: &to,
-            author: Author::User,
-            part_of: None,
-            undoes: None,
-        };
+        let put = Put::new(Some(row.id), head, &to, Author::User);
         let moved = match self.put(put).map_err(|e| e.about(new))? {
             Outcome::Done(version) => version,
             Outcome::Taken => {
@@ -368,10 +331,6 @@ impl Core {
             ..Renamed::default()
         };
         if moved == head {
-            // A folder is written in one way, for all that is in it.
-            if answer.id != new {
-                return Err(fail(Code::Taken, "the folder is written in another way").about(new));
-            }
             return Ok(answer);
         }
         let change = self.change_of(moved)?;
@@ -423,10 +382,7 @@ impl Core {
             let to = match target {
                 Some(t) if t == old => new,
                 Some(t) if own && link.relative => t,
-                None if own
-                    && link.relative
-                    && self.root.join(link.to.replace('/', "\\")).exists() =>
-                {
+                None if own && link.relative && names::full(&self.root, &link.to).exists() => {
                     &link.to
                 }
                 _ => continue,
@@ -660,8 +616,7 @@ pub fn unsaved(db: &Connection) -> R<Vec<Unsaved>> {
         all.push(Unsaved {
             key: row.get::<_, i64>(0)?.to_string(),
             id: (!new).then(|| names.resolve(id).unwrap_or(id).to_string()),
-            text: files::decode(&content)
-                .map_or_else(|| String::from_utf8_lossy(&content).into_owned(), |d| d.0),
+            text: files::typed(&content),
             at: row.get(4)?,
         });
     }

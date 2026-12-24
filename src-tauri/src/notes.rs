@@ -13,6 +13,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 /// A run of outside changes, and a sitting of saves, end after 10 minutes of quiet.
@@ -65,6 +66,20 @@ pub struct Put<'a> {
     pub undoes: Option<i64>,
 }
 
+impl Put<'_> {
+    /// A change of its own.
+    pub fn new(note: Option<i64>, base: i64, to: &State, author: Author) -> Put<'_> {
+        Put {
+            note,
+            base,
+            to,
+            author,
+            part_of: None,
+            undoes: None,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     /// The new head, which is the new version's id. The old head if there was nothing to do.
@@ -108,6 +123,25 @@ struct Pending {
     part_of: Option<i64>,
     undoes: Option<i64>,
 }
+
+/// What a stop in the middle of a save has left in `.minna/tmp`.
+struct Left {
+    new: PathBuf,
+    old: PathBuf,
+    /// Holds `size` and `path`.
+    about: PathBuf,
+    path: String,
+    /// Of the new text. If the file is shorter, it was not written to its end.
+    size: usize,
+    /// By this database, which knows what to do.
+    mine: bool,
+    /// By this one, or one that was here before it.
+    ours: bool,
+    over: bool,
+}
+
+/// Longer than a save can take. Only asked about what another computer has left.
+const SAVING: Duration = Duration::from_secs(10);
 
 /// Time and size of the file a version came from.
 type Mark = (i64, u64);
@@ -157,11 +191,7 @@ impl Core {
             Some(_) => return Err(fail(Code::Folder, "another folder is in its place")),
             None => {}
         }
-        let some = |row: &Row| {
-            self.root
-                .join(row.path.replace('/', std::path::MAIN_SEPARATOR_STR))
-                .exists()
-        };
+        let some = |row: &Row| names::full(&self.root, &row.path).exists();
         let known = self.files.values().filter(|r| !names::own(&r.path));
         if !self.root.is_dir() || (self.files.len() > 1 && !known.take(200).any(some)) {
             return Err(fail(Code::Folder, "the folder is away"));
@@ -781,6 +811,11 @@ impl Core {
     }
 
     fn put_elsewhere(&mut self, live: &State, put: Put) -> R<Outcome> {
+        if key(&put.to.path) == key(&live.path)
+            && names::folder(&put.to.path) != names::folder(&live.path)
+        {
+            return self.respell(live, put);
+        }
         let path = self.real_path(&put.to.path)?;
         if path == live.path {
             return Ok(Outcome::Done(put.base));
@@ -805,6 +840,65 @@ impl Core {
         let put = Put { to: &to, ..put };
         self.within(|c| c.record(put, (disk.mtime, disk.size)))
             .map(Outcome::Done)
+    }
+
+    /// Other capitals in the name of a folder, which is the name of every note in it: all of them are one change.
+    fn respell(&mut self, live: &State, put: Put) -> R<Outcome> {
+        let from = names::inside(&self.root, &live.path)?;
+        if read(&from)?.is_none_or(|d| d.bytes != live.content) {
+            self.look_at(&live.path)?;
+            return Ok(Outcome::Conflict);
+        }
+        let parts: Vec<&str> = put.to.path.split('/').collect();
+        let mut at = self.root.clone();
+        for (new, old) in parts.iter().zip(live.path.split('/')) {
+            if *new != old {
+                files::patiently(|| fs::rename(at.join(old), at.join(new)))?;
+            }
+            at.push(new);
+        }
+        let new = |path: &str| {
+            let mut same = true;
+            let mut all: Vec<&str> = path.split('/').collect();
+            let last = all.len() - 1;
+            for (part, new) in all[..last].iter_mut().zip(&parts[..parts.len() - 1]) {
+                same &= key(part) == key(new);
+                if same {
+                    *part = new;
+                }
+            }
+            all.join("/")
+        };
+        let mut others: Vec<Row> = self.files.values().cloned().collect();
+        // One that has not been read yet has nothing to record. The next look sees its name.
+        others.retain(|r| Some(r.id) != put.note && r.head > 0 && new(&r.path) != r.path);
+        // Somebody may have written there just now. Then the next look must see it.
+        let disk = read(&at)?.filter(|d| d.bytes == live.content);
+        let mark = disk.map_or(UNSURE, |d| (d.mtime, d.size));
+        self.within(|c| {
+            let to = State {
+                path: put.to.path.clone(),
+                ..live.clone()
+            };
+            let head = c.record(Put { to: &to, ..put }, mark)?;
+            let change = Some(c.change_of(head)?);
+            for row in others {
+                let (state, base) = c.state(row.id)?;
+                let to = State {
+                    path: new(&row.path),
+                    ..state
+                };
+                let one = Put {
+                    note: Some(row.id),
+                    base,
+                    to: &to,
+                    part_of: change,
+                    ..put
+                };
+                c.record(one, (row.mtime, row.size))?;
+            }
+            Ok(Outcome::Done(head))
+        })
     }
 
     /// The path with its folder made, and written as the disk writes it: "the HOUSE/x" when "The house" is there.
@@ -909,13 +1003,21 @@ impl Core {
 
     /// `row`: in `unsaved`, or 0, which none of them has. What a stop leaves there is then removed at the next start.
     pub(crate) fn tmp(&self, row: i64, kind: &str) -> PathBuf {
+        let token = self.tokens.last().map_or("", |t| t);
+        self.tmp_of(token, row, kind)
+    }
+
+    fn tmp_of(&self, token: &str, row: i64, kind: &str) -> PathBuf {
         let tmp = self.root.join(".minna").join("tmp");
-        tmp.join(format!("{}-{row}.{kind}.tmp", self.token))
+        tmp.join(format!("{token}-{row}.{kind}.tmp"))
     }
 
     fn finish(&mut self, p: Pending) -> R<Outcome> {
         let to = names::inside(&self.root, &p.path)?;
         let (new, old) = (self.tmp(p.row, "new"), self.tmp(p.row, "old"));
+        // Enough to put things right without the database.
+        let about = format!("{}\n{}", p.content.len(), p.path);
+        fs::write(self.tmp(p.row, "path"), about)?;
         #[cfg(test)]
         {
             fs::write(&new, &p.content[..p.content.len() / 2])?;
@@ -938,15 +1040,22 @@ impl Core {
         };
         if !swapped {
             let outcome = self.stuck(&p);
-            // It held `base`, which is in the history.
-            let _ = fs::remove_file(&old);
+            // The old one held `base`, which is in the history, and the new one is in `unsaved`.
+            self.clear(p.row);
             return outcome;
         }
         self.step(5, &p.path)?;
         let version = self.commit(&p, mark)?;
         self.step(6, &p.path)?;
-        let _ = fs::remove_file(&old);
+        self.clear(p.row);
         Ok(Outcome::Done(version))
+    }
+
+    fn clear(&self, row: i64) {
+        // The path last: without it nobody knows what the others are.
+        for kind in ["new", "old", "path"] {
+            let _ = fs::remove_file(self.tmp(row, kind));
+        }
     }
 
     /// The text is on the disk. Records it.
@@ -1004,6 +1113,7 @@ impl Core {
     /// After a stop in the middle of a save. Before the first look at the folder.
     pub fn recover(&mut self) -> R<()> {
         self.here()?;
+        self.put_back()?;
         if let Some(path) = store::get(&self.db, "core", "removing")? {
             store::set(&self.db, "core", "removing", None)?;
             let row = self.files.get(&key(&path)).cloned();
@@ -1011,6 +1121,12 @@ impl Core {
                 && !there(&names::inside(&self.root, &path)?)
             {
                 self.within(|c| c.record_gone(&row, Author::User))?;
+            }
+        }
+        for left in self.left()? {
+            match self.bring_left(left) {
+                Err(e) if e.code != Code::Inside => {}
+                other => other?,
             }
         }
         // The newest first: if there are several for one note, that is the one the person wrote last.
@@ -1047,26 +1163,108 @@ impl Core {
         let to = names::inside(&self.root, &p.path)?;
         let old = self.tmp(p.row, "old");
         let bytes = |path| R::Ok(read(path)?.map(|d| d.bytes));
-        let mut disk = bytes(&to)?;
+        let disk = bytes(&to)?;
         if let Some(replaced) = bytes(&old)? {
             if disk.is_none() {
-                // Stopped between the two moves of a swap. It is made again from the start.
-                files::patiently(|| files::move_new(&old, &to))?;
-                disk = Some(replaced);
-            } else {
-                // A new database does not know what was there before.
-                if !self.indexed || Some(&replaced) != p.base.as_ref() {
-                    self.take_text(&p.path, replaced)?;
-                }
-                files::patiently(|| fs::remove_file(&old))?;
+                // Somebody holds it. See `put_back`.
+                return Ok(());
             }
+            self.take_text(&p.path, replaced)?;
+            files::patiently(|| fs::remove_file(&old))?;
         }
         if disk.as_ref() == Some(&p.content) {
             self.commit(&p, UNSURE)?;
         } else if disk == p.base {
+            if let Some(base) = &p.base {
+                // A new database has not seen it yet.
+                self.take_text(&p.path, base.clone())?;
+            }
             self.finish(p)?;
         } else {
             self.stuck(&p)?;
+        }
+        Ok(())
+    }
+
+    /// The saves that somebody was stopped in the middle of, except our own that were completed.
+    fn left(&self) -> R<Vec<Left>> {
+        let mut all = vec![];
+        let mut waits = self.db.prepare_cached("SELECT 1 FROM unsaved WHERE id=?")?;
+        let tmp = fs::read_dir(self.root.join(".minna").join("tmp"));
+        for entry in tmp.into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let name = name
+                .strip_suffix(".path.tmp")
+                .and_then(|n| n.rsplit_once('-'));
+            let Some((token, Ok(row))) = name.map(|(token, row)| (token, row.parse())) else {
+                continue;
+            };
+            let about = fs::read_to_string(entry.path()).unwrap_or_default();
+            let Some((Ok(size), path)) = about.split_once('\n').map(|(s, p)| (s.parse(), p)) else {
+                continue;
+            };
+            let mine = self.tokens.last().is_some_and(|t| t == token);
+            if names::inside(&self.root, path).is_err() || (mine && !waits.exists([row])?) {
+                continue;
+            }
+            let at = entry.metadata().and_then(|m| m.modified());
+            let ours = self.tokens.iter().any(|t| t == token);
+            all.push(Left {
+                new: self.tmp_of(token, row, "new"),
+                old: self.tmp_of(token, row, "old"),
+                about: entry.path(),
+                path: path.into(),
+                size,
+                mine,
+                ours,
+                // Another Minna on another computer may be in the middle of it.
+                over: ours || at.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > SAVING)),
+            });
+        }
+        Ok(all)
+    }
+
+    /// Gives notes their files back that lost them between the two moves of a swap. False: not yet, somebody holds one.
+    pub fn put_back(&self) -> R<bool> {
+        let mut all = true;
+        for left in self.left()? {
+            let to = names::inside(&self.root, &left.path)?;
+            if there(&to) || !there(&left.old) {
+                continue;
+            }
+            all &= left.over
+                && to.parent().is_some_and(|p| fs::create_dir_all(p).is_ok())
+                && files::move_new(&left.old, &to).is_ok();
+        }
+        Ok(all)
+    }
+
+    /// What a save had reached when the database that knew of it was lost: what it replaced, and what the person had typed.
+    fn bring_left(&mut self, left: Left) -> R<()> {
+        if left.mine || !(left.ours || !self.indexed) {
+            return Ok(());
+        }
+        let disk = read(&names::inside(&self.root, &left.path)?)?.map(|d| d.bytes);
+        if let Some(old) = read(&left.old)? {
+            if disk.is_none() {
+                return Ok(());
+            }
+            self.take_text(&left.path, old.bytes)?;
+        }
+        if let Some(new) = read(&left.new)?
+            && new.bytes.len() == left.size
+            && disk.as_ref() != Some(&new.bytes)
+        {
+            self.db.execute(
+                "INSERT INTO unsaved(path,base,content,at,stuck)
+                 SELECT ?1,iif(?2,x'',NULL),?3,?4,1 WHERE NOT EXISTS (SELECT 1 FROM unsaved WHERE path=?1 AND content=?3)",
+                params![left.path, disk.is_some(), new.bytes, self.now()],
+            )?;
+        }
+        if left.ours {
+            for file in [&left.new, &left.old, &left.about] {
+                let _ = fs::remove_file(file);
+            }
         }
         Ok(())
     }
@@ -1084,31 +1282,20 @@ impl Core {
             gone: false,
             content,
         };
-        let put = Put {
-            note,
-            base: 0,
-            to: &to,
-            author: Author::Outside,
-            part_of: None,
-            undoes: None,
-        };
+        let put = Put::new(note, 0, &to, self.author());
         self.within(|c| c.record(put, UNSURE))?;
         Ok(())
     }
 
-    /// Removes our temporary files that no kept text needs. Everything in them is in the history by now.
+    /// Removes the temporary files of this database that no kept text needs. Everything in them is in the history by now.
     fn tidy(&self) -> R<()> {
         let mut query = self.db.prepare("SELECT 1 FROM unsaved WHERE id=?")?;
+        let mine = self.tokens.last().map_or("", |t| t);
         for entry in fs::read_dir(self.root.join(".minna").join("tmp"))?.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let ours = name.strip_prefix(&*self.token);
-            let name = ours.and_then(|n| n.strip_prefix('-')).unwrap_or("");
-            let row = name
-                .strip_suffix(".new.tmp")
-                .or(name.strip_suffix(".old.tmp"));
-            // Not when the database is new: then the history does not have it.
-            if let Some(Ok(row)) = row.map(str::parse::<i64>)
-                && self.indexed
+            let rest = name.strip_prefix(mine).and_then(|n| n.strip_prefix('-'));
+            let row = rest.and_then(|n| n.split('.').next()?.parse::<i64>().ok());
+            if let Some(row) = row
                 && !query.exists([row])?
             {
                 let _ = fs::remove_file(entry.path());

@@ -488,7 +488,7 @@ pub struct Link {
 
 /// Every reference in a note, the index or parts, in order. Outside ``` only.
 pub fn links(id: &str, t: &str) -> Vec<Link> {
-    let folder = id.rsplit_once('/').map_or("", |x| x.0);
+    let folder = names::folder(id);
     let f = front(t);
     let mut out = vec![];
     for (at, value) in f.fields.get("near").iter().flat_map(|f| f.values()) {

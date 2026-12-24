@@ -3,17 +3,12 @@
 
 use crate::{
     names,
+    store::clock,
     types::{Code, PluginInfo, R, fail},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::Path,
-    sync::Mutex,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{collections::BTreeMap, fs, path::Path, sync::Mutex};
 
 /// Come with the app and are on until somebody turns them off. Their code is in the page, so they have no `url`.
 /// `build.rs` lists what is in `src/plugins`.
@@ -42,11 +37,6 @@ type Files = BTreeMap<String, Vec<u8>>;
 /// What the person was last asked about, by plugin.
 static OFFERS: Mutex<BTreeMap<String, (String, Files)>> = Mutex::new(BTreeMap::new());
 
-fn millis() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |d| d.as_millis() as i64)
-}
-
 /// Names these bytes. The same bytes keep their name.
 fn offer(root: &Path, id: &str, files: Files) -> String {
     let mut all = OFFERS.lock().unwrap_or_else(|e| e.into_inner());
@@ -57,7 +47,7 @@ fn offer(root: &Path, id: &str, files: Files) -> String {
         return name.clone();
     }
     let last = all.values().filter_map(|o| o.0.parse().ok()).max();
-    let name = millis().max(last.unwrap_or(0) + 1).to_string();
+    let name = clock().max(last.unwrap_or(0) + 1).to_string();
     all.insert(key, (name.clone(), files));
     name
 }
@@ -277,7 +267,7 @@ pub fn allow(db: &Connection, root: &Path, id: &str, offer: &str) -> R<PluginInf
     let all = db.unchecked_transaction()?;
     all.execute(
         "INSERT INTO plugin VALUES(?1,'on',1,?2) ON CONFLICT(id) DO UPDATE SET state='on', rev=rev+1, since=?2",
-        params![id, millis()],
+        params![id, clock()],
     )?;
     all.execute("DELETE FROM plugin_file WHERE id=?", [id])?;
     for (name, bytes) in &files {

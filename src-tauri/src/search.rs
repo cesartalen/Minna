@@ -37,7 +37,7 @@ pub fn put(core: &Core, note: i64, title: &str, text: &str) -> R<()> {
         .prepare_cached("SELECT path FROM note WHERE id=?")?
         .query_row([note], |r| r.get(0))?;
     // The folder too: "The kitchen" is what the notes in it are about.
-    let folder = path.rsplit_once('/').map_or("", |p| p.0);
+    let folder = names::folder(&path);
     let (first, rest) = format::searchable(text);
     let rest = format!("{folder}\n{rest}");
     let words = format!("{first}\n{}", said.unwrap_or_default());
@@ -92,14 +92,10 @@ pub fn reindex(core: &Core) -> R<()> {
             .optional()?;
         if let Some((info, content)) = there {
             let info: Note = serde_json::from_str(&info)?;
-            put(core, note, &info.title, &text_of(&content))?;
+            put(core, note, &info.title, &files::text(&content))?;
         }
     }
     Ok(())
-}
-
-fn text_of(content: &[u8]) -> String {
-    files::decode(content).map_or(String::new(), |d| d.0)
 }
 
 /// `.minna/index.md` first, then `index-a.md` and so on.
@@ -111,7 +107,7 @@ fn index_files(db: &Connection) -> R<Vec<(String, String)>> {
     let all = query.query_map([], |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)))?;
     let read = |file: rusqlite::Result<(String, Vec<u8>)>| {
         let (key, content) = file?;
-        Ok((key, text_of(&content)))
+        Ok((key, files::text(&content)))
     };
     all.map(read).collect()
 }
@@ -176,7 +172,7 @@ impl Words {
                 let content: Vec<u8> = db
                     .prepare_cached("SELECT content FROM note WHERE id=?")?
                     .query_row([note], |r| r.get(0))?;
-                for (_, word) in self.split(db, &text_of(&content))? {
+                for (_, word) in self.split(db, &files::text(&content))? {
                     let mask = letters(&word);
                     self.all.entry(word).or_insert((1, mask));
                 }
@@ -399,11 +395,7 @@ fn wanted(tokens: Vec<String>, open: bool) -> Vec<Wanted> {
 
 fn matching(db: &Connection, all: &[Wanted], how: &str) -> R<Vec<i64>> {
     let query = all.iter().map(Wanted::query).collect::<Vec<_>>().join(how);
-    let mut found = db.prepare_cached(
-        "SELECT rowid FROM find WHERE find MATCH ? ORDER BY bm25(find,10,8,1) LIMIT ?",
-    )?;
-    let rows = found.query_map(params![query, HITS as i64], |r| r.get(0))?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    rows_of(db, &query, HITS as i64)
 }
 
 pub fn search(db: &Connection, words: &mut Words, query: &str) -> R<Found> {
@@ -504,7 +496,7 @@ fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Optio
         return Ok(None);
     };
     let info: Note = serde_json::from_str(&info)?;
-    let text = text_of(&content);
+    let text = files::text(&content);
     let id = names::id(&path).to_string();
 
     struct Place {
@@ -691,7 +683,7 @@ pub fn index(db: &Connection) -> R<Index> {
             .prepare_cached("SELECT content FROM note WHERE key=? AND gone=0")?
             .query_row([names::key(&names::path(&same[0].0))], |r| r.get(0))
             .optional()?;
-        let text = text_of(&content.unwrap_or_default());
+        let text = files::text(&content.unwrap_or_default());
         let finder = format::Finder::new(&text);
         for (_, quote, term, place) in same {
             out.list[*term].refs[*place].at = finder.find(quote);
@@ -752,13 +744,13 @@ pub fn gather(db: &Connection, words: &mut Words, about: &[String]) -> R<Vec<Gat
             .map(Wanted::query)
             .collect::<Vec<_>>()
             .join(" AND ");
-        let titled = rows_of(db, &format!("title : ({query})"))?;
+        let titled = rows_of(db, &format!("title : ({query})"), -1)?;
         let core: Vec<i64> = titled
             .into_iter()
             .filter(|n| notes.get(n).is_some_and(|n| n.kind == Kind::Note))
             .collect();
         let core_ids: HashSet<&str> = core.iter().map(|n| notes[n].id.as_str()).collect();
-        let mut rest: HashSet<i64> = rows_of(db, &query)?.into_iter().collect();
+        let mut rest: HashSet<i64> = rows_of(db, &query, -1)?.into_iter().collect();
         let near = notes.iter().filter(|(_, n)| {
             n.kind != Kind::Note && n.near.iter().any(|id| core_ids.contains(id.as_str()))
         });
@@ -807,11 +799,12 @@ fn led_to(words: &Words, all: &[Wanted]) -> Vec<String> {
     out
 }
 
-fn rows_of(db: &Connection, query: &str) -> R<Vec<i64>> {
+/// The best first. `most`: -1 for all.
+fn rows_of(db: &Connection, query: &str, most: i64) -> R<Vec<i64>> {
     let mut found = db.prepare_cached(
-        "SELECT rowid FROM find WHERE find MATCH ? ORDER BY bm25(find,10,8,1), rowid",
+        "SELECT rowid FROM find WHERE find MATCH ? ORDER BY bm25(find,10,8,1), rowid LIMIT ?",
     )?;
-    let rows = found.query_map([query], |r| r.get(0))?;
+    let rows = found.query_map(params![query, most], |r| r.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -851,7 +844,7 @@ pub fn related(
             (format!("{{title words}} : \"{word}\""), 3.0, 2),
         ];
         for (query, times, places) in both {
-            for row in rows_of(db, &query)? {
+            for row in rows_of(db, &query, -1)? {
                 let p = points.entry(row).or_default();
                 *p = (p.0 + weight * times, p.1 + places);
             }

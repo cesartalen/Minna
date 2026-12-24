@@ -231,6 +231,16 @@ pub fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
     Some((text?, Windows1252))
 }
 
+/// For showing: nothing if it is not a text.
+pub fn text(bytes: &[u8]) -> String {
+    decode(bytes).map_or(String::new(), |d| d.0)
+}
+
+/// What somebody has typed: all that can be read of it.
+pub fn typed(bytes: &[u8]) -> String {
+    decode(bytes).map_or_else(|| String::from_utf8_lossy(bytes).into_owned(), |d| d.0)
+}
+
 /// The bytes for a text, in the way asked for if every letter fits and it reads back the same, else as UTF-8.
 pub fn encode(text: &str, how: Encoding) -> Vec<u8> {
     let bytes = match how {
@@ -555,7 +565,7 @@ pub fn picture(root: &Path, note: &str, link: &str) -> Option<String> {
         "svg" => "svg+xml",
         _ => return None,
     };
-    let folder = note.rsplit_once('/').map_or("", |x| x.0);
+    let folder = names::folder(note);
     let (near, top) = (format::join(folder, &link), format::join("", &link));
     let bytes = [near, top].into_iter().flatten().find_map(|path| {
         let file = File::open(names::inside(root, &path).ok()?).ok()?;

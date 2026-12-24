@@ -50,6 +50,16 @@ pub fn id(path: &str) -> &str {
     }
 }
 
+/// "The house" of "The house/Boiler service.md". Nothing for what is at the top.
+pub fn folder(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |p| p.0)
+}
+
+/// Where a file we know is on the disk. For a name from anywhere else: `inside`.
+pub fn full(root: &Path, path: &str) -> PathBuf {
+    root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR))
+}
+
 pub fn path(id: &str) -> String {
     let lower = key(id);
     let data = lower.starts_with(".minna/data/");

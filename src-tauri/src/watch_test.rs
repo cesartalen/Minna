@@ -1,5 +1,8 @@
 use super::*;
-use crate::{commands::tests::Page, notes::tests::Bench};
+use crate::{
+    commands::{self, tests::Page},
+    notes::tests::Bench,
+};
 use serde_json::Value;
 use std::{fs, process::Command};
 
@@ -292,4 +295,43 @@ fn ready_means_that_every_note_was_read_and_none_is_a_change() {
         let list = crate::changes::changes(&core.db, 0, None).unwrap().list;
         assert_eq!(list, []);
     }
+}
+
+/// A stop between the two moves of a save, and then a program that holds the file for a while when Minna starts.
+#[cfg(windows)]
+#[test]
+fn a_held_file_does_not_make_its_note_look_removed() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let bench = Bench::new("held-at-start");
+    bench.write("n.md", "first");
+    let mut core = bench.ready();
+    core.test.stop = 4;
+    let head = core.head_of("n");
+    core.write("n", head, "typed").unwrap_err();
+    drop(core);
+    assert_eq!(bench.read("n.md"), None);
+    let tmp = fs::read_dir(bench.root().join(".minna/tmp")).unwrap();
+    let mut left = tmp.flatten().map(|e| e.path());
+    let old = left.find(|p| p.to_string_lossy().ends_with(".old.tmp"));
+    const READ_AND_WRITE: u32 = 3;
+    let mut how = fs::File::options();
+    let holds = how
+        .read(true)
+        .share_mode(READ_AND_WRITE)
+        .open(old.unwrap())
+        .unwrap();
+    let (page, _) = Page::new(commands::App::new(bench.data(), false));
+    page.app.open(&bench.root()).unwrap();
+    let folder = folder(&page);
+    thread::sleep(Duration::from_secs(5));
+    assert_eq!(
+        folder.core().unwrap().files.len(),
+        3,
+        "not taken for removed"
+    );
+    drop(holds);
+    wait_for("saved", || bench.read("n.md").as_deref() == Some("typed"));
+    wait_for("ready", || folder.status().phase == Phase::Ready);
+    let core = folder.core().unwrap();
+    assert_eq!(core.authors(core.note("n")), ["user", "found"]);
 }

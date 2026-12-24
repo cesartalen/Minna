@@ -314,9 +314,9 @@ fn renaming() {
     assert_eq!(answer.id, "New folder/A");
     assert_eq!(
         core.rename("New folder/A", "new FOLDER/a").unwrap().id,
-        "New folder/a",
-        "the folder keeps its letters"
+        "new FOLDER/a"
     );
+    core.rename("new FOLDER/a", "New folder/a").unwrap();
     let same = core.rename("New folder/a", "New folder/a").unwrap();
     assert_eq!(same.change, "");
     // Edited by somebody else a moment ago: recorded, then moved.
@@ -723,13 +723,40 @@ fn a_new_note_is_kept_while_the_folder_is_away() {
 }
 
 #[test]
-fn only_the_capitals_of_a_folder_cannot_be_changed_through_a_note() {
+fn the_capitals_of_a_folder() {
     let bench = Bench::new("folder-capitals");
-    bench.write("A/One.md", "1");
+    for name in ["A/One.md", "A/Two.md", "A/deep/Three.md", "Ab/Four.md"] {
+        bench.write(name, format!("text of {name}"));
+    }
+    bench.write("links.md", "[[A/One]]");
     let mut core = bench.ready();
-    assert_eq!(core.rename("A/One", "a/One").unwrap_err().code, Code::Taken);
-    assert_eq!(core.rename("A/One", "a/one").unwrap().id, "A/one");
-    assert_eq!(core.rename("A/one", "A/one").unwrap().change, "");
+    let ids = |core: &Core| -> Vec<String> {
+        let all = crate::edit::notes(&core.db).unwrap();
+        all.into_iter().map(|n| n.id).collect()
+    };
+    let before = ids(&core);
+    let renamed = core.rename("A/One", "a/one").unwrap();
+    assert_eq!(renamed.id, "a/one");
+    let after = ["a/deep/Three", "a/one", "a/Two", "Ab/Four", "links"];
+    assert_eq!(ids(&core), after);
+    assert_eq!(core.authors(core.note("a/two")), ["user", "found"]);
+    assert_eq!(core.text("links"), "[[A/One]]", "it still leads there");
+    // The page is told of all of them, and nobody else is said to have done it.
+    let told = core.take_events(crate::types::By::App).unwrap();
+    assert_eq!(told[0].renamed.len(), 3);
+    core.look_now().unwrap();
+    assert!(
+        core.take_events(crate::types::By::Outside)
+            .unwrap()
+            .is_empty()
+    );
+    core.check_all();
+    let undone = crate::changes::undo(&mut core, &[renamed.change]).unwrap();
+    assert_eq!((undone.done.len(), undone.refused.len()), (1, 0));
+    assert_eq!(ids(&core), before);
+    assert_eq!(core.text("links"), "[[A/One]]");
+    core.check_all();
+    assert_eq!(core.rename("A/One", "A/One").unwrap().change, "");
 }
 
 #[test]
