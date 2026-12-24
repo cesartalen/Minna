@@ -38,7 +38,7 @@ export const shell = new Shell();
 export const asides = () =>
   ["quiz", "night", "index"].flatMap((id) => {
     const form = get("form", id);
-    return form ? { id, title: form.title ?? id } : [];
+    return form ? { id, title: form.title ?? id, waits: form.waits } : [];
   });
 
 export const pages = () => app.arrangement.pages.filter((p) => !p.id.includes(":"));

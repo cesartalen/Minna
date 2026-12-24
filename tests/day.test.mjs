@@ -216,7 +216,7 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     await button("Settings").click();
     await says("Plugins from your folder are off this time");
     assert.equal(await page.locator("#lamp").count(), 0);
-    await button("Done").click();
+    await button("Close").click();
     await sleep(3500);
     await app.close();
 
@@ -228,7 +228,7 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     await says("Plugins from your folder are off this time");
     await button("Turn off Lamp").click();
     await button("Turn on Lamp").waitFor();
-    await button("Done").click();
+    await button("Close").click();
   });
 
   assert.deepEqual(errors, [], "nothing went wrong unseen, and the content policy stopped nothing");

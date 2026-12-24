@@ -5,7 +5,7 @@
   import { app, choose, openPage, say } from "../state.svelte.ts";
   import type { Pick } from "../types.ts";
   import { date } from "../ui.ts";
-  import { makePart } from "./shell.svelte.ts";
+  import { makePart, shell } from "./shell.svelte.ts";
   import { count, named, size } from "./wishes.ts";
 
   /** What is chosen, in words and as a small year, and what can be done with it. */
@@ -59,7 +59,7 @@
     <button class="tool next" onclick={next}>Next</button>
     <button class="tool only" aria-pressed={!!pick.only} title="Give the room to what belongs to it" onclick={() => (app.pick = { ...pick, only: !pick.only })}>Only these</button>
   {/if}
-  {#if about && size(about)}<button class="tool keep" onclick={() => makePart(word)}>Keep as a part</button>{/if}
+  {#if about && size(about)}<button class="tool keep" onclick={() => { void makePart(word); shell.leave(); }}>Keep as a part</button>{/if}
   <button class="tool sq" title="Let go (Escape)" aria-label="Let go" onclick={() => (app.pick = null)}><Icon of="close" /></button>
 </div>
 
@@ -82,6 +82,6 @@
     .picked { position: fixed; z-index: 9; left: 8px; right: 8px; bottom: calc(66px + env(safe-area-inset-bottom)); height: 48px; margin: 0; padding: 4px 6px 4px 12px; background: var(--ink); color: var(--bg); }
     b { flex: 1; padding: 0; background: none; }
     .next { display: flex; }
-    .only, .keep { display: none; }
+    .only { display: none; }
   }
 </style>
