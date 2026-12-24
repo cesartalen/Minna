@@ -60,11 +60,13 @@ impl Core {
         }
         let mut seen = HashSet::with_capacity(listing.files.len());
         let mut want = vec![];
-        for entry in std::mem::take(&mut listing.files) {
+        let files = std::mem::take(&mut listing.files);
+        let names: HashSet<String> = files.iter().map(|e| e.path.clone()).collect();
+        for entry in files {
             let key = key(&entry.path);
             let row = self.files.get(&key);
             // Two names that differ only in capital letters, on a disk that allows it: the one we know, else the first.
-            let other = row.is_some_and(|r| r.path != entry.path && self.root_has(&r.path));
+            let other = row.is_some_and(|r| r.path != entry.path && names.contains(&r.path));
             if other || !seen.insert(key.clone()) {
                 continue;
             }
@@ -96,16 +98,6 @@ impl Core {
             seen: Some(seen),
             more,
         })
-    }
-
-    fn root_has(&self, path: &str) -> bool {
-        let Ok(full) = names::inside(&self.root, path) else {
-            return false;
-        };
-        let name = path.rsplit('/').next();
-        let real = std::fs::canonicalize(&full).ok();
-        real.and_then(|r| r.file_name().map(|n| Some(&*n.to_string_lossy()) == name))
-            .unwrap_or(false)
     }
 
     /// The first time, every name is shown before any text is read.
