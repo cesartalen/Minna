@@ -71,6 +71,17 @@ CREATE TABLE plugin(id TEXT PRIMARY KEY, state TEXT NOT NULL, rev INTEGER NOT NU
 CREATE TABLE plugin_file(id TEXT NOT NULL, name TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(id, name));
 ";
 
+/// Made at every opening, so a database from before has it too. An older Minna leaves it alone and loses nothing.
+const DOING: &str = "
+-- What the app itself is in the middle of, for a next start or a look that finds it done: a removal, an undo, the
+-- references of a rename. What somebody has typed is in `unsaved`.
+CREATE TABLE IF NOT EXISTS doing(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, -- see `Core::begin`
+  note INTEGER, path TEXT NOT NULL,
+  content BLOB,                     -- what the file is to hold; null: it is to go
+  part_of INTEGER, undoes INTEGER); -- as in `Put`
+";
+
 /// What is kept in memory about a file that is there now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -224,6 +235,7 @@ pub fn connect(path: &Path) -> R<Connection> {
     if version == 1 {
         from_1(&db)?;
     }
+    db.execute_batch(DOING)?;
     Ok(db)
 }
 

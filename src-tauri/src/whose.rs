@@ -194,7 +194,9 @@ pub fn copy(from: &Path, dir: &Path) -> R<()> {
         };
         let db = connect(&new)?;
         // What waits is for the person to decide about here, and what differs is nobody's change.
-        db.execute_batch("UPDATE unsaved SET stuck=1; DELETE FROM setting WHERE owner='core'")?;
+        db.execute_batch(
+            "UPDATE unsaved SET stuck=1; DELETE FROM doing; DELETE FROM setting WHERE owner='core'",
+        )?;
         drop(db);
         return Ok(fs::rename(&new, dir.join("minna.db"))?);
     }
