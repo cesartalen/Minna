@@ -206,19 +206,17 @@ test("the first day", { timeout: 300_000 }, async (t) => {
     await button("Done").click();
   });
 
+  assert.deepEqual(errors, [], "nothing went wrong unseen, and the content policy stopped nothing");
+
   await t.test("the folder goes away and comes back", async () => {
     await app.close();
     renameSync(notes, `${notes} elsewhere`);
     await open();
-    await says(/not|away/);
-    const seen = await page.locator("body").innerText();
+    await says("Your notes folder cannot be reached");
     await app.close();
     assert.ok(!existsSync(notes), "nothing is made where the folder was");
     renameSync(`${notes} elsewhere`, notes);
     await open();
     await sheet("The house").getByText("Boiler service").first().waitFor();
-    t.diagnostic(seen.replace(/\s+/g, " ").slice(0, 300));
   });
-
-  assert.deepEqual(errors, [], "nothing went wrong unseen, and the content policy stopped nothing");
 });

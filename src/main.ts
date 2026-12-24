@@ -16,6 +16,8 @@ addEventListener(
   },
   true,
 );
+// Pressing the cross hides the window. It goes when this has answered.
+addEventListener("closing", () => void state.end().finally(core.closed));
 const asked = new URLSearchParams(location.search).has("safe");
 
 const { add } = registry;
@@ -47,6 +49,8 @@ if (start) {
     for (const area of areas) area.start?.();
     registry.watch(() => folder.notes.parts, state.follow);
     await plugins.open(asked || !!start.safe);
+    if (start.repaired)
+      state.say(`Minna's own memory was damaged, so ${start.repaired === "backup" ? "yesterday's copy of it is used" : "undo and your answers begin again"}. Your notes are untouched.`);
     if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
   } catch (e) {
     state.trouble(e);

@@ -1089,7 +1089,9 @@ pub fn parts(text: Option<&str>, top: &[String]) -> Parts {
         ..Part::default()
     };
     if list.is_empty() {
-        let named = top.iter().filter(|f| !matches!(&*f.to_lowercase(), "" | "inbox"));
+        let named = top
+            .iter()
+            .filter(|f| !matches!(&*f.to_lowercase(), "" | "inbox"));
         list = named.map(|f| part(f.to_lowercase(), f, f)).collect();
     }
     let folders = list.iter().flat_map(|p| &p.folders);
@@ -1433,15 +1435,9 @@ mod tests {
             let text = get(&r.to);
             assert_eq!(js(text, Finder::new(text).find(&r.quote).unwrap()), r.quote);
         }
-        let p = parts(
-            Some(get(".minna/parts")),
-            &["Diary".into(), "inbox".into()],
-        );
+        let p = parts(Some(get(".minna/parts")), &["Diary".into(), "inbox".into()]);
         let ids: Vec<&str> = p.list.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            ["news", "italian", "diary", "house", "rest", "lisbon"]
-        );
+        assert_eq!(ids, ["news", "italian", "diary", "house", "rest", "lisbon"]);
         assert_eq!(p.list[1].lang, "it");
         assert_eq!(
             (p.list[5].about.as_str(), p.list[5].folders.len()),
@@ -1717,7 +1713,10 @@ mod tests {
         );
         assert_eq!(write_parts(&new, &list), new);
         // A note belongs somewhere also when it is the first of all, or only in the inbox.
-        assert_eq!(parts(None, &["B".into(), "inbox".into()]).list[1].id, "rest");
+        assert_eq!(
+            parts(None, &["B".into(), "inbox".into()]).list[1].id,
+            "rest"
+        );
         assert_eq!(parts(None, &[]).list[0].folders, ["*"]);
         assert_eq!(parts(None, &["".into(), "B".into()]).list[1].folders, ["*"]);
         assert_eq!(parts(Some(&write_parts("", &list)), &[]).list, list);

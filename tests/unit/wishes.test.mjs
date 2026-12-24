@@ -98,10 +98,10 @@ test("sizes, places, text and looks", async () => {
 });
 
 test("pages and parts from any word", async () => {
-  const page = await ask("make a page for lisbon");
-  assert.equal(page.page.name, "Lisbon");
-  assert.equal(page.parts.at(-1).about, "lisbon");
-  assert.equal(page.parts.at(-1).form, "year");
+  const page = await ask("make a page for giulia");
+  assert.equal(page.page.name, "Giulia");
+  assert.equal(page.parts.at(-1).about, "giulia");
+  assert.equal(page.parts.at(-1).form, "list");
   assert.ok(leaves(page.page.root).length > 1);
   assert.equal((await ask("page about kites")).page.root, null);
   const part = await ask("make a part about kites");

@@ -322,6 +322,11 @@ pub fn painted(window: WebviewWindow) {
 }
 
 #[tauri::command(async)]
+pub fn closed(window: WebviewWindow) {
+    let _ = window.destroy();
+}
+
+#[tauri::command(async)]
 pub fn colours(app: Now, window: WebviewWindow, paper: String, ink: String) -> R<()> {
     let (Some(p), Some(i)) = (crate::colour(&paper), crate::colour(&ink)) else {
         return Err(fail(Code::Name, "colours are written #rrggbb"));

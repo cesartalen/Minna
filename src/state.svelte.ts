@@ -82,9 +82,16 @@ export async function keep() {
   failing = fresh.some(([key]) => !(key in kept));
   if (failing) timer ??= setTimeout(keep, 5000);
 }
+/** What has to be done before the window closes or another folder is opened. */
+const last = new Set<() => Promise<unknown>>();
+export const atEnd = (run: () => Promise<unknown>) => void last.add(run);
+export async function end() {
+  await Promise.allSettled([...last].map((run) => run()));
+  await keep();
+}
 /** `run` opens another folder. From then on nothing is written, since how things lie belongs to the one before. */
 export async function leaving(run: () => Promise<unknown>) {
-  await keep();
+  await end();
   const was = ready;
   ready = false;
   try {

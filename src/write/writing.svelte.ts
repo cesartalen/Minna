@@ -1,7 +1,7 @@
 import { core, type CoreError, type ErrorCode, type NoteId } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { run } from "../registry.svelte.ts";
-import { app, go, remember, say, uid } from "../state.svelte.ts";
+import { app, atEnd, go, remember, say, uid } from "../state.svelte.ts";
 import type { Json } from "../types.ts";
 import type { Editor } from "./editor.ts";
 import { merge, pairs, parse, source, type Clash } from "./md.ts";
@@ -274,6 +274,7 @@ core.on("changed", (c) => {
 core.on("status", ({ phase }) => phase !== "away" && all().forEach((w) => w.again()));
 const all = () => [...open.values(), ...(drafts.now && !drafts.now.id ? [drafts.now] : [])];
 globalThis.addEventListener?.("pagehide", () => open.forEach((w) => void w.save()));
+atEnd(() => Promise.all(all().map((w) => w.save())));
 
 export const writing = (id: NoteId) => open.get(id) ?? new Writing(id);
 

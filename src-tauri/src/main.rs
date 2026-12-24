@@ -137,18 +137,25 @@ impl Assets<Wry> for Files {
 fn first(data: &Path) -> Option<fs::File> {
     fs::create_dir_all(data).ok()?;
     let lock = fs::File::create(data.join("app.lock")).ok()?;
-    if lock.try_lock().is_ok() {
-        return Some(lock);
-    }
-    let window = fs::read_to_string(data.join("window")).ok();
-    if let Some(window) = window.and_then(|w| w.trim().parse::<isize>().ok()) {
-        bring_forward(window);
+    // Without a window to be seen it is on its way in, or out: whoever closes Minna and opens it again gets it again.
+    for _ in 0..100 {
+        if lock.try_lock().is_ok() {
+            return Some(lock);
+        }
+        let window = fs::read_to_string(data.join("window")).ok();
+        if window
+            .and_then(|w| w.trim().parse::<isize>().ok())
+            .is_some_and(bring_forward)
+        {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(100));
     }
     None
 }
 
 #[cfg(windows)]
-fn bring_forward(window: isize) {
+fn bring_forward(window: isize) -> bool {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn IsWindowVisible(window: isize) -> i32;
@@ -157,19 +164,23 @@ fn bring_forward(window: isize) {
         fn SetForegroundWindow(window: isize) -> i32;
     }
     const RESTORE: i32 = 9;
-    // SAFETY: all of them accept a number that is not a window (any more). One that is not visible yet will show itself.
+    // SAFETY: all of them accept a number that is not a window (any more).
     unsafe {
-        if IsWindowVisible(window) != 0 {
+        let there = IsWindowVisible(window) != 0;
+        if there {
             if IsIconic(window) != 0 {
                 ShowWindow(window, RESTORE);
             }
             SetForegroundWindow(window);
         }
+        there
     }
 }
 
 #[cfg(not(windows))]
-fn bring_forward(_: isize) {}
+fn bring_forward(_: isize) -> bool {
+    true
+}
 
 /// `%LOCALAPPDATA%\app.minna.desktop`, or `MINNA_DATA`: tests keep their data apart from the user's.
 fn data_folder(identifier: &str) -> Option<PathBuf> {
@@ -217,6 +228,7 @@ fn main() {
             commands::start,
             commands::started,
             commands::painted,
+            commands::closed,
             commands::colours,
             commands::pick_folder,
             commands::inspect_folder,
@@ -268,10 +280,24 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::ThemeChanged(theme) = event
-                && let Some(window) = window.get_webview_window("main")
-            {
-                paint_as_kept(&window, &window.state::<Arc<App>>(), *theme);
+            let Some(window) = window.get_webview_window("main") else {
+                return;
+            };
+            match event {
+                tauri::WindowEvent::ThemeChanged(theme) => {
+                    paint_as_kept(&window, &window.state::<Arc<App>>(), *theme);
+                }
+                // What was typed in the last second is saved first. The page answers with `closed`.
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    let _ = window.eval("dispatchEvent(new Event('closing'))");
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_secs(5));
+                        let _ = window.destroy();
+                    });
+                }
+                _ => {}
             }
         })
         .build(context)
