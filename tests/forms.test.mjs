@@ -652,6 +652,37 @@ test("a picture in the newspaper is whole, lower or left out where the sheet end
   }
 });
 
+test("a search fits only the sheets that have an answer, and no style is worked out from what a fitting hides", async () => {
+  await start();
+  const slow = await page.evaluate(() => {
+    const all = (group) => [...group.cssRules].flatMap((rule) => [rule.selectorText ?? "", ...(rule.cssRules ? all(rule) : [])]);
+    return [...document.styleSheets].flatMap(all).filter((rule) => rule.includes(":has(") && /\[hidden|data-(says|opt|more)/.test(rule));
+  });
+  assert.deepEqual(slow, []);
+  await show([[340, 260]], {}, ["list", "newspaper", "year"], { list: "house", newspaper: "news", year: "diary" });
+  const fitted = await page.evaluate(async () => {
+    const put = CSSStyleDeclaration.prototype.setProperty;
+    const count = {};
+    let now;
+    CSSStyleDeclaration.prototype.setProperty = function (name, value) {
+      if (name === "--g") for (const box of document.querySelectorAll("#all .trim")) if (box.style === this) (count[now] ??= new Set()).add(box.closest("section").id.split("-")[0]);
+      return put.call(this, name, value);
+    };
+    const house = minna.notes.of("house");
+    const pick = async (name, notes) => {
+      now = name;
+      minna.app.pick = { label: name, notes, from: "" };
+      await new Promise((ok) => setTimeout(ok, 300));
+    };
+    await pick("elsewhere", ["nowhere.md"]);
+    await pick("in the house", [house.at(-1).id]);
+    await pick("there still", [house.at(-1).id, "nowhere.md"]);
+    CSSStyleDeclaration.prototype.setProperty = put;
+    return Object.fromEntries(Object.entries(count).map(([name, forms]) => [name, [...forms]]));
+  });
+  assert.deepEqual(fitted, { "in the house": ["list"] });
+});
+
 test("a new size of text is there before the forms are fitted to it", async () => {
   await start();
   for (const height of [760, 844]) {
