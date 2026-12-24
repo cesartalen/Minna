@@ -2,46 +2,17 @@
 // The page's own code is not used, only the calls, so a change in the interface does not matter here.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
-import { chromium } from "playwright-core";
-
-const exe = resolve(process.env.APP ?? "src-tauri/target/release/minna.exe");
-const place = resolve("src-tauri/target/window-test");
-const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const freePort = () =>
-  new Promise((ok) => {
-    const server = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      server.close(() => ok(port));
-    });
-  });
-const put = (path, text) => {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
-};
-const fresh = (name) => join(place, `${name}-${Date.now()}`);
-
-/** The page may only open a folder that the person has chosen, now or an earlier time. */
-const choose = (data, folder) => put(join(data, "app.json"), JSON.stringify({ folder }));
+import { choose, exe, fresh, launch, place, put, sleep } from "./window.mjs";
 
 async function open(data, args = []) {
-  mkdirSync(data, { recursive: true });
-  const port = await freePort();
-  const began = Date.now();
-  const app = spawn(exe, args, {
-    env: { ...process.env, MINNA_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
-  });
-  const ended = new Promise((ok) => app.once("exit", ok));
-  let browser;
-  for (let i = 0; !browser && i < 300; i++) browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => sleep(50));
-  const page = browser?.contexts()[0].pages()[0];
+  const { page, began, ended, kill } = await launch(data, args);
   // Asked again and again: waiting inside the page ends with the empty one that is there first.
   let there = false;
-  for (let i = 0; page && !there && i < 300; i++) there = await page.evaluate(() => !!window.__TAURI_INTERNALS__).catch(() => false) || (await sleep(25), false);
-  if (!there) app.kill();
+  for (let i = 0; !there && i < 300; i++) there = await page.evaluate(() => !!window.__TAURI_INTERNALS__).catch(() => false) || (await sleep(25), false);
+  if (!there) await kill();
   assert.ok(there, "the window answers");
   await page.evaluate(() => {
     const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
@@ -70,12 +41,7 @@ async function open(data, args = []) {
   const until = (like) => page.evaluate((l) => window.test.until(l), like);
   /** The folder may have been read before anybody listened. */
   const ready = (start) => start.status.phase === "ready" || until("e.event === 'status' && e.value.phase === 'ready'");
-  const close = async () => {
-    await browser.close().catch(() => {});
-    app.kill();
-    await ended;
-  };
-  return { page, call, begin, until, ready, close, began, ended };
+  return { page, call, begin, until, ready, close: kill, began, ended };
 }
 
 test("notes, others, undo, pictures, plugins and a second start", { timeout: 120_000 }, async (t) => {
