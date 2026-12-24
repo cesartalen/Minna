@@ -524,6 +524,16 @@ test("at rest no line is cut at the top either", async () => {
   }
 });
 
+test("the links of a day in the year end before those of the next begin", async () => {
+  await start();
+  await show([[1052, 740], [900, 740]], {}, ["year"], { year: "lisbon" });
+  const gaps = await page.evaluate(() => [...document.querySelectorAll("#all > section")].map((sheet) => {
+    const all = [...sheet.querySelectorAll(".refs")].map((e) => e.getBoundingClientRect());
+    return all.slice(1).map((r, i) => r.top - all[i].bottom);
+  }));
+  assert.ok(gaps.every((g) => g.length && g.every((gap) => gap >= 8)), JSON.stringify(gaps));
+});
+
 test("in the year no line is cut under the months, nor in the names below them", async () => {
   await start([12, 6]);
   await show([[1024, 700], [520, 640]], {}, ["year"]);
