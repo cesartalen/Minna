@@ -473,7 +473,7 @@ test("months are whole words, and named under the line at every width", async ()
   await show([[632, 311]], {}, ["year"]);
   const names = await page.evaluate(() => {
     const range = new Range();
-    return [...document.querySelectorAll("#all .words button")].flatMap((e) => [...e.textContent.matchAll(/[\p{L}\u00AD]+/gu)].filter((m) => (range.setStart(e.firstChild, m.index), range.setEnd(e.firstChild, m.index + m[0].length), new Set([...range.getClientRects()].filter((r) => r.width > 2).map((r) => Math.round(r.top))).size > 1)).map((m) => m[0].replaceAll("\u00AD", "")));
+    return [...document.querySelectorAll("#all .words span")].flatMap((e) => [...e.textContent.matchAll(/[\p{L}\u00AD]+/gu)].filter((m) => (range.setStart(e.firstChild, m.index), range.setEnd(e.firstChild, m.index + m[0].length), new Set([...range.getClientRects()].filter((r) => r.width > 2).map((r) => Math.round(r.top))).size > 1)).map((m) => m[0].replaceAll("\u00AD", "")));
   });
   assert.deepEqual(names.filter((n) => n.length < 9), [], "words with room are whole");
 });
@@ -631,15 +631,15 @@ test("a picture in the newspaper is whole, lower or left out where the sheet end
     const scale = r.height / place.offsetHeight;
     const end = (e) => e.getBoundingClientRect().bottom - (parseFloat(e.style.clipPath.split(" ")[2]) || 0) * (e.getBoundingClientRect().height / e.offsetHeight);
     const seen = Math.max(0, Math.min(end(box), end(column), r.bottom) - Math.max(box.getBoundingClientRect().top, r.top)) / scale;
-    const topless = r.width / r.height > 5.9 && getComputedStyle(place.firstElementChild).maskSize !== "contain";
-    return { at: place.closest("section").id, seen: Math.round(seen), all: Math.round(r.height / scale), topless };
+    const narrow = getComputedStyle(place.firstElementChild).maskSize === "contain";
+    return { at: place.closest("section").id, seen: Math.round(seen), all: Math.round(r.height / scale), narrow };
   }));
   const kinds = new Set();
   for (const size of [1, 3])
     for (const w of [989, 700, 390]) {
       await show(Array.from({ length: 16 }, (_, i) => [w, 500 + i * 17]), { size }, ["newspaper"], { newspaper: "news" });
       const all = await pictures();
-      assert.deepEqual(all.filter((p) => p.topless || (p.seen > 1 && p.seen < p.all - 1)), [], `text ${size}, ${w} wide`);
+      assert.deepEqual(all.filter((p) => p.narrow || (p.seen > 1 && p.seen < p.all - 1)), [], `text ${size}, ${w} wide`);
       for (const p of all) kinds.add(p.seen > 1);
     }
   assert.equal(kinds.size, 2, "some are left out");
@@ -863,16 +863,81 @@ test("the place is kept when notes above go, after Only these, and when the widt
   }
 });
 
-test("one note alone has the whole of a large list", async () => {
+test("one note alone is shown as a note, with its own date and lines one can read", async () => {
   await start([1, 1]);
-  await show([[690, 900], [1024, 700], [390, 700], [1400, 900]], {}, ["list"]);
+  await show([[1400, 900], [390, 700]], {}, ["list"]);
   assert.deepEqual(await cut(), []);
-  const used = await page.evaluate(() => [...document.querySelectorAll("#all > section")].map((s) => {
-    const { top, height } = s.getBoundingClientRect();
-    const text = [...s.querySelectorAll("p, h2, h3")].filter((e) => e.innerText.trim()).map((e) => e.getBoundingClientRect().bottom);
-    return (Math.max(...text) - top) / height;
+  assert.equal(await page.locator("#all .np").count(), 0, "a list is no newspaper");
+  const note = page.locator("#list-1400x900 .read");
+  assert.match(await note.innerText(), /22 December 2026/);
+  assert.ok((await note.locator("article p").first().boundingBox()).width <= 680);
+});
+
+test("all lists have one size of text and one gap, and a long title is shortened before a note is left out", async () => {
+  await start([12, 1.5]);
+  await show([[340, 200], [340, 330], [420, 260], [500, 420], [690, 900], [1400, 900]], {}, ["list"], { list: "house" });
+  const rows = await page.evaluate(() => [...document.querySelectorAll("#all .row")].filter((r) => r.clientHeight).map((r) => {
+    const [row, b] = [getComputedStyle(r), getComputedStyle(r.querySelector("b"))];
+    return [b.fontSize, row.paddingTop, row.paddingBottom, Math.round((r.getBoundingClientRect().width / r.offsetWidth) * 100)].join();
   }));
-  assert.ok(Math.min(...used) > 0.8, used.join());
+  assert.ok(rows.length > 20, `${rows.length} rows`);
+  assert.equal(new Set(rows).size, 1, [...new Set(rows)].join(" "));
+  // Whatever is left out would not fit with one line for each title.
+  const room = await page.evaluate(() => [...document.querySelectorAll("#all .trim")].filter((box) => box.querySelector(".row[hidden]")).map((box) => {
+    const shown = [...box.querySelectorAll(".row:not([hidden])")];
+    for (const e of [...shown, box.querySelector(".row[hidden]")]) (e.dataset.tight = "", e.hidden = false);
+    return box.scrollHeight > box.clientHeight + 1;
+  }));
+  assert.ok(room.length > 1 && room.every(Boolean), room.join());
+});
+
+test("long titles take at most three lines of the year, never a hyphen, and the days are kept", async () => {
+  await start([12, 4]);
+  await show([[640, 420], [700, 330], [900, 420], [1000, 380]], {}, ["year"]);
+  const all = await page.evaluate(() => [...document.querySelectorAll("#all > section")].map((s) => {
+    const seen = (what) => [...s.querySelectorAll(what)].filter((e) => e.clientHeight);
+    const lines = seen(".words span, .short strong").map((e) => e.clientHeight / parseFloat(getComputedStyle(e).lineHeight));
+    return { id: s.id, days: seen(".short").length, lines: Math.max(...lines), hyphen: seen(".words span").some((e) => e.textContent.includes("\u00ad")) };
+  }));
+  assert.deepEqual(all.filter((s) => !s.days || s.lines > 3.3 || s.hyphen), []);
+});
+
+test("in the year each dot lies in the middle of the line", async () => {
+  await start();
+  await show([[1000, 900], [600, 900]], {}, ["year"]);
+  const off = await page.evaluate(() => [...document.querySelectorAll("#all .day")].map((day) => {
+    const middle = (e) => {
+      const s = getComputedStyle(e, "::before");
+      const wide = s.boxSizing === "border-box" ? 0 : parseFloat(s.borderLeftWidth) + parseFloat(s.borderRightWidth);
+      return e.offsetLeft + parseFloat(s.left) + (parseFloat(s.width) + wide) / 2;
+    };
+    const section = day.closest("section");
+    return middle(day) - (day.offsetParent === section ? 0 : section.offsetLeft) - (middle(section) - section.offsetLeft);
+  }));
+  assert.ok(off.length > 5 && off.every((d) => Math.abs(d) <= 0.5), off.join());
+});
+
+test("in the newspaper a heading and a rule go with their first story, or not at all", async () => {
+  await start();
+  await show(Array.from({ length: 24 }, (_, i) => [989, 480 + i * 17]), {}, ["newspaper"]);
+  const wrong = await page.evaluate(() => [...document.querySelectorAll("#all .side")].flatMap((side) => {
+    const box = side.closest(".scroll").getBoundingClientRect();
+    const end = Math.min(box.bottom, side.getBoundingClientRect().bottom - (parseFloat(side.style.clipPath.split(" ")[2]) || 0) * (side.getBoundingClientRect().height / side.offsetHeight));
+    const heads = [...side.querySelectorAll("h3")].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.top < end - 1);
+    const [last, r] = heads.at(-1);
+    return r.bottom > end + 1 || last.matches(".earlier") ? [`${side.closest("section").id}: ${last.innerText}`] : [];
+  }));
+  assert.deepEqual(wrong, []);
+});
+
+test("a note of one line is said once in every form", async () => {
+  await start();
+  await page.evaluate(() => Promise.all(["Diary", "News", "The house"].map((folder) => minna.core.create(folder, "---\ndate: 2026-12-24\n---\nWalked in the snow"))));
+  await page.waitForFunction(() => minna.notes.all.filter((n) => n.title === "Walked in the snow").length === 3);
+  await show([[1000, 900], [640, 420], [390, 700]], {}, ["year", "newspaper", "list"]);
+  const twice = await page.evaluate(() => [...document.querySelectorAll("#all [data-note], #all article, #all .lead")].filter((e) => e.innerText.split("Walked in the snow").length > 2).map((e) => e.closest("section").id));
+  assert.deepEqual(twice, []);
+  assert.match(await page.locator("#year-1000x900").innerText(), /Walked in the snow/);
 });
 
 test("the first step of a pull is as quick as the others", async () => {
