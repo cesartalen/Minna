@@ -3,9 +3,21 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { load } from "./load.mjs";
 
-const { parse, stringify, runs, inline, make, reshape, source, textOf: read, withText: put } = await load("write/md.ts");
+const { parse, stringify, runs, inline, farIn, make, reshape, source, textOf: read, withText: put } = await load("write/md.ts");
 const { merge } = await load("write/versions.ts");
 const odd = readFileSync("tests/odd.txt", "utf8").replace(/\r\n/g, "\n");
+
+test("italic beside bold in the middle of a word is written and read, and as others read it", () => {
+  for (const [some, want] of [
+    [[{ t: "x" }, { t: "a", i: "*" }, { t: "b", b: "**" }, { t: "y" }], "x*a***b**y"],
+    [[{ t: "x" }, { t: "a", b: "**" }, { t: "b", i: "*" }, { t: "y" }], "x**a***b*y"],
+    [[{ t: "x" }, { t: "a", b: "**", i: "*" }, { t: " b", i: "*" }, { t: "y" }], "x***a** b*y"],
+    [[{ t: "a ", b: "**" }, { t: "b", b: "**", i: "*" }], "**a *b***"],
+  ]) {
+    assert.equal(inline(some, "p"), want);
+    assert.deepEqual(runs(want, "p").map(({ t, b, i }) => [t, !!b, !!i]), some.map(({ t, b, i }) => [t, !!b, !!i]));
+  }
+});
 
 /** How many texts in it cannot be written back exactly, and are shown as their source. */
 function lossy(src) {
@@ -68,7 +80,7 @@ test("20,000 random texts with any marks, in every kind of block, are read back 
     const want = type === "h" || type === "cell" ? words(rs).replace(/\n/g, " ") : words(rs);
     assert.equal(words(read(b, 0, eol)), want, say);
     const text = b.rows ? b.rows[0].cells[0].text : b.text;
-    assert.equal(inline(runs(text, type, eol), type, eol), text, say);
+    assert.equal(inline(runs(text, type, eol, farIn(b)), type, eol, farIn(b)), text, say);
     const beside = [make({ type: "p", rs: [{ t: "x | y" }] }), make({ type: "li", rs: [{ t: "- | -" }] })];
     const file = stringify({ front: "", blocks: [beside[0], b, beside[1]], end: "", eol });
     const back = parse(file);

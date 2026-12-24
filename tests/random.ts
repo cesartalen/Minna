@@ -111,6 +111,9 @@ export async function state() {
   const lines = (t = "") => t.replace(/\r?\n(\s*\r?\n)*/g, "\n"); // empty paragraphs are only here
   if (lines(text) !== lines(w.text)) problems.push(`Writing has ${JSON.stringify(w.text)}`);
   return {
+    composing: ed.composing(),
+    /** Every item: how deep it is, and its words. */
+    items: [...root.querySelectorAll<HTMLElement>("li")].map((li) => `${li.style.getPropertyValue("--d")} ${said(li.querySelector("div")!).trimStart().split("\n")[0]}`),
     lines: all,
     chosen,
     kinds: linesOf(root).map((l) => l.closest("table, pre, li, .raw, p, blockquote, h1, h2, h3, h4, h5, h6")!.tagName + (l.className === "raw" ? "RAW" : "")),

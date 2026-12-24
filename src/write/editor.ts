@@ -1,5 +1,5 @@
 import {
-  cells, cut, DEEPEST, depthIn, END, inline, isEmpty, kind, letters, make, MARKS, parse, PICTURE, reshape, runs, source, stringify, textOf, withText,
+  cells, cut, DEEPEST, depthIn, END, farIn, inline, isEmpty, kind, letters, make, MARKS, parse, PICTURE, placed, reshape, runs, settled, source, stringify, textOf, withText,
   type Block, type Mark, type Plan, type Run, type Type,
 } from "./md.ts";
 import { address, fromHtml, safe } from "./html.ts";
@@ -51,6 +51,8 @@ export interface Editor {
   link(to: string): void;
   turn(to: Pick<Plan, "type" | "level" | "check">): void;
   table(what: "row" | "column", add: boolean): void;
+  /** The chosen words become an answer, and the caret waits where its question goes. */
+  ask(): void;
   /** The element that shows this paragraph now. `at` tells which, if there are more like it. */
   shown(paragraph: string, at?: number): HTMLElement | undefined;
 }
@@ -82,13 +84,7 @@ const size = (rs: Run[]) => letters(rs).length;
 const flat = (rs: Run[]): Run[] => [{ t: rs.map((r) => (r.t === PICTURE && r.e) || r.t).join("") }];
 const isSource = (b: Block) => b.type === "code" || b.type === "raw";
 const order = (x: Place, y: Place) => x.b - y.b || x.c - y.c || x.o - y.o;
-/** An item one step in or out, in line with those above it. */
-const shifted = (b: Block, by: number, above: Block[]): Block => {
-  const depth = Math.max(0, Math.min(DEEPEST, b.depth! + by));
-  const near = above.findLast((x) => x.type === "li" ? x.depth! <= depth : x.depth === undefined);
-  const indent = near?.type === "li" ? /^\s*/.exec(near.pre)![0] + "  ".repeat(depth - near.depth!) : "";
-  return { ...b, depth, pre: indent + b.pre.trimStart() };
-};
+const shifted = (b: Block, by: number, above: Block[]) => placed(b, Math.max(0, Math.min(DEEPEST, b.depth! + by)), above);
 const setDepth = (e: HTMLElement, { type, depth }: Block) => {
   e.style.setProperty("--d", String(depth));
   if (type === "li") e.ariaLevel = String(depth! + 1);
@@ -441,7 +437,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     let box = root.parentElement;
     while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
     if (!at || !box) return;
-    const { top, bottom } = box.getBoundingClientRect();
+    const { top: edge, bottom } = box.getBoundingClientRect();
+    const top = edge + (parseFloat(getComputedStyle(box).scrollPaddingTop) || 0);
     if (at.top < top + 8) box.scrollTop -= top + 24 - at.top;
     else if (at.bottom > bottom - 8) box.scrollTop += at.bottom - bottom + 24;
   }
@@ -460,6 +457,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   function change(i: number, count: number, some: Block[], to: Place | null, typing = false) {
     cutAt = null;
     const before = caret();
+    const below = -some.length;
+    some = settled(blocks, i, count, some);
+    count += below + some.length;
     const old = blocks.slice(i, i + count);
     if (blocks.length - count + some.length === 0) some = [paragraph([])];
     if (on.titled && !i && some[0]) some[0] = titled(some[0]);
@@ -735,6 +735,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const url = safe(to) || (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(to) ? `https://${to}` : "");
     url ? mark("a", address(url)) : mark("w", to.replace(/[[\]|]/g, " ").trim() || undefined);
   }
+  /** Something that became an item is as deep as it was. */
+  const item = (made: Block, was: Block, above: Block[]) => (made.type === "li" ? placed(made, was.depth ?? 0, above) : made);
   /** The chosen blocks as another kind, or as paragraphs if they already are that. */
   function turn(to: Pick<Plan, "type" | "level" | "check">) {
     const s = selection();
@@ -743,8 +745,24 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const is = (b: Block) => b.type === to.type && (b.type !== "h" || b.level === to.level) && (b.type !== "li" || (b.check === undefined) === (to.check === undefined));
     const text = (b: Block) => /^(p|h|li|quote)$/.test(b.type);
     const back = some.filter(text).every(is);
-    change(s.from.b, some.length, some.map((b) => (!text(b) ? b : back ? plain(b) : is(b) ? b : { ...make({ ...to, depth: b.depth, rs: read(b), eol: file.eol }), sep: b.sep })), s.f);
+    const above = blocks.slice(0, s.from.b);
+    const made = some.map((b) => {
+      if (!text(b) || (is(b) && !back)) above.push(b);
+      else above.push(back ? plain(b) : item({ ...make({ ...to, rs: read(b), eol: file.eol }), sep: b.sep }, b, above));
+      return above.at(-1)!;
+    });
+    change(s.from.b, some.length, made, s.f);
     select(s.a, s.f);
+  }
+  function ask() {
+    const s = selection();
+    if (!s) return;
+    const words = within(s).map(({ b, c, from, to }) => letters(cut(read(blocks[b]!, c), from, to))).join(" ").replace(/\s+/g, " ").trim();
+    let i = s.to.b;
+    // Neither a list nor another question and its answer is split.
+    while ((blocks[i]!.type === "li" && blocks[i + 1]?.type === "li") || /^A: /.test(blocks[i + 1]?.text ?? "")) i++;
+    const b = blocks[i]!;
+    change(i, 1, [{ ...b, sep: "" }, paragraph([{ t: "Q: " }]), paragraph([{ t: `A: ${words}` }], b.sep)], { b: i + 1, c: 0, o: 3 });
   }
   function tick(i: number) {
     const s = document.activeElement === root && caret();
@@ -813,7 +831,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         const m = begins.exec(before);
         if (!m) continue;
         lastTyped = 0;
-        return change(s.f.b, 1, [{ ...make({ depth: b.depth, ...plan(m), rs: cut(rs, before.length), eol: file.eol }), sep: b.sep }], { ...s.f, o: 0 });
+        return change(s.f.b, 1, [item({ ...make({ ...plan(m), rs: cut(rs, before.length), eol: file.eol }), sep: b.sep }, b, blocks.slice(0, s.f.b))], { ...s.f, o: 0 });
       }
     // A [[note]], or [words](address).
     const to = typed === "]" ? /\[\[([^[\]|\n]+)(?:\|([^[\]|\n]+))?\]\]$/.exec(before) : typed === ")" ? /(?<!!)\[([^[\]\n]+)\]\(([^\s()]+)\)$/.exec(before) : null;
@@ -1149,6 +1167,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const html = data.getData("text/html");
     const parts = () => (own ? parse(own).blocks : html ? fromHtml(html, text) : foreign(text)).filter((b) => !isEmpty(b) || b.rows);
     if (now.type === "table" && s.from.b === s.to.b && fillCells(s, parts())) return;
+    if (now.type === "table" && own) {
+      const some = parts();
+      checked(some, file.eol);
+      return void insert(some.flatMap((b, i) => [...(i ? [{ t: " " }] : []), ...cells(b).flatMap((_, c) => read(b, c))]), s);
+    }
     if (now.type === "table" || isSource(now)) return text ? insert([{ t: now.type === "table" ? text.replace(/\s*\n\s*/g, " ") : text }], s) : undefined;
     const url = safe(text.trim());
     if (url && !s.empty && !/\s/.test(text.trim())) return mark("a", address(url)); // the chosen words become a link
@@ -1252,7 +1275,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   /** A block that could not be written back exactly is shown as its source instead of being guessed at. */
   function checked(some: Block[], eol: string) {
     for (const b of some) {
-      if (b.rows || cells(b).every((c) => inline(runs(c.text, kind(b), eol), kind(b), eol) === c.text)) continue;
+      if (b.rows || cells(b).every((c) => inline(runs(c.text, kind(b), eol, farIn(b)), kind(b), eol, farIn(b)) === c.text)) continue;
       b.type = "raw";
     }
   }
@@ -1316,6 +1339,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     mark: (k) => mark(k),
     link,
     turn,
+    ask,
     table,
     shown(paragraph, at = -1) {
       const own = blocks.filter((b) => !isEmpty(b));

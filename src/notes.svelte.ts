@@ -63,6 +63,8 @@ function changed(say: string, id: string) {
   if (id && !app.steps.at(-1)?.changes?.includes(id)) step({ say, page: app.page, changes: [id] });
 }
 
+const last = (id: NoteId) => id.split("/").pop();
+
 /** The head after our own last save, and the save that runs now. */
 const written = new Map<NoteId, number>();
 let saving: Promise<unknown> = Promise.resolve();
@@ -169,7 +171,7 @@ class Notes {
   };
   rename = async (id: NoteId, to: NoteId) => {
     const renamed = await core.rename(id, to);
-    changed(`Renaming “${this.get(renamed.id)?.title}”`, renamed.change);
+    changed(`${last(id) === last(to) ? "Moving" : "Renaming"} “${this.get(renamed.id)?.title}”`, renamed.change);
     return renamed;
   };
   setParts = async (say: string, list: Part[]) => {

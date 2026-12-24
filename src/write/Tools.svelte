@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { get } from "../registry.svelte.ts";
   import type { Mark } from "./md.ts";
   import type { About, Editor } from "./editor.ts";
   /** What can be done with the words that are chosen, or with the table the caret is in. It never takes the caret away. */
   let { ed, page }: { ed: Editor; page: HTMLElement } = $props();
 
   let about = $state.raw<About | null>(null);
-  let at = $state.raw<{ x: number; y: number } | null>(null);
+  let at = $state.raw<{ x: number; y: number; by: number } | null>(null);
   let width = $state(0);
   let held = false;
   /** Where the chosen words are to lead is being written. */
@@ -24,9 +25,11 @@
     while (view.parentElement && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
     const { x, width, top, bottom } = view.getBoundingClientRect();
     if (box.bottom < top || box.top > bottom) return void (at = null);
-    // At the lower edge of the sheet, always in the same place, so that it lies over no line beside what is chosen.
+    // Over the beginning of what is chosen, so that it stays there while more is chosen. A phone has a bar of its own there.
+    const first = !about.empty && innerWidth > 760 && s!.getRangeAt(0).getClientRects()[0];
+    if (first && first.top > top + 84) return void (at = { x: first.left, y: first.top - 44, by: 0 });
     const low = Math.min(bottom, innerHeight) - 54;
-    at = { x: x + width / 2, y: box.bottom < low - 8 ? low : top + 12 };
+    at = { x: x + width / 2, y: box.bottom < low - 8 ? low : top + 12, by: 0.5 };
   }
   let frame = 0;
   const soon = () => {
@@ -72,7 +75,7 @@
 
 <!-- A press takes no focus, so the words stay chosen. -->
 {#if about && at}
-  <div class="tools" popover="manual" {@attach above} role="toolbar" aria-label="What to do with these words" tabindex="-1" onmousedown={(e) => !asking && e.preventDefault()} style:left="clamp(8px, {at.x - width / 2}px, calc(100vw - {width + 8}px))" style:top="{at.y}px" bind:offsetWidth={width}>
+  <div class="tools" popover="manual" {@attach above} role="toolbar" aria-label="What to do with these words" tabindex="-1" onmousedown={(e) => !asking && e.preventDefault()} style:left="clamp(8px, {at.x - width * at.by}px, calc(100vw - {width + 8}px))" style:top="{at.y}px" bind:offsetWidth={width}>
     {#if asking}
       <input aria-label="Where the words lead" placeholder="An address or a note's name" {@attach (el) => el.focus()} onkeydown={keys} onblur={() => ((asking = false), soon())} />
     {:else}
@@ -91,13 +94,14 @@
         {#each TURNS as [sign, title, to] (sign)}
           <button tabindex="-1" {title} aria-label={title} aria-pressed={on(to)} onclick={act(() => ed.turn(to))}>{sign}</button>
         {/each}
+        {#if get("command", "quiz")}<button tabindex="-1" title="A question with these words as its answer" onclick={act(ed.ask)}>Question</button>{/if}
       {/if}
     {/if}
   </div>
 {/if}
 
 <style>
-  .tools { position: fixed; inset: auto; margin: 0; border: 0; overflow: visible; display: flex; align-items: center; gap: 1px; padding: 3px; background: var(--ink); color: var(--bg); border-radius: 8px; box-shadow: 0 6px 24px #0003; animation: in .12s var(--ease); }
+  .tools { zoom: calc(1 / var(--tz)); position: fixed; inset: auto; margin: 0; border: 0; overflow: visible; display: flex; align-items: center; gap: 1px; padding: 3px; background: var(--ink); color: var(--bg); border-radius: 8px; box-shadow: 0 6px 24px #0003; animation: in .12s var(--ease); }
   button { height: 32px; min-width: 32px; padding: 0 9px; font-size: 14px; font-weight: 550; text-align: center; white-space: nowrap; }
   button:hover { background: color-mix(in oklab, var(--bg) 16%, transparent); }
   button[aria-pressed="true"] { background: var(--bg); color: var(--ink); }
@@ -107,5 +111,5 @@
   .i { width: auto; height: 32px; font-family: var(--read); font-style: italic; font-size: 17px; }
   i { width: 1px; height: 18px; margin: 0 4px; background: color-mix(in oklab, var(--bg) 30%, transparent); }
   @keyframes in { from { opacity: 0; translate: 0 4px; } }
-  @media (max-width: 760px) { button, input { height: 40px; } }
+  @media (max-width: 760px) { button, input { height: 40px; } button { padding: 0 6px; } }
 </style>

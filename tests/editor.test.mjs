@@ -185,7 +185,7 @@ check("lists: Enter, Tab, leaving, and a line in an item", async () => {
   await type("four");
   await key("Enter", "Enter", "Enter");
   await type("out");
-  await same(S.replace("- two\n", "- two\n  - three\n  - four\n\nout\n"));
+  await same(S.replace("- two\n", "- two\n    - three\n    - four\n\nout\n"));
   await mount("> q\n\n- l\n");
   await caret("q|");
   await key("Shift+Enter");
@@ -205,7 +205,7 @@ check("one list for a screen reader, also after it was cut in two and joined, wi
   assert.deepEqual(await lists(), ["OL 1a,2b,3,x,4c", "UL d"]);
   await key("Enter");
   await type("y");
-  assert.deepEqual(await lists(), ["OL 1a,2b", "UL x,1c", "UL d"].map((s, i) => (i === 1 ? "OL x,1c" : s)));
+  assert.deepEqual(await lists(), ["OL 1a,2b", "UL x", "OL 1c", "UL d"]);
   await key("Control+z", "Control+z", "Control+z");
   assert.deepEqual(await lists(), ["OL 1a,2b,x,3c", "UL d"]);
   await caret("|text");
@@ -363,7 +363,7 @@ check("a web page is pasted without anything that runs", async () => {
   await key("Enter");
   await paste({ "text/html": evil, "text/plain": "p" });
   await page.waitForTimeout(200);
-  await same("x\n\n## Head\n\nSome **bold**, *it* bad [good](https://e.com/a_%28b%29)\n\n- a\n  - b\n\n| k\\|1 | v |\n| --- | --- |\n| 1 | 2 |\n\n```\nx <y>\n  z\n```\n");
+  await same("x\n\n## Head\n\nSome **bold**, *it* bad [good](https://e.com/a_%28b%29)\n\n- a\n    - b\n\n| k\\|1 | v |\n| --- | --- |\n| 1 | 2 |\n\n```\nx <y>\n  z\n```\n");
   assert.equal(await page.evaluate(() => xss + document.querySelectorAll(".ed :is([onclick], [onerror], script, iframe, img, svg, [style*=color])").length), 0);
 });
 const word = `<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><!--[if gte mso 9]><xml><o:x>junk</o:x></xml><![endif]--><style>p.MsoNormal{margin:0}</style></head><body><!--StartFragment--><p class=MsoNormal><b><span lang=SV style='font-size:14.0pt'>Fet å</span></b><span> och\nvanlig<o:p></o:p></span></p><p class=MsoNormal><o:p>&nbsp;</o:p></p><p class=MsoListParagraphCxSpFirst style='text-indent:-18.0pt;mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>·<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp; </span></span><![endif]>Ett</p><p class=MsoListParagraphCxSpLast style='mso-list:l0 level2 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>o<span>&nbsp; </span></span><![endif]>Två</p><!--EndFragment--></body></html>`;
@@ -372,7 +372,7 @@ check("pasting from Word, into a word, and an address over words", async () => {
   await caret("x|");
   await key("Enter");
   await paste({ "text/html": word, "text/plain": "p" });
-  await same("x\n\n**Fet å** och vanlig\n\n- Ett\n  - Två\n");
+  await same("x\n\n**Fet å** och vanlig\n\n- Ett\n    - Två\n");
   await mount(S);
   await caret("|Last one.", "Last one.|");
   await paste({ "text/html": "<b style='mso-bidi-font-weight:normal'><span>Fat</span></b>" });
@@ -926,7 +926,7 @@ check("a list keeps its first item at the edge, and its signs in line with the w
   await same("- one\n- two\n");
   await caret("|two");
   await key("Tab", "Tab");
-  await same("- one\n  - two\n");
+  await same("- one\n    - two\n");
   await mount("- [ ] one\n");
   const off = await page.evaluate(() => { document.querySelector(".ed").style.lineHeight = "24px"; const [a, b] = [".box", "li > div"].map((s) => document.querySelector(`.ed ${s}`).getBoundingClientRect()); return Math.abs(a.y + a.height / 2 - b.y - b.height / 2); });
   assert.ok(off < 1, String(off));
@@ -1074,7 +1074,7 @@ check("rows, columns and boxes from other places are pasted with their words apa
     ["<table><tr><td><h2>Head</h2><p>One</p><p>Two</p></td></tr></table>", "", "## Head\n\nOne\n\nTwo"],
     [vs("<div><span>if</span><span> (a) {</span></div><div><span>  b();</span></div><br><div>}</div>"), "", "```\nif (a) {\n  b();\n\n}\n```"],
     [vs("<div>  <span>npm</span></div>"), "", "npm"],
-    ['<ul><li><input type="checkbox" checked> done</li><li><label><input type="checkbox"> to do</label></li><li>plain<ul><li><input type="checkbox" checked>in it</li></ul></li></ul>', "", "- [x] done\n- [ ] to do\n- plain\n  - [x] in it"],
+    ['<ul><li><input type="checkbox" checked> done</li><li><label><input type="checkbox"> to do</label></li><li>plain<ul><li><input type="checkbox" checked>in it</li></ul></li></ul>', "", "- [x] done\n- [ ] to do\n- plain\n    - [x] in it"],
   ]) {
     await mount(Q);
     await caret("Notes:|");
@@ -1377,11 +1377,11 @@ check("a block with a margin, or one that floats, is still what it is", async ()
   const inch = "margin-left:.5in";
   for (const style of ["margin: 0 24px", "margin-left: 1.6em", "float: left", "position: absolute", "display: inline-block"]) {
     await from(`<h2 style="${style}">Title</h2><p style="${style}">One.</p><p style="${style}">Two.</p>`, "## Title\n\nOne.\n\nTwo.");
-    await from(`<ol style="${style}"><li style="${style}">a<ol style="${style}"><li style="${style}">b</li></ol></li><li>c</li></ol>`, "1. a\n  1. b\n1. c");
+    await from(`<ol style="${style}"><li style="${style}">a<ol style="${style}"><li style="${style}">b</li></ol></li><li>c</li></ol>`, "1. a\n    1. b\n1. c");
     await from(`<div>Hi</div><blockquote style="${style}">Said before.</blockquote>`, "Hi\n\n> Said before.");
     await from(`<pre style="${style}">a\n  b</pre>`, "```\na\n  b\n```");
   }
-  await from(`<p style="${inch};mso-list:l0 level1 lfo1">Top</p><p style="${inch};mso-list:l0 level2 lfo1">Under A</p><p style="${inch};mso-list:l0 level2 lfo1">Under B</p>`, "- Top\n  - Under A\n  - Under B");
+  await from(`<p style="${inch};mso-list:l0 level1 lfo1">Top</p><p style="${inch};mso-list:l0 level2 lfo1">Under A</p><p style="${inch};mso-list:l0 level2 lfo1">Under B</p>`, "- Top\n    - Under A\n    - Under B");
   await from('<p>Anna<span style="margin-left: 8px">12</span><span style="float: right">Lund</span></p>', "Anna 12 Lund");
 });
 check("cells that are merged keep the others in their columns", async () => {
@@ -1392,6 +1392,87 @@ check("cells that are merged keep the others in their columns", async () => {
   };
   await from("<tr><th>Day<th>Time<th>What</tr><tr><td rowspan=2>Mon<td>9<td>Bread</tr><tr><td>10<td>Tea</tr><tr><td>Tue<td colspan=2>Rest</tr>", "| Day | Time | What |\n| --- | --- | --- |\n| Mon | 9 | Bread |\n|  | 10 | Tea |\n| Tue | Rest |  |");
   await from("<tr><td colspan=9>All</tr><tr><td>a<td rowspan=0>b</tr><tr><td>c</tr>", "| All |  |\n| --- | --- |\n| a | b |\n| c |  |");
+});
+check("a list is written so that every program reads it alike, and only what is changed is written anew", async () => {
+  // A step in is four spaces, whatever sign is above.
+  for (const [sign, next] of [["-", "-"], ["1.", "1."], ["10.", "1."], ["- [ ]", "- [ ]"], ["100.", "1."]]) {
+    await mount(`${sign} a\n`);
+    await caret("a|");
+    await key("Enter");
+    await type("b");
+    await key("Tab");
+    await same(`${sign} a\n${sign === "100." ? "     " : "    "}${next} b\n`);
+  }
+  // What is there keeps its steps, and so does what comes beside it.
+  await mount("1. a\n  1. b\n  2. c\n2. d\n");
+  await caret("c|");
+  await type("x");
+  await key("Enter");
+  await type("e");
+  await same("1. a\n  1. b\n  2. cx\n  3. e\n2. d\n");
+  // Its parent is a paragraph, or gone: those below would be code.
+  const deep = "- a\n    - b\n    - c\n        - d\n\n          more\n- e\n";
+  await mount(deep);
+  await caret("|a");
+  await key("Backspace");
+  await same("a\n\n- b\n- c\n    - d\n\n      more\n- e\n");
+  await key("Control+z");
+  await same(deep);
+  await mount(`x\n\n${deep}`);
+  await caret("x|", "a|");
+  await key("Delete");
+  await same("x\n- b\n- c\n    - d\n\n      more\n- e\n");
+  // Pasted without its parent.
+  await mount("x\n");
+  await caret("x|");
+  await key("Enter");
+  await paste({ "text/x-minna": "    - b\n    - c", "text/plain": "b\nc" });
+  await same("x\n\n- b\n- c\n");
+  // A paragraph and a second line go in with their item.
+  await mount("1. a\n2. b\n\n   more\n3. c\n");
+  await caret("b|");
+  await key("Tab");
+  await same("1. a\n    1. b\n\n       more\n3. c\n");
+  await mount("1. a\n");
+  await caret("a|");
+  await key("Shift+Enter");
+  await type("b");
+  await same("1. a\n   b\n");
+  // A paragraph between two lists that is empty is not in the file, and they are still two.
+  await mount("- a\n\nx\n\n  - b\n");
+  await caret("|x", "x|");
+  await key("Delete");
+  await same("- a\n\n- b\n");
+  // An empty one below its parent would make a heading of it.
+  await mount("- a\n- \n");
+  await caret("a|");
+  await key("ArrowDown", "Tab");
+  await same("- a\n\n    - \n");
+  await type("b");
+  await same("- a\n    - b\n");
+});
+check("words in an item or a quote that look like a list are words elsewhere too, but not what others have written so", async () => {
+  await mount("- a\n\n> b\n\n- - c\n- > d\n");
+  await caret("|a");
+  await type("1. ");
+  await caret("|b");
+  await type("- ");
+  await caret("d|");
+  await type("x");
+  await same("- 1\\. a\n\n> \\- b\n\n- - c\n- > dx\n");
+});
+check("a picture that is copied goes into a cell as a picture", async () => {
+  await mount("x ![one](a.png)\n\n| a | b |\n|---|---|\n| c | d |\n");
+  await page.evaluate(() => {
+    const at = document.querySelector(".ed .picture");
+    document.querySelector(".ed").focus();
+    getSelection().setBaseAndExtent(at.parentNode, [...at.parentNode.childNodes].indexOf(at), at.parentNode, [...at.parentNode.childNodes].indexOf(at) + 1);
+  });
+  await key("Control+c");
+  await caret("c|");
+  await key("Control+v");
+  assert.match(await text(), /\| c!\[one\]\(a\.png\) \| d \|/);
+  assert.equal(await page.locator(".ed td .picture").count(), 1);
 });
 const depths = () => page.evaluate(() => [...document.querySelectorAll(".ed li")].map((li) => li.textContent + li.style.getPropertyValue("--d") + li.ariaLevel).join(" "));
 check("items stand as deep as the file says, wherever they are put", async () => {
@@ -1417,12 +1498,12 @@ check("items stand as deep as the file says, wherever they are put", async () =>
   await caret("|b");
   await key("Backspace");
   await both("a01 b01 c12");
-  // A paragraph with a space before it belongs to the item above, and so does what follows.
+  // A paragraph with a space before it belongs to the item above, and what follows stays where it was.
   await mount("- a\n\nmore\n\n  - b\n");
   assert.equal(await depths(), "a01 b01");
   await caret("|more");
   await type(" ");
-  await both("a01 b12");
+  await both("a01 b01");
   // Without its list it is a paragraph like others, and not code. Undo gives back every space.
   const more = "1. a\n   - b\n\n     more ![](a.png)\n\nend\n";
   await mount(more);
@@ -1557,4 +1638,36 @@ check("20,000 words: opening, typing, a change from outside, everything deleted 
   await same(was);
   console.log("20,000 words, ms:", { ...took, key: waits[waits.length >> 1], slowest: waits.at(-1) });
   assert.ok(waits[waits.length >> 1] < 60 && took.opened < 1500);
+});
+
+test("chosen words become an answer, after what they stand in, and one undo takes it back", async () => {
+  const ask = async (from, to, key) => {
+    await caret(from, to);
+    await page.evaluate(() => E.ask());
+    await page.keyboard.type(key);
+  };
+  for (const [from, to, want] of [
+    ["First |para", "para| here", S.replace("here.\n\n", "here.\n\nQ: Which?\nA: para\n\n")],
+    ["|one", "one|", S.replace("- two\n\n", "- two\n\nQ: Which?\nA: one\n\n")],
+    ["|Last", "Last| one", `${S}\nQ: Which?\nA: Last\n`],
+    ["First| para", "Second| bold", S.replace("para.\n\n- one", "para.\n\nQ: Which?\nA: para here. Second\n\n- one")],
+  ]) {
+    await mount(S);
+    await ask(from, to, "Which?");
+    await same(want, from);
+    for (let i = 0; i < 2; i++) await page.keyboard.press("Control+z");
+    await same(S, `${from}, undone`);
+  }
+  await mount("Q: How hot is it?\nA: Hot\n\nEnd\n");
+  await ask("How |hot", "hot| is", "Which?");
+  await same("Q: How hot is it?\nA: Hot\n\nQ: Which?\nA: hot\n\nEnd\n");
+});
+
+test("what is left of an item is a paragraph, and the next number is still an item to others", async () => {
+  await mount("Top\n\n1. a\n   - b\n\n     more\n2. c\n");
+  await caret("To|p", "|more");
+  await page.keyboard.press("Delete");
+  await same("To\n\nmore\n\n2. c\n");
+  await page.keyboard.press("Control+z");
+  await same("Top\n\n1. a\n   - b\n\n     more\n2. c\n");
 });

@@ -3,6 +3,7 @@
 // SEED=5 ROUNDS=2000 node --test tests/random.test.mjs   runs longer than the minute it takes by itself.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { chromium } from "playwright-core";
 import { build } from "vite";
@@ -14,6 +15,22 @@ const ACTIONS = 25;
 
 /** A key press waits for the screen, so several pages take turns. */
 const PAGES = 4;
+
+/** The lists in a text as another program reads them, each item with its depth and its first line. MDAST is a node_modules with mdast in it, which this project has no other use for. */
+let elsewhere = null;
+if (process.env.MDAST) {
+  const [{ fromMarkdown }, { gfm }, { gfmFromMarkdown }] = await Promise.all(["mdast-util-from-markdown", "micromark-extension-gfm", "mdast-util-gfm"].map((x) => import(pathToFileURL(`${process.env.MDAST}/${x}/index.js`))));
+  elsewhere = (text) => {
+    const items = [];
+    const words = (n) => (n.type === "image" ? "\ufffc" : n.type === "break" ? "\n" : (n.value ?? (n.children ?? []).map(words).join("")));
+    const walk = (n, depth) => {
+      if (n.type === "listItem") items.push(`${Math.min(depth, 5)} ${n.children[0]?.type === "paragraph" ? words(n.children[0]).replace(/^\[[ xX]\]$/, "").trimStart().split("\n")[0] : ""}`);
+      for (const x of n.children ?? []) walk(x, depth + (n.type === "listItem"));
+    };
+    walk(fromMarkdown(text.replace(/^---\r?\n[^]*?\n---\r?\n/, "").replace(/\r\n/g, "\n"), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }), 0);
+    return items;
+  };
+}
 
 let browser;
 const pages = [];
@@ -108,6 +125,10 @@ async function round(seed, { page, cdp, errors }) {
     now = await page.evaluate(() => R.state()).catch((e) => wrong(e.message));
     if (errors.length) wrong(errors.splice(0).join("\n"));
     if (now.problems.length) wrong(now.problems.join("\n"));
+    // Only depth and the first letter: a mark beside a sign is read in different ways. An item that begins with an empty line or a
+    // space is odd to others, and what somebody else wrote in the middle may be too.
+    const plain = (items) => items.map((item) => item.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/[^\p{L}\p{N}]+/gu, " ").trim().slice(0, 3)).join("\n");
+    if (elsewhere && !now.composing && !others && !/^[ \t]*([-*+]|\d+[.)]) (\[.\] )?(\s|$)/m.test(now.text) && plain(elsewhere(now.text)) !== plain(now.items)) wrong(`elsewhere the items are\n${plain(elsewhere(now.text))}\nand here\n${plain(now.items)}`);
   };
   /** What must be there, line by line outside of the choice, and letter by letter in it. `ways`: any of these will do. */
   const expect = (was, ways, loose = letters, writes = false) => {

@@ -3,8 +3,8 @@ import { today } from "../ui.ts";
 import { runs } from "./md.ts";
 import { hunks } from "./versions.ts";
 
-/** A paragraph without its marks. */
-export const said = (paragraph: string) => runs(paragraph.replace(/^(#+ |> )/, ""), "p").map((r) => r.t).join("");
+/** A paragraph without its marks. A box is still seen as one. */
+export const said = (paragraph: string) => runs(paragraph.replace(/^[ \t]*(?:#+|>|[-*+](?: \[([ xX])\])?)[ \t]+/gm, (_, box?: string) => (box ? (box === " " ? "☐ " : "☑ ") : "")), "p").map((r) => r.t).join("");
 
 const words = (text: string) => text.match(/\s*\S+/g) ?? [];
 /** Where the words are that only one of two texts has. */

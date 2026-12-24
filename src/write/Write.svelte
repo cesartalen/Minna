@@ -70,7 +70,7 @@
 </div>
 
 <style>
-  .write { height: 100%; overflow-y: auto; container-type: size; }
+  .write { zoom: var(--tz); height: 100%; overflow-y: auto; container-type: size; }
   .page { display: grid; justify-content: center; grid-template-columns: minmax(0, 660px); align-content: start; padding: clamp(20px, 7cqh, 64px) var(--p) 40px; }
   .day { color: var(--sub); font-size: 16px; padding-bottom: 12px; }
   .foot { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-top: 24px; border-top: 1px solid var(--line); padding-top: 16px; }

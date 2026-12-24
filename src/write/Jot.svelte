@@ -11,7 +11,7 @@
     if (!text.trim()) return;
     void jot(text.trim());
     set("");
-    field.blur();
+    field.focus(); // for the next one
   }
   function set(now: string) {
     text = now;
