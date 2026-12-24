@@ -130,6 +130,7 @@ async function round(seed, { page, cdp, errors }) {
     if (!heads.some((h) => whole.includes(none(letters([...before, h]))))) wrong(`the caret is after ${JSON.stringify(seen.slice(-40))} and not ${JSON.stringify(heads)}`);
     if (line !== undefined && !was.drawn && now.from[0] !== before.length + line) wrong(`the caret is in line ${now.from[0]} and not ${before.length + line}, and was ${was.from} ${was.to} in ${JSON.stringify(was.lines)}`);
   };
+  const unchanged = (was) => none(letters(now.lines)) === none(letters(was.lines)) || wrong(`letters are gone or new, it was ${JSON.stringify(was.lines)} and is ${JSON.stringify(now.lines)}`);
   const press = (key) => page.keyboard.press(key);
 
   const outside = async () => {
@@ -161,7 +162,7 @@ async function round(seed, { page, cdp, errors }) {
       log.push(key);
       await press(key);
       await look();
-      if (was.drawn) return; // the drawn line itself goes
+      if (was.drawn && empty) return unchanged(was); // only the drawn line itself goes
       if (!empty) return expect(was, [head + tail]), caret(was, [head], false, 0);
       const back = key.endsWith("Backspace");
       const side = back ? head : tail;
@@ -184,7 +185,7 @@ async function round(seed, { page, cdp, errors }) {
       await press(key);
       await look();
       if (/^```\w*$|^\|([^|]+\|)+$/.test(was.lines[a[0]])) return;
-      if (was.kinds[a[0]] === "TABLE") return key === "Enter" || true;
+      if (was.kinds[a[0]] === "TABLE") return unchanged(was); // it goes to the cell below, and takes nothing
       expect(was, [head + tail], was.kinds[a[0]].endsWith("RAW") ? (l) => none(letters(l)) : letters, true);
       caret(was, now.chosen >= 0 ? [head, `${head}\ufffc`] : [head], true);
     },
