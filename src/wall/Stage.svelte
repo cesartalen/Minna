@@ -679,7 +679,7 @@
 <style>
   .stage { position: relative; overflow: clip; min-height: 0; background: var(--wall) radial-gradient(color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1.2px); cursor: grab; touch-action: none; }
   .stage:focus-visible { outline-offset: -3px; }
-  .quiet:focus-visible, .quiet :global([data-drag]:focus-visible) { outline: none; }
+  .quiet:focus-visible, .quiet :global(:is([data-drag]:focus-visible, h1, .small > b)) { outline: none !important; }
   .pans, .pans :global(*) { cursor: grabbing; }
   .placing, .placing :global(*) { cursor: crosshair !important; }
   .empty { position: absolute; inset: 0; overflow: auto; cursor: default; }

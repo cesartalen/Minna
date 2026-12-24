@@ -417,3 +417,23 @@ test("how a question is made is said also when there are some", async () => {
   await page.getByText("That is it for now").waitFor();
   assert.ok(await page.getByText("the tide :: la marea").isVisible());
 });
+
+test("how many have come back is told in the column before the quiz has been opened", async () => {
+  await quiz();
+  await guess().waitFor();
+  for (let i = 0; i < 2; i++) {
+    await page.waitForTimeout(300);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    await page.keyboard.press("1");
+  }
+  await page.waitForTimeout(700);
+  const said = page.locator('.foot [data-drag="form:quiz"] small');
+  assert.equal(await said.count(), 0, "new ones and those that rest are not counted");
+  await page.evaluate(() => minna.go("today"));
+  await page.clock.install({ time: Date.now() + 25 * 36e5 });
+  await page.reload();
+  await said.waitFor();
+  assert.equal(await said.innerText(), "2");
+  assert.equal(await page.locator(".quiz").count(), 0);
+});

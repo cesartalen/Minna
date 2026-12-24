@@ -47,7 +47,9 @@
   const title = $derived(many ? leaf.tabs.map(nameOf).join("") : alone && nameOf(sheet) === pageName(page) ? "" : nameOf(sheet));
   /** The bar says its name and has its tools, and what is left of the heading is a margin to hold it by. */
   const bare = $derived(alone && !title && !filled && page.layout === "tidy" && !!stage.bar);
-  const top = $derived(bare ? 14 : head());
+  /** What it shows begins with a coloured area from edge to edge, which then reaches the bar. */
+  let flush = $state(false);
+  const top = $derived(bare ? (flush ? 0 : 14) : head());
   $effect(() => {
     if (!bare) return;
     const { parentElement } = tools;
@@ -160,6 +162,9 @@
       for (const e of el.querySelectorAll<HTMLElement>("[data-note], [data-lit]")) e.toggleAttribute("data-lit", chosen.has(e.dataset.note!));
       if (drawn) {
         strong = !!el.querySelector("[data-panel]");
+        let first: Element | null = el;
+        while ((first = first.firstElementChild) && getComputedStyle(first).backgroundColor === "rgba(0, 0, 0, 0)");
+        flush = !strong && !!first && first.getBoundingClientRect().width > el.getBoundingClientRect().width * 0.95;
         listen();
       }
       if (el.querySelector("[data-lit]")) stage.answering.add(id);
@@ -239,7 +244,7 @@
   out:pass={false}
   {@attach come}
 >
-  <div class={["paper", { panel: strong, own: strong && hueOf(sheet) !== null, tint: !strong && hueOf(sheet) !== null }]} style:--h={hueOf(sheet)}>
+  <div class={["paper", { titled: quiet && !unseen, flush: bare && flush, panel: strong, own: strong && hueOf(sheet) !== null, tint: !strong && hueOf(sheet) !== null }]} style:--h={hueOf(sheet)}>
     <header>
       {#if before}
         <button class="tool sq before" aria-label="Back to {notes.get(before)?.title}" title="Back to {notes.get(before)?.title}" onclick={back}><Icon of="left" /></button>
@@ -315,6 +320,11 @@
   header { height: var(--head); display: flex; align-items: center; padding: 0 6px 0 0; }
   .grip { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; padding-left: var(--p); cursor: grab; touch-action: none; user-select: none; }
   .grip:focus-visible { outline-offset: -2px; }
+  /* An empty heading has its ring round the name in the note. */
+  .titled .grip:focus-visible { outline: 0; }
+  .titled:has(.grip:focus-visible) :global(:is(h1, .small > b)) { outline: 2px solid var(--blue); outline-offset: 4px; }
+  .flush > header { position: relative; z-index: 1; margin-bottom: -14px; }
+  .flush .grip:focus-visible { outline-color: #fff; }
   .tool + .grip { padding-left: 6px; }
   .tools { flex: none; display: flex; gap: 2px; }
   .panel :is(.grip, [role="tab"], .tools :global(.tool)):focus-visible, .panel .body :global(:focus-visible) { outline-color: #fff; }

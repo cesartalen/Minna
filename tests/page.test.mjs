@@ -809,3 +809,28 @@ test("the ring round what has the focus is whole inside a sheet", async () => {
   await page.locator("[data-leaf=rest] [data-note]").first().focus();
   assert.equal(await page.evaluate(() => parseFloat(getComputedStyle(document.activeElement).outlineOffset) < 0), true);
 });
+
+test("a coloured area at the top of a page of one sheet reaches the bar, and text keeps its margin", async () => {
+  const gap = (what) => page.evaluate((what) => document.querySelector(what).getBoundingClientRect().top - document.querySelector(".bar").getBoundingClientRect().bottom, what);
+  await page.evaluate(() => minna.go("part:italian"));
+  await page.locator(".hero").waitFor();
+  await rest();
+  assert.ok(Math.abs(await gap(".hero")) < 1, String(await gap(".hero")));
+  for (const id of ["part:news", "part:house"]) {
+    await page.evaluate((id) => minna.go(id), id);
+    await rest();
+    assert.ok((await gap("[data-leaf] .body")) > 12, id);
+  }
+});
+
+test("the ring of a note opened with the keyboard is round its name", async () => {
+  await sheet("house").locator("[data-note]").first().focus();
+  await page.keyboard.press("Enter");
+  await page.locator("section.beside h1").waitFor();
+  await rest();
+  const ring = (what) => page.locator(`section.beside ${what}`).evaluate((e) => getComputedStyle(e).outlineStyle);
+  assert.ok(await page.evaluate(() => document.activeElement.matches("section.beside .grip")));
+  assert.deepEqual([await ring(".grip"), await ring("h1")], ["none", "solid"]);
+  await page.keyboard.press("Tab");
+  assert.equal(await ring("h1"), "none");
+});
