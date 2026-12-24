@@ -856,12 +856,15 @@ test("the ring of a note opened with the keyboard is round its name", async () =
 });
 
 test("a page that is opened for the first time only ever gets clearer", async () => {
-  const seen = await frames(() => minna.go("part:news"), () => {
-    const b = document.querySelector("[data-leaf] .body");
-    return b?.querySelector("h2") && !b.querySelector(".wait") ? +getComputedStyle(b).opacity : 0;
-  }, 700);
-  assert.equal(seen.at(-1), 1);
-  assert.ok(seen.every((o, i) => !i || o >= seen[i - 1]), seen.join());
+  for (const to of ["Italian", "Back to Lisbon"]) {
+    await page.evaluate((to) => { window.link = [...document.querySelectorAll("aside button")].find((b) => b.innerText.trim() === to); }, to);
+    const seen = await frames(() => window.link.click(), () => {
+      const b = document.querySelector("main [data-leaf] .body");
+      return b?.querySelector(".slot")?.innerText ? +getComputedStyle(b).opacity : 0;
+    }, 700);
+    assert.equal(seen.at(-1), 1);
+    assert.ok(seen.every((o, i) => !i || o >= seen[i - 1]), `${to}: ${seen.join()}`);
+  }
 });
 
 test("when a note comes or goes all sheets are set anew in the same frame, without gaps", async () => {
