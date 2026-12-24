@@ -307,14 +307,17 @@ fn refused_when_somebody_was_there_since() {
     assert!(core.write("a", h, "one agent me").unwrap().ok);
     b.write("a.md", "one agent me agent");
     core.look_now().unwrap();
-    let id = list(&core)
-        .iter()
-        .find(|c| c.by == By::Outside)
-        .unwrap()
-        .id
-        .clone();
-    assert_eq!(undo_all(&mut core, &[&id]).refused[0].why, "touched");
-    assert_eq!(b.read("a.md").as_deref(), Some("one agent me agent"));
+    let all = list(&core);
+    let theirs = all.iter().filter(|c| c.by == By::Outside);
+    let ids: Vec<&str> = theirs.map(|c| &*c.id).collect();
+    // The later one is a change of its own, and undone back to what the person wrote. The first is under that.
+    let r = undo_all(&mut core, &ids);
+    assert_eq!((r.done[0].change.as_str(), r.done.len()), (ids[0], 1));
+    assert_eq!(
+        (r.refused[0].change.as_str(), &*r.refused[0].why),
+        (ids[1], "touched")
+    );
+    assert_eq!(b.read("a.md").as_deref(), Some("one agent me"));
 
     // A new note the person has written in is not taken away, nor one that was moved and then written in.
     let (b, mut core) = bench("mine", &[]);
@@ -435,6 +438,44 @@ fn one_sitting_is_one_change() {
     let id = changes.first().unwrap().clone();
     assert_eq!(undo_all(&mut core, &[&id]).refused, []);
     assert_eq!(b.read("a.md").as_deref(), Some("one"));
+}
+
+/// The agent makes a note, the person writes in it, and the agent rewords it, all within ten minutes.
+#[test]
+fn a_rewording_after_the_person_is_a_change_of_its_own() {
+    let (b, mut core) = bench("reworded", &[("a.md", "x")]);
+    b.write("n.md", "# New\n\nThe agent's words.\n");
+    core.look_now().unwrap();
+    // Its own second thoughts are the same change.
+    later(&mut core, 1000);
+    b.write("n.md", "# New\n\nThe agent wrote.\n");
+    core.look_now().unwrap();
+    assert_eq!(list(&core).len(), 1);
+    later(&mut core, 1000);
+    core.set("n", "# New\n\nThe agent wrote.\n\nMine.\n");
+    later(&mut core, 1000);
+    b.write("n.md", "# New\n\nReworded.\n\nMine.\n");
+    core.look_now().unwrap();
+    let all = list(&core);
+    let kinds: Vec<_> = all.iter().map(|c| (c.by, c.kind)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (By::Outside, Did::Edited),
+            (By::App, Did::Edited),
+            (By::Outside, Did::New)
+        ]
+    );
+    assert_eq!(all[0].run, all[2].run, "one run all the same");
+    let piece = &all[0].pieces[0];
+    assert_eq!(
+        (piece.before.as_deref(), piece.after.as_deref()),
+        (Some("The agent wrote."), Some("Reworded."))
+    );
+    // And it can be undone without what the person wrote.
+    let undone = undo_all(&mut core, &[&all[0].id]);
+    assert_eq!((undone.done.len(), undone.refused.len()), (1, 0));
+    assert_eq!(core.text("n"), "# New\n\nThe agent wrote.\n\nMine.\n");
 }
 
 #[test]

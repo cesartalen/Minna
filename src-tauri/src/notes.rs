@@ -252,10 +252,11 @@ impl Core {
             {
                 run = last;
             }
+            // Not over what the person wrote in between: then it is another change, with its own before and after.
             let same: Option<i64> = self
                 .db
-                .prepare_cached("SELECT change FROM version WHERE note=? AND run=? AND author='outside' AND id<? LIMIT 1")?
-                .query_row([note, run, version], |r| r.get(0))
+                .prepare_cached("SELECT change FROM version WHERE id=(SELECT max(id) FROM version WHERE note=? AND id<?) AND run=? AND author='outside'")?
+                .query_row([note, version, run], |r| r.get(0))
                 .optional()?;
             change = same.unwrap_or(change);
         }
