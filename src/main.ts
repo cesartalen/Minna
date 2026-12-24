@@ -49,8 +49,8 @@ if (start) {
     for (const area of areas) area.start?.();
     registry.watch(() => folder.notes.parts, state.follow);
     await plugins.open(asked || !!start.safe);
-    if (start.repaired)
-      state.say(`Minna's own memory was damaged, so ${start.repaired === "backup" ? "yesterday's copy of it is used" : "undo and your answers begin again"}. Your notes are untouched.`);
+    if (start.repaired === "backup") state.say("Minna's own memory was damaged, so yesterday's copy of it is used. Your notes are untouched.");
+    if (start.repaired === "empty") state.say("Minna begins with an empty history for this folder, so undo and your answers start again. Your notes are untouched.");
     if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
   } catch (e) {
     state.trouble(e);
