@@ -46,6 +46,8 @@
     return !sheet.part && form && form.title !== nameOf(sheet) ? form.title : "";
   });
 
+  /** What the heading says of what belongs to the chosen thing. */
+  let said = $state.raw<Answer>({ count: 0, more: "" });
   // The name comes first. The control beside it gets shorter, then becomes a picture.
   const title = $derived(many ? leaf.tabs.map(nameOf).join("") : alone && nameOf(sheet) === pageName(page) ? "" : nameOf(sheet));
   const room = $derived(at.w - title.length * 8.6 - (many ? leaf.tabs.length * 18 : 0) - (filled ? 110 : 0) - (said.count ? 40 : 0) - 120);
@@ -105,7 +107,6 @@
   });
 
   let strong = $state(untrack(() => !!form?.panel?.(sheet, at.w, at.h - head())));
-  let said = $state.raw<Answer>({ count: 0, more: "" });
   let body: HTMLElement;
   let wait: ReturnType<typeof setTimeout> | undefined;
   function count() {
