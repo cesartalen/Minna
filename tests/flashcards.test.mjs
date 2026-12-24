@@ -139,6 +139,30 @@ const without = (id) => page.evaluate((id) => {
   minna.remember("flashcards/rounds", { "": { ...round, ids: round.ids.filter((x) => x !== id) } });
 }, id);
 
+test("the answer is never larger than the question, stays inside its margins and leaves the buttons alone", async () => {
+  await quiz();
+  for (let i = 1; i <= 5; i++) {
+    await page.getByText(`Question ${i} of 5`).waitFor();
+    await page.getByRole("button", { name: "Show the answer" }).click();
+    for (const [width, height] of [[1920, 1080], [1280, 800], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForTimeout(200);
+      const at = await page.evaluate(() => {
+        const size = (e) => parseFloat(getComputedStyle(e).fontSize);
+        const [question, answer, reply] = [".quiz h1", ".answer .big", ".reply"].map((e) => document.querySelector(e));
+        const range = new Range();
+        range.selectNodeContents(answer);
+        return {
+          question: size(question), answer: size(answer), over: range.getBoundingClientRect().right - answer.parentElement.getBoundingClientRect().right,
+          room: reply.querySelector(".acts").getBoundingClientRect().top - (reply.querySelector(".source") ?? answer).getBoundingClientRect().bottom,
+        };
+      });
+      assert.ok(at.answer <= at.question && at.over <= 0 && at.room >= 10, `question ${i} at ${width}: ${JSON.stringify(at)}`);
+    }
+    await page.getByRole("button", { name: "Knew it" }).click();
+  }
+});
+
 test("a double click turns the question over, and answers nothing", async () => {
   await quiz();
   const { x, y, width, height } = await page.getByRole("button", { name: "Show the answer" }).boundingBox();

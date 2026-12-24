@@ -156,19 +156,25 @@
     if (free ? mine || asks : asks && !activeElement.closest("input, textarea, [contenteditable]")) el.focus({ preventScroll: true });
     asks = false;
   };
+  /** How large the letters of the question are. Those of the answer are never larger. */
+  let largest = 168;
+  /** An answer that is read rather than seen. */
+  const long = (text: string) => text.length > 90;
   /** The largest letters that fit in the box around it. */
-  const fit = (..._again: number[]) => (el: HTMLElement) => {
+  const fit = (answer: boolean, ..._again: number[]) => (el: HTMLElement) => {
     const box = el.parentElement!;
     const measure = () => {
-      let [low, high] = [13, 168];
+      const least = answer ? 16 : 13;
+      let [low, high] = [least, answer ? Math.max(least, long(el.textContent!) ? Math.min(largest, 34) : largest) + 1 : 168];
       while (high - low > 1) {
         const size = (low + high) / 2;
         el.style.fontSize = `${size}px`;
-        if (el.offsetHeight <= box.clientHeight && el.scrollWidth <= box.clientWidth) low = size;
+        if (el.offsetHeight <= box.clientHeight && el.scrollWidth <= el.clientWidth) low = size;
         else high = size;
       }
       el.style.fontSize = `${Math.floor(low)}px`;
-      box.style.overflow = low < 14 ? "auto" : ""; // only a text too long for any size scrolls
+      if (!answer) largest = Math.floor(low);
+      box.style.overflow = low < least + 1 && el.offsetHeight > box.clientHeight ? "auto" : ""; // only a text too long for any size scrolls
     };
     measure();
     if (document.fonts.status !== "loaded") void document.fonts.ready.then(measure);
@@ -193,7 +199,7 @@
     <div class="ask"><p class="when">Your earlier answers could not be read, so nothing is asked now. Start Minna again to try once more.</p></div>
   {:else if ready && memory.cards && !asked.length}
     <div class="ask">
-      <div class="box"><h1 class="big" {@attach fit(w, h)}>{own.length ? "Nothing to ask today." : "No questions yet."}</h1></div>
+      <div class="box"><h1 class="big" {@attach fit(false, w, h)}>{own.length ? "Nothing to ask today." : "No questions yet."}</h1></div>
     </div>
     {#if !small}
       <div class="reply">
@@ -209,7 +215,7 @@
     {/if}
   {:else if ready && memory.cards && small}
     <div class="ask">
-      <div class="box"><p class="big" {@attach fit(w, h)}>{q ? q.front : spoken}</p></div>
+      <div class="box"><p class="big" {@attach fit(false, w, h)}>{q ? q.front : spoken}</p></div>
       {#if q && h > 130}<div class="acts"><button class="btn light" onclick={() => minna.run("quiz", part)}>{at ? "Go on" : "Answer"}</button></div>
       {:else if !q && waiting.length && h > 130}<div class="acts"><button class="btn light" onclick={again}>{NUMBERS[waiting.length]} more</button></div>{/if}
     </div>
@@ -217,13 +223,13 @@
     {#key q.id}
       <div class="ask">
         <p class="when">Question {at + 1} of {asked.length}{from ? `, from ${from.title}` : ""}</p>
-        <div class="box"><h1 class="big" lang={(q.kind === "pair" && from?.lang) || undefined} {@attach fit(w, h)}>{q.front}</h1></div>
+        <div class="box"><h1 class="big" lang={(q.kind === "pair" && from?.lang) || undefined} {@attach fit(false, w, h)}>{q.front}</h1></div>
         {@render lines()}
       </div>
       <div class="reply">
         {#if shown}
           {#if on?.guess.trim()}<p class="when">You wrote “{on.guess.trim()}”</p>{/if}
-          <div class="box answer" role="status"><p class="big" {@attach fit(w, h)}>{q.back}</p></div>
+          <div class="box answer" role="status"><p class={["big", { long: long(q.back) }]} {@attach fit(true, w, h)}>{q.back}</p></div>
           {#if note}
             <div class="source">
               {#if q.from && q.from !== q.back}<p>{q.from}</p>{/if}
@@ -249,7 +255,7 @@
   {:else if ready && memory.cards}
     <div class="ask">
       <p class="when">That is it for now</p>
-      <div class="box"><h1 class="big" {@attach fit(w, h)}>{spoken}</h1></div>
+      <div class="box"><h1 class="big" {@attach fit(false, w, h)}>{spoken}</h1></div>
       {@render lines()}
     </div>
     <div class="reply">
@@ -283,8 +289,12 @@
   .when { flex: none; font-size: 16px; color: var(--psub); }
   .reply .when { color: var(--sub); }
   .box { flex: 1; min-height: 0; }
-  .big { font-weight: 720; line-height: 1.02; letter-spacing: -.045em; text-wrap: balance; }
-  .answer { color: var(--blue); animation: born .16s ease-out; }
+  .big { margin-right: .05em; font-weight: 720; line-height: 1.02; letter-spacing: -.045em; text-wrap: balance; }
+  /* On a line with the question, with its own words under it and not at the foot. */
+  .answer { flex: 0 1 auto; color: var(--blue); animation: born .16s ease-out; }
+  .answer .big { line-height: 1.1; }
+  .answer .long { line-height: 1.35; font-weight: 520; letter-spacing: -.01em; text-wrap: pretty; }
+  .beside .answer:first-child { margin-top: 30px; }
   @keyframes born { from { opacity: 0; } }
   .line { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 22px; }
   .line .link { flex: none; font-size: 14px; color: #fff; }
@@ -296,7 +306,8 @@
   input { width: 100%; margin: auto 0; padding: 8px 0 10px; border-bottom: 3px solid var(--blue); border-radius: 0; line-height: 1.2; font-weight: 550; letter-spacing: -.03em; }
   input::placeholder { color: var(--sub); opacity: 1; }
   input:focus { outline: 0; border-bottom-width: 5px; padding-bottom: 8px; }
-  .source { flex: none; font: 400 18px/27px var(--read); }
+  .source { flex: none; max-height: 50%; overflow: auto; margin: 12px 0; font: 400 18px/27px var(--read); }
+  .source p { margin-bottom: 10px; }
   .source .link { font: 600 16px/26px var(--face); }
   .acts { flex: none; display: flex; gap: 10px; margin-top: auto; }
   .acts .btn { flex: 1 1 0; max-width: 240px; height: 52px; padding: 0 10px; font-size: 17px; text-align: center; }
