@@ -5,7 +5,7 @@ use crate::{
     store::{self, Core},
     types::*,
     wait,
-    watch::{Folder, Reader, lock},
+    watch::{Folder, Reader, Wake, lock},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -34,28 +34,32 @@ pub enum Event {
 
 /// The way to the page. One counter for the whole program, so numbers never go back when another folder is opened.
 #[derive(Default)]
-pub struct Events(Mutex<(u64, Option<Channel<Event>>)>);
+pub struct Events {
+    page: Mutex<(u64, Option<Channel<Event>>)>,
+    /// The page has had its first frame.
+    pub shown: AtomicBool,
+}
 
 impl Events {
     pub fn seq(&self) -> u64 {
-        lock(&self.0).0
+        lock(&self.page).0
     }
     pub fn changed(&self, mut event: Changed) {
-        let mut to = lock(&self.0);
+        let mut to = lock(&self.page);
         to.0 += 1;
         event.seq = to.0;
         send(&to.1, Event::Changed(event));
     }
     pub fn status(&self, status: Status) {
-        send(&lock(&self.0).1, Event::Status(status));
+        send(&lock(&self.page).1, Event::Status(status));
     }
     pub fn trouble(&self, error: CoreError) {
         eprintln!("{}", error.message);
-        send(&lock(&self.0).1, Event::Trouble(error));
+        send(&lock(&self.page).1, Event::Trouble(error));
     }
     /// The page is new, or was loaded again. What has happened until now is in what `start` gives.
     fn listen(&self, page: Channel<Event>) -> u64 {
-        let mut to = lock(&self.0);
+        let mut to = lock(&self.page);
         to.1 = Some(page);
         to.0
     }
@@ -174,6 +178,25 @@ impl App {
         self.keep(|k| k.folder = Some(path.into()))
     }
 
+    /// Reads the notes while the window is being made, so that `start` need not.
+    pub fn prepare(&self) -> R<()> {
+        if let Some(folder) = self.folder()? {
+            // Held all the while: if the page is that quick, it waits for this rather than do it again.
+            let mut ready = lock(&folder.ready);
+            let seq = self.events.seq();
+            *ready = Some((seq, edit::notes(&folder.reader().db)?));
+        }
+        Ok(())
+    }
+
+    /// What waited for the first frame can begin.
+    fn painted(&self) {
+        self.events.shown.store(true, Ordering::SeqCst);
+        if let Some(folder) = &*lock(&self.now) {
+            let _ = folder.wake.send(Wake::Look);
+        }
+    }
+
     fn start(self: &Arc<App>, page: Channel<Event>) -> R<Start> {
         // First the number, then the notes: what happens in between is told again, which does no harm.
         let seq = self.events.listen(page);
@@ -210,12 +233,19 @@ impl App {
             self.keep(|k| k.starting = true)?;
         }
         let repaired = folder.repaired;
+        // Whatever was made ready is right as long as nothing has been told since.
+        let ready = lock(&folder.ready).take().filter(|r| r.0 == seq);
         let reader = folder.reader();
+        let notes = match ready {
+            Some((_, notes)) => notes,
+            None => edit::notes(&reader.db)?,
+        };
+        let parts = store::parts(&reader.db, notes.iter().map(|n| &*n.id))?;
         Ok(Start {
             folder: Some(folder::shown(&folder.root)),
             status: folder.status(),
-            notes: edit::notes(&reader.db)?,
-            parts: store::parts(&reader.db)?,
+            notes,
+            parts,
             unsaved: edit::unsaved(&reader.db)?,
             repaired,
             ..empty
@@ -330,7 +360,7 @@ impl App {
             let saved = run(c);
             if let Some(row) = early {
                 // `run` has kept it itself, if it has to be kept.
-                c.db.execute("DELETE FROM unsaved WHERE id=?", [row])?;
+                c.drop_kept(row)?;
             }
             saved
         })
@@ -360,8 +390,9 @@ pub fn started(app: Now) -> R<()> {
 
 /// The page's first frame is ready, so the window never flashes white.
 #[tauri::command(async)]
-pub fn painted(window: WebviewWindow) {
+pub fn painted(app: Now, window: WebviewWindow) {
     crate::show(&window);
+    app.painted();
 }
 
 #[tauri::command(async)]

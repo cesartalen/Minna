@@ -4,7 +4,6 @@
 use crate::{
     encoding::{self, Encoding},
     files, format,
-    look::is_away,
     names::{self, Names, id, key},
     notes::{Author, Outcome, Put, State, fill, real_path},
     store::{self, Core, Row},
@@ -63,9 +62,7 @@ impl Core {
     }
 
     pub fn write(&mut self, id: &str, base: i64, text: &str) -> R<Saved> {
-        if text.len() as u64 > files::LIMIT {
-            return Err(fail(Code::Big, "a note may be 4 MB").about(id));
-        }
+        fits(text.len()).map_err(|e| e.about(id))?;
         let path = names::path(id);
         let row = match self.known(id) {
             Ok(row) => row,
@@ -96,9 +93,7 @@ impl Core {
             return self.done(row.id, head, head);
         }
         let content = encoding::encode(text, how);
-        if content.len() as u64 > files::LIMIT {
-            return Err(fail(Code::Big, "a note may be 4 MB").about(id));
-        }
+        fits(content.len()).map_err(|e| e.about(id))?;
         // The page's own text, which was on its way when it was told to try again.
         let own = self.followed.get(&row.id) == Some(&(base, head));
         let base = if own { head } else { base };
@@ -112,7 +107,7 @@ impl Core {
         };
         let put = Put::new(Some(row.id), base, &to, Author::User);
         let result = self.put(put);
-        if result.as_ref().is_err_and(is_away) {
+        if result.as_ref().is_err_and(CoreError::is_away) {
             // The page has the text too, but it may not be there when the drive is.
             self.hold(&row.path, Some(&now.content), &to.content, false)?;
         }
@@ -124,11 +119,7 @@ impl Core {
 
     /// One of Minna's own files, which are made when they are first written.
     fn write_new(&mut self, id: &str, path: &str, text: &str) -> R<Saved> {
-        let to = State {
-            path: path.into(),
-            gone: false,
-            content: text.as_bytes().to_vec(),
-        };
+        let to = State::there(path, text.as_bytes().to_vec());
         let note = self.gone(path)?;
         let base = self.head(note)?;
         let put = Put::new(note, base, &to, Author::User);
@@ -177,24 +168,18 @@ impl Core {
             let today = store::day(&self.db, self.now() / 1000)?;
             text = with_date(&text, &today);
         }
-        if text.len() as u64 > files::LIMIT {
-            return Err(fail(Code::Big, "a note may be 4 MB"));
-        }
+        fits(text.len())?;
         for n in 1..10_000 {
             let path = names::path(&at(n));
             if self.files.contains_key(&key(&path)) {
                 continue;
             }
             // Always a note of its own: one that was here before and is gone keeps its own history.
-            let to = State {
-                path,
-                gone: false,
-                content: text.clone().into_bytes(),
-            };
+            let to = State::there(&path, text.clone().into_bytes());
             let put = Put::new(None, 0, &to, Author::User);
             let result = self.put(put);
             // If this was a kept text, it is a note now. And if it is kept once more, once is enough.
-            let away = result.as_ref().is_err_and(is_away);
+            let away = result.as_ref().is_err_and(CoreError::is_away);
             if away || matches!(result, Ok(Outcome::Done(_))) {
                 self.db.execute(
                     "DELETE FROM unsaved WHERE content IN (?,?)",
@@ -224,9 +209,7 @@ impl Core {
         if names::own(&path) {
             return Err(fail(Code::Name, "this note is Minna's own").about(note));
         }
-        let folder = path
-            .rsplit_once('/')
-            .map_or(String::new(), |p| format!("{}/", p.0));
+        let folder = path[..path.len() - names::leaf(&path).len()].to_string();
         let day = store::day(&self.db, self.now() / 1000)?;
         let (tmp, root, bytes) = (self.tmp(0, "new"), self.root.clone(), bytes.to_vec());
         let placed = wait::timed(&tmp.clone(), move |go| {
@@ -249,7 +232,7 @@ impl Core {
         let row: i64 = kept
             .parse()
             .map_err(|_| fail(Code::Missing, "no such text"))?;
-        self.db.execute("DELETE FROM unsaved WHERE id=?", [row])?;
+        self.drop_kept(row)?;
         self.told.retain(|_, r| *r != row);
         Ok(())
     }
@@ -265,7 +248,7 @@ impl Core {
             && let Some(row) = self.told.remove(&names::path(PARTS))
         {
             // Not something the person has written, so nothing to offer them.
-            self.db.execute("DELETE FROM unsaved WHERE id=?", [row])?;
+            self.drop_kept(row)?;
         }
         Ok(saved)
     }
@@ -420,6 +403,13 @@ impl Core {
     }
 }
 
+fn fits(size: usize) -> R<()> {
+    match size as u64 > files::LIMIT {
+        true => Err(fail(Code::Big, "a note may be 4 MB")),
+        false => Ok(()),
+    }
+}
+
 fn place_picture(root: &Path, tmp: &Path, folder: &str, day: &str, ending: &str) -> R<String> {
     for n in 1..10_000 {
         let last = if n > 1 {
@@ -464,7 +454,7 @@ fn write_link(written: &str, to: &str, me: &str, relative: bool, names: &Names) 
         ""
     };
     if !relative {
-        let leaf = to.rsplit('/').next().unwrap_or(to);
+        let leaf = names::leaf(to);
         let short = !written.contains('/') && names.leads_now(leaf) == Some(to);
         return format!("{}{ending}", if short { leaf } else { to });
     }
@@ -557,18 +547,19 @@ fn with_date(text: &str, day: &str) -> String {
 
 /// Every note, from what is stored: nothing is read from the folder and no text is parsed.
 pub fn notes(db: &Connection) -> R<Vec<Note>> {
-    let names = Names::load(db)?;
     let mut query =
         db.prepare_cached("SELECT info,path,head,was FROM note WHERE gone=0 ORDER BY key")?;
     let mut rows = query.query([])?;
-    let mut all = vec![];
+    let mut all: Vec<(String, String, i64, Vec<String>)> = vec![];
     while let Some(row) = rows.next()? {
-        let (info, path, was): (String, String, String) = (row.get(0)?, row.get(1)?, row.get(3)?);
-        if !names::own(&path) {
-            all.push(fill(&info, &path, row.get(2)?, &was, &names)?);
-        }
+        let was = serde_json::from_str(row.get_ref(3)?.as_str().map_err(store::odd)?)?;
+        all.push((row.get(0)?, row.get(1)?, row.get(2)?, was));
     }
-    Ok(all)
+    let names = Names::of(all.iter().map(|(_, path, _, was)| (&**path, &**was)));
+    let notes = all.iter().filter(|(_, path, ..)| !names::own(path));
+    notes
+        .map(|(info, path, head, was)| fill(info, path, *head, was, &names))
+        .collect()
 }
 
 /// The texts in the order asked for, and the ids of those that have not been read yet.
@@ -624,12 +615,17 @@ pub fn questions(db: &Connection) -> R<Vec<Question>> {
 
 /// Texts that were typed but could not be saved, oldest first.
 pub fn unsaved(db: &Connection) -> R<Vec<Unsaved>> {
-    let names = Names::load(db)?;
     let mut query =
         db.prepare_cached("SELECT id,path,base IS NULL,content,at FROM unsaved ORDER BY id")?;
     let mut rows = query.query([])?;
     let mut all = vec![];
+    let mut names = None;
     while let Some(row) = rows.next()? {
+        // Most often there are none, and the names take a while.
+        let names = match &mut names {
+            Some(names) => names,
+            none => none.insert(Names::load(db)?),
+        };
         let path: String = row.get(1)?;
         let id = id(&path);
         let new: bool = row.get(2)?;

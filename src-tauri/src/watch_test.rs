@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
-    commands::{self, tests::Page},
+    commands::{self, App, tests::Page},
     notes::tests::Bench,
 };
 use serde_json::Value;
-use std::{fs, process::Command};
+use std::fs;
 
 fn folder(page: &Page) -> Arc<Folder> {
     page.app.folder().unwrap().unwrap()
@@ -18,6 +18,31 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// While the page is being drawn only what can wait has to.
+#[test]
+fn a_change_is_seen_before_the_first_frame() {
+    let bench = Bench::new("frame");
+    bench.write("a.md", "one");
+    let page = Page::open(&bench);
+    page.app.stop();
+    let (page, _) = Page::not_shown(App::new(bench.data(), false));
+    bench.write("a.md", "two");
+    let start = Instant::now();
+    page.until("changed", |v| v["notes"][0]["title"] == "two");
+    assert!(start.elapsed() < FIRST_FRAME, "{:?}", start.elapsed());
+}
+
+/// Only for the test below, which starts it.
+#[test]
+fn a_process_that_writes() {
+    let Some(bench) = Bench::given() else {
+        return;
+    };
+    for i in 0..500 {
+        bench.write(&format!("d/{i}.md"), format!("burst {i}"));
+    }
+}
+
 #[test]
 fn five_hundred_files_from_another_process() {
     let bench = Bench::new("burst");
@@ -26,18 +51,11 @@ fn five_hundred_files_from_another_process() {
     }
     let page = Page::open(&bench);
     page.heard();
-    let dir = bench.root().join("d").to_string_lossy().replace('/', "\\");
-    let script = format!(
-        "0..499 | ForEach-Object {{ [IO.File]::WriteAllText('{dir}\\' + $_ + '.md', 'burst ' + $_) }}"
-    );
     let start = Instant::now();
-    assert!(
-        Command::new("powershell")
-            .args(["-NoProfile", "-Command", &script])
-            .status()
-            .unwrap()
-            .success()
-    );
+    let done = bench
+        .process("watch::tests::a_process_that_writes")
+        .output();
+    assert!(done.unwrap().status.success());
     let wrote = start.elapsed();
     let folder = folder(&page);
     wait_for("all found", || {
@@ -57,7 +75,7 @@ fn five_hundred_files_from_another_process() {
             |r| r.get(0),
         )
         .unwrap();
-    // `WriteAllText` empties the file and then writes. On a computer so busy that more than 100 ms go by in between, the
+    // `write` empties the file and then writes. On a computer so busy that more than 100 ms go by in between, the
     // empty file is a version of its own, since that is what was there. Nothing else may be.
     let mut half = 0;
     for i in 0..600 {

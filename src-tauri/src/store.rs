@@ -15,7 +15,7 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Deserialize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -154,6 +154,11 @@ impl Core {
             return at;
         }
         clock()
+    }
+
+    pub(crate) fn parts_now(&self) -> R<Parts> {
+        let paths = self.files.values().map(|r| &*r.path);
+        parts(&self.db, paths.filter(|p| !names::own(p)))
     }
 
     /// Reads into memory what the database says. Also after a failed transaction, when memory may be ahead of it.
@@ -331,7 +336,7 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
     };
     core.reload()?;
     core.told_names = core.names.clone();
-    core.parts = parts(&core.db)?;
+    core.parts = core.parts_now()?;
     Ok(core)
 }
 
@@ -362,20 +367,16 @@ pub fn new_id() -> String {
     format!("{:016x}", RandomState::new().hash_one(clock()))
 }
 
-/// The parts as `.minna/parts.md` has them, or one per folder at the top.
-pub fn parts(db: &Connection) -> R<Parts> {
+/// The parts as `.minna/parts.md` has them, or one per folder at the top. `notes`: the ids of all notes.
+pub fn parts<'a>(db: &Connection, notes: impl Iterator<Item = &'a str>) -> R<Parts> {
     let file: Option<(i64, Vec<u8>)> = db
         .prepare_cached("SELECT head,content FROM note WHERE key='.minna/parts.md' AND gone=0")?
         .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    let mut top: Vec<String> = vec![];
-    let mut query = db.prepare_cached(
-        "SELECT DISTINCT CASE instr(path,'/') WHEN 0 THEN '' ELSE substr(path, 1, instr(path,'/')-1) END
-         FROM note WHERE gone=0 AND path NOT LIKE '.%' AND key NOT IN ('agents.md','claude.md')",
-    )?;
-    for name in query.query_map([], |r| r.get::<_, String>(0))? {
-        top.push(name?);
-    }
+    let top: BTreeSet<&str> = notes
+        .map(|n| n.split_once('/').map_or("", |n| n.0))
+        .collect();
+    let mut top: Vec<String> = top.into_iter().map(String::from).collect();
     top.sort_by_key(|n| n.to_lowercase());
     let text = file
         .as_ref()

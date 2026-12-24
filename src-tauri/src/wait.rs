@@ -14,7 +14,7 @@ use std::{
 };
 
 /// How long anybody waits for one file. With `BRIEF` for a dozen more it stays within five.
-const PATIENCE: Duration = Duration::from_secs(3);
+pub const PATIENCE: Duration = Duration::from_secs(3);
 /// The least that is left of it when others have waited in vain a moment ago.
 const BRIEF: Duration = Duration::from_millis(150);
 /// The same when the window has been closed and only has a few seconds left.

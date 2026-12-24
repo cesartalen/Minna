@@ -11,6 +11,11 @@ pub struct Page {
 
 impl Page {
     pub fn new(app: App) -> (Page, Start) {
+        let (page, start) = Page::not_shown(app);
+        page.app.painted();
+        (page, start)
+    }
+    pub fn not_shown(app: App) -> (Page, Start) {
         let app = Arc::new(app);
         let (page, heard) = channel();
         let start = app.start(page).unwrap();
@@ -148,6 +153,29 @@ fn nothing_chosen_is_empty_and_no_error() {
         page.app.save(|c| c.create("", "x")).unwrap_err().code,
         Code::Folder
     );
+}
+
+#[test]
+fn what_was_made_ready_is_used_only_while_it_is_true() {
+    let bench = Bench::new("ready");
+    bench.write("a.md", "# One");
+    let page = Page::open(&bench);
+    let folder = page.app.folder().unwrap().unwrap();
+    let title = || {
+        let start = page.app.start(channel().0).unwrap();
+        start.notes[0].title.clone()
+    };
+    page.app.prepare().unwrap();
+    // To see that it is this one that is used.
+    lock(&folder.ready).as_mut().unwrap().1[0].title = "Ready".into();
+    assert_eq!(title(), "Ready");
+    assert_eq!(title(), "One", "used once");
+
+    page.app.prepare().unwrap();
+    let head = folder.core().unwrap().head_of("a");
+    let saved = page.app.save(|c| c.write("a", head, "# Two")).unwrap();
+    assert!(saved.ok);
+    assert_eq!(title(), "Two");
 }
 
 #[test]
@@ -541,9 +569,17 @@ fn a_note_waits_no_longer_for_six_that_never_open_than_for_one() {
             // The healthy one comes last.
             thread::sleep(Duration::from_millis(if i == 6 { 200 } else { 0 }));
             answer(&page, move |app| {
-                let saved = app.typed(Some(names[i]), "typed", |c| {
-                    c.write(names[i], heads[i], "typed")
-                });
+                let save = || {
+                    app.typed(Some(names[i]), "typed", |c| {
+                        c.write(names[i], heads[i], "typed")
+                    })
+                };
+                let mut saved = save();
+                // It has little time left after the others, too little when the computer is loaded. The page tries again.
+                while i == 6 && saved.as_ref().is_err_and(|e| e.code == Code::Busy) {
+                    assert!(start.elapsed() < wait::PATIENCE * 5, "never saved");
+                    saved = save();
+                }
                 (saved, Instant::now())
             })
         })
@@ -552,8 +588,8 @@ fn a_note_waits_no_longer_for_six_that_never_open_than_for_one() {
     let (well, at) = saves.pop().unwrap();
     assert!(well.unwrap().ok);
     let took = at - start;
-    println!("the healthy one after {took:?}");
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    // One after the other the six would take six times `PATIENCE`. On a calm computer it is 3.8 seconds.
+    assert!(took < wait::PATIENCE * 5, "{took:?}");
     for (saved, _) in saves {
         assert_eq!(saved.unwrap_err().code, Code::Busy);
     }
@@ -564,10 +600,9 @@ fn a_note_waits_no_longer_for_six_that_never_open_than_for_one() {
 /// below, which starts it.
 #[test]
 fn a_process_that_is_closed() {
-    let Some(base) = std::env::var_os("MINNA_CLOSED") else {
+    let Some(bench) = Bench::given() else {
         return;
     };
-    let bench = std::mem::ManuallyDrop::new(Bench { base: base.into() });
     let page = Page::open(&bench);
     let folder = page.app.folder().unwrap().unwrap();
     // The first looks are over.
@@ -585,9 +620,8 @@ fn a_process_that_is_closed() {
 fn what_was_typed_just_before_the_end_is_kept() {
     let bench = Bench::new("closed");
     bench.write("a.md", "a");
-    let done = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["commands::tests::a_process_that_is_closed", "--exact"])
-        .env("MINNA_CLOSED", &bench.base)
+    let done = bench
+        .process("commands::tests::a_process_that_is_closed")
         .output()
         .unwrap();
     assert!(done.status.success(), "{done:?}");

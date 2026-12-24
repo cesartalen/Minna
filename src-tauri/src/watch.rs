@@ -2,13 +2,13 @@
 
 use crate::{
     commands::Events,
-    look::{BATCH, is_away},
+    look::BATCH,
     names::{self, key},
     notes::{Author, Delta},
     repair,
     search::Words,
     store::{self, Core},
-    types::{By, CoreError, Phase, Problem, R, Repaired, Status, Text},
+    types::{By, CoreError, Note, Phase, Problem, R, Repaired, Status, Text},
     wait,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -42,15 +42,17 @@ pub struct Folder {
     /// How many are in `keep_early`. The program does not end before they are done.
     pub early: AtomicUsize,
     reader: Mutex<Reader>,
+    /// Made for `start` before the page asks for it, and the number of the last event by then.
+    pub ready: Mutex<Option<(u64, Vec<Note>)>>,
     status: Mutex<Status>,
     /// Nobody else opens the folder while this is locked.
     lock: Arc<File>,
     pub events: Arc<Events>,
-    wake: Sender<Wake>,
+    pub wake: Sender<Wake>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
-enum Wake {
+pub enum Wake {
     File(notify::Result<notify::Event>),
     Close,
     Look,
@@ -76,6 +78,7 @@ impl Folder {
             core: Mutex::new(core),
             forgot: AtomicBool::new(false),
             early: AtomicUsize::new(0),
+            ready: Mutex::default(),
             reader: Mutex::new(Reader {
                 db,
                 words: Words::default(),
@@ -202,7 +205,7 @@ impl Folder {
         if repair::is_damage(error) {
             repair::mark(&self.dir);
         }
-        if is_away(error) && self.status().phase != Phase::Away {
+        if error.is_away() && self.status().phase != Phase::Away {
             self.set_away();
             // The thread waits for the folder to come back.
             let _ = self.wake.send(Wake::Look);
@@ -246,6 +249,9 @@ fn count(core: &Core, phase: Phase) -> Status {
     }
 }
 
+/// The longest that the first frame of the page is waited for.
+const FIRST_FRAME: Duration = Duration::from_secs(3);
+
 /// The thread.
 struct Watching {
     folder: Arc<Folder>,
@@ -256,6 +262,7 @@ struct Watching {
     plugins: bool,
     /// Still to be compared letter by letter, a few at a time, since a file can change without its size and time doing so.
     compare: Vec<String>,
+    begun: Instant,
     told: Instant,
     copied: Option<Instant>,
     /// Looks more that the first reading has taken for files that were being written.
@@ -273,6 +280,7 @@ impl Watching {
             keys: HashSet::new(),
             plugins: false,
             compare: vec![],
+            begun: Instant::now(),
             told: Instant::now(),
             copied: None,
             waited: 0,
@@ -289,13 +297,18 @@ impl Watching {
             let wait = match looked {
                 Ok(again) => {
                     faults = 0;
-                    if !ready && self.folder.status().phase == Phase::Ready {
-                        ready = true;
-                        self.when_ready();
+                    let hold = self.holds_back();
+                    if !hold {
+                        if !ready && self.folder.status().phase == Phase::Ready {
+                            ready = true;
+                            self.when_ready();
+                        }
+                        self.copy_now_and_then();
                     }
-                    self.copy_now_and_then();
                     match again {
                         true => Duration::from_millis(250),
+                        // `painted` wakes this thread before that.
+                        false if hold => FIRST_FRAME,
                         false if !self.compare.is_empty() => Duration::from_millis(500),
                         // Nobody tells when a file that did not answer does.
                         false if wait::is_late(&self.folder.root) => Duration::from_secs(2),
@@ -303,7 +316,7 @@ impl Watching {
                         false => Duration::from_secs(60),
                     }
                 }
-                Err(e) if is_away(&e) => {
+                Err(e) if e.is_away() => {
                     self.watcher = None;
                     self.folder.set_away();
                     Duration::from_secs(2)
@@ -327,19 +340,8 @@ impl Watching {
     fn look(&mut self, recovered: &mut bool) -> R<bool> {
         let folder = self.folder.clone();
         if self.watcher.is_none() {
-            // Before the look, so nothing falls in between.
-            let wake = self.folder.wake.clone();
-            let watcher = notify::recommended_watcher(move |event| {
-                let _ = wake.send(Wake::File(event));
-            });
-            // Without it there is still the look once a minute.
-            if let Ok(mut watcher) = watcher
-                && watcher
-                    .watch(&self.folder.root, RecursiveMode::Recursive)
-                    .is_ok()
-            {
-                self.watcher = Some(watcher);
-            }
+            // Before the look, so nothing falls in between. Without it there is still the look once a minute.
+            self.watcher = self.listen().ok();
         }
         let back = {
             let mut core = folder.core()?;
@@ -420,6 +422,15 @@ impl Watching {
         }
     }
 
+    fn listen(&self) -> notify::Result<RecommendedWatcher> {
+        let wake = self.folder.wake.clone();
+        let mut watcher = notify::recommended_watcher(move |event| {
+            let _ = wake.send(Wake::File(event));
+        })?;
+        watcher.watch(&self.folder.root, RecursiveMode::Recursive)?;
+        Ok(watcher)
+    }
+
     /// At most five a second, but always the last one.
     fn report(&mut self, status: Status, last: bool) {
         let changed = self.folder.status().phase != status.phase;
@@ -427,6 +438,11 @@ impl Watching {
             self.told = Instant::now();
             self.folder.set_status(status);
         }
+    }
+
+    /// What can wait leaves the computer to the page until its first frame is there. Looking cannot.
+    fn holds_back(&self) -> bool {
+        !self.folder.events.shown.load(Ordering::SeqCst) && self.begun.elapsed() < FIRST_FRAME
     }
 
     /// The first search should not have to wait for the list of words.

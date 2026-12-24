@@ -222,7 +222,7 @@ fn main() {
 
     // While the window is being made. `start` waits for it if it has to, and tells what went wrong.
     let early = app.clone();
-    thread::spawn(move || early.folder().is_ok());
+    thread::spawn(move || early.prepare().is_ok());
 
     let kept = app.clone();
     tauri::Builder::default()
