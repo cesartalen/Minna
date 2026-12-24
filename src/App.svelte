@@ -79,11 +79,11 @@
   </dialog>
 {:else}{@render message()}{/if}
 
-<!-- In the dialog while there is one, since nothing outside it can be pressed then. -->
+<!-- In the dialog while there is one, since nothing outside it can be pressed then. Pressing it leaves the focus where one writes. -->
 {#snippet message()}
 {#if app.message}
   {const { text, actions } = $derived(app.message)}
-  <div class={["message", { up: app.pick }]} role="status" popover={app.dialog ? undefined : "manual"} {@attach (el) => { if (el.popover) el.showPopover(); }}>
+  <div class={["message", { up: app.pick }]} role="status" popover={app.dialog ? undefined : "manual"} {@attach (el) => { el.onmousedown = (e) => e.preventDefault(); if (el.popover) el.showPopover(); }}>
     <span>{text}</span>
     {#each actions as { title, run } (title)}<button onclick={() => { const go = run; app.message = null; go(); }}>{title}</button>{/each}
     <button aria-label="Close" onclick={() => (app.message = null)}>×</button>
@@ -104,6 +104,8 @@
   @media (min-width: 761px) {
     .message[popover] { min-height: 52px; inset: 4px anchor(--jot right, 12px) auto calc(anchor(--bar left, 0px) + 12px); justify-self: end; translate: none; }
     .message.up { justify-self: start; }
+    /* Just below the bar while the field is in use. */
+    :global(body:has(.jot input:is(:focus, :not(:placeholder-shown)))) .message[popover] { top: calc(anchor(--bar bottom, 60px) + 8px); }
   }
   /* Above the pages along the bottom, and above what is chosen. */
   @media (max-width: 760px) {

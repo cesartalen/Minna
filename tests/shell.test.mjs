@@ -615,7 +615,7 @@ test("text of any size: the frame follows, and nothing is cut or outside the win
     await page.setViewportSize({ width, height });
     const within = async (what) => {
       await page.waitForTimeout(300);
-      const out = await page.evaluate(() => [...document.querySelectorAll("main > .bar button, main > .bar input, .menu, .menu .mi, dialog, dialog button, .message")].filter((e) => e.checkVisibility()).flatMap((e) => {
+      const out = await page.evaluate(() => [...document.querySelectorAll("main > .slot > .bar button, main > .slot > .bar input, .menu, .menu .mi, dialog, dialog button, .message")].filter((e) => e.checkVisibility()).flatMap((e) => {
         const r = e.getBoundingClientRect();
         return r.left < -1 || r.right > innerWidth + 1 || (e.matches(".menu, dialog, .message") && (r.top < -1 || r.bottom > innerHeight + 1)) ? [e.ariaLabel ?? e.innerText ?? e.className] : [];
       }));
@@ -688,6 +688,25 @@ test("a message lies over the field for writing, or where it covers least, and i
     if (!pick && width === 1440) assert.ok(message.left >= title.right, where);
     await page.locator(".message").getByRole("button", { name: "Undo" }).click();
     assert.ok(await page.evaluate(() => { const was = window.undone; window.undone = false; return was; }));
+  }
+});
+
+test("a message leaves the field for writing free while it is in use, and pressing it does not move it", async () => {
+  await start();
+  const field = page.getByPlaceholder("Write anything");
+  for (const width of [1440, 768]) {
+    await page.setViewportSize({ width, height: 800 });
+    await field.click();
+    for (const words of ["", "Figs"]) {
+      await field.fill(words);
+      await page.evaluate(() => { window.undone = false; minna.say("Kept in your inbox.", { title: "Undo", run: () => { window.undone = true; } }); });
+      const [message, bar] = [await page.locator(".message").boundingBox(), await page.locator("main > .slot > .bar").boundingBox()];
+      assert.ok(message.y >= bar.y + bar.height, `${width}, "${words}": ${JSON.stringify([message, bar])}`);
+      await page.locator(".message").getByRole("button", { name: "Undo" }).click();
+      assert.ok(await page.evaluate(() => window.undone));
+      assert.ok(await field.evaluate((e) => e === document.activeElement));
+    }
+    await field.fill("");
   }
 });
 
