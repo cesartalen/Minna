@@ -1,5 +1,5 @@
 import type { Change, Core, CoreError, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
-import json from "./demo.json";
+import json from "../tests/demo.json"; // what the Rust core makes of tests/folder.txt
 
 /**
  * The core in memory, with example notes, for an ordinary browser. It never reads Markdown: after a write only the text,
@@ -29,7 +29,7 @@ interface World extends Demo {
 }
 
 const demo_ = json as unknown as Demo;
-// The example folder has no drawings yet, so notes get theirs here: [file, what it shows].
+// The example folder has one drawing, so other notes get theirs here: [file, what it shows].
 const drawings = import.meta.glob<string>("./drawings/*.svg", { eager: true, query: "?raw", import: "default" });
 const drawn: Record<string, [link: string, text: string]> = {
   "Tidal turbine": ["tides", "A month of tides. The highest come when the Sun and Moon line up."],
@@ -40,9 +40,13 @@ const drawn: Record<string, [link: string, text: string]> = {
   "Lisbon adds early ferries": ["river", "The first boat leaves before six."],
   "A week in Lisbon": ["river", "First light over the water."],
 };
+const svg = (link: string) => {
+  const file = drawings[`./${link.replace("../", "")}`];
+  return file ? `data:image/svg+xml,${encodeURIComponent(file)}` : null;
+};
 for (const n of demo_.notes) {
   const found = Object.entries(drawn).find(([title]) => n.title.startsWith(title))?.[1];
-  if (!found) continue;
+  if (!found || n.picture) continue;
   n.picture = { link: `drawings/${found[0]}.svg`, text: found[1] };
   // Also in the text, under the title, and what is said about places further down follows.
   const text = demo_.texts[n.id]!;
@@ -291,6 +295,7 @@ export const demo: Core = {
   start: async () => (running ? fail("running", "") : start()),
   started: async () => {},
   painted: async () => {},
+  closed: async () => {},
   colours: async () => {},
   pickFolder: async () => "Documents/Minna",
   inspectFolder: async (path) => ({ path, notes: world.notes.length, more: false, cloud: false, refused: "" }),
@@ -301,7 +306,7 @@ export const demo: Core = {
   },
 
   read: async (ids) => ids.map((id) => world.files[id] ?? (noteOf(id) ? { id, head: noteOf(id)!.head, text: world.texts[id]! } : null)),
-  pictures: async (of) => of.map(({ link }) => pasted[link] ?? (drawings[`./${link}`] ? `data:image/svg+xml,${encodeURIComponent(drawings[`./${link}`]!)}` : null)),
+  pictures: async (of) => of.map(({ link }) => pasted[link] ?? svg(link)),
   async savePicture(note, bytes) {
     if (!noteOf(note)) fail("missing", note);
     if (bytes.length > 10 << 20) fail("big", "a picture may be 10 MB");

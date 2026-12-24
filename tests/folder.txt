@@ -1,0 +1,763 @@
+The sample folder. Tests unpack it, because .md files are never committed.
+"==== name" begins a file. "==== before: name" is the same file as it was before the agent's night, without lines if it was not there.
+==== .minna/index.md
+# Index
+
+- Adenosine: and sleepiness [[Sleep and health/How caffeine works]] "Adenosine builds up during the day and makes you sleepy."
+- Basement: leftover paint [[The house/Paint colours]] "Half a tin of each is left in the basement, on the top shelf."
+- Basement: Dad's book about knots [[People and places/Books people recommended]] "Dad: his old book about knots, which is somewhere in the basement."
+- Birthdays: Giulia, 3 March [[People and places/Giulia]] "Her birthday is 3 March."
+- Boiler: error code E4 [[The house/Boiler service]] "The boiler showed E4 again."
+- Boiler: topping up [[The house/Boiler service]] "Open the small valve under the cover until the gauge reads 1.5 bar, then close it and press reset."
+- Boiler: who repaired it [[The house/Boiler service]] "Lena at Norr Heating repaired it last time."
+- Boiler: warranty [[The house/Warranties and receipts]] "The boiler is covered until 2029, but only if it is serviced every year."
+- Boiler: see Lena
+- Bread: why it rises [[The kitchen/Why bread rises]] "Yeast eats sugars in the flour and releases carbon dioxide."
+- Bread: dense loaves [[The kitchen/Why bread rises]] "If the loaf is dense, it usually needed more time, not more yeast."
+- Bread: baking times [[The kitchen/Sourdough routine]] "Bake at 250 degrees with the lid on for 25 minutes, then 20 minutes without it."
+- Bread: see Sourdough
+- Coffee: too late in the day [[Sleep and health/What helps me sleep]] "Coffee after two in the afternoon still shows up at midnight."
+- Coffee: how it works [[Sleep and health/How caffeine works]] "Adenosine builds up during the day and makes you sleepy."
+- Coffee: what un caffè is [[Learning Italian/Ordering at a café]] "Un caffè is always an espresso."
+- Doubling money: rule of 72 [[How things work/Compound interest]] "The rule of 72: divide 72 by the yearly rate to get the years it takes to double."
+- Expansion tank: when to replace [[The house/Boiler service]] "Lena at Norr Heating repaired it last time."
+- Expansion tank: see Boiler
+- Ferry: to Cacilhas [[People and places/A week in Lisbon]] "We took the ferry to Cacilhas and ate grilled sardines by the water."
+- Ferry: see Lisbon
+- Forgetting: and recall [[How things work/Why we forget]] "Trying to recall something strengthens the memory more than reading it again."
+- Giulia: birthday and gifts [[People and places/Giulia]] "Her birthday is 3 March."
+- Giulia: Italian on Thursdays [[People and places/Giulia]] "Her parents live outside Bologna."
+- Giulia: her grandmother's ragù [[The kitchen/Sunday ragù]] "A splash of milk at the end makes it softer."
+- Giulia: book tip [[People and places/Books people recommended]] "Lena: a history of the North Sea."
+- Heating man: see Lena, Boiler
+- Hall: which white [[The house/Paint colours]] "The hall is a warm white in matt."
+- Lena: repaired the boiler [[The house/Boiler service]] "Lena at Norr Heating repaired it last time."
+- Lena: book tip [[People and places/Books people recommended]] "Lena: a history of the North Sea."
+- Lisbon: dinner by the river [[People and places/A week in Lisbon]] "We took the ferry to Cacilhas and ate grilled sardines by the water."
+- Lisbon: tram 28 [[People and places/A week in Lisbon]] "Tram 28 is lovely before eight in the morning and hopeless after ten."
+- Lisbon: where to stay [[People and places/A week in Lisbon]] "Stay in Graça again."
+- Moon: and tides [[How things work/Why there are two tides]] "The Moon pulls harder on the near side of the Earth than on the far side."
+- Physio: exercises [[Sleep and health/Exercises for my back]] "Bird dog, side plank and a slow curl-up."
+- Physio: was right [[Diary/2026-05-15]] "Back is better after two weeks of doing exactly what I was told."
+- Receipts: blue folder [[The house/Warranties and receipts]] "The dishwasher is covered until May 2027."
+- Restaurant by the water: see Lisbon
+- Sleep: waking up [[Sleep and health/What helps me sleep]] "Getting up at the same time every day helps more than going to bed at the same time."
+- Sleep: room temperature [[Sleep and health/What helps me sleep]] "A cool bedroom, around 18 degrees, makes a clear difference."
+- Sleep: see Coffee
+- Sourdough: is the starter ready [[The kitchen/Sourdough routine]] "Feed the starter in the morning."
+- Sourdough: folding [[The kitchen/Sourdough routine]] "Mix in the evening, fold three times, then leave it in the fridge overnight."
+- Sourdough: see Bread
+- Steak: when to salt [[The kitchen/When to salt]] "So salt a steak either well ahead or right before it goes in the pan, not ten minutes before."
+- Vorrei: asking politely [[Learning Italian/Ordering at a café]] "Vorrei un caffè, per favore."
+- Worktop: ordered too late [[The house/Kitchen renovation]] "It took seven weeks instead of four, almost entirely because the worktop was ordered too late."
+- Sardines: by the water [[Diary/2026-07-02]] "Took the ferry with no plan and ended up at a grill by the water."
+- Sardines: dinner in Cacilhas [[People and places/A week in Lisbon]] "We took the ferry to Cacilhas and ate grilled sardines by the water."
+- Sardines: see Lisbon
+- Snow: at the lake [[Diary/2026-01-11]] "Walked to the lake before breakfast."
+- Turbine: a year under water [[News/2026-12-22 Tidal turbine passes its first full year under water]] "A turbine on the sea floor has now turned with the tide for a full year, stopping only for one repair and the calmest neap tides."
+- Turbine: see Moon
+- Hot water: the day it stopped [[Diary/2026-10-14]] "The boiler gave up in the morning."
+- Hot water: see Boiler
+- Milk: what a latte is [[News/2026-12-20 Why Italians never order a latte]] "Latte is simply the word for milk."
+- Milk: in the ragù [[The kitchen/Sunday ragù]] "A splash of milk at the end makes it softer."
+- Back: exercises [[Sleep and health/Exercises for my back]] "Bird dog, side plank and a slow curl-up."
+- Back: better after two weeks [[Diary/2026-05-15]] "Back is better after two weeks of doing exactly what I was told."
+- Barnacles: the hard part [[News/2026-12-22 Tidal turbine passes its first full year under water]] "A turbine on the sea floor has now turned with the tide for a full year, stopping only for one repair and the calmest neap tides."
+- Bologna: where her parents live [[People and places/Giulia]] "Her birthday is 3 March."
+- Butter: burro [[Learning Italian/False friends]] "Camera means room."
+- Butter: with pasta, no salt [[Diary/2026-04-05]] "Pasta with butter and nothing else, because we could not find the salt."
+- Café: how to order [[Learning Italian/Ordering at a café]] "Vorrei un caffè, per favore."
+- Café: a whole sentence [[Diary/2026-12-10]] "Said the whole sentence without stopping."
+- Cacilhas: sardines by the water [[People and places/A week in Lisbon]] "We took the ferry to Cacilhas and ate grilled sardines by the water."
+- Cacilhas: with no plan [[Diary/2026-07-02]] "Took the ferry with no plan and ended up at a grill by the water."
+- Cacilhas: first boat before six [[News/2026-12-21 Lisbon adds early ferries across the river]] "From January the first ferry leaves before six on weekdays, and the last one returns after midnight on Fridays."
+- Cappuccino: after lunch [[News/2026-12-20 Why Italians never order a latte]] "Latte is simply the word for milk."
+- Ceramics: small bowls [[People and places/Giulia]] "Her birthday is 3 March."
+- Ceramics: the blue bowl [[Diary/2026-03-03]] "Gave her the blue bowl from the market."
+- Dad: his book about knots [[People and places/Books people recommended]] "Lena: a history of the North Sea."
+- Dad: picked the right steak [[Diary/2026-08-21]] "Salted one an hour ahead and one ten minutes ahead."
+- Dishwasher: covered until May 2027 [[The house/Warranties and receipts]] "The boiler is covered until 2029, but only if it is serviced every year."
+- Drawers: the best decision [[The house/Kitchen renovation]] "It took seven weeks instead of four, almost entirely because the worktop was ordered too late."
+- Drawers: worth it [[Diary/2026-04-05]] "Pasta with butter and nothing else, because we could not find the salt."
+- False friends: camera, parenti, burro [[Learning Italian/False friends]] "Camera means room."
+- Fridge: a cold night [[The kitchen/Why bread rises]] "Yeast eats sugars in the flour and releases carbon dioxide."
+- Fridge: a whole night [[Diary/2026-11-08]] "Finally a sourdough with real holes in it."
+- Fridge: why the cold won [[News/2026-12-22 Bakers compare 90 starters and find that patience matters most]] "Ninety home bakers followed the same recipe with their own starters."
+- Ginzburg, Natalia: Family Lexicon [[People and places/Books people recommended]] "Lena: a history of the North Sea."
+- Gluten: traps the gas [[The kitchen/Why bread rises]] "Yeast eats sugars in the flour and releases carbon dioxide."
+- Graça: stay here again [[People and places/A week in Lisbon]] "We took the ferry to Cacilhas and ate grilled sardines by the water."
+- Graça: the steep hill [[Diary/2026-06-28]] "The hill up to Graça is steeper than it looks."
+- Guessing: before you see the answer [[News/2026-12-22 Guessing wrong first may help you remember]] "Students who guessed the meaning of a word before seeing it remembered more a week later, even when the guess was wrong."
+- Interest: rule of 72 [[How things work/Compound interest]] "Interest earns interest, so growth is slow at first and then surprisingly fast."
+- Kitchen: what to do differently [[The house/Kitchen renovation]] "It took seven weeks instead of four, almost entirely because the worktop was ordered too late."
+- Kitchen: carried out in a morning [[Diary/2026-02-16]] "They carried out the old kitchen in one morning."
+- Kitchen: first dinner [[Diary/2026-04-05]] "Pasta with butter and nothing else, because we could not find the salt."
+- Knots: Dad's book [[People and places/Books people recommended]] "Lena: a history of the North Sea."
+- Lake: before breakfast [[Diary/2026-01-11]] "Walked to the lake before breakfast."
+- Latte: a glass of milk [[Learning Italian/Ordering at a café]] "Vorrei un caffè, per favore."
+- Latte: why it means milk [[News/2026-12-20 Why Italians never order a latte]] "Latte is simply the word for milk."
+- Memory: recall beats reading [[How things work/Why we forget]] "Trying to recall something strengthens the memory more than reading it again."
+- Memory: wrong guesses help [[News/2026-12-22 Guessing wrong first may help you remember]] "Students who guessed the meaning of a word before seeing it remembered more a week later, even when the guess was wrong."
+- North Sea: Lena's tip [[People and places/Books people recommended]] "Lena: a history of the North Sea."
+- North Sea: Lena mentions it [[Diary/2026-10-14]] "The boiler gave up in the morning."
+- North Sea: forty pages [[Diary/2026-12-20]] "Ragù on the stove for three hours, rain outside."
+- Paint: hall and bedroom [[The house/Paint colours]] "The hall is a warm white in matt."
+- Past tense: essere or avere [[Learning Italian/Essere or avere]] "Most verbs use avere: ho mangiato, I ate."
+- Radiators: cooler water [[News/2026-12-21 Many boilers run hotter than they need to]] "Many boilers heat the radiator water more than the house needs."
+- Ragù: three hours [[The kitchen/Sunday ragù]] "Brown the meat in batches until it is really dark."
+- Ragù: a rainy Sunday [[Diary/2026-12-20]] "Ragù on the stove for three hours, rain outside."
+- Salt: how it works [[The kitchen/When to salt]] "Salt first draws water out of the meat."
+- Salt: two steaks compared [[Diary/2026-08-21]] "Salted one an hour ahead and one ten minutes ahead."
+- Sockets: add more [[The house/Kitchen renovation]] "It took seven weeks instead of four, almost entirely because the worktop was ordered too late."
+- Starters: ninety compared [[News/2026-12-22 Bakers compare 90 starters and find that patience matters most]] "Ninety home bakers followed the same recipe with their own starters."
+- Thursdays: Italian practice [[People and places/Giulia]] "Her birthday is 3 March."
+- Thursdays: her offer [[Diary/2026-11-28]] "Giulia laughed when I said I would be fluent by summer, then offered to practise every Thursday."
+- Tides: why two a day [[How things work/Why there are two tides]] "The Moon pulls harder on the near side of the Earth than on the far side."
+- Tides: where the question began [[Diary/2026-07-02]] "Took the ferry with no plan and ended up at a grill by the water."
+- Tides: power from them [[News/2026-12-22 Tidal turbine passes its first full year under water]] "A turbine on the sea floor has now turned with the tide for a full year, stopping only for one repair and the calmest neap tides."
+- Tram 28: before eight [[People and places/A week in Lisbon]] "We took the ferry to Cacilhas and ate grilled sardines by the water."
+- Tram 28: almost empty [[Diary/2026-07-05]] "Tram 28 at half past seven, almost empty."
+- Walking: every day [[Sleep and health/Exercises for my back]] "Bird dog, side plank and a slow curl-up."
+- Warranty: boiler until 2029 [[The house/Warranties and receipts]] "The boiler is covered until 2029, but only if it is serviced every year."
+- Yeast: what it eats [[The kitchen/Why bread rises]] "Yeast eats sugars in the flour and releases carbon dioxide."
+==== .minna/parts.md
+# Parts
+
+## News
+id: news
+folders: News
+form: newspaper
+why: New every morning, old by evening.
+
+## Italian
+id: italian
+folders: Learning Italian
+form: phrasebook
+why: Something to practise, in small pieces.
+lang: it
+
+## Diary
+id: diary
+folders: Diary
+form: year
+why: You remember when, not what it was called.
+
+## The house
+id: house
+folders: The house
+form: list
+why: Looked up in a hurry, read once.
+
+## Everything else
+id: rest
+folders: The kitchen, Sleep and health, How things work, People and places, *
+form: list
+why: Mixed notes. The index finds them.
+
+## Lisbon
+about: Lisbon
+form: year
+==== .minna/runs/2026-12-22.md
+# Night of 22 December
+
+- [[The house/Boiler service]]: Merged with a note you wrote on 14 October.
+- [[Learning Italian/False friends]]: Moved here from your inbox.
+- [[People and places/Books people recommended]]: New note, placed next to Giulia because she recommended one of them.
+==== Diary/2026-01-11.md
+# First snow that stayed
+
+Walked to the lake before breakfast. Nobody else had been there and the snow was completely clean.
+
+Decided to write a few lines every week this year.
+==== Diary/2026-02-16.md
+---
+near: The house/Kitchen renovation
+---
+# The kitchen is gone
+
+They carried out the old kitchen in one morning. We are making coffee in the bathroom.
+
+Seven boxes marked 'important', no idea what is in any of them.
+==== Diary/2026-03-03.md
+---
+near: People and places/Giulia
+---
+# Giulia's birthday
+
+Gave her the blue bowl from the market. She put it on the shelf at once and moved three others to make room.
+==== Diary/2026-04-05.md
+---
+near: The house/Kitchen renovation, The house/Paint colours
+---
+# First dinner in the new kitchen
+
+Pasta with butter and nothing else, because we could not find the salt. Best dinner of the year so far.
+
+The drawers were worth it.
+==== Diary/2026-05-15.md
+---
+near: Sleep and health/Exercises for my back
+---
+# The physio was right
+
+Back is better after two weeks of doing exactly what I was told. Annoying.
+==== Diary/2026-06-28.md
+---
+near: People and places/A week in Lisbon
+---
+# Arrived in Lisbon
+
+The hill up to Graça is steeper than it looks. Dropped the bags and went straight out again.
+==== Diary/2026-07-02.md
+---
+near: People and places/A week in Lisbon, How things work/Why there are two tides
+---
+# Sardines in Cacilhas
+
+Took the ferry with no plan and ended up at a grill by the water. We stayed until they stacked the chairs.
+
+The tide had gone out while we ate. I want to know why that happens twice a day.
+==== Diary/2026-07-05.md
+---
+near: People and places/A week in Lisbon
+---
+# Last morning
+
+Tram 28 at half past seven, almost empty. Coffee standing up.
+==== Diary/2026-08-21.md
+---
+near: The kitchen/When to salt
+---
+# Steak experiment
+
+Salted one an hour ahead and one ten minutes ahead. Dad picked the first one without knowing.
+==== Diary/2026-09-27.md
+---
+near: Sleep and health/What helps me sleep, Sleep and health/How caffeine works
+---
+# Slept badly again
+
+Third night this week. Coffee at four both days, which may not be a coincidence.
+==== Diary/2026-10-14.md
+---
+near: The house/Boiler service, People and places/Books people recommended
+---
+# No hot water
+
+The boiler gave up in the morning. Lena came before lunch, fixed it in ten minutes and recommended a book about the North Sea.
+==== Diary/2026-11-08.md
+---
+near: The kitchen/Sourdough routine, The kitchen/Why bread rises
+---
+# A loaf that worked
+
+Finally a sourdough with real holes in it. Left it in the fridge a whole night this time.
+==== Diary/2026-11-28.md
+---
+near: People and places/Giulia, Learning Italian/Ordering at a café
+---
+# Signed up for Italian
+
+Giulia laughed when I said I would be fluent by summer, then offered to practise every Thursday.
+==== Diary/2026-12-10.md
+---
+near: Learning Italian/Ordering at a café
+---
+# Ordered in Italian
+
+Said the whole sentence without stopping. She answered in Italian and I understood half of it, which is half more than last month.
+==== Diary/2026-12-20.md
+---
+near: The kitchen/Sunday ragù, People and places/Books people recommended
+---
+# Quiet Sunday
+
+Ragù on the stove for three hours, rain outside. Read forty pages of the North Sea book.
+==== How things work/Compound interest.md
+---
+date: 2026-02-11
+question: How long does money take to double?
+gist: Divide 72 by the interest rate.
+near: How things work/Why we forget, How things work/Why there are two tides
+---
+# Compound interest
+
+Interest earns interest, so growth is slow at first and then surprisingly fast.
+
+The rule of 72: divide 72 by the yearly rate to get the years it takes to double. At 6 percent, about 12 years.
+
+Q: At 6 percent, how long does money take to double?
+A: About 12 years
+==== How things work/Why there are two tides.md
+---
+date: 2026-07-12
+question: Why are there two high tides a day?
+gist: The Moon's pull differs across the Earth.
+near: People and places/A week in Lisbon, How things work/Compound interest
+---
+# Why there are two tides
+
+The Moon pulls harder on the near side of the Earth than on the far side. The difference stretches the ocean into two bulges.
+
+The Earth turns through both bulges, so most coasts get two high tides in roughly a day.
+
+![A month of tides](../drawings/tides.svg)
+
+When the Sun and Moon line up, the tides are larger. These are called spring tides, whatever the season.
+
+Q: What are the tides called when the Sun and Moon line up?
+A: Spring tides
+==== How things work/Why we forget.md
+---
+date: 2026-11-20
+question: What is the best way to remember something?
+gist: Try to recall it, with growing gaps.
+near: Sleep and health/How caffeine works, How things work/Compound interest
+---
+# Why we forget
+
+Trying to recall something strengthens the memory more than reading it again.
+
+Spreading the attempts over time works better than doing them all at once.
+
+It should feel a little difficult. Easy repetition mostly feels useful.
+==== Learning Italian/Essere or avere.md
+---
+date: 2026-12-15
+question: When does the past tense use essere?
+gist: Mostly with movement, change and reflexive verbs.
+near: Learning Italian/False friends, Learning Italian/Ordering at a café
+---
+# Essere or avere?
+
+Most verbs use avere: ho mangiato, I ate.
+
+Verbs of movement and change usually use essere: sono andato, I went. The ending then follows the person: è andata, she went.
+
+Q: Which helper verb does 'andare' take in the past?
+A: Essere
+
+Reflexive verbs always use essere: mi sono svegliato, I woke up.
+
+Q: How does a man say 'I woke up'?
+A: Mi sono svegliato.
+==== Learning Italian/False friends.md
+---
+date: 2026-12-01
+question: What does 'camera' mean in Italian?
+gist: Camera means room, not camera.
+near: Learning Italian/Ordering at a café, Learning Italian/Essere or avere
+---
+# False friends
+
+Camera means room. A camera is a macchina fotografica.
+
+Q: What does 'camera' mean in Italian?
+A: Room
+
+Parenti are relatives, not parents. Parents are genitori.
+
+Q: What does 'parenti' mean?
+A: Relatives
+
+Burro is butter, which is confusing if you know Spanish, where it is a donkey.
+==== Learning Italian/Ordering at a café.md
+---
+date: 2026-12-08
+question: How do I order politely?
+gist: Vorrei un caffè, per favore.
+near: Learning Italian/False friends, People and places/Giulia
+---
+# Ordering at a café
+
+Vorrei un caffè, per favore. Vorrei means I would like, and is softer than voglio, I want.
+
+Q: How do you say 'I would like'?
+A: Vorrei
+
+Il conto, per favore, asks for the bill.
+
+Q: How do you ask for the bill?
+A: Il conto, per favore.
+
+Un caffè is always an espresso. Ask for a latte and you get a glass of milk.
+==== Learning Italian/Phrases.md
+# Phrases
+
+## At the café
+
+- Vorrei un caffè, per favore. :: I would like a coffee, please. [[Learning Italian/Ordering at a café]]
+- Il conto, per favore. :: The bill, please. [[Learning Italian/Ordering at a café]]
+- Posso sedermi qui? :: May I sit here?
+
+> **You:** Buongiorno, vorrei un caffè, per favore.
+> **Barista:** Certo. Qualcos'altro?
+> **You:** No, grazie. Quant'è?
+> **Barista:** Un euro e venti.
+
+## Getting around
+
+- Dov'è la stazione? :: Where is the station?
+- A che ora parte il treno? :: What time does the train leave?
+- Mi sono perso. :: I am lost. (said by a man; a woman says persa) [[Learning Italian/Essere or avere]]
+
+## With Giulia
+
+- Come stai? :: How are you? [[People and places/Giulia]]
+- Che cosa hai fatto ieri? :: What did you do yesterday? [[Learning Italian/Essere or avere]]
+- Sono andato al mercato. :: I went to the market. [[Learning Italian/Essere or avere]]
+- Non ho capito, puoi ripetere? :: I didn't understand, can you repeat?
+==== Learning Italian/Started learning Italian.md
+---
+date: 2026-11-28
+from: 2026-11-28
+to: now
+---
+# Started learning Italian
+
+
+==== Learning Italian/Words.md
+# Words
+
+- la camera :: the room [[Learning Italian/False friends]]
+- i parenti :: the relatives [[Learning Italian/False friends]]
+- i genitori :: the parents [[Learning Italian/False friends]]
+- il burro :: the butter [[Learning Italian/False friends]]
+- il pane :: the bread
+- la marea :: the tide
+- il forno :: the oven
+- la nonna :: the grandmother
+- la caldaia :: the boiler
+- il sale :: the salt
+==== News/2026-12-20 Why Italians never order a latte.md
+---
+gist: It means milk, and that is what you get.
+source: Lingua Weekly
+because: You are learning Italian.
+near: Learning Italian/Ordering at a café, Learning Italian/False friends
+---
+# Why Italians never order a latte
+
+Latte is simply the word for milk. The drink is a caffè latte, and mostly something for breakfast.
+
+Asking for a cappuccino after lunch is allowed. People will only look at you.
+==== News/2026-12-21 Lisbon adds early ferries across the river.md
+---
+gist: The first boat to Cacilhas now leaves before six.
+source: Harbour Post
+because: You want to go back.
+near: People and places/A week in Lisbon
+---
+# Lisbon adds early ferries across the river
+
+From January the first ferry leaves before six on weekdays, and the last one returns after midnight on Fridays.
+==== News/2026-12-21 Many boilers run hotter than they need to.md
+---
+gist: Lowering the water temperature often saves gas without a colder home.
+source: Home Ledger
+because: Your yearly boiler service.
+near: The house/Boiler service, The house/Warranties and receipts
+---
+# Many boilers run hotter than they need to
+
+Many boilers heat the radiator water more than the house needs. Lowering it a little lets the boiler work more efficiently.
+
+Ask at the next service. It takes a minute to change and can be changed back.
+==== News/2026-12-22 Bakers compare 90 starters and find that patience matters most.md
+---
+gist: Time in the cold beat flour, water and age of the starter.
+source: Crumb Magazine
+because: You bake most weeks.
+near: The kitchen/Why bread rises, The kitchen/Sourdough routine
+---
+# Bakers compare 90 starters and find that patience matters most
+
+Ninety home bakers followed the same recipe with their own starters. The age of the starter made almost no difference.
+
+What tasters noticed was the length of the cold rest. Loaves with a full night in the fridge won in every group.
+==== News/2026-12-22 Guessing wrong first may help you remember.md
+---
+gist: A wrong guess followed by the right answer beat just reading it.
+source: Mind and Method
+because: Close to your note on why we forget.
+near: How things work/Why we forget
+---
+# Guessing wrong first may help you remember
+
+Students who guessed the meaning of a word before seeing it remembered more a week later, even when the guess was wrong.
+
+The effect disappeared when the right answer came more than a day later.
+
+The researchers suggest trying to answer before you turn the card, however hopeless it feels.
+==== News/2026-12-22 Tidal turbine passes its first full year under water.md
+---
+gist: It ran on 340 days and needed one repair.
+source: The Coast Review
+because: You wrote about tides in July.
+near: How things work/Why there are two tides
+---
+# Tidal turbine passes its first full year under water
+
+A turbine on the sea floor has now turned with the tide for a full year, stopping only for one repair and the calmest neap tides.
+
+Unlike wind, the tide can be predicted decades ahead, so the grid knows exactly when the power will come.
+
+The builders say the hard part was never the current. It was the barnacles.
+==== People and places/A week in Lisbon.md
+---
+date: 2026-07-06
+question: What was that place by the river?
+gist: A small grill in Cacilhas, across on the ferry.
+from: 2026-06-28
+to: 2026-07-05
+near: How things work/Why there are two tides, People and places/Giulia
+---
+# A week in Lisbon
+
+We took the ferry to Cacilhas and ate grilled sardines by the water. It was the best evening of the trip.
+
+Tram 28 is lovely before eight in the morning and hopeless after ten.
+
+Stay in Graça again. The hill is steep, but the view is worth it.
+==== People and places/Books people recommended.md
+---
+date: 2026-12-18
+question: What should I read next?
+gist: Start with the one Lena mentioned.
+near: People and places/Giulia, How things work/Why we forget
+---
+# Books people recommended
+
+Lena: a history of the North Sea. Giulia: anything by Natalia Ginzburg, starting with Family Lexicon.
+
+Dad: his old book about knots, which is somewhere in the basement.
+==== People and places/Giulia.md
+---
+date: 2026-08-30
+question: When is Giulia's birthday?
+gist: 3 March. She likes ceramics.
+near: Learning Italian/Ordering at a café, The kitchen/Sunday ragù
+---
+# Giulia
+
+Her birthday is 3 March. She collects small ceramic bowls and does not drink wine.
+
+Her parents live outside Bologna. She offered to help me practise Italian on Thursdays.
+==== Sleep and health/Exercises for my back.md
+---
+date: 2026-05-17
+question: Which exercises did the physio give me?
+gist: Bird dog, side plank and a daily walk.
+near: Sleep and health/What helps me sleep, People and places/A week in Lisbon
+---
+# Exercises for my back
+
+Bird dog, side plank and a slow curl-up. Ten minutes, every other day.
+
+A daily walk matters as much as the exercises. Avoid sitting for more than an hour at a time.
+==== Sleep and health/How caffeine works.md
+---
+date: 2026-10-02
+question: Why does coffee keep me awake?
+gist: It blocks the signal that makes you feel sleepy.
+near: Sleep and health/What helps me sleep, How things work/Why we forget
+---
+# How caffeine works
+
+Adenosine builds up during the day and makes you sleepy. Caffeine blocks its receptors.
+
+Q: What does caffeine block?
+A: Adenosine receptors
+
+Half of the caffeine is still in the body after about five hours, though it varies a lot between people.
+==== Sleep and health/What helps me sleep.md
+---
+date: 2026-09-30
+question: What actually helps me sleep?
+gist: Same wake-up time, a cool room, no late coffee.
+near: Sleep and health/How caffeine works, Sleep and health/Exercises for my back
+---
+# What helps me sleep
+
+Getting up at the same time every day helps more than going to bed at the same time.
+
+A cool bedroom, around 18 degrees, makes a clear difference.
+
+Coffee after two in the afternoon still shows up at midnight.
+==== The house/Boiler service.md
+---
+date: 2026-10-14
+question: What do I do when the boiler shows E4?
+gist: E4 means low pressure. Top up to 1.5 bar.
+near: The house/Warranties and receipts, The house/Paint colours
+---
+# Boiler service
+
+The boiler showed E4 again. It means the water pressure is too low, not that anything is broken.
+
+Q: What does boiler code E4 mean?
+A: The water pressure is too low.
+
+Open the small valve under the cover until the gauge reads 1.5 bar, then close it and press reset.
+
+Q: What pressure should the boiler have?
+A: 1.5 bar
+
+Lena at Norr Heating repaired it last time. She said to replace the expansion tank if it happens more than twice a year.
+==== The house/Kitchen renovation.md
+---
+date: 2026-03-08
+question: What would we do differently next time?
+gist: Order the worktop earlier and add more sockets.
+from: 2026-02-16
+to: 2026-04-05
+near: The house/Paint colours, The house/Warranties and receipts
+---
+# Kitchen renovation
+
+It took seven weeks instead of four, almost entirely because the worktop was ordered too late.
+
+Next time: more sockets, and lights under the cupboards from the beginning.
+
+The best decision was drawers instead of low cupboards.
+==== The house/Paint colours.md
+---
+date: 2026-04-19
+question: Which white did we use in the hall?
+gist: Hall: warm white, matt. Bedroom: grey green.
+near: The house/Kitchen renovation, The house/Boiler service
+---
+# Paint colours
+
+The hall is a warm white in matt. The bedroom is a soft grey green, two coats.
+
+Half a tin of each is left in the basement, on the top shelf.
+==== The house/Warranties and receipts.md
+---
+date: 2026-06-02
+question: How long are the appliances covered?
+gist: Boiler until 2029, dishwasher until May 2027.
+near: The house/Boiler service, The house/Kitchen renovation
+---
+# Warranties and receipts
+
+The boiler is covered until 2029, but only if it is serviced every year.
+
+The dishwasher is covered until May 2027. The receipt is in the blue folder.
+==== The kitchen/Sourdough routine.md
+---
+date: 2026-11-09
+question: When is the starter ready to use?
+gist: When it has doubled and a spoonful floats.
+near: The kitchen/Why bread rises, The kitchen/When to salt
+---
+# Sourdough routine
+
+Feed the starter in the morning. It is ready when it has doubled and a spoonful floats in water.
+
+Q: How do you know a starter is ready?
+A: It has doubled and a spoonful floats.
+
+Mix in the evening, fold three times, then leave it in the fridge overnight.
+
+Bake at 250 degrees with the lid on for 25 minutes, then 20 minutes without it.
+==== The kitchen/Sunday ragù.md
+---
+date: 2026-01-25
+question: What makes the ragù good?
+gist: Brown the meat properly, then give it three hours.
+near: The kitchen/When to salt, People and places/Giulia
+---
+# Sunday ragù
+
+Brown the meat in batches until it is really dark. That is most of the flavour.
+
+Onion, carrot, celery, wine, tomatoes, then three hours on the lowest heat.
+
+A splash of milk at the end makes it softer. Giulia's grandmother insists on it.
+==== The kitchen/When to salt.md
+---
+date: 2026-08-21
+question: When should I salt a steak?
+gist: At least 40 minutes before, or right before cooking.
+near: The kitchen/Sunday ragù, The kitchen/Why bread rises
+---
+# When to salt
+
+Salt first draws water out of the meat. After about 40 minutes most of it has been absorbed again.
+
+Q: How long before cooking should you salt a steak?
+A: At least 40 minutes, or right before.
+
+So salt a steak either well ahead or right before it goes in the pan, not ten minutes before.
+==== The kitchen/Why bread rises.md
+---
+date: 2026-11-03
+question: Why does bread rise?
+gist: Yeast makes gas, and gluten traps it.
+near: The kitchen/Sourdough routine, The kitchen/When to salt
+---
+# Why bread rises
+
+Yeast eats sugars in the flour and releases carbon dioxide. Gluten forms a stretchy net that traps the gas.
+
+Q: What traps the gas in bread dough?
+A: Gluten
+
+A cold night in the fridge slows the yeast down and gives the dough more time to build flavour.
+
+If the loaf is dense, it usually needed more time, not more yeast.
+==== drawings/tides.svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 60" fill="none" stroke="#000" stroke-width="2">
+<path d="M0 30Q5 0 10 30T20 30T30 30Q35 10 40 30T50 30T60 30Q65 18 70 30T80 30T90 30Q95 10 100 30T110 30T120 30Q125 0 130 30T140 30T150 30Q155 0 160 30T170 30T180 30Q185 10 190 30T200 30T210 30Q215 18 220 30T230 30T240 30Q245 10 250 30T260 30T270 30Q275 0 280 30T290 30T300 30"/>
+</svg>
+==== inbox/Ask Lena about the expansion tank.md
+---
+date: 2026-12-21
+---
+Ask Lena what an expansion tank costs, and if she can come in January.
+==== before: .minna/runs/2026-12-22.md
+==== before: Learning Italian/False friends.md
+---
+date: 2026-12-01
+question: What does 'camera' mean in Italian?
+gist: Camera means room, not camera.
+near: Learning Italian/Ordering at a café, Learning Italian/Essere or avere
+---
+# False friends
+
+Camera means room. A camera is a macchina fotografica.
+
+Q: What does 'camera' mean in Italian?
+A: Room
+
+Parenti are relatives, not parents. Parents are genitori.
+
+Q: What does 'parenti' mean?
+A: Relatives
+==== before: People and places/Books people recommended.md
+==== before: The house/Boiler service.md
+---
+date: 2026-10-14
+question: What do I do when the boiler shows E4?
+gist: E4 means low pressure. Top up to 1.5 bar.
+near: The house/Warranties and receipts, The house/Paint colours
+---
+# Boiler service
+
+The boiler showed E4 again. It means the water pressure is too low, not that anything is broken.
+
+Q: What does boiler code E4 mean?
+A: The water pressure is too low.
+
+Open the small valve under the cover until the gauge reads 1.5 bar, then close it and press reset.
+
+Q: What pressure should the boiler have?
+A: 1.5 bar
+
+Lena repaired it last time.
+==== before: inbox/Burro.md
+---
+date: 2026-12-19
+---
+Burro is butter, which is confusing if you know Spanish, where it is a donkey.

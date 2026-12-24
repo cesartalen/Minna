@@ -1,0 +1,402 @@
+use super::*;
+use crate::notes::tests::Bench;
+use serde_json::json;
+use std::{collections::BTreeSet, sync::mpsc, time::Instant};
+
+/// A page that writes down what it hears.
+pub struct Page {
+    pub app: Arc<App>,
+    heard: mpsc::Receiver<Value>,
+}
+
+impl Page {
+    pub fn new(app: App) -> (Page, Start) {
+        let app = Arc::new(app);
+        let (page, heard) = channel();
+        let start = app.start(page).unwrap();
+        (Page { app, heard }, start)
+    }
+    pub fn open(bench: &Bench) -> Page {
+        let (page, _) = Page::new(App::new(bench.data(), false));
+        page.app.open(&bench.root()).unwrap();
+        page.until("status", |v| v["phase"] == "ready");
+        page
+    }
+    /// Everything heard up to the first event like this.
+    pub fn until(&self, event: &str, like: impl Fn(&Value) -> bool) -> Vec<Value> {
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut all = vec![];
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let next = self
+                .heard
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("never heard {event} after {all:?}"));
+            let done = next["event"] == event && like(&next["value"]);
+            all.push(next);
+            if done {
+                return all;
+            }
+        }
+    }
+    pub fn heard(&self) -> Vec<Value> {
+        self.heard.try_iter().collect()
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.app.stop();
+    }
+}
+
+fn channel() -> (Channel<Event>, mpsc::Receiver<Value>) {
+    let (tell, heard) = mpsc::channel();
+    let tell = Mutex::new(tell);
+    let channel = Channel::new(move |body| {
+        let tauri::ipc::InvokeResponseBody::Json(text) = body else {
+            panic!("events are JSON");
+        };
+        let _ = lock(&tell).send(serde_json::from_str(&text).unwrap());
+        Ok(())
+    });
+    (channel, heard)
+}
+
+fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
+    let rest = text.split_once(from).unwrap().1;
+    rest.split_once(to).unwrap().0
+}
+
+#[test]
+fn every_call_in_the_contract_exists_and_is_allowed() {
+    let page = include_str!("../../src/core.ts");
+    let page = &page[page.find("over Tauri").unwrap()..];
+    let mut called = BTreeSet::new();
+    for call in ["call(\"", "change(\"", "begin(\""] {
+        called.extend(
+            page.split(call)
+                .skip(1)
+                .map(|r| r.split('"').next().unwrap().to_string()),
+        );
+    }
+    assert!(called.len() > 25, "{called:?}");
+    let built = between(include_str!("../build.rs"), "= &[", "];");
+    let built: BTreeSet<String> = built
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(String::from)
+        .collect();
+    let handled = between(include_str!("main.rs"), "generate_handler![", "]");
+    let handled: BTreeSet<String> = handled
+        .split("commands::")
+        .skip(1)
+        .map(|c| c.trim().trim_end_matches(',').into())
+        .collect();
+    let allowed: Value = serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+    let allowed = allowed["permissions"].as_array().unwrap().iter();
+    let allowed: BTreeSet<String> = allowed
+        .map(|p| p.as_str().unwrap()["allow-".len()..].replace('-', "_"))
+        .collect();
+    assert_eq!(called, built);
+    assert_eq!(called, handled);
+    assert_eq!(called, allowed);
+    // Its argument is the picture itself.
+    called.remove("save_picture");
+
+    // The names of the arguments too: Tauri turns snake_case into camelCase, and all of ours are single words.
+    let ours = include_str!("commands.rs");
+    for name in &called {
+        let args = between(ours, &format!("pub fn {name}("), ")");
+        let args: BTreeSet<&str> = args
+            .split(", ")
+            .filter_map(|a| a.split_once(": "))
+            .filter(|a| !matches!(a.1, "Now" | "WebviewWindow"))
+            .map(|a| a.0)
+            .collect();
+        let sent = page
+            .split(&format!("(\"{name}\""))
+            .nth(1)
+            .unwrap()
+            .split(')')
+            .next()
+            .unwrap();
+        let mut sent: BTreeSet<&str> = match sent.split_once('{') {
+            Some((_, rest)) => rest
+                .trim_end_matches('}')
+                .split([',', '}'])
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+                .collect(),
+            None => BTreeSet::new(),
+        };
+        if matches!(&**name, "start" | "open_folder") {
+            sent.insert("events");
+        }
+        assert_eq!(sent, args, "{name}");
+    }
+}
+
+#[test]
+fn nothing_chosen_is_empty_and_no_error() {
+    let bench = Bench::new("nothing");
+    let (page, start) = Page::new(App::new(bench.data(), true));
+    assert_eq!((start.folder, start.safe.as_str()), (None, "asked"));
+    assert_eq!(page.app.ask(|_, r| edit::notes(&r.db)).unwrap(), []);
+    assert_eq!(
+        page.app.save(|c| c.create("", "x")).unwrap_err().code,
+        Code::Folder
+    );
+}
+
+#[test]
+fn events_come_before_the_answer_and_in_order() {
+    let bench = Bench::new("events");
+    for i in 0..30 {
+        bench.write(&format!("{i}.md"), format!("# {i}"));
+    }
+    let page = Page::open(&bench);
+    let saved = page.app.save(|c| c.create("inbox", "# New\n")).unwrap();
+    let seq = saved.seq.unwrap();
+    let heard = page.heard();
+    let last = heard
+        .iter()
+        .rfind(|e| e["event"] == "changed")
+        .expect("told before the answer");
+    assert_eq!(last["value"]["seq"], seq);
+    assert_eq!(
+        (&last["value"]["by"], &last["value"]["notes"][0]["id"]),
+        (&json!("app"), &json!("inbox/New"))
+    );
+    assert_eq!(last["value"]["notes"][0]["head"], saved.head);
+
+    // The same text: nothing to tell, and a number the page has already heard.
+    let same = page
+        .app
+        .save(|c| c.write("inbox/New", saved.head, &c.text("inbox/New")))
+        .unwrap();
+    assert_eq!((same.seq, same.change.as_deref()), (Some(seq), Some("")));
+
+    // A conflict is an answer without `seq`. What the others wrote is told as theirs.
+    bench.write("inbox/New.md", "theirs");
+    let refused = page
+        .app
+        .save(|c| c.write("inbox/New", saved.head, "mine"))
+        .unwrap();
+    assert!(!refused.ok && refused.seq.is_none());
+    let told = page.until("changed", |v| v["by"] == "outside");
+    assert!(told.last().unwrap()["value"]["notes"][0]["head"] == refused.head);
+
+    // The page is loaded again: a new channel, the numbers go on, and everything is in the answer.
+    let (channel, heard) = channel();
+    let again = page.app.start(channel).unwrap();
+    assert!(again.seq > seq);
+    assert_eq!((again.notes.len(), again.unsaved.len()), (31, 1));
+    assert_eq!(
+        again.folder.as_deref(),
+        Some(&*folder::shown(&fs::canonicalize(bench.root()).unwrap()))
+    );
+    page.app.save(|c| c.create("", "# Last\n")).unwrap();
+    assert!(heard.try_iter().any(|e: Value| e["event"] == "changed" && e["value"]["seq"].as_u64() > Some(again.seq)));
+}
+
+#[test]
+fn many_notes_come_in_parts_of_500() {
+    let bench = Bench::new("parts-of-500");
+    for i in 0..1200 {
+        bench.write(&format!("d{}/{i}.md", i % 7), format!("# Note {i}\ntext"));
+    }
+    let (page, _) = Page::new(App::new(bench.data(), false));
+    page.app.open(&bench.root()).unwrap();
+    let heard = page.until("status", |v| v["phase"] == "ready");
+    let changed: Vec<&Value> = heard
+        .iter()
+        .filter(|e| e["event"] == "changed")
+        .map(|e| &e["value"])
+        .collect();
+    let mut last = 0;
+    let mut read = BTreeSet::new();
+    for event in &changed {
+        assert_eq!(event["by"], "index");
+        assert!(event["seq"].as_u64().unwrap() > last);
+        last = event["seq"].as_u64().unwrap();
+        let notes = event["notes"].as_array().unwrap();
+        assert!(notes.len() <= 500);
+        read.extend(
+            notes
+                .iter()
+                .filter(|n| n["head"] != 0)
+                .map(|n| n["id"].to_string()),
+        );
+    }
+    assert_eq!(read.len(), 1200);
+    assert_eq!(changed[0]["notes"][0]["head"], 0, "names first");
+    let parts = changed.iter().find(|e| !e["parts"].is_null()).unwrap();
+    assert_eq!(parts["parts"]["list"].as_array().unwrap().len(), 7);
+}
+
+#[test]
+fn the_last_folder_is_opened_again_and_another_can_be_chosen() {
+    let (one, two) = (Bench::new("one"), Bench::new("two"));
+    one.write("a.md", "one");
+    two.write("b.md", "two");
+    drop(Page::open(&one));
+    let (page, start) = Page::new(App::new(one.data(), false));
+    assert_eq!(
+        start.notes[0].id, "a",
+        "from the database, before the folder is looked at"
+    );
+    page.app.open(&two.root()).unwrap();
+    let ids = |app: &App| -> Vec<String> {
+        app.ask(|_, r| edit::notes(&r.db))
+            .unwrap()
+            .into_iter()
+            .map(|n| n.id)
+            .collect()
+    };
+    let end = Instant::now() + Duration::from_secs(30);
+    while ids(&page.app) != ["b"] {
+        assert!(Instant::now() < end);
+        thread::sleep(Duration::from_millis(20));
+    }
+    // One that cannot be opened leaves the one that is.
+    assert_eq!(
+        page.app.open(&two.base.join("none")).unwrap_err().code,
+        Code::Folder
+    );
+    assert_eq!(ids(&page.app), ["b"]);
+    // The first one was let go.
+    let other = store::open(&one.data(), &one.root()).unwrap();
+    assert_eq!(other.files.len(), 3, "a, and the two for agents");
+}
+
+#[test]
+fn a_folder_that_is_away_at_the_start_comes_back() {
+    let bench = Bench::new("away-at-start");
+    bench.write("k/a.md", "a");
+    drop(Page::open(&bench));
+    let away = bench.base.join("unplugged");
+    fs::rename(bench.root(), &away).unwrap();
+    let (page, start) = Page::new(App::new(bench.data(), false));
+    assert_eq!((start.status.phase, start.notes.len()), (Phase::Away, 0));
+    assert!(start.folder.is_some());
+    fs::rename(&away, bench.root()).unwrap();
+    let heard = page.until("changed", |v| v["notes"][0]["id"] == "k/a");
+    assert_eq!(
+        heard.last().unwrap()["value"]["parts"]["list"][0]["title"],
+        "k"
+    );
+}
+
+#[test]
+fn a_start_that_never_finished_is_followed_by_a_safe_one() {
+    let bench = Bench::new("safe");
+    let app = App::new(bench.data(), false);
+    app.keep(|k| k.starting = true).unwrap();
+    assert_eq!(App::new(bench.data(), false).safe, "failed");
+    assert_eq!(App::new(bench.data(), true).safe, "asked");
+    app.keep(|k| k.starting = false).unwrap();
+    assert_eq!(App::new(bench.data(), false).safe, "");
+    // Half a file is no settings, and no reason not to start.
+    fs::write(bench.data().join("app.json"), "{\"folder\":").unwrap();
+    assert!(App::new(bench.data(), false).kept().folder.is_none());
+}
+
+#[test]
+fn a_panic_in_the_middle_of_a_change_is_undone() {
+    let bench = Bench::new("panic");
+    bench.write("a.md", "a");
+    let page = Page::open(&bench);
+    let app = page.app.clone();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        app.change(|c| -> R<((), By)> {
+            c.db.execute_batch("BEGIN; DELETE FROM note;").unwrap();
+            c.files.clear();
+            panic!("on purpose");
+        })
+    }));
+    assert!(result.is_err());
+    let saved = page
+        .app
+        .save(|c| c.write("a", c.head_of("a"), "b"))
+        .unwrap();
+    assert!(saved.ok);
+}
+
+#[test]
+fn a_kept_text_survives_that_the_page_is_loaded_again() {
+    let bench = Bench::new("reloaded");
+    bench.write("n.md", "one");
+    let page = Page::open(&bench);
+    let save = |base: i64, text: &str| page.app.save(|c| c.write("n", base, text)).unwrap();
+    let kept =
+        |start: &Start| -> Vec<String> { start.unsaved.iter().map(|u| u.text.clone()).collect() };
+    let head = page
+        .app
+        .change(|c| Ok((c.head_of("n"), By::App)))
+        .unwrap()
+        .0;
+    assert!(!save(head - 1, "never shown again").ok);
+    let start = page.app.start(channel().0).unwrap();
+    assert_eq!(kept(&start), ["never shown again"]);
+    // The new page does not have that text, so its saves do not take the place of it.
+    assert!(!save(head - 1, "a second one").ok);
+    assert!(save(head, "two").ok);
+    let start = page.app.start(channel().0).unwrap();
+    assert_eq!(kept(&start), ["never shown again"]);
+}
+
+#[test]
+fn the_status_is_away_as_soon_as_a_save_finds_it() {
+    let bench = Bench::new("away-at-once");
+    bench.write("a.md", "a");
+    let page = Page::open(&bench);
+    let status = page.app.folder().unwrap().unwrap().status();
+    assert_eq!(
+        (status.done, status.total),
+        (1, 1),
+        "not the files for agents"
+    );
+    let head = page
+        .app
+        .change(|c| Ok((c.head_of("a"), By::App)))
+        .unwrap()
+        .0;
+    let away = bench.base.join("unplugged");
+    fs::rename(bench.root(), &away).unwrap();
+    let error = page.app.save(|c| c.write("a", head, "typed")).unwrap_err();
+    assert_eq!(error.code, Code::Folder);
+    let status = page.app.folder().unwrap().unwrap().status();
+    assert_eq!(status.phase, Phase::Away);
+    fs::rename(&away, bench.root()).unwrap();
+    // Without waiting for the minute to be over.
+    let start = Instant::now();
+    page.until("status", |v| v["phase"] == "ready");
+    assert!(start.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn only_a_folder_that_was_chosen_is_opened() {
+    let (one, two) = (Bench::new("chosen"), Bench::new("not-chosen"));
+    let app = App::new(one.data(), false);
+    let ok = |path: &Path| app.is_chosen(path).is_ok();
+    assert!(!ok(&one.root()) && !ok(&two.root()));
+    lock(&app.picked).push(one.root());
+    assert!(ok(&one.root()) && !ok(&two.root()));
+    // As `inspect_folder` writes it.
+    assert!(ok(Path::new(&folder::inspect(&one.root()).unwrap().path)));
+    app.open(&one.root()).unwrap();
+    app.stop();
+    let later = App::new(one.data(), false);
+    assert!(later.is_chosen(&one.root()).is_ok() && later.is_chosen(&two.root()).is_err());
+    // Both commands ask.
+    for name in ["open_folder", "inspect_folder"] {
+        let body = between(
+            include_str!("commands.rs"),
+            &format!("pub fn {name}("),
+            "\n}",
+        );
+        assert!(body.contains("app.is_chosen(&path)?;"), "{name}");
+    }
+}

@@ -11,7 +11,8 @@
     "test": "node --test tests/unit",
     "test:browser": "node --test --test-concurrency=1 tests/browser.test.mjs tests/editor.test.mjs tests/random.test.mjs tests/page.test.mjs tests/shell.test.mjs tests/write.test.mjs tests/flashcards.test.mjs tests/wall.test.mjs tests/forms.test.mjs",
     "size": "vite build --logLevel warn && node tests/size.mjs",
-    "test:window": "node --test tests/window.test.mjs"
+    "test:window": "node --test --test-concurrency=1 tests/window.test.mjs tests/day.test.mjs tests/many.test.mjs",
+    "test:core": "node --test tests/core.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
@@ -23,6 +24,7 @@
     "playwright-core": "1.66.1",
     "svelte": "5.63.0",
     "svelte-check": "4.8.2",
+    "terser": "5.51.4",
     "typescript": "6.0.3",
     "vite": "6.4.6"
   }

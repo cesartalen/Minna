@@ -5,7 +5,7 @@
   import { zoom } from "../state.svelte.ts";
   import type { Note, Sheet } from "../types.ts";
   import { date, today } from "../ui.ts";
-  import { lift, notesOf, picked, placed, to } from "./about.ts";
+  import { ids, lift, notesOf, picked, placed, to } from "./about.ts";
   import Brief from "./Brief.svelte";
   import Empty from "./Empty.svelte";
   import { letters, level } from "./fit.ts";
@@ -86,7 +86,7 @@
   {/if}
 {/snippet}
 {#snippet small(n: Note, saysMore = false)}
-  <article>
+  <article data-place={n.id}>
     <h3 dir="auto">{@render title(n)}</h3>
     {#if said(n)}<p dir="auto" class="gist">{said(n)}</p>{/if}
     {#if saysMore && more(n)}<p dir="auto" class="says">{more(n)}</p>{/if}
@@ -96,7 +96,7 @@
 
 {#snippet rows(list: Note[])}
   {#each pieces(list, 30) as some, i}
-    <Later height={some.length * 60} now={!i}><div class="more">{#each some as n (n.id)}{@render small(n)}{/each}</div></Later>
+    <Later of={ids(some)} height={some.length * 60} now={!i}><div class="more">{#each some as n (n.id)}{@render small(n)}{/each}</div></Later>
   {/each}
 {/snippet}
 
@@ -138,7 +138,7 @@
           {#if top.gist}<p dir="auto" class="gist">{top.gist}</p>{/if}
           <p class="by">{@render by(top)}</p>
           {#if top.picture}<div class="pic"><Picture note={top} words /></div>{/if}
-          <div class={["body", { columns: w / zoom() >= 760 && start.some.join("").length > 260 }]}>
+          <div data-place={top.id} class={["body", { columns: w / zoom() >= 760 && start.some.join("").length > 260 }]}>
             {#each start.some as p}<p dir="auto">{p}</p>{/each}
             {#if !start.all}<button class="link" {...to(top)}>Read all of it</button>{/if}
           </div>

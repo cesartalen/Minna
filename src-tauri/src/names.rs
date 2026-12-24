@@ -1,0 +1,437 @@
+//! Names: what a note may be called, how ids and paths belong together, where a reference leads, and staying inside the folder.
+
+use crate::types::{Code, R, fail};
+use rusqlite::Connection;
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// Two names are the same when their keys are, since the disk does not tell capital letters apart.
+pub fn key(path: &str) -> String {
+    if path.is_ascii() {
+        return path.to_ascii_lowercase();
+    }
+    path.chars().map(small).collect()
+}
+
+/// The small letter, but only where the disk takes the two for the same: `ẞ` and `ß` are two names, and so are `K` and the
+/// sign for kelvin.
+fn small(letter: char) -> char {
+    let mut small = letter.to_lowercase();
+    match (small.next(), small.next()) {
+        (Some(small), None) if same(small, letter) => small,
+        _ => letter,
+    }
+}
+
+#[cfg(windows)]
+fn same(small: char, large: char) -> bool {
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlUpcaseUnicodeChar(letter: u16) -> u16;
+    }
+    // SAFETY: it takes and gives a number, and works for all of them.
+    let upper = |c: char| u16::try_from(c as u32).map(|c| unsafe { RtlUpcaseUnicodeChar(c) });
+    upper(small).is_ok_and(|s| upper(large) == Ok(s))
+}
+#[cfg(not(windows))]
+fn same(small: char, large: char) -> bool {
+    small.to_uppercase().eq([large])
+}
+
+/// "The house/Boiler service.md" to "The house/Boiler service". Data files keep their ending.
+pub fn id(path: &str) -> &str {
+    let cut = path.len().saturating_sub(3);
+    match path.get(cut..) {
+        Some(end) if end.eq_ignore_ascii_case(".md") => &path[..cut],
+        _ => path,
+    }
+}
+
+/// "The house" of "The house/Boiler service.md". Nothing for what is at the top.
+pub fn folder(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |p| p.0)
+}
+
+/// Where a file we know is on the disk. For a name from anywhere else: `inside`.
+pub fn full(root: &Path, path: &str) -> PathBuf {
+    root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR))
+}
+
+pub fn path(id: &str) -> String {
+    let lower = key(id);
+    let data = lower.starts_with(".minna/data/");
+    if data && (lower.ends_with(".json") || lower.ends_with(".txt")) {
+        return id.into();
+    }
+    format!("{id}.md")
+}
+
+/// Minna's own files have history and undo, but are not notes: not in lists and not in search.
+pub fn own(path: &str) -> bool {
+    path.starts_with('.') || matches!(&*key(path), "agents.md" | "claude.md")
+}
+
+/// Is this an id the core works with? Checked before anything touches the disk.
+pub fn check(id: &str) -> R<()> {
+    let bad = |why: &str| Err(fail(Code::Name, format!("{why}: {id:?}")).about(id));
+    let rest = match id.get(..7) {
+        Some(start) if start.eq_ignore_ascii_case(".minna/") => {
+            let rest = &id[7..];
+            let top = key(rest.split('/').next().unwrap_or(""));
+            let deep = rest.contains('/');
+            if deep && !matches!(&*top, "runs" | "data") {
+                return bad("not a place for texts");
+            }
+            rest
+        }
+        _ => id,
+    };
+    if id.encode_utf16().count() > 1000 {
+        return bad("too long");
+    }
+    for part in rest.split('/') {
+        if part.trim().is_empty() {
+            return bad("empty");
+        }
+        if part.encode_utf16().count() > 120 {
+            return bad("too long");
+        }
+        let odd =
+            |c: char| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '\\' | '|' | '?' | '*');
+        if part.contains(odd) {
+            return bad("a letter that names cannot have");
+        }
+        // Windows takes the last ones away without a word, and folders beginning with a dot are not read.
+        if part.starts_with('.') || part.ends_with(['.', ' ']) {
+            return bad("begins with a dot, or ends with a dot or a space");
+        }
+        if key(part) == "node_modules" || device(part) {
+            return bad("a name with another meaning");
+        }
+    }
+    Ok(())
+}
+
+/// CON, NUL.md, COM1, LPT¹: devices, not files, whatever the ending and folder.
+fn device(part: &str) -> bool {
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_uppercase();
+    if matches!(&*stem, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return true;
+    }
+    let number = stem.strip_prefix("COM").or(stem.strip_prefix("LPT"));
+    let mut rest = number.unwrap_or("").chars();
+    matches!(rest.next(), Some('0'..='9' | '¹' | '²' | '³')) && rest.next().is_none()
+}
+
+/// The full path of a file in the folder. Refused if a link or junction on the way leads out, or the file itself is a link.
+/// `root` is the folder's real path.
+pub fn inside(root: &Path, path: &str) -> R<PathBuf> {
+    let mut full = root.to_path_buf();
+    // One part at a time: `\\?\` paths are not tidied by the system, so no "/", "." or ".." may get in.
+    for part in path.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.contains(['\\', ':']) {
+            return Err(
+                fail(Code::Name, format!("not inside the folder: {path:?}")).about(id(path))
+            );
+        }
+        full.push(part);
+    }
+    if fs::symlink_metadata(&full).is_ok_and(|m| m.is_symlink()) {
+        return Err(fail(Code::Name, format!("a link: {path:?}")).about(id(path)));
+    }
+    let real = full
+        .ancestors()
+        .skip(1)
+        .find_map(|p| fs::canonicalize(p).ok());
+    match real {
+        Some(real) if real.starts_with(root) => Ok(full),
+        Some(_) if root.exists() => {
+            Err(fail(Code::Name, format!("leads out of the folder: {path:?}")).about(id(path)))
+        }
+        _ => Err(fail(Code::Folder, "the folder is away")),
+    }
+}
+
+/// Where references lead: the id, then an earlier id, then the file name alone if only one note has it.
+#[derive(Clone, Default, Debug)]
+pub struct Names {
+    ids: HashMap<String, String>,
+    was: HashMap<String, String>,
+    /// None: more than one note has this name.
+    leaf: HashMap<String, Option<String>>,
+}
+
+impl Names {
+    /// From (path, earlier paths) of everything that is there.
+    pub fn of<'a>(all: impl Iterator<Item = (&'a str, &'a [String])>) -> Names {
+        let mut names = Names::default();
+        for (path, was) in all {
+            let id = id(path);
+            names.ids.insert(key(id), id.into());
+            for old in was {
+                names.was.insert(key(self::id(old)), id.into());
+            }
+            if !own(path) {
+                let leaf = key(id.rsplit('/').next().unwrap_or(id));
+                names
+                    .leaf
+                    .entry(leaf)
+                    .and_modify(|x| *x = None)
+                    .or_insert_with(|| Some(id.into()));
+            }
+        }
+        names
+    }
+
+    /// For the reading side.
+    pub fn load(db: &Connection) -> R<Names> {
+        let mut query = db.prepare_cached("SELECT path,was FROM note WHERE gone=0")?;
+        let mut rows = query.query([])?;
+        let mut all: Vec<(String, Vec<String>)> = vec![];
+        while let Some(row) = rows.next()? {
+            let was: String = row.get(1)?;
+            let was = if was == "[]" {
+                vec![]
+            } else {
+                serde_json::from_str(&was)?
+            };
+            all.push((row.get(0)?, was));
+        }
+        Ok(Names::of(all.iter().map(|(p, w)| (&**p, &**w))))
+    }
+
+    /// The id, written as on disk. `link` is a path from the top or a name alone, with or without ".md".
+    pub fn resolve(&self, link: &str) -> Option<&str> {
+        let key = key(id(link.trim().trim_start_matches('/')));
+        let known = self.ids.get(&key).or_else(|| self.was.get(&key));
+        known
+            .or_else(|| self.leaf.get(&key).and_then(|x| x.as_ref()))
+            .map(|x| &**x)
+    }
+
+    /// Like `resolve`, but not by way of earlier names: is the reference right as it stands?
+    pub fn leads_now(&self, link: &str) -> Option<&str> {
+        let key = key(id(link.trim().trim_start_matches('/')));
+        let leaf = || self.leaf.get(&key).and_then(|x| x.as_ref());
+        self.ids.get(&key).or_else(leaf).map(|x| &**x)
+    }
+
+    /// Resolved, each once, without those that lead nowhere or to `me`.
+    pub fn resolve_all(&self, links: &[String], me: &str) -> Vec<String> {
+        let mut seen = HashSet::from([me]);
+        let found = links.iter().filter_map(|l| self.resolve(l));
+        found
+            .filter(|id| seen.insert(id))
+            .map(|id| id.to_string())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notes::tests::Bench;
+
+    /// Every letter that has a small one, on the real disk.
+    #[test]
+    fn two_names_have_one_key_when_the_disk_has_one_file() {
+        let bench = Bench::new("keys");
+        let mut wrong = vec![];
+        let letters = ('\u{80}'..='\u{ffff}').filter(|c| c.to_lowercase().ne([*c]));
+        for (i, large) in letters.enumerate() {
+            let small: String = large.to_lowercase().collect();
+            bench.write(&format!("{i}/x{large}"), "");
+            let one = bench.read(&format!("{i}/x{small}")).is_some();
+            if one != (key(&large.to_string()) == key(&small)) {
+                wrong.push(large);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(key("ÅÄÖ/ÉTÉ É.md"), "åäö/été é.md");
+    }
+
+    #[test]
+    fn names_that_are_refused() {
+        let long = "x".repeat(121);
+        let bad = [
+            "",
+            " ",
+            "/",
+            "a/",
+            "/a",
+            "a//b",
+            "..",
+            "../a",
+            "a/../b",
+            "a/..",
+            ".",
+            "./a",
+            ".hidden",
+            "a/.git/b",
+            "a\\b",
+            "C:\\a",
+            "C:/a",
+            "a:b",
+            "a:b.md",
+            "dot.",
+            "space ",
+            "a./b",
+            "a /b",
+            "a\u{0}b",
+            "a\nb",
+            "a\u{7f}",
+            "<",
+            ">",
+            "\"",
+            "|",
+            "?",
+            "*",
+            "CON",
+            "con",
+            "a/NUL",
+            "NUL.md",
+            "nul .txt",
+            "COM1",
+            "com9.x",
+            "LPT¹",
+            "lpt0",
+            "Aux",
+            "PRN.a.b",
+            "CONIN$",
+            "node_modules/a",
+            "Node_Modules",
+            ".minna",
+            ".minna/",
+            ".minna/../a",
+            ".minna/plugins/x/main",
+            ".minna/tmp/1",
+            ".MINNA/tmp/1",
+            ".minna/runs/../../a",
+            ".minna/.x",
+            "\\\\server\\share",
+            "\\\\?\\C:\\a",
+            &long,
+        ];
+        for id in bad {
+            assert_eq!(check(id).err().map(|e| e.code), Some(Code::Name), "{id:?}");
+        }
+        let good = [
+            "a",
+            "The house/Boiler service",
+            "Ordering at a café",
+            "日本語",
+            "a.b",
+            "v1.2 notes",
+            "COM10",
+            "CONSOLE",
+            "com",
+            "Null",
+            "2026-12-22",
+            "a/b/c/d",
+            "it's 100% (really) & more",
+            ".minna/index",
+            ".minna/parts",
+            ".minna/runs/2026-12-22",
+            ".minna/data/atlas/places.json",
+            &long[1..],
+        ];
+        for id in good {
+            assert!(check(id).is_ok(), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn ids_and_paths() {
+        for (i, p) in [
+            ("a/b", "a/b.md"),
+            (".minna/index", ".minna/index.md"),
+            (".minna/data/x/y.json", ".minna/data/x/y.json"),
+            (".minna/data/x/y", ".minna/data/x/y.md"),
+            ("list.txt", "list.txt.md"),
+        ] {
+            assert_eq!((path(i), id(p)), (p.to_string(), i));
+        }
+        assert_eq!(id("Å.MD"), "Å");
+        assert_eq!(id("å"), "å");
+        assert!(own("AGENTS.md") && own(".minna/x.md") && !own("a/AGENTS.md"));
+    }
+
+    #[test]
+    fn references() {
+        let was = ["old/Tea.md".to_string(), "b.md".to_string()];
+        let none: &[String] = &[];
+        let all = [
+            ("x/A.md", none),
+            ("y/a.md", none),
+            ("b.md", none),
+            ("Kök/Té.md", &was[..]),
+            (".minna/index.md", none),
+        ];
+        let names = Names::of(all.into_iter());
+        assert_eq!(names.resolve("X/a"), Some("x/A"));
+        assert_eq!(names.resolve("x/a.md"), Some("x/A"));
+        assert_eq!(names.resolve("a"), None, "two have this name");
+        assert_eq!(names.resolve("OLD/tea"), Some("Kök/Té"));
+        assert_eq!(
+            names.resolve("b"),
+            Some("b"),
+            "the one that is there wins over an earlier name"
+        );
+        assert_eq!(names.resolve(" té "), Some("Kök/Té"));
+        assert_eq!(
+            names.resolve("index"),
+            None,
+            "own files are not found by name alone"
+        );
+        let links = ["té", "old/tea", "nowhere", "b"].map(String::from);
+        assert_eq!(names.resolve_all(&links, "b"), ["Kök/Té"]);
+    }
+
+    #[test]
+    fn nothing_leads_out_of_the_folder() {
+        let bench = Bench::new("inside");
+        let root = fs::canonicalize(bench.root()).unwrap();
+        for bad in [
+            "../x",
+            "a/../../x",
+            "a\\..\\x",
+            "C:/x",
+            "a:b",
+            "",
+            "a//b",
+            "./a",
+        ] {
+            assert_eq!(inside(&root, bad).unwrap_err().code, Code::Name, "{bad:?}");
+        }
+        assert!(inside(&root, "new/deep/er.md").is_ok());
+        assert_eq!(
+            inside(&root.join("gone"), "a.md").unwrap_err().code,
+            Code::Folder
+        );
+
+        let out = bench.base.join("elsewhere");
+        fs::create_dir_all(out.join("sub")).unwrap();
+        fs::write(out.join("secret.md"), "x").unwrap();
+        bench.junction("junction", &out);
+        for bad in [
+            "junction/new.md",
+            "junction/secret.md",
+            "junction/sub/x.md",
+            "junction/not/yet/there.md",
+        ] {
+            assert_eq!(inside(&root, bad).unwrap_err().code, Code::Name, "{bad:?}");
+        }
+        // A junction to another place in the same folder does not lead out.
+        fs::create_dir_all(root.join("real")).unwrap();
+        bench.junction("alias", &bench.root().join("real"));
+        assert!(inside(&root, "alias/x.md").is_ok());
+    }
+}

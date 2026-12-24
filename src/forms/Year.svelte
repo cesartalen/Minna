@@ -6,7 +6,7 @@
   import { app, openPage, zoom } from "../state.svelte.ts";
   import type { Note, Sheet } from "../types.ts";
   import { date, today } from "../ui.ts";
-  import { chooseDays, chooseNote, lift, notesOf, picked, placed, to } from "./about.ts";
+  import { chooseDays, chooseNote, ids, lift, notesOf, picked, placed, to } from "./about.ts";
   import Brief from "./Brief.svelte";
   import Empty from "./Empty.svelte";
   import { level } from "./fit.ts";
@@ -124,14 +124,14 @@
       {#each months as [m, own], i (m)}
         <section data-month={m}>
           {#each pieces(own, PIECE) as some, p}
-            <Later height={some.length * 130 + (p ? 0 : 130)} now={i + p < 2 || some.includes(first!)}>
+            <Later of={ids(some)} height={some.length * 130 + (p ? 0 : 130)} now={i + p < 2 || some.includes(first!)}>
               {#if !p}<h2>{date(`${m}-01`, { month: "long" })}{#if !thisYear(m)}{" "}<small>{m.slice(0, 4)}</small>{/if}</h2>{/if}
               {#each some as n, j (n.id)}
                 {const k = $derived(inside(n))}
                 {const refs = $derived(away(n))}
                 {const text = $derived(body(n))}
                 {const next = $derived(own[p * PIECE + j + 1] ?? months[i + 1]?.[1][0])}
-                <div class={["day", { in: k }]} data-note={n.id} style:--gap="{next ? Math.min(26, daysBetween(n.date, next.date)) : 0}px" style:--refs={Math.max(2, refs.length)}>
+                <div class={["day", { in: k }]} data-note={n.id} data-place={n.id} style:--gap="{next ? Math.min(26, daysBetween(n.date, next.date)) : 0}px" style:--refs={Math.max(2, refs.length)}>
                   <time datetime={n.date}><b>{Number(n.date.slice(8))}</b> {date(n.date, { weekday: "short" }).slice(0, 3)}</time>
                   {#if k?.first}<p class="mark">{k.landmark.title}, {date(k.landmark.span!.from)} to {k.landmark.span!.to ? date(k.landmark.span!.to) : "now"}</p>{/if}
                   <h3 dir="auto"><button onclick={() => (n.kind === "day" && w / zoom() > 440 ? chooseNote(n, sheet) : run("open", n.id))}>{soft(n.title)}</button></h3>

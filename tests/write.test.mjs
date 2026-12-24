@@ -405,9 +405,9 @@ test("what was done outside: undone and done again, one by one or all, and expla
   await folderHas(boiler, "Norr Heating");
   await page.getByRole("button", { name: "Undo all 3" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".night .off").length === 3);
-  assert.ok(await inFolder("inbox/Butter"));
+  assert.ok(await inFolder("inbox/Burro"));
   assert.ok(!(await inFolder("Learning Italian/False friends")).includes("Burro"));
-  assert.ok(await inFolder("inbox/Books people recommended"));
+  assert.equal(await inFolder("People and places/Books people recommended"), null);
   await page.evaluate(() => minna.undo());
   await page.waitForFunction(() => document.querySelectorAll(".night .off").length === 0);
 

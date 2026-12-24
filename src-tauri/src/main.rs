@@ -1,19 +1,63 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{path::PathBuf, thread, time::Duration};
-use tauri::{Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, window::Color};
+mod changes;
+mod commands;
+mod edit;
+mod files;
+mod folder;
+mod format;
+mod look;
+mod names;
+mod notes;
+mod plugins;
+mod repair;
+mod search;
+mod store;
+mod types;
+mod watch;
 
-/// Paper and ink per theme. The same values are --col and --ink in `src/app.css`.
+use commands::App;
+use std::{
+    borrow::Cow,
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::Duration,
+};
+use tauri::{
+    Assets, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry,
+    utils::assets::{AssetKey, AssetsIter, CspHash},
+    window::Color,
+};
+
+/// Paper and ink per theme, until the page has said what it wants. The same values are in `src/app.css`.
 fn colours(theme: Theme) -> (Color, Color) {
     match theme {
-        Theme::Dark => (Color(0x0f, 0x13, 0x17, 255), Color(0xed, 0xf0, 0xf4, 255)),
-        _ => (Color(0xf5, 0xf7, 0xf9, 255), Color(0x0c, 0x11, 0x17, 255)),
+        Theme::Dark => (Color(0x14, 0x18, 0x20, 255), Color(0xe8, 0xec, 0xf2, 255)),
+        _ => (Color(0xf5, 0xf7, 0xfa, 255), Color(0x0b, 0x11, 0x18, 255)),
     }
 }
 
-/// Makes the native title bar look like part of the page. Windows 10 ignores this.
+/// "#rrggbb"
+fn colour(text: &str) -> Option<Color> {
+    let hex = text.strip_prefix('#').filter(|h| h.len() == 6)?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+    Some(Color(r, g, b, 255))
+}
+
+/// Colours the window, and makes the native title bar look like part of the page.
+fn paint(window: &WebviewWindow, paper: Color, ink: Color) {
+    let _ = window.set_background_color(Some(paper));
+    paint_bar(window, paper, ink);
+}
+
+/// Windows 10 ignores this.
 #[cfg(windows)]
-fn paint_bar(window: &WebviewWindow, theme: Theme) {
+fn paint_bar(window: &WebviewWindow, paper: Color, ink: Color) {
     #[link(name = "dwmapi")]
     unsafe extern "system" {
         fn DwmSetWindowAttribute(
@@ -26,7 +70,6 @@ fn paint_bar(window: &WebviewWindow, theme: Theme) {
     const BORDER: u32 = 34;
     const CAPTION: u32 = 35;
     const TEXT: u32 = 36;
-    let (paper, ink) = colours(theme);
     let bgr = |c: Color| u32::from(c.0) | u32::from(c.1) << 8 | u32::from(c.2) << 16;
     if let Ok(handle) = window.hwnd() {
         for (attribute, value) in [
@@ -41,36 +84,192 @@ fn paint_bar(window: &WebviewWindow, theme: Theme) {
 }
 
 #[cfg(not(windows))]
-fn paint_bar(_: &WebviewWindow, _: Theme) {}
+fn paint_bar(_: &WebviewWindow, _: Color, _: Color) {}
+
+/// The person's own colours if there are any, else the theme's.
+fn paint_as_kept(window: &WebviewWindow, app: &App, theme: Theme) {
+    let kept = app.kept();
+    let (paper, ink) = match (colour(&kept.paper), colour(&kept.ink)) {
+        (Some(paper), Some(ink)) => (paper, ink),
+        _ => colours(theme),
+    };
+    paint(window, paper, ink);
+}
 
 fn show(window: &WebviewWindow) {
     let _ = window.show();
     let _ = window.set_focus();
 }
 
-/// The page calls this when its first frame is ready, so the window never flashes white.
-#[tauri::command]
-fn painted(window: WebviewWindow) {
-    show(&window);
+/// Plugins' files come from the app's own address, so the content policy needs no exception.
+struct Files {
+    own: Option<Box<dyn Assets<Wry>>>,
+    app: Arc<App>,
+}
+
+impl Assets<Wry> for Files {
+    fn setup(&self, app: &tauri::App) {
+        if let Some(own) = &self.own {
+            own.setup(app);
+        }
+    }
+    fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
+        if key.as_ref().starts_with("/plugins/") {
+            return self.app.plugin_file(key.as_ref()).map(Cow::Owned);
+        }
+        self.own.as_ref()?.get(key)
+    }
+    fn iter(&self) -> Box<AssetsIter<'_>> {
+        match &self.own {
+            Some(own) => own.iter(),
+            None => Box::new(std::iter::empty()),
+        }
+    }
+    fn csp_hashes(&self, path: &AssetKey) -> Box<dyn Iterator<Item = CspHash<'_>> + '_> {
+        match &self.own {
+            Some(own) => own.csp_hashes(path),
+            None => Box::new(std::iter::empty()),
+        }
+    }
+}
+
+/// One running app for each place where data is kept. None: another one has it, and has been brought to the front.
+fn first(data: &Path) -> Option<fs::File> {
+    fs::create_dir_all(data).ok()?;
+    let lock = fs::File::create(data.join("app.lock")).ok()?;
+    // Without a window to be seen it is on its way in, or out: whoever closes Minna and opens it again gets it again.
+    for _ in 0..100 {
+        if lock.try_lock().is_ok() {
+            return Some(lock);
+        }
+        let window = fs::read_to_string(data.join("window")).ok();
+        if window
+            .and_then(|w| w.trim().parse::<isize>().ok())
+            .is_some_and(bring_forward)
+        {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    None
+}
+
+#[cfg(windows)]
+fn bring_forward(window: isize) -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn IsWindowVisible(window: isize) -> i32;
+        fn IsIconic(window: isize) -> i32;
+        fn ShowWindow(window: isize, how: i32) -> i32;
+        fn SetForegroundWindow(window: isize) -> i32;
+    }
+    const RESTORE: i32 = 9;
+    // SAFETY: all of them accept a number that is not a window (any more).
+    unsafe {
+        let there = IsWindowVisible(window) != 0;
+        if there {
+            if IsIconic(window) != 0 {
+                ShowWindow(window, RESTORE);
+            }
+            SetForegroundWindow(window);
+        }
+        there
+    }
+}
+
+#[cfg(not(windows))]
+fn bring_forward(_: isize) -> bool {
+    true
+}
+
+/// `%LOCALAPPDATA%\app.minna.desktop`, or `MINNA_DATA`: tests keep their data apart from the user's.
+fn data_folder(identifier: &str) -> Option<PathBuf> {
+    if let Some(data) = std::env::var_os("MINNA_DATA") {
+        return Some(data.into());
+    }
+    let base = if cfg!(windows) {
+        "LOCALAPPDATA"
+    } else {
+        "HOME"
+    };
+    Some(PathBuf::from(std::env::var_os(base)?).join(identifier))
 }
 
 fn main() {
+    let mut context = tauri::generate_context!();
+    let data = data_folder(&context.config().identifier).expect("no place to keep data");
+    let Some(_only) = first(&data) else {
+        return;
+    };
+    let app = Arc::new(App::new(
+        data.clone(),
+        std::env::args().any(|a| a == "--safe"),
+    ));
+
+    let nothing = Files {
+        own: None,
+        app: app.clone(),
+    };
+    let own = context.set_assets(Box::new(nothing));
+    context.set_assets(Box::new(Files {
+        own: Some(own),
+        app: app.clone(),
+    }));
+
+    // While the window is being made. `start` waits for it if it has to, and tells what went wrong.
+    let early = app.clone();
+    thread::spawn(move || early.folder().is_ok());
+
+    let kept = app.clone();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![painted])
-        .setup(|app| {
-            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(app.clone())
+        .invoke_handler(tauri::generate_handler![
+            commands::start,
+            commands::started,
+            commands::painted,
+            commands::closed,
+            commands::colours,
+            commands::pick_folder,
+            commands::inspect_folder,
+            commands::open_folder,
+            commands::read,
+            commands::pictures,
+            commands::save_picture,
+            commands::questions,
+            commands::index,
+            commands::gather,
+            commands::search,
+            commands::related,
+            commands::write,
+            commands::create,
+            commands::rename,
+            commands::remove,
+            commands::set_parts,
+            commands::forget,
+            commands::changes,
+            commands::undo,
+            commands::history,
+            commands::version_text,
+            commands::settings,
+            commands::set_setting,
+            commands::log_append,
+            commands::log_read,
+            commands::plugins,
+            commands::plugin_allow,
+            commands::plugin_deny,
+        ])
+        .setup(move |tauri| {
+            let window = WebviewWindowBuilder::new(tauri, "main", WebviewUrl::default())
                 .title("Minna")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(360.0, 480.0)
-                .visible(false);
-            // Tests keep their data apart from the user's.
-            if let Some(data) = std::env::var_os("MINNA_DATA") {
-                builder = builder.data_directory(PathBuf::from(data));
-            }
-            let window = builder.build()?;
-            let theme = window.theme()?;
-            window.set_background_color(Some(colours(theme).0))?;
-            paint_bar(&window, theme);
+                .visible(false)
+                .data_directory(data.clone())
+                .build()?;
+            paint_as_kept(&window, &kept, window.theme()?);
+            #[cfg(windows)]
+            fs::write(data.join("window"), (window.hwnd()?.0 as isize).to_string())?;
             // Never leave the user without a window if the page fails.
             thread::spawn(move || {
                 thread::sleep(Duration::from_secs(3));
@@ -81,13 +280,31 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::ThemeChanged(theme) = event
-                && let Some(window) = window.get_webview_window("main")
-            {
-                let _ = window.set_background_color(Some(colours(*theme).0));
-                paint_bar(&window, *theme);
+            let Some(window) = window.get_webview_window("main") else {
+                return;
+            };
+            match event {
+                tauri::WindowEvent::ThemeChanged(theme) => {
+                    paint_as_kept(&window, &window.state::<Arc<App>>(), *theme);
+                }
+                // What was typed in the last second is saved first. The page answers with `closed`.
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    let _ = window.eval("dispatchEvent(new Event('closing'))");
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_secs(5));
+                        let _ = window.destroy();
+                    });
+                }
+                _ => {}
             }
         })
-        .run(tauri::generate_context!())
-        .expect("Minna could not start");
+        .build(context)
+        .expect("Minna could not start")
+        .run(move |_, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.stop();
+            }
+        });
 }

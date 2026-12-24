@@ -235,6 +235,7 @@ export const changes = {
 export async function open(plugins: () => void) {
   let seq = -1;
   let back = false;
+  let status: Start["status"] | undefined;
   const early: Changed[] = [];
   const apply = (c: Changed) => {
     if (c.seq <= seq) return;
@@ -247,12 +248,13 @@ export async function open(plugins: () => void) {
     back = s.phase !== "away";
     if (back && app.halted?.code === "folder") location.reload(); // nothing of it was read
     else if (back && notes.status.phase === "away") void keep();
-    notes.status = s;
+    notes.status = status = s;
   });
   core.on("trouble", trouble);
   const start = await core.start();
   if (back && start.status.phase === "away") location.reload(); // it came back while that was on its way
   notes.open(start);
+  notes.status = status ?? start.status; // what was told while the answer was on its way is newer
   seq = start.seq;
   early.forEach(apply);
   return start;

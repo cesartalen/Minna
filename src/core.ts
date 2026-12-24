@@ -305,6 +305,8 @@ export interface Core {
   started(): Promise<void>;
   /** Shows the window. */
   painted(): Promise<void>;
+  /** The answer to the window event `closing`: all is saved. Without it the window, hidden by then, goes after five seconds. */
+  closed(): Promise<void>;
   /** The title bar, and the window's colour at the next start. "#rrggbb". */
   colours(paper: string, ink: string): Promise<void>;
 
@@ -389,11 +391,29 @@ function tell({ event, value }: Told) {
   if (event === "changed") hear(value.seq);
 }
 
+/** Half an emoji, as a cut in the middle of one leaves it, cannot be sent at all. */
+function whole<T>(value: T): T;
+function whole(value: unknown): unknown {
+  if (typeof value === "string") return value.toWellFormed();
+  if (Array.isArray(value)) return value.map(whole);
+  if (value === null || typeof value !== "object" || value instanceof Channel || value instanceof Uint8Array) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, whole(v)]));
+}
+
+/** What fails before it reaches our own code answers with a plain text. */
+async function call<T>(command: string, args = {}, headers?: Record<string, string>): Promise<T> {
+  try {
+    return await invoke<T>(command, whole(args), headers && { headers });
+  } catch (e) {
+    throw typeof e === "object" && e && "code" in e ? e : ({ code: "inside", message: String(e) } satisfies CoreError);
+  }
+}
+
 /** The core sends its events here. A channel keeps their order and needs no permission of its own. */
 async function begin(command: string, args = {}) {
   const events = new Channel<Told>();
   events.onmessage = tell;
-  const start = await invoke<Start>(command, { ...args, events });
+  const start = await call<Start>(command, { ...args, events });
   hear(start.seq);
   return start;
 }
@@ -402,7 +422,7 @@ async function begin(command: string, args = {}) {
 let last: Promise<unknown> = Promise.resolve();
 function change<T>(command: string, args: Record<string, unknown>): Promise<T> {
   const next = last.then(async () => {
-    const done = await invoke<T & { seq?: number }>(command, args);
+    const done = await call<T & { seq?: number }>(command, args);
     if (done?.seq && done.seq > heard) await new Promise<void>((go) => waiting.push({ seq: done.seq!, go }));
     return done;
   });
@@ -416,35 +436,37 @@ const tauri: Core = {
     return () => void listeners[event].delete(run);
   },
   start: () => begin("start"),
-  started: () => invoke("started"),
-  painted: () => invoke("painted"),
-  colours: (paper, ink) => invoke("colours", { paper, ink }),
-  pickFolder: () => invoke("pick_folder"),
-  inspectFolder: (path) => invoke("inspect_folder", { path }),
+  started: () => call("started"),
+  painted: () => call("painted"),
+  closed: () => call("closed"),
+  colours: (paper, ink) => call("colours", { paper, ink }),
+  pickFolder: () => call("pick_folder"),
+  inspectFolder: (path) => call("inspect_folder", { path }),
   openFolder: (path) => begin("open_folder", { path }),
-  read: (ids) => invoke("read", { ids }),
-  pictures: (of) => invoke("pictures", { of }),
-  savePicture: (note, bytes) => invoke("save_picture", bytes, { headers: { note: encodeURIComponent(note) } }),
-  questions: () => invoke("questions"),
-  index: () => invoke("index"),
-  gather: (about) => invoke("gather", { about }),
-  search: (query) => invoke("search", { query }),
-  related: (text, count, except) => invoke("related", { text, count, except }),
+  read: (ids) => call("read", { ids }),
+  pictures: (of) => call("pictures", { of }),
+  // The bytes go as they are, since a list of numbers would take seconds.
+  savePicture: (note, bytes) => call("save_picture", bytes, { note: encodeURIComponent(note) }),
+  questions: () => call("questions"),
+  index: () => call("index"),
+  gather: (about) => call("gather", { about }),
+  search: (query) => call("search", { query }),
+  related: (text, count, except) => call("related", { text, count, except }),
   write: (id, base, text) => change("write", { id, base, text }),
   create: (folder, text) => change("create", { folder, text }),
   rename: (id, to) => change("rename", { id, to }),
   remove: (id, base) => change("remove", { id, base }),
   setParts: (base, list) => change("set_parts", { base, list }),
   forget: (key) => change("forget", { key }),
-  changes: (since, by) => invoke("changes", { since, by }),
+  changes: (since, by) => call("changes", { since, by }),
   undo: (changes) => change("undo", { changes }),
-  history: (id) => invoke("history", { id }),
-  versionText: (version) => invoke("version_text", { version }),
-  settings: (owner) => invoke("settings", { owner }),
+  history: (id) => call("history", { id }),
+  versionText: (version) => call("version_text", { version }),
+  settings: (owner) => call("settings", { owner }),
   setSetting: (owner, key, value) => change("set_setting", { owner, key, value }),
   logAppend: (owner, data) => change("log_append", { owner, data }),
-  logRead: (owner, after) => invoke("log_read", { owner, after }),
-  plugins: () => invoke("plugins"),
+  logRead: (owner, after) => call("log_read", { owner, after }),
+  plugins: () => call("plugins"),
   pluginAllow: (id, offer) => change("plugin_allow", { id, offer }),
   pluginDeny: (id) => change("plugin_deny", { id }),
 };
