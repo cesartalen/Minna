@@ -187,7 +187,7 @@
   @keyframes born { from { opacity: 0; } }
 
   /* Alone on its sheet */
-  .brief { --big: clamp(27px, min(11.6cqi, 19cqh), 132px); height: 100%; overflow: hidden; padding: 2px var(--p) calc(var(--p) * .7); }
+  .brief { --big: clamp(27px, min(15cqi, 27cqh), 140px); height: 100%; overflow: hidden; padding: 2px var(--p) calc(var(--p) * .7); }
   .brief .when { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
   .brief .big { margin: 6px 0 8px; overflow-wrap: normal; }
   .brief .answer { font-size: calc(clamp(17px, 4.4cqi, 24px) * max(.75, var(--k, 1))); line-height: 1.25; min-height: 28px; }
@@ -199,7 +199,7 @@
 
   /* First in the book */
   .book { overflow-wrap: anywhere; min-height: 100cqh; display: flex; flex-direction: column; padding-bottom: 56px; }
-  .book .hero { --big: clamp(36px, min(7.6cqi, 14cqh), 128px); flex: 1 0 auto; min-height: clamp(210px, 46cqh, 300px); max-height: 540px; margin: 0 calc(-1 * var(--p)); padding: 26px var(--p) 28px; }
+  .book .hero { --big: clamp(43px, min(7.6cqi, 14cqh), 128px); flex: 1 0 auto; min-height: clamp(200px, 38cqh, 250px); max-height: 540px; margin: 0 calc(-1 * var(--p)); padding: 26px var(--p) 28px; }
   .bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 16px; padding: 28px 0 0; }
   h2 { font-size: 24px; line-height: 30px; font-weight: 650; letter-spacing: -.02em; }
   section { padding-top: 26px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 32px; }
