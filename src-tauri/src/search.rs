@@ -15,7 +15,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-/// Run by `store::prepare` when a database is made. `find` has the note's row id as rowid, `indexed` what the index says about it.
+/// Run by `store::connect` when a database is made. `find` has the note's row id as rowid, `indexed` what the index says about it.
 pub const SCHEMA: &str =
     "CREATE VIRTUAL TABLE find USING fts5(title, words, body, content='', contentless_delete=1,
   prefix='1 2 3', tokenize='unicode61 remove_diacritics 2');
@@ -500,11 +500,20 @@ fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Optio
     let id = names::id(&path).to_string();
 
     struct Place {
+        score: usize,
         text: String,
         at: Option<Range>,
         question: Option<String>,
     }
-    let mut best: (usize, Option<Place>) = (0, None);
+    let mut best = Place {
+        score: 0,
+        text: match info.gist.is_empty() {
+            true => info.start,
+            false => info.gist,
+        },
+        at: None,
+        question: None,
+    };
     let mut asked: Vec<Range> = vec![];
     let mut query = db.prepare_cached("SELECT id,info FROM question WHERE note=? AND gone=0")?;
     let mut rows = query.query([note])?;
@@ -513,21 +522,19 @@ fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Optio
         asked.extend(q.at);
         let text = format!("{} {}", q.front, q.back);
         let score = score(db, words, all, &text)?;
-        if score > best.0 {
-            let question = Some(row.get::<_, i64>(0)?.to_string());
-            best = (
+        if score > best.score {
+            best = Place {
                 score,
-                Some(Place {
-                    text,
-                    at: q.at,
-                    question,
-                }),
-            );
+                text,
+                at: q.at,
+                question: Some(row.get::<_, i64>(0)?.to_string()),
+            };
         }
     }
     // The note's own question has no place in the text, so a sentence that says as much is better to show.
-    let own = best.1.as_ref().is_some_and(|p| p.at.is_none());
-    best.0 -= usize::from(own);
+    if best.question.is_some() && best.at.is_none() {
+        best.score -= 1;
+    }
     asked.sort_unstable();
     for (sentence, at) in format::sentences(&text) {
         let i = asked.partition_point(|q| q[0] <= at[0]);
@@ -535,54 +542,40 @@ fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Optio
             continue;
         }
         let score = score(db, words, all, sentence)?;
-        if score > best.0 {
-            let text = sentence.to_string();
-            best = (
+        if score > best.score {
+            best = Place {
                 score,
-                Some(Place {
-                    text,
-                    at: Some(at),
-                    question: None,
-                }),
-            );
+                text: sentence.to_string(),
+                at: Some(at),
+                question: None,
+            };
         }
     }
     // Found by the agent's words for it: show the place the agent quoted.
     for (said, quote) in words.said.get(&id).cloned().unwrap_or_default() {
         let score = score(db, words, all, &said)?;
-        if score > best.0 {
+        if score > best.score {
             let at = format::Finder::new(&text).find(&quote);
             // As the note has it, with its own capitals.
             let own = |[a, b]: Range| {
                 let units: Vec<u16> = text.encode_utf16().skip(a).take(b - a).collect();
                 String::from_utf16_lossy(&units)
             };
-            best = (
+            best = Place {
                 score,
-                Some(Place {
-                    text: at.map_or(quote, own),
-                    at,
-                    question: None,
-                }),
-            );
+                text: at.map_or(quote, own),
+                at,
+                question: None,
+            };
         }
     }
-    let place = best.1.unwrap_or(Place {
-        text: if info.gist.is_empty() {
-            info.start
-        } else {
-            info.gist
-        },
-        at: None,
-        question: None,
-    });
-    let (text, marks) = shown(db, words, all, &format::plain(&place.text))?;
+    let (text, marks) = shown(db, words, all, &format::plain(&best.text))?;
     Ok(Some(Hit {
         note: id,
-        question: place.question,
+        question: best.question,
         text,
         marks,
-        at: place.at,
+        at: best.at,
     }))
 }
 
