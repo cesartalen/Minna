@@ -13,10 +13,10 @@
 
   const shows = $derived(shell.phone ? shell.over || shell.finding : app.arrangement.column || shell.finding);
   /** What was done outside Minna since one last looked. */
-  const newest = $derived(changes.all[0]?.id ?? null);
-  const unseen = $derived(newest !== null && newest !== app.remembered.night);
+  const newest = $derived(changes.all[0]?.id);
+  const unseen = $derived(newest && newest !== app.remembered.night);
   $effect(() => {
-    if (unseen && app.page === "form:night") remember("night", newest);
+    if (unseen && app.page === "form:night") remember("night", newest!);
   });
 </script>
 

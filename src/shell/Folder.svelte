@@ -14,10 +14,10 @@
   let opening = $state(false);
 
   const REFUSED = {
-    drive: "That is a whole drive. Choose a folder in it, or make a new one there.",
-    home: "That is your home folder, with everything you have in it. Choose a folder in it, or make a new one there.",
-    readonly: "Nothing can be written in that folder. Choose another one.",
-    missing: "That folder is not there any more. Choose another one.",
+    drive: "That is a whole drive. Choose a folder in it.",
+    home: "That is your home folder, with everything you have. Choose a folder in it.",
+    readonly: "Nothing can be written in that folder.",
+    missing: "That folder is not there any more.",
   };
   const found = $derived(look && `${count(look.notes, "note")}${look.more ? " or more" : ""}`);
 
@@ -66,14 +66,10 @@
     </div>
   {/if}
   <div class="row2">
-    {#if look && !look.refused}
-      <button class="btn" disabled={opening} onclick={() => use(look!.path)}>{opening ? "Opening…" : "Use this folder"}</button>
-      <button class="btn alt" disabled={opening} onclick={pick}>Choose another</button>
-    {:else}
-      {#if whole && !app.halted}<button class="btn" disabled={opening} onclick={make}>Make a folder for me</button>
-      {:else if !whole}<button class="btn alt" onclick={() => core.showFolder("notes").catch(trouble)}>Open the folder</button>{/if}
-      <button class="btn alt" disabled={opening} onclick={pick}>{look ? "Choose another" : first}</button>
-    {/if}
+    {#if look && !look.refused}<button class="btn" disabled={opening} onclick={() => use(look!.path)}>{opening ? "Opening…" : "Use this folder"}</button>
+    {:else if !whole}<button class="btn alt" onclick={() => core.showFolder("notes").catch(trouble)}>Open the folder</button>
+    {:else if !app.halted}<button class="btn" disabled={opening} onclick={make}>Make a folder for me</button>{/if}
+    <button class="btn alt" disabled={opening} onclick={pick}>{look ? "Choose another" : first}</button>
   </div>
 {/snippet}
 
@@ -87,7 +83,7 @@
     <p class="why" role="alert">{app.halted.text}
       {#if app.halted.code === "folder"}Perhaps a drive is not connected. Minna opens your notes by itself as soon as they are back.{/if}</p>
     {#if notes.folder}<p class="path">{notes.folder}</p>{/if}
-    <p>Nothing has been changed, neither your notes nor how they lie.</p>
+    <p>Nothing has been changed.</p>
     <div class="row2"><button class="btn" onclick={() => location.reload()}>Try again</button></div>
     {@render choice("Use another folder")}
   </section>

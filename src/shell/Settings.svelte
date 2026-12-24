@@ -69,7 +69,7 @@
   <Folder />
 
   <h2>Plugins</h2>
-  <p>Plugins change what Minna shows and does. They lie in the folder .minna/plugins beside your notes.</p>
+  <p>Plugins change what Minna shows and does.</p>
   <button class="btn alt" onclick={() => core.showFolder("plugins").catch(trouble)}>Open the plugin folder</button>
   {#if plugins.safe}<p class="box">Plugins from your folder are off this time. They are back the next time Minna starts.</p>{/if}
   <ul>
