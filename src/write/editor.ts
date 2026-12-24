@@ -518,8 +518,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (wrong.length && s) select(s.a, s.f);
     }
     if (b === old) return;
+    if (blocks[i] === old) keep(i, [old], [b]); // or it was done when it was drawn again
     blocks[i] = b;
-    keep(i, [old], [b]);
     record({ i, old: [old], put: [b], before: caretBefore, after: caret(s), typing: true });
     on.onchange?.();
   }
@@ -1085,7 +1085,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   /** Pictures go where they were pasted, also when somebody writes on, or has left, before they are saved. */
   async function show(files: File[], s: Selected) {
     const chosen = JSON.stringify(caret(s));
-    const at = { ...s.to };
+    const at = { ...(s.picture ? s.to : s.from) };
     kept.add(at);
     for (const file of files) {
       const e = await on.onpicture!(file);

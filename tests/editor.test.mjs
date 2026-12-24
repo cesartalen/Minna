@@ -1051,7 +1051,7 @@ check("a picture never takes words that were not chosen for it", async () => {
   await bring("paste", 0);
   await caret("|thr", "thr|");
   await page.waitForTimeout(300);
-  await same("one![](a.png) two\n\nthree four\n");
+  await same("![](a.png)one two\n\nthree four\n");
   // Chosen for it.
   await slow();
   await caret("|four", "four|");
@@ -1222,6 +1222,13 @@ check("a picture that is slow to save comes where it was pasted, whatever happen
   await here();
   await type("X");
   await same("one![](1.png)abc two\n\nthree\n\nfourX\n");
+  // What was chosen is typed over.
+  await start("one two\n");
+  await caret("|two", "two|");
+  await give();
+  await type("abc");
+  await here();
+  await same("one ![](1.png)abc\n");
   // Somebody else writes above, and what was before it is undone.
   await start("one\n\ntwo\n");
   await caret("two|");
