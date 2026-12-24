@@ -99,14 +99,7 @@ impl Core {
             content,
             ..now.clone()
         };
-        let put = Put {
-            note: Some(row.id),
-            base,
-            to: &to,
-            author: Author::User,
-            part_of: None,
-            undoes: None,
-        };
+        let put = Put::new(Some(row.id), base, &to, Author::User);
         let result = self.put(put);
         if result.as_ref().is_err_and(is_away) {
             // The page has the text too, but it may not be there when the drive is.
@@ -127,14 +120,7 @@ impl Core {
         };
         let note = self.gone(path)?;
         let base = self.head(note)?;
-        let put = Put {
-            note,
-            base,
-            to: &to,
-            author: Author::User,
-            part_of: None,
-            undoes: None,
-        };
+        let put = Put::new(note, base, &to, Author::User);
         match self.put(put).map_err(|e| e.about(id))? {
             Outcome::Done(version) => self.done(self.note_of(version)?, version, 0),
             _ => {
@@ -194,14 +180,7 @@ impl Core {
                 gone: false,
                 content: text.clone().into_bytes(),
             };
-            let put = Put {
-                note: None,
-                base: 0,
-                to: &to,
-                author: Author::User,
-                part_of: None,
-                undoes: None,
-            };
+            let put = Put::new(None, 0, &to, Author::User);
             let result = self.put(put);
             // If this was a kept text, it is a note now. And if it is kept once more, once is enough.
             let away = result.as_ref().is_err_and(is_away);
@@ -316,14 +295,7 @@ impl Core {
         let row = self.known(id)?;
         let (now, _) = self.state(row.id)?;
         let to = State { gone: true, ..now };
-        let put = Put {
-            note: Some(row.id),
-            base,
-            to: &to,
-            author: Author::User,
-            part_of: None,
-            undoes: None,
-        };
+        let put = Put::new(Some(row.id), base, &to, Author::User);
         match self.put(put).map_err(|e| e.about(id))? {
             Outcome::Done(version) => Ok(Ok(self.change_of(version)?.to_string())),
             _ => Ok(Err(self.conflict(id, &row.path)?)),
@@ -346,14 +318,7 @@ impl Core {
             path,
             ..now.clone()
         };
-        let put = Put {
-            note: Some(row.id),
-            base: head,
-            to: &to,
-            author: Author::User,
-            part_of: None,
-            undoes: None,
-        };
+        let put = Put::new(Some(row.id), head, &to, Author::User);
         let moved = match self.put(put).map_err(|e| e.about(new))? {
             Outcome::Done(version) => version,
             Outcome::Taken => {
@@ -368,10 +333,6 @@ impl Core {
             ..Renamed::default()
         };
         if moved == head {
-            // A folder is written in one way, for all that is in it.
-            if answer.id != new {
-                return Err(fail(Code::Taken, "the folder is written in another way").about(new));
-            }
             return Ok(answer);
         }
         let change = self.change_of(moved)?;
