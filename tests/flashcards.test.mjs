@@ -416,6 +416,8 @@ test("how a question is made is said also when there are some", async () => {
   }
   await page.getByText("That is it for now").waitFor();
   assert.ok(await page.getByText("the tide :: la marea").isVisible());
+  const [done, more] = [await page.getByRole("button", { name: "Done" }).boundingBox(), await page.getByRole("button", { name: "Five more" }).boundingBox()];
+  assert.ok(done.x > more.x, "what leads on is to the right, as in the questions");
 });
 
 test("how many have come back is told in the column before the quiz has been opened", async () => {

@@ -197,7 +197,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex -->
 <div
-  class={["quiz", { beside, small, short: h < 430 && !beside }]} style:--x="{Math.max(0, w - 1500) / 2}px" style:--y="{Math.max(0, h - 900) / 2}px" data-panel tabindex="-1" bind:this={quiz} {onkeydown}
+  class={["quiz", { beside, small, short: h < 430 && !beside }]} style:--x="{Math.max(0, w - 1500) / 2}px" style:--y="{Math.max(0, h - 640) / 2}px" data-panel tabindex="-1" bind:this={quiz} {onkeydown}
   onfocusin={() => (mine = true)} onfocusout={(e) => e.relatedTarget && !quiz.contains(e.relatedTarget as Node) && (mine = false)}
 >
   {#if memory.lost}
@@ -276,8 +276,8 @@
         <li>{@render how()}</li>
       </ul>
       <div class="acts">
-        {#if sheet.id === page}<button class="btn" {@attach take} onclick={leave}>Done</button>{/if}
         {#if waiting.length}<button class="btn alt" onclick={again}>{NUMBERS[waiting.length]} more</button>{/if}
+        {#if sheet.id === page}<button class="btn" {@attach take} onclick={leave}>Done</button>{/if}
       </div>
     </div>
   {/if}
@@ -321,7 +321,8 @@
   .source p { margin-bottom: 10px; }
   .source .link { font: 600 16px/26px var(--face); }
   .acts { flex: none; display: flex; gap: 10px; margin-top: auto; }
-  .acts .btn { flex: 1 1 0; max-width: 240px; height: 52px; padding: 0 10px; font-size: 17px; text-align: center; }
+  .acts .btn:only-child { max-width: 240px; }
+  .acts .btn { flex: 1 1 0; height: 52px; padding: 0 10px; font-size: 17px; text-align: center; }
   .btn.light { background: #fff; color: var(--panel); }
   .reply > p:not(.when, .example) { font-size: 18px; line-height: 27px; }
   .example { font: 400 20px/30px var(--read); color: var(--blue); }
