@@ -2,8 +2,8 @@
 //! `seq` in the answers is filled in by `commands.rs`.
 
 use crate::{
-    files::{self, Encoding},
-    format,
+    encoding::{self, Encoding},
+    files, format,
     look::is_away,
     names::{self, Names, id, key},
     notes::{Author, Outcome, Put, State, fill, real_path},
@@ -11,6 +11,7 @@ use crate::{
     types::{
         Code, CoreError, Note, Part, Problem, Question, R, Renamed, Saved, Text, Unsaved, fail,
     },
+    wait,
 };
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
@@ -35,7 +36,7 @@ impl Core {
         let row = self.files.get(&key(path));
         let row = row.or_else(|| self.row(self.names.resolve(id)?)).cloned();
         let text = match &row {
-            Some(row) => files::decode(&self.state(row.id)?.0.content).map(|d| d.0),
+            Some(row) => encoding::decode(&self.state(row.id)?.0.content).map(|d| d.0),
             None => None,
         };
         Ok(Saved {
@@ -89,12 +90,12 @@ impl Core {
             }
         };
         let (now, head) = self.state(row.id)?;
-        let (old, how) = files::decode(&now.content).unwrap_or((String::new(), Encoding::Utf8));
+        let (old, how) = encoding::decode(&now.content).unwrap_or((String::new(), Encoding::Utf8));
         if old == text && row.head > 0 {
             self.within(|c| c.saved(&row.path, 0, &now.content))?;
             return self.done(row.id, head, head);
         }
-        let content = files::encode(text, how);
+        let content = encoding::encode(text, how);
         if content.len() as u64 > files::LIMIT {
             return Err(fail(Code::Big, "a note may be 4 MB").about(id));
         }
@@ -228,7 +229,7 @@ impl Core {
             .map_or(String::new(), |p| format!("{}/", p.0));
         let day = store::day(&self.db, self.now() / 1000)?;
         let (tmp, root, bytes) = (self.tmp(0, "new"), self.root.clone(), bytes.to_vec());
-        let placed = files::timed(&tmp.clone(), move |go| {
+        let placed = wait::timed(&tmp.clone(), move |go| {
             files::write_flushed(&tmp, &bytes)?;
             go.on()?;
             let result = place_picture(&root, &tmp, &folder, &day, ending);
@@ -256,7 +257,7 @@ impl Core {
     pub fn set_parts(&mut self, base: i64, list: &[Part]) -> R<Saved> {
         const PARTS: &str = ".minna/parts";
         let old = match self.row(PARTS).map(|r| r.id) {
-            Some(note) => files::text(&self.state(note)?.0.content),
+            Some(note) => encoding::text(&self.state(note)?.0.content),
             None => String::new(),
         };
         let saved = self.write(PARTS, base, &format::write_parts(&old, list))?;
@@ -348,7 +349,7 @@ impl Core {
         change: i64,
     ) -> R<Option<bool>> {
         let (now, head) = self.state(note)?;
-        let Some((text, how)) = files::decode(&now.content) else {
+        let Some((text, how)) = encoding::decode(&now.content) else {
             return Ok(Some(false));
         };
         let me = id(&now.path).to_string();
@@ -403,7 +404,7 @@ impl Core {
             return Ok(Some(false));
         }
         let to = State {
-            content: files::encode(&out, how),
+            content: encoding::encode(&out, how),
             ..now
         };
         let put = Put {
@@ -588,7 +589,7 @@ pub fn texts(db: &Connection, ids: &[String]) -> R<(Vec<Option<Text>>, Vec<Strin
         let mut text = None;
         if let Some((path, head, content, problem)) = row {
             if problem.is_empty() && head > 0 {
-                let decoded = files::decode(&content);
+                let decoded = encoding::decode(&content);
                 text = decoded.map(|(text, _)| Text {
                     id: id(&path).into(),
                     head,
@@ -636,7 +637,7 @@ pub fn unsaved(db: &Connection) -> R<Vec<Unsaved>> {
         all.push(Unsaved {
             key: row.get::<_, i64>(0)?.to_string(),
             id: (!new).then(|| names.resolve(id).unwrap_or(id).to_string()),
-            text: files::typed(&content),
+            text: encoding::typed(&content),
             at: row.get(4)?,
         });
     }

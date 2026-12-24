@@ -4,6 +4,7 @@ use crate::{
     changes, edit, files, folder, format, plugins, search,
     store::{self, Core},
     types::*,
+    wait,
     watch::{Folder, Reader, lock},
 };
 use serde::{Deserialize, Serialize};
@@ -254,7 +255,7 @@ impl App {
     /// The end of the program. It waits for `stop`, but not for long, since a file may never answer. The system cannot end
     /// a program that waits for one, so what the next start needs is let go by hand.
     pub fn end(self: &Arc<App>) {
-        files::hurry();
+        wait::hurry();
         let folder = self.now.try_lock().ok().and_then(|now| now.clone());
         let app = self.clone();
         let stopping = thread::spawn(move || app.stop());

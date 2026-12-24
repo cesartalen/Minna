@@ -2,9 +2,10 @@
 //! nothing else is ever served, so nothing can change between yes and running.
 
 use crate::{
-    files, names,
+    names,
     store::clock,
     types::{Code, PluginInfo, R, fail},
+    wait,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -69,7 +70,7 @@ struct About {
 fn read(root: &Path, id: &str) -> Result<(About, Files), String> {
     let (top, name) = (root.to_path_buf(), id.to_string());
     let place = root.join(".minna").join("plugins").join(id);
-    let read = files::timed(&place, move |_| Ok(read_now(&top, &name)));
+    let read = wait::timed(&place, move |_| Ok(read_now(&top, &name)));
     read.unwrap_or_else(|e| Err(format!("The files cannot be read: {e}.")))
 }
 

@@ -2,7 +2,7 @@
 //! Reading functions take the reading connection, so they never wait for a save.
 
 use crate::{
-    files, format,
+    encoding, format,
     names::{self, Names},
     store::Core,
     types::{
@@ -92,7 +92,7 @@ pub fn reindex(core: &Core) -> R<()> {
             .optional()?;
         if let Some((info, content)) = there {
             let info: Note = serde_json::from_str(&info)?;
-            put(core, note, &info.title, &files::text(&content))?;
+            put(core, note, &info.title, &encoding::text(&content))?;
         }
     }
     Ok(())
@@ -107,7 +107,7 @@ fn index_files(db: &Connection) -> R<Vec<(String, String)>> {
     let all = query.query_map([], |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)))?;
     let read = |file: rusqlite::Result<(String, Vec<u8>)>| {
         let (key, content) = file?;
-        Ok((key, files::text(&content)))
+        Ok((key, encoding::text(&content)))
     };
     all.map(read).collect()
 }
@@ -172,7 +172,7 @@ impl Words {
                 let content: Vec<u8> = db
                     .prepare_cached("SELECT content FROM note WHERE id=?")?
                     .query_row([note], |r| r.get(0))?;
-                for (_, word) in self.split(db, &files::text(&content))? {
+                for (_, word) in self.split(db, &encoding::text(&content))? {
                     let mask = letters(&word);
                     self.all.entry(word).or_insert((1, mask));
                 }
@@ -496,7 +496,7 @@ fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Optio
         return Ok(None);
     };
     let info: Note = serde_json::from_str(&info)?;
-    let text = files::text(&content);
+    let text = encoding::text(&content);
     let id = names::id(&path).to_string();
 
     struct Place {
@@ -683,7 +683,7 @@ pub fn index(db: &Connection) -> R<Index> {
             .prepare_cached("SELECT content FROM note WHERE key=? AND gone=0")?
             .query_row([names::key(&names::path(&same[0].0))], |r| r.get(0))
             .optional()?;
-        let text = files::text(&content.unwrap_or_default());
+        let text = encoding::text(&content.unwrap_or_default());
         let finder = format::Finder::new(&text);
         for (_, quote, term, place) in same {
             out.list[*term].refs[*place].at = finder.find(quote);

@@ -1,8 +1,8 @@
 //! Names: what a note may be called, how ids and paths belong together, where a reference leads, and staying inside the folder.
 
 use crate::{
-    files,
     types::{Code, CoreError, R, fail},
+    wait,
 };
 use rusqlite::Connection;
 use std::{
@@ -147,8 +147,8 @@ pub fn inside(root: &Path, path: &str) -> R<PathBuf> {
         }
         full.push(part);
     }
-    if files::is_late(&full) {
-        return Err(CoreError::from(files::late()).about(id(path)));
+    if wait::is_late(&full) {
+        return Err(CoreError::from(wait::late()).about(id(path)));
     }
     if fs::symlink_metadata(&full).is_ok_and(|m| m.is_symlink()) {
         return Err(fail(Code::Name, format!("a link: {path:?}")).about(id(path)));

@@ -1,4 +1,5 @@
 use super::*;
+use crate::{encoding, wait};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU32, Ordering},
@@ -148,7 +149,7 @@ impl Core {
             .id
     }
     pub fn text(&self, id: &str) -> String {
-        files::decode(&self.state(self.note(id)).unwrap().0.content)
+        encoding::decode(&self.state(self.note(id)).unwrap().0.content)
             .unwrap()
             .0
     }
@@ -1235,7 +1236,7 @@ fn slow<'a>(
 fn wake(core: &Core, id: &str, held: std::sync::MutexGuard<()>) {
     drop(held);
     let file = names::full(&core.root, &names::path(id));
-    while files::is_late(&file) {
+    while wait::is_late(&file) {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -1344,7 +1345,7 @@ fn a_note_is_not_removed_or_renamed_after_the_person_was_told_that_it_failed() {
     assert_eq!(a.unwrap_err().code, Code::Busy);
     assert_eq!(b.unwrap_err().code, Code::Busy);
     drop(stuck);
-    while files::is_late(&core.root) {
+    while wait::is_late(&core.root) {
         std::thread::sleep(Duration::from_millis(5));
     }
     core.look_now().unwrap();

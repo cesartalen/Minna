@@ -4,11 +4,13 @@
 //! In between, the app may have saved: whatever no longer fits the plan waits for the next look.
 
 use crate::{
+    encoding,
     files::{self, Entry, Listing, OnDisk},
     names::{self, id, key},
     notes::{self, Author, Put, State},
     store::{self, Core, Row},
     types::{Code, Problem, R, Rename},
+    wait,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -76,7 +78,7 @@ impl Core {
             let full = names::full(&self.root, &entry.path);
             // It has been told of, and nobody has to wait for it again.
             if row.is_some_and(|r| r.head > 0 || r.problem == Problem::Refused)
-                && files::is_late(&full)
+                && wait::is_late(&full)
             {
                 continue;
             }
@@ -331,7 +333,7 @@ impl Core {
             // Asked again, since the app may have made or moved it after the listing. And between the two moves of a save
             // that takes too long it has no file.
             let full = names::full(&self.root, &row.path);
-            !files::is_late(&full)
+            !wait::is_late(&full)
                 && matches!(std::fs::symlink_metadata(full), Err(e) if e.kind() == io::ErrorKind::NotFound)
         };
         let known = self
@@ -531,7 +533,7 @@ impl Core {
         let texts = |notes: &[i64]| -> R<Vec<String>> {
             notes
                 .iter()
-                .map(|n| Ok(files::text(&self.state(*n)?.0.content)))
+                .map(|n| Ok(encoding::text(&self.state(*n)?.0.content)))
                 .collect()
         };
         for (from, to) in pairs(&texts(&went)?, &texts(&came)?) {
@@ -551,7 +553,7 @@ impl Core {
         self.db
             .prepare_cached("UPDATE note SET born=(SELECT born FROM note WHERE id=?) WHERE id=?")?
             .execute([from, to])?;
-        let text = files::decode(&new.content).map(|d| d.0);
+        let text = encoding::decode(&new.content).map(|d| d.0);
         let info = serde_json::to_string(&self.parse(to, &new.path, text.as_deref())?.note)?;
         self.db
             .prepare_cached("UPDATE note SET info=? WHERE id=?")?
@@ -602,7 +604,7 @@ impl Core {
 fn problem_of(disk: &OnDisk) -> Problem {
     match disk {
         _ if disk.size > files::LIMIT => Problem::Big,
-        _ if files::decode(&disk.bytes).is_none() => Problem::Binary,
+        _ if encoding::decode(&disk.bytes).is_none() => Problem::Binary,
         _ => Problem::None,
     }
 }

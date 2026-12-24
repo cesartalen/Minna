@@ -3,6 +3,7 @@
 mod changes;
 mod commands;
 mod edit;
+mod encoding;
 mod files;
 mod folder;
 mod format;
@@ -11,10 +12,13 @@ mod names;
 mod notes;
 mod plugins;
 mod repair;
+mod save;
 mod search;
 mod store;
 mod types;
+mod wait;
 mod watch;
+mod whose;
 
 use commands::App;
 use std::{
@@ -290,7 +294,7 @@ fn main() {
                 // What was typed in the last second is saved first. The page answers with `closed`.
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
-                    files::hurry();
+                    wait::hurry();
                     let _ = window.hide();
                     let _ = window.eval("dispatchEvent(new Event('closing'))");
                     thread::spawn(move || {

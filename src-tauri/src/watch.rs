@@ -2,7 +2,6 @@
 
 use crate::{
     commands::Events,
-    files,
     look::{BATCH, is_away},
     names::{self, key},
     notes::{Author, Delta},
@@ -10,6 +9,7 @@ use crate::{
     search::Words,
     store::{self, Core},
     types::{By, CoreError, Phase, Problem, R, Repaired, Status, Text},
+    wait,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use rusqlite::{Connection, params};
@@ -284,7 +284,7 @@ impl Watching {
                         true => Duration::from_millis(250),
                         false if !self.compare.is_empty() => Duration::from_millis(500),
                         // Nobody tells when a file that did not answer does.
-                        false if files::is_late(&self.folder.root) => Duration::from_secs(2),
+                        false if wait::is_late(&self.folder.root) => Duration::from_secs(2),
                         // Some drives never tell. Listing the folder is quick.
                         false => Duration::from_secs(60),
                     }

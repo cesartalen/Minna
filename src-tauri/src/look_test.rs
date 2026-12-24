@@ -1,4 +1,5 @@
 use super::*;
+use crate::encoding;
 use crate::{notes::tests::Bench, types::By};
 use std::fs;
 
@@ -319,16 +320,16 @@ fn old_encodings_are_kept_when_saving() {
         Encoding::Utf16Be,
         Encoding::Utf8Bom,
     ];
-    use files::Encoding;
+    use encoding::Encoding;
     for (i, how) in kinds.iter().enumerate() {
-        bench.write(&format!("{i}.md"), files::encode(text, *how));
+        bench.write(&format!("{i}.md"), encoding::encode(text, *how));
     }
     let mut core = bench.ready();
     for (i, how) in kinds.iter().enumerate() {
         assert_eq!(core.text(&i.to_string()), text);
         assert!(core.set(&i.to_string(), &format!("{text} ö")).ok);
         let bytes = fs::read(bench.root().join(format!("{i}.md"))).unwrap();
-        assert_eq!(files::decode(&bytes), Some((format!("{text} ö"), *how)));
+        assert_eq!(encoding::decode(&bytes), Some((format!("{text} ö"), *how)));
     }
     core.check_all();
 }

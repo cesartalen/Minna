@@ -1,20 +1,16 @@
-//! The disk: listing, reading, encodings, swapping files, the bin, pictures.
+//! The disk: listing, reading, swapping files, the bin, pictures.
 
 use crate::{
     format,
     names::{self, key},
     types::{Code, R, fail},
-    watch::lock,
+    wait::{Go, timed},
 };
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
-        mpsc::{self, Receiver, Sender},
-    },
+    sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -22,152 +18,6 @@ use std::{
 /// A larger text is listed but not read.
 pub const LIMIT: u64 = 4 << 20;
 pub const PICTURE_LIMIT: u64 = 10 << 20;
-
-// ---- files that never open
-
-/// How long anybody waits for one file. A virus scanner, or a drive that went, can keep an open from ever coming back.
-const PATIENCE: Duration = Duration::from_secs(5);
-/// The same when the window has been closed and only has a few seconds left.
-const HURRY: Duration = Duration::from_secs(1);
-static LEAVING: AtomicBool = AtomicBool::new(false);
-/// Work on files that nobody waits for any more, and that has not come back. Until it has, everybody else who asks for the
-/// same file is refused at once, so nothing old can happen to it after something new.
-static LATE: Mutex<Vec<(PathBuf, Arc<AtomicU8>)>> = Mutex::new(vec![]);
-
-/// Asked just before the first change to a file. After a yes the work is done to its end, however long that takes. A no
-/// means that somebody has been told that nothing was changed.
-#[derive(Clone, Default)]
-pub struct Go(Arc<AtomicU8>);
-const WAITING: u8 = 0;
-const GONE_ON: u8 = 1;
-const GIVEN_UP: u8 = 2;
-
-impl Go {
-    pub fn on(&self) -> io::Result<()> {
-        match self.become_(GONE_ON) {
-            true => Ok(()),
-            false => Err(late()),
-        }
-    }
-    fn become_(&self, what: u8) -> bool {
-        let was = self
-            .0
-            .compare_exchange(WAITING, what, Ordering::SeqCst, Ordering::SeqCst);
-        was.map_or_else(|was| was == what, |_| true)
-    }
-}
-
-pub enum Work<T> {
-    Done(io::Result<T>),
-    /// It had begun to change files when nobody could wait any longer. What became of it comes here.
-    Late(Receiver<io::Result<T>>),
-}
-
-type Job = Box<dyn FnOnce() + Send>;
-/// Threads that have nothing to do. A new one for every file would cost more than most of the work.
-static IDLE: Mutex<Vec<Sender<Job>>> = Mutex::new(vec![]);
-
-fn on_a_thread(mut job: Job) -> io::Result<()> {
-    let idle = lock(&IDLE).pop();
-    if let Some(idle) = idle {
-        match idle.send(job) {
-            Ok(()) => return Ok(()),
-            Err(back) => job = back.0,
-        }
-    }
-    let run = move || {
-        let (tell, told) = mpsc::channel();
-        loop {
-            job();
-            lock(&IDLE).push(tell.clone());
-            let Ok(next) = told.recv() else { return };
-            job = next;
-        }
-    };
-    let thread = thread::Builder::new().name("file".into()).spawn(run);
-    thread.map(|_| ())
-}
-
-/// Runs something on another thread, since a call to the system cannot be taken back, and waits only so long. For all that
-/// opens a file: to ask what is there, as `is_there` does, waits for nobody.
-pub fn work<T: Send + 'static>(
-    path: &Path,
-    run: impl FnOnce(&Go) -> io::Result<T> + Send + 'static,
-) -> Work<T> {
-    if is_late(path) {
-        return Work::Done(Err(late()));
-    }
-    let go = Go::default();
-    let (tell, told) = mpsc::channel();
-    let theirs = go.clone();
-    let job = move || {
-        let run = std::panic::AssertUnwindSafe(|| run(&theirs));
-        let result = std::panic::catch_unwind(run);
-        // Both at once: whoever sees that it is over also gets the answer.
-        let mut all = lock(&LATE);
-        all.retain(|x| !Arc::ptr_eq(&x.1, &theirs.0));
-        let _ = tell.send(result.unwrap_or_else(|_| Err(io::Error::other("panicked"))));
-    };
-    if let Err(e) = on_a_thread(Box::new(job)) {
-        return Work::Done(Err(e));
-    }
-    let mut result = wait(&told);
-    let given_up = result.is_none() && go.become_(GIVEN_UP);
-    if result.is_none() && !given_up {
-        // Between two moves, most likely. It is better to know.
-        result = wait(&told);
-    }
-    let mut all = lock(&LATE);
-    if let Some(result) = result.or_else(|| told.try_recv().ok()) {
-        return Work::Done(result);
-    }
-    all.push((path.into(), go.0));
-    match given_up {
-        true => Work::Done(Err(late())),
-        false => Work::Late(told),
-    }
-}
-
-/// `work` that nobody needs to hear of when it is late.
-pub fn timed<T: Send + 'static>(
-    path: &Path,
-    run: impl FnOnce(&Go) -> io::Result<T> + Send + 'static,
-) -> io::Result<T> {
-    match work(path, run) {
-        Work::Done(result) => result,
-        Work::Late(_) => Err(late()),
-    }
-}
-
-fn wait<T>(told: &Receiver<T>) -> Option<T> {
-    let start = Instant::now();
-    loop {
-        let most = match LEAVING.load(Ordering::Relaxed) {
-            true => HURRY,
-            false => PATIENCE,
-        };
-        let left = most.saturating_sub(start.elapsed());
-        let got = told.recv_timeout(left.min(Duration::from_millis(100)));
-        if got.is_ok() || left.is_zero() {
-            return got.ok();
-        }
-    }
-}
-
-pub fn late() -> io::Error {
-    let why = "the file does not answer, since another program or the drive holds it";
-    io::Error::new(io::ErrorKind::TimedOut, why)
-}
-
-/// Is there work on this file, or on any in this folder, that has not come back?
-pub fn is_late(path: &Path) -> bool {
-    lock(&LATE).iter().any(|x| x.0.starts_with(path))
-}
-
-/// The window is closed: from now on nobody waits for long.
-pub fn hurry() {
-    LEAVING.store(true, Ordering::Relaxed);
-}
 
 /// Is there a file, or anything else?
 pub fn is_there(path: &Path) -> bool {
@@ -352,107 +202,6 @@ pub fn read_all(paths: &[PathBuf]) -> Vec<io::Result<OnDisk>> {
     });
     all.sort_by_key(|x| x.0);
     all.into_iter().map(|x| x.1).collect()
-}
-
-// ---- encodings
-
-/// How a text is written on disk, so it can be saved the same way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Encoding {
-    Utf8,
-    Utf8Bom,
-    Utf16Le,
-    Utf16Be,
-    Windows1252,
-}
-use Encoding::*;
-
-/// None: not a text, since it could not be written back as it was.
-pub fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
-    let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
-        let (pairs, odd) = rest.as_chunks::<2>();
-        let units: Vec<u16> = pairs.iter().map(|c| unit(*c)).collect();
-        odd.is_empty().then_some(())?;
-        String::from_utf16(&units).ok()
-    };
-    match bytes {
-        [0xff, 0xfe, rest @ ..] => return Some((wide(rest, u16::from_le_bytes)?, Utf16Le)),
-        [0xfe, 0xff, rest @ ..] => return Some((wide(rest, u16::from_be_bytes)?, Utf16Be)),
-        _ => {}
-    }
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return Some(match text.strip_prefix('\u{feff}') {
-            Some(text) => (text.into(), Utf8Bom),
-            None => (text.into(), Utf8),
-        });
-    }
-    // Every byte means something in Windows-1252, so this is where files that are no text have to be told apart.
-    if bytes.contains(&0) {
-        return None;
-    }
-    let text: Option<String> = bytes.iter().map(|b| from_1252(*b)).collect();
-    Some((text?, Windows1252))
-}
-
-/// For showing: nothing if it is not a text.
-pub fn text(bytes: &[u8]) -> String {
-    decode(bytes).map_or(String::new(), |d| d.0)
-}
-
-/// What somebody has typed: all that can be read of it.
-pub fn typed(bytes: &[u8]) -> String {
-    decode(bytes).map_or_else(|| String::from_utf8_lossy(bytes).into_owned(), |d| d.0)
-}
-
-/// The bytes for a text, in the way asked for if every letter fits and it reads back the same, else as UTF-8.
-pub fn encode(text: &str, how: Encoding) -> Vec<u8> {
-    let bytes = match how {
-        Utf8 => Some(text.as_bytes().to_vec()),
-        Utf8Bom => Some(["\u{feff}", text].concat().into_bytes()),
-        Utf16Le => Some(
-            [0xff, 0xfe]
-                .into_iter()
-                .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
-                .collect(),
-        ),
-        Utf16Be => Some(
-            [0xfe, 0xff]
-                .into_iter()
-                .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
-                .collect(),
-        ),
-        Windows1252 => text.chars().map(to_1252).collect(),
-    };
-    match bytes {
-        Some(bytes) if decode(&bytes).is_some_and(|x| x.0 == text) => bytes,
-        // A text that itself begins with a mark needs one more.
-        _ if text.starts_with('\u{feff}') => encode(text, Utf8Bom),
-        _ => text.as_bytes().to_vec(),
-    }
-}
-
-/// 0x80 to 0x9f. '\0' is not in use.
-const WINDOWS_1252: [char; 32] = [
-    '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0', '‘',
-    '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',
-];
-
-fn from_1252(byte: u8) -> Option<char> {
-    match byte {
-        0x80..=0x9f => Some(WINDOWS_1252[byte as usize - 0x80]).filter(|c| *c != '\0'),
-        _ => Some(byte as char),
-    }
-}
-
-fn to_1252(letter: char) -> Option<u8> {
-    match letter as u32 {
-        code @ (0x01..=0x7f | 0xa0..=0xff) => Some(code as u8),
-        0 => None,
-        _ => {
-            let at = WINDOWS_1252.iter().position(|c| *c == letter)?;
-            Some(0x80 + at as u8)
-        }
-    }
 }
 
 // ---- changing files
@@ -863,52 +612,6 @@ mod tests {
         };
         assert!(listing.is_unknown("the house/x/y.md") && listing.is_unknown("a.md"));
         assert!(!listing.is_unknown("the houses.md") && !listing.is_unknown("a.md.md"));
-    }
-
-    #[test]
-    fn encodings_there_and_back() {
-        let text = "# Påsk\r\n\nmåndag – 5 € …\n";
-        for how in [Utf8, Utf8Bom, Utf16Le, Utf16Be, Windows1252] {
-            let bytes = encode(text, how);
-            assert_eq!(decode(&bytes), Some((text.into(), how)));
-            // A letter that does not fit: as UTF-8, nothing lost.
-            let more = format!("{text}日本 😀");
-            let bytes = encode(&more, how);
-            let expect = if how == Windows1252 { Utf8 } else { how };
-            assert_eq!(decode(&bytes), Some((more, expect)));
-        }
-        assert_eq!(decode(b"p\xe5sk"), Some(("påsk".into(), Windows1252)));
-        // These letters, written as Windows-1252, would be read as UTF-8 and turn into something else.
-        assert_eq!(decode(&encode("Ã¥", Windows1252)).unwrap().0, "Ã¥");
-        // A text beginning with a mark keeps it.
-        assert_eq!(decode(&encode("\u{feff}a", Utf8)).unwrap().0, "\u{feff}a");
-        assert_eq!(decode(b""), Some((String::new(), Utf8)));
-    }
-
-    #[test]
-    fn every_byte_pair_reads_back_or_is_no_text() {
-        for a in 0..=255u8 {
-            for b in 0..=255u8 {
-                for bytes in [
-                    vec![a, b],
-                    vec![b'x', a, b, b'y'],
-                    vec![0xff, 0xfe, a, b],
-                    vec![0xfe, 0xff, a, b, 0],
-                ] {
-                    if let Some((text, how)) = decode(&bytes) {
-                        assert_eq!(encode(&text, how), bytes);
-                    }
-                }
-            }
-        }
-        for bad in [
-            &b"\xff\xfe\x00"[..],
-            b"\xff\xfe\x00\xd8",
-            b"\x89PNG\0\0",
-            b"a\x81",
-        ] {
-            assert_eq!(decode(bad), None, "{bad:?}");
-        }
     }
 
     #[test]

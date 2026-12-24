@@ -2,7 +2,7 @@
 //! History and reviews cannot be made again from the folder, so everything that can still be read is brought along.
 
 use crate::{
-    files, store,
+    encoding, files, store,
     types::{Code, CoreError, R, Repaired, fail},
 };
 use rusqlite::{Connection, ErrorCode, OpenFlags, types::Value};
@@ -188,7 +188,7 @@ pub fn write_down(dir: &Path, db: &Connection) -> R<()> {
             path: row.get(1)?,
             new: row.get(2)?,
             at: row.get(3)?,
-            text: files::typed(&content),
+            text: encoding::typed(&content),
         };
         let name = format!("{}.json", row.get::<_, i64>(0)?);
         files::write_flushed(&kept.join("new"), &serde_json::to_vec(&one)?)?;
@@ -200,6 +200,16 @@ pub fn write_down(dir: &Path, db: &Connection) -> R<()> {
             fs::remove_file(entry.path())?;
         }
     }
+    Ok(())
+}
+
+/// Keeps a text for the person to decide about, unless it is kept already. `new`: it belongs to no note.
+pub fn offer(db: &Connection, path: &str, new: bool, text: &[u8], at: i64) -> R<()> {
+    db.execute(
+        "INSERT INTO unsaved(path,base,content,at,stuck)
+         SELECT ?1,iif(?2,NULL,x''),?3,?4,1 WHERE NOT EXISTS (SELECT 1 FROM unsaved WHERE path=?1 AND content=?3)",
+        rusqlite::params![path, new, text, at],
+    )?;
     Ok(())
 }
 
@@ -223,11 +233,7 @@ fn bring_kept(dir: &Path, db: &Connection) -> R<()> {
         let Some(one) = one.and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) else {
             continue;
         };
-        db.execute(
-            "INSERT INTO unsaved(path,base,content,at,stuck)
-             SELECT ?1,iif(?2,NULL,x''),?3,?4,1 WHERE NOT EXISTS (SELECT 1 FROM unsaved WHERE path=?1 AND content=?3)",
-            rusqlite::params![one.path, one.new, one.text.as_bytes(), one.at],
-        )?;
+        offer(db, &one.path, one.new, one.text.as_bytes(), one.at)?;
     }
     Ok(())
 }
