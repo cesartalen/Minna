@@ -439,6 +439,32 @@ test("a quick note from the bar", async () => {
   assert.equal((await page.locator("section.beside .scroll").innerText()).match(/Buy yeast/g).length, 1, "not both as a title and as text");
 });
 
+test("in a list with a note beside it one can go on writing through every save, and when others change the folder", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => minna.go("part:house"));
+  const half = page.locator("main .ed").first();
+  await half.waitFor();
+  const id = await page.evaluate(() => minna.notes.of("house")[0].id);
+  await page.locator("main").getByRole("button", { name: "Edit", exact: true }).click();
+  await half.locator("p").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" one");
+  await folderHas(id, " one"); // saved, and the list has a new idea of the note
+  await page.keyboard.type(" two");
+  await folderHas(id, " one two");
+  // Somebody else makes a note that comes before it in the list.
+  await page.evaluate(async () => { await minna.core.create(minna.notes.of("house")[0].folder, "---\ndate: 2026-12-24\n---\n# Newer than all\n\nWords."); });
+  await page.waitForFunction(() => minna.notes.of("house")[0].title === "Newer than all");
+  await page.keyboard.type(" three");
+  await folderHas(id, " one two three");
+  // And it is given another name.
+  const to = await page.evaluate(async (id) => (await minna.core.rename(id, `${id} again`)).id, id);
+  await page.waitForFunction((to) => minna.notes.get(to)?.id === to, to);
+  await page.keyboard.type(" four");
+  await folderHas(to, " one two three four");
+  assert.equal(await page.evaluate(() => minna.notes.all.filter((n) => n.folder === "inbox").length), await page.evaluate(() => minna.notes.all.filter((n) => n.folder === "inbox" && !n.title.includes("four")).length));
+});
+
 test("a removed note says so, and comes back with one undo", async () => {
   await show(boiler);
   const was = await inFolder();
