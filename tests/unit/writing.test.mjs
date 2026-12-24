@@ -27,7 +27,7 @@ const kept = () => [...box.keys()].filter((k) => k.startsWith("minna writing"));
 /** A field without a page: it shows what it is told, and types when asked. */
 const field = (w) => {
   let text = w.text;
-  const f = { text: () => text, composing: () => false, editing: () => false, outside: (t) => void (text = t), type: (t) => ((text = t), w.typed(f)) };
+  const f = { text: () => text, composing: () => false, arriving: () => undefined, editing: () => false, outside: (t) => void (text = t), type: (t) => ((text = t), w.typed(f)) };
   w.enter(f);
   return f;
 };

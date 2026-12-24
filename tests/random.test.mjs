@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { chromium } from "playwright-core";
 import { build } from "vite";
-import { LOOK, SHOW } from "./look.mjs";
+import { serve } from "./look.mjs";
 
 const SEED = Number(process.env.SEED ?? 1);
 const ROUNDS = Number(process.env.ROUNDS ?? 60);
@@ -28,15 +28,13 @@ async function fresh(body) {
   const errors = [];
   page.setDefaultTimeout(20_000);
   page.on("pageerror", (e) => errors.push(e.stack));
-  const html = `<!doctype html><style>${LOOK}</style><main></main><script>window.show = ${SHOW}</script>`;
-  await page.route("http://localhost/**", (route) => (route.request().url().endsWith("a.js") ? route.fulfill({ contentType: "text/javascript", body }) : route.fulfill({ contentType: "text/html", body: html })));
-  await page.goto("http://localhost/");
-  await page.evaluate(async () => (window.R = await import("http://localhost/a.js")));
+  await serve(page, "R", body);
   return { page, errors, cdp: await context.newCDPSession(page) };
 }
 after(() => browser?.close()); // only our connection to it
 
 const BLOCKS = [
+  "- a\n    - far in\n    - b\n        - c\n- d", "1. a\n   - b\n\n     more\n2. c", "Q: Why so?\nA: Because", "Q: one\n\nA: two", "Q: b\nA: c\nQ: d\nA: e\nmore",
   "Plain words here", "One **bold words** and *slanted* end", "Press `Ctrl C` now", "See [[Paint colours|the colours]] and [[Lena]] too", "A [link to it](https://example.com/a_(b)) in text",
   "Escaped \\*stars\\* and \\[x\\] a_b_c 2 * 3", "Line one\nline **two**\nline three", "Zero\u200bwidth\u200bแม่น้ำ\u200bhere", "Emoji 👩‍👩‍👧 and 👍🏽 and 🇸🇪 end", "a\u030angstro\u0308m and ångström",
   "***both*** ~~gone~~ __other__ _under_", "Word &amp; word &lt;b&gt;", "**[[Lena]] `code` x**", "# Heading *one*", "## Sharp C \\#", "Under\n===", "## Closed ##", "~~~\ntilde\n~~~", "* [X] star\n+ plus", "3) three\n4) four",
@@ -46,7 +44,7 @@ const BLOCKS = [
   "over\n![photo](pictures/a.png)\nunder", "| ![photo](pictures/a.png) | x |\n|---|---|\n| y | ![photo](pictures/a.png) z |",
 ];
 const PASTES = ["plain å", "two\r\nlines", "old\rmac", "one para\n\nnext para", "---\nMeeting notes\n---\nBuy tea", "a\u200bb 👩‍👩‍👧", "C:\\_old\\.git", "x &amp; y", " spaced "];
-const TYPED = ["a", "b", "word", "å", " ", " ", "x y", "*", "_", "`", "~", "[", "]", "|", "#", "&", "&amp;", "\\", "-", "- ", "1. ", ">", "<b>", "```", "---", "| b", "===", "+Shift", "\u200b", "👍🏽", "a\u030a", ":", "[x]: ", "[[Lena]]", "[x](https://a.se)"];
+const TYPED = ["Q: a", "A: b", "a", "b", "word", "å", " ", " ", "x y", "*", "_", "`", "~", "[", "]", "|", "#", "&", "&amp;", "\\", "-", "- ", "1. ", ">", "<b>", "```", "---", "| b", "===", "+Shift", "\u200b", "👍🏽", "a\u030a", ":", "[x]: ", "[[Lena]]", "[y](https://a.se)"];
 
 const none = (s) => s.replace(/\s+/g, "");
 // In code a picture is what is written.
@@ -209,6 +207,19 @@ async function round(seed, { page, cdp, errors }) {
       expect(was, [`${head}\ufffc${tail}`], letters, true);
       caret(was, [`${head}\ufffc`], true, 0);
     },
+    /** Somebody writes on while it is being saved. */
+    async late() {
+      const was = now;
+      const { head, tail, empty } = around(was, true);
+      if (!empty && was.chosen < 0) return;
+      log.push("paste a picture, and type abc before it is saved");
+      await page.evaluate(() => R.picture(-1, 40));
+      await page.keyboard.type("abc");
+      await page.evaluate(() => R.arrived());
+      await look();
+      expect(was, [`${head}\ufffcabc${tail}`], letters, true);
+      caret(was, [`${head}\ufffcabc`], true);
+    },
     async drop() {
       const was = now;
       const line = random(now.lines.length);
@@ -240,11 +251,10 @@ async function round(seed, { page, cdp, errors }) {
       expect(was, [head + tail]);
       caret(was, [head], false, 0);
       if (a[0] !== b[0] && (was.kinds.includes("TABLE") || was.text.includes("***"))) return;
-      const { chosen } = now; // then it goes after the picture
       log.push("and paste");
       await page.evaluate(() => R.clip("paste"));
       await look();
-      if (chosen < 0 && none(letters(now.lines)) !== none(letters(was.lines))) wrong(`cut and pasted it is\n${JSON.stringify(now.lines)}\nand was\n${JSON.stringify(was.lines)}`);
+      if (none(letters(now.lines)) !== none(letters(was.lines))) wrong(`cut and pasted it is\n${JSON.stringify(now.lines)}\nand was\n${JSON.stringify(was.lines)}`);
     },
     async compose() {
       const was = now;
@@ -320,8 +330,9 @@ async function round(seed, { page, cdp, errors }) {
     if (kind < 4) {
       const at = [random(99), random(101) / 100];
       const to = kind < 2 ? at : random(2) ? [at[0], random(101) / 100] : [at[0] + random(3), random(101) / 100];
-      log.push(`choose ${at} ${to}`);
-      await page.evaluate(([a, b]) => R.choose(a, b), [at, to]);
+      const n = random(8) ? -1 : random(9);
+      log.push(`choose ${at} ${n < 0 ? to : `picture ${n}`}`);
+      await page.evaluate(([a, b, n]) => R.choose(a, b, n), [at, to, n]);
     } else if (kind < 5) {
       const line = random(99);
       const clicks = some([1, 2, 3, 3]);
@@ -342,7 +353,7 @@ async function round(seed, { page, cdp, errors }) {
       await press(key);
       now = await page.evaluate(() => R.state());
       if (now.problems.length) wrong(now.problems.join("\n"));
-      const [at, before] = [now.from, was.from];
+      const [at, before] = [now.from, was.chosen >= 0 ? [was.chosen, 0] : was.from]; // from a chosen picture it is one step
       const last = was.lines.length - 1;
       const single = String(was.from) === String(was.to) || was.chosen >= 0;
       const far = at && at[0] - before[0];
@@ -361,7 +372,7 @@ async function round(seed, { page, cdp, errors }) {
       now = await page.evaluate(() => R.state());
     }
   };
-  const often = ["type", "type", "type", "type", "type", "erase", "erase", "erase", "enter", "enter", "paste", "picture", "picture", "drop", "cut", "correct", "compose", "outside", "undo", "look", "save"];
+  const often = ["type", "type", "type", "type", "type", "erase", "erase", "erase", "enter", "enter", "paste", "picture", "picture", "late", "drop", "cut", "correct", "compose", "outside", "undo", "look", "save"];
   for (let i = 0; i < ACTIONS; i++) {
     await move();
     if (!now.from || !now.to) break; // nothing but a line

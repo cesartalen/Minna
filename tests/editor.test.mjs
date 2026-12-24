@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { after, before, beforeEach, test } from "node:test";
 import { chromium } from "playwright-core";
 import { build } from "vite";
-import { LOOK, SHOW } from "./look.mjs";
+import { serve } from "./look.mjs";
 
 const odd = readFileSync("tests/odd.txt", "utf8").replace(/\r\n/g, "\n");
 const S = "# Title\n\nFirst para here.\n\nSecond **bold** para.\n\n- one\n- two\n\nLast one.\n";
@@ -12,14 +12,13 @@ const LINES = "p,h1,h2,h3,li>div,blockquote,pre>code,td,th,.raw";
 
 let browser, page, errors;
 before(async () => {
-  const [{ output }] = await build({ configFile: false, logLevel: "warn", build: { write: false, minify: false, lib: { entry: "tests/editor.ts", formats: ["iife"], name: "Editor" } } });
+  const [{ output }] = await build({ configFile: false, logLevel: "warn", build: { write: false, minify: false, lib: { entry: "tests/editor.ts", formats: ["es"] } } });
   browser = await chromium.connect(process.env.BROWSER, { timeout: 15_000 });
   const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, permissions: ["clipboard-read", "clipboard-write"] });
   page = await context.newPage();
   page.setDefaultTimeout(5000);
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.setContent(`<!doctype html><style>${LOOK}</style><main id="app"></main><script>window.show = ${SHOW}</script>`);
-  await page.addScriptTag({ content: output[0].code });
+  await serve(page, "Editor", output[0].code);
 });
 after(() => browser?.close()); // only our connection to it
 beforeEach(() => (errors = []));
@@ -1044,19 +1043,415 @@ check("a picture never takes words that were not chosen for it", async () => {
   await bring("paste", 0);
   await caret("|four", "four|");
   await page.waitForTimeout(300);
-  await same("one two\n\nthree four![](a.png)\n");
+  await same("one two![](a.png)\n\nthree four\n");
   // And at the same place in another paragraph.
   await slow();
   await caret("|one", "one|");
   await bring("paste", 0);
   await caret("|thr", "thr|");
   await page.waitForTimeout(300);
-  await same("one two\n\nthr![](a.png)ee four\n");
+  await same("![](a.png)one two\n\nthree four\n");
   // Chosen for it.
   await slow();
   await caret("|four", "four|");
   await bring("paste", 300);
   await same("one two\n\nthree ![](a.png)\n");
+});
+
+const Q = "Notes:\n";
+check("rows, columns and boxes from other places are pasted with their words apart", async () => {
+  const vs = (lines) => `<meta charset='utf-8'><div style="color: #ccc;font-family: Consolas, 'Courier New', monospace;font-weight: normal;white-space: pre;">${lines}</div>`;
+  for (const [html, plain, want] of [
+    ["<table><tr><td>120</td></tr><tr><td>45</td></tr><tr><td>7</td></tr></table>", "120\n45\n7", "120\n45\n7"],
+    ["<table><tr><td>120</td><td>45</td><td>7</td></tr></table>", "", "120 | 45 | 7"],
+    ["<table><tr><td>Anna 120</td><td></td><td>Lund</td></tr></table>", "", "Anna 120 | Lund"],
+    // A flex box: the browser leaves its style out, and only the plain text tells.
+    ["<span>Price today</span><span>120</span>", "Price today\r\n120", "Price today 120"],
+    ["<b>Pri</b>ce<!-- --> tod<i>ay</i>.", "Price today.", "**Pri**ce tod*ay*."],
+    ['<span style="display: block">Price today</span><span style="display: block">120</span>', "", "Price today\n\n120"],
+    ['<p>Use <code style="display: inline-block">npm</code>, then <span style="margin-left: 9px">go</span></p>', "", "Use `npm`, then go"],
+    ["<table><caption>Sums</caption><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d <table><tr><td>e</td><td>f</td></tr><tr><td>g</td><td>h</td></tr></table></td></tr></table>", "", "Sums\n\n| a | b |\n| --- | --- |\n| c | d e f g h |"],
+    ["<table><tr><td><h2>Head</h2><p>One</p><p>Two</p></td></tr></table>", "", "## Head\n\nOne\n\nTwo"],
+    [vs("<div><span>if</span><span> (a) {</span></div><div><span>  b();</span></div><br><div>}</div>"), "", "```\nif (a) {\n  b();\n\n}\n```"],
+    [vs("<div>  <span>npm</span></div>"), "", "npm"],
+    ['<ul><li><input type="checkbox" checked> done</li><li><label><input type="checkbox"> to do</label></li><li>plain<ul><li><input type="checkbox" checked>in it</li></ul></li></ul>', "", "- [x] done\n- [ ] to do\n- plain\n  - [x] in it"],
+  ]) {
+    await mount(Q);
+    await caret("Notes:|");
+    await key("Enter");
+    await paste({ "text/html": html, "text/plain": plain });
+    await same(`${Q}\n${want}\n`, html);
+  }
+  for (const [data, want] of [
+    [{ "text/plain": "\nline one" }, "sta\nline onert\n"],
+    [{ "text/plain": "line one\r\n" }, "staline one\nrt\n"],
+    [{ "text/plain": " one ", "text/html": "<span> one </span>" }, "sta one rt\n"],
+    [{ "text/plain": "\none\n\ntwo\n" }, "sta\none\n\ntwo\nrt\n"],
+    [{ "text/plain": "\n- one\n- two\n" }, "sta\n\n- one\n- two\n\nrt\n"],
+  ]) {
+    await mount("start\n");
+    await caret("sta|rt");
+    await paste(data);
+    await same(want);
+  }
+});
+check("made-up pages: words that are apart stay apart, and none go missing", async () => {
+  const fault = await page.evaluate(([seed, rounds]) => {
+    let x = seed;
+    let fault = null;
+    const random = (n) => ((x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff) >>> 8) % n;
+    const some = (list) => list[random(list.length)];
+    for (let round = 0; round < rounds; round++) {
+      const words = [];
+      let glue = false;
+      const apart = (html) => ((glue = false), html);
+      const word = () => {
+        const w = `w${words.length}${some(["", "å", "x"])}${Math.random().toString(36).slice(2, 5)}`;
+        glue ? (words[words.length - 1] += w) : words.push(w);
+        glue = true;
+        return w + (random(3) ? "" : apart(some([" ", "\n  ", "&nbsp;"])));
+      };
+      const many = (one, most = 3) => Array.from({ length: 1 + random(most) }, one).join("");
+      const around = (tag, inside, more = "") => apart(`<${tag}${more}>`) + inside() + apart(`</${tag}>`);
+      const inline = (deep = 0) => many(() => {
+        const kind = random(deep > 2 ? 3 : 14);
+        if (kind < 5) return word();
+        if (kind < 8) return ((tag) => `<${tag}>${inline(deep + 1)}</${tag}>`)(some(["b", "i", "em", "span", deep === 2 ? "a" : "sup", "code", "font", "u", "small", "s", "o:p", "label"]));
+        if (kind === 8) return apart(some(["<br>", "<img>", "<input>", "<svg></svg>", "<button>no</button>"]));
+        if (kind === 9) return some(["<!-- x -->", "<script>no()</script>", '<span style="display:none">no</span>', "<wbr>"]);
+        if (kind < 12) return around(some(["span", "b", "code"]), () => inline(deep + 1), ` style="${some(["display:block", "display:inline-block", "display:inline-table", "display:table-cell", "float:right", "position:absolute", "margin-left:8px", "margin:0 1em"])}"`);
+        return around("span", () => many(() => around("span", () => inline(deep + 1))), ` class="${some(["flex", "column", "grid"])}"`);
+      }, 4);
+      const block = (deep = 0) => many(() => {
+        const kind = random(deep > 2 ? 3 : 11);
+        const inner = () => block(deep + 1);
+        if (kind < 3) return around(some(["p", "h2", "h5", "address", "summary"]), inline);
+        if (kind === 3) return around(some(["div", "section", "blockquote", "center", "fieldset", "form", "figure"]), inner);
+        if (kind === 4) return around(some(["ul", "ol"]), () => many(() => around("li", () => inline() + (random(3) ? "" : inner()))));
+        if (kind === 5) return around("dl", () => many(() => around("dt", inline) + around("dd", inline)));
+        if (kind === 6) return around("div", () => many(() => around("div", () => many(() => around("div", inline, ' class="td"'))), 'class="tr"'));
+        if (kind === 7) return around("div", () => many(() => around(some(["span", "b", "div"]), inline)), ` class="${some(["flex", "column", "grid"])}"`);
+        if (kind === 8) return around("div", () => inline());
+        const wide = 1 + random(3);
+        return around("table", () => (random(4) ? "" : around("caption", inline)) + many(() => around("tr", () => Array.from({ length: wide }, () => around(some(["td", "th"]), () => (random(4) ? (random(5) ? inline() : "") : inner()))).join(""))));
+      });
+      const html = random(4) ? block() : inline();
+      const root = document.querySelector("#app");
+      root.innerHTML = html;
+      // The page it comes from has its styles, whatever the policy is here.
+      for (const e of root.querySelectorAll("[style]")) e.style.cssText = e.getAttribute("style");
+      const all = Editor.fromHtml(html, root.innerText);
+      const got = Editor.stringify({ front: "", blocks: all, end: "", eol: "\n" });
+      // Letters only: the marks may stand in the middle of a word.
+      const said = got.replace(/\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, "$1").replace(/[*_`~\\]/g, "").split(/[^\p{L}\p{N}]+/u).filter((w) => /^w\d/.test(w));
+      if (JSON.stringify(said) !== JSON.stringify(words)) {
+        const i = words.findIndex((w, i) => w !== said[i]);
+        // The shortest one tells most.
+        if (!fault || html.length < fault.html.length) fault = { round, want: words.slice(i, i + 3), got: said.slice(i, i + 3), html, said: got };
+      }
+    }
+    return fault;
+  }, [Number(process.env.SEED ?? 1), Number(process.env.ROUNDS ?? 1500)]);
+  assert.equal(fault, null);
+});
+const numbers = () => page.evaluate(() => [...document.querySelectorAll(".ed li")].map((li) => (li.parentNode.tagName === "OL" ? getComputedStyle(li, "::before").content && li.dataset.n : "•")).join(" "));
+check("a numbered list shows its numbers after undo, a paste and a change from outside", async () => {
+  const three = "1. mix\n2. rest\n3. bake";
+  const around = `Bread:\n\n${three}\n\nEat.\n`;
+  await mount(around);
+  await caret("|Bread", "Eat.|");
+  await key("Delete", "Control+z");
+  assert.equal(await numbers(), "1 2 3");
+  for (const data of [{ "text/plain": around }, { "text/html": "<p>Bread:</p><ol><li>mix</li><li>rest</li><li>bake</li></ol><p>Eat.</p>" }]) {
+    await mount("x\n");
+    await caret("x|");
+    await key("Enter");
+    await paste(data);
+    assert.equal(await numbers(), "1 2 3");
+  }
+  await mount("x\n");
+  await page.evaluate((t) => E.outside(t), `x\n\n${around}\n- a\n\n4. four\n5. five\n`);
+  assert.equal(await numbers(), "1 2 3 • 4 5");
+});
+check("letters typed over a choice that ends on a picture take its place", async () => {
+  for (const [note, from] of [
+    ["![](a.png)\n\nBelow it\n", "Below| it"], ["Above ![](a.png) it\n\nBelow it\n", "Below| it"], ["Before\n\n![](a.png)\n", "Bef|ore"],
+  ]) {
+    for (const back of [false, true]) {
+      await mount(note);
+      await caret(from);
+      await page.evaluate((back) => {
+        const s = getSelection();
+        const box = document.querySelector(".ed .picture");
+        const [n, o] = [s.anchorNode, s.anchorOffset];
+        back ? s.setBaseAndExtent(box, 0, n, o) : s.setBaseAndExtent(n, o, box, 0);
+      }, back);
+      await page.waitForTimeout(30);
+      await type("Zq");
+      const now = await text();
+      assert.match(now, /Zq/, `${note} ${back} gave ${now}`);
+      await key("Control+z");
+      await same(note);
+    }
+  }
+});
+check("a picture that is slow to save comes where it was pasted, whatever happens meanwhile", async () => {
+  const start = (text, wait = 250) => page.evaluate(([text, wait]) => {
+    const root = document.createElement("div");
+    document.querySelector("#app").replaceChildren(root);
+    window.n = 0;
+    window.E = Editor.mount(root, text, { picture: show, onpicture: () => new Promise((go) => setTimeout(go, wait, `![](${++n}.png)`)) });
+    root.focus();
+  }, [text, wait]);
+  const give = (count = 1) => page.evaluate((count) => {
+    const data = new DataTransfer();
+    for (let i = 0; i < count; i++) data.items.add(new File(["x"], "a.png", { type: "image/png" }));
+    document.querySelector(".ed").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, count);
+  const here = () => page.waitForFunction(() => !E.arriving());
+  // One writes on, in the same place and in others.
+  await start("one two\n\nthree\n");
+  await caret("one| two");
+  await give();
+  await type("abc");
+  await caret("three|");
+  await key("Enter");
+  await type("four");
+  await here();
+  await type("X");
+  await same("one![](1.png)abc two\n\nthree\n\nfourX\n");
+  // What was chosen is typed over.
+  await start("one two\n");
+  await caret("|two", "two|");
+  await give();
+  await type("abc");
+  await here();
+  await same("one ![](1.png)abc\n");
+  // Somebody else writes above, and what was before it is undone.
+  await start("one\n\ntwo\n");
+  await caret("two|");
+  await give();
+  await page.evaluate(() => E.outside("New.\n\none\n\ntwo\n"));
+  await caret("|one");
+  await key("Backspace");
+  await here();
+  await same("New.one\n\ntwo![](1.png)\n");
+  // Several, and in an empty paragraph.
+  await start("one\n");
+  await caret("one|");
+  await key("Enter");
+  await give(2);
+  await here();
+  await type("X");
+  await same("one\n\n![](1.png)\n\n![](2.png)\n\nX\n");
+  // Two pastes at the same place, one after the other.
+  await start("one\n");
+  await caret("one|");
+  await give();
+  await page.waitForTimeout(60);
+  await give();
+  await here();
+  await same("one![](1.png)![](2.png)\n");
+  // The page is gone.
+  await start("one two\n");
+  await caret("one| two");
+  await give();
+  await page.evaluate(() => document.querySelector(".ed").remove());
+  await here();
+  await same("one![](1.png) two\n");
+});
+check("cut beside a picture and put back at once, all is as it was", async () => {
+  for (const [note, from, to] of [["Under ![](a.png)\n", "|Under ", "Under |"], ["![](a.png) after\n", "| after", " after|"], ["- Under![](a.png)\n- x\n", "|Under", "Under|"]]) {
+    await mount(note);
+    await caret(from, to);
+    await key("Control+x");
+    assert.match(await text(), /^(- )?!\[\]\(a.png\)\n/);
+    await key("Control+v");
+    await page.waitForTimeout(60);
+    await same(note);
+  }
+  // But not once the picture has been clicked.
+  await mount("Under![](a.png)\n");
+  await caret("|Under", "Under|");
+  await key("Control+x");
+  await page.locator(".ed .picture").click();
+  await key("Control+v");
+  await page.waitForTimeout(60);
+  await same("![](a.png)\n\nUnder\n");
+});
+check("the first item becomes a paragraph, and the rest is still a list to other programs", async () => {
+  await mount("1. one\n2. two\n3. three\n");
+  await caret("|one");
+  await key("Backspace");
+  await same("one\n\n2. two\n3. three\n");
+  await key("Control+z");
+  await same("1. one\n2. two\n3. three\n");
+});
+
+check("a question and its answer stand on lines after each other, however they came there", async () => {
+  // Typed.
+  await mount("One.\n");
+  await caret("One.|");
+  for (const line of ["Q: Why?", "A: Because.", "Q: When?", "A: Now, [[Lena]]"]) {
+    await key("Enter");
+    await type(line);
+  }
+  const both = "One.\n\nQ: Why?\nA: Because.\n\nQ: When?\nA: Now, [[Lena]]\n";
+  await same(both);
+  await mount(both);
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".ed p")].map((p) => p.textContent)), ["One.", "Q: Why?", "A: Because.", "Q: When?", "A: Now, Lena"]);
+  await caret("|One");
+  await type("X");
+  await same(`X${both}`);
+  // An answer that others have written before a person: elsewhere nothing is moved, there it becomes one.
+  const old = "One.\r\n\r\n\r\nQ: Why?\r\n\r\nA: Because.\r\n\r\nQ: b\r\nA: c\r\nQ: d\r\nA: e\r\nmore of it\r\n";
+  await mount(old);
+  await same(old);
+  await caret("One|");
+  await type("X");
+  await same(old.replace("One", "OneX"));
+  await caret("Because|");
+  await type("X");
+  await same(old.replace("One", "OneX").replace("?\r\n\r\nA: Because", "?\r\nA: BecauseX"));
+  await key("Control+z", "Control+z");
+  await same(old);
+  // Typed and taken away again is not written.
+  await mount("Q: a\n\nA: b\n");
+  await caret("b|");
+  await type("x");
+  await key("Backspace");
+  await same("Q: a\n\nA: b\n");
+  // It is no question any more, and is one again.
+  await mount("Q: a\nA: b\n");
+  await caret("|A: b", "A:| b");
+  await type("Hm");
+  await same("Q: a\n\nHm b\n");
+  await key("Control+z");
+  await same("Q: a\nA: b\n");
+  // The first line of a note that is begun.
+  await mount("", { titled: true });
+  await type("Q: Why?");
+  await key("Enter");
+  await type("A: So.");
+  await same("Q: Why?\nA: So.");
+  // Joined, and parted.
+  await mount("Q: a\nA: b\n");
+  await caret("|A: b");
+  await key("Backspace");
+  await same("Q: aA: b\n");
+  await key("Enter");
+  await same("Q: a\nA: b\n");
+  assert.equal(await page.evaluate(() => E.shown("Q: a\nA: b")?.textContent), "A: b");
+});
+
+check("the numbers go on after a paragraph that belongs to an item", async () => {
+  await mount("1. a\n1. b\n2. c\n\n   more of c\n3. d\n\nApart.\n\n7. e\n");
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".ed li")].map((li) => li.dataset.n)), ["1", "2", "3", "4", "7"]);
+});
+check("backticks in two cells of a row leave them two cells", async () => {
+  await mount("| a | b |\n|---|---|\n| y | z |\n");
+  await caret("y|");
+  await type("```");
+  await caret("z|");
+  await type("```");
+  await mount(await page.evaluate(() => E.text()));
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".ed td")].map((c) => c.textContent)), ["y```", "z```"]);
+});
+
+check("styles are read from what is pasted, whatever the policy is", async () => {
+  const from = async (html, want, plain = "") => {
+    await mount("");
+    await paste({ "text/html": html, "text/plain": plain });
+    await same(want, html);
+  };
+  await from(`<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><p dir="ltr"><span style="font-weight:400;font-style:normal;white-space:pre-wrap;">Plain and </span><span style="font-weight:700;font-style:normal">bold</span><span style="font-weight:400;font-style:italic"> slanted</span></p></b>`, "Plain and **bold** *slanted*");
+  await from('<p>Price <span style="display: none">old 99</span>120</p>', "Price 120");
+  await from(`<div style="font-family: Consolas, 'Courier New', monospace;white-space: pre;"><div><span style="color: #c586c0;">if</span> (a) {</div><div>    b();</div><div>}</div></div>`, "```\nif (a) {\n    b();\n}\n```");
+});
+check("cells that are merged keep the others in their columns", async () => {
+  const from = async (rows, want) => {
+    await mount("");
+    await paste({ "text/html": `<table>${rows}</table>` });
+    await same(want, rows);
+  };
+  await from("<tr><th>Day<th>Time<th>What</tr><tr><td rowspan=2>Mon<td>9<td>Bread</tr><tr><td>10<td>Tea</tr><tr><td>Tue<td colspan=2>Rest</tr>", "| Day | Time | What |\n| --- | --- | --- |\n| Mon | 9 | Bread |\n|  | 10 | Tea |\n| Tue | Rest |  |");
+  await from("<tr><td colspan=9>All</tr><tr><td>a<td rowspan=0>b</tr><tr><td>c</tr>", "| All |  |\n| --- | --- |\n| a | b |\n| c |  |");
+});
+const depths = () => page.evaluate(() => [...document.querySelectorAll(".ed li")].map((li) => li.textContent + li.style.getPropertyValue("--d") + li.ariaLevel).join(" "));
+check("items stand as deep as the file says, wherever they are put", async () => {
+  const both = async (want) => {
+    assert.equal(await depths(), want);
+    await mount(await text());
+    assert.equal(await depths(), want);
+  };
+  const list = "- a\n  - b\n  - c\n- d\n";
+  await mount(list);
+  await caret("|b", "c|");
+  await key("Control+x", "Control+v");
+  await both("a01 b12 c12 d01");
+  await mount(list);
+  await caret("|b", "c|");
+  await key("Control+c");
+  await caret("d|");
+  await key("Enter", "Control+v");
+  await both("a01 b12 c12 d01 b12 c12");
+  await key("Control+z");
+  // Out of its list the first one is at the edge.
+  await mount("- a\n  - b\n    - c\n");
+  await caret("|b");
+  await key("Backspace");
+  await both("a01 b01 c12");
+  // A paragraph with a space before it belongs to the item above, and so does what follows.
+  await mount("- a\n\nmore\n\n  - b\n");
+  assert.equal(await depths(), "a01 b01");
+  await caret("|more");
+  await type(" ");
+  await both("a01 b12");
+  // Without its list it is a paragraph like others, and not code. Undo gives back every space.
+  const more = "1. a\n   - b\n\n     more ![](a.png)\n\nend\n";
+  await mount(more);
+  await caret("|a", "b|");
+  await key("Delete", "Backspace");
+  await same("more ![](a.png)\n\nend\n");
+  await key("Control+z", "Control+z");
+  await same(more);
+  // In a list with wide steps, one step is one step.
+  await mount("- a\n    - b\n    - c\n");
+  await caret("c|");
+  await key("Tab");
+  await both("a01 b12 c23");
+  await caret("c|");
+  await key("Shift+Tab");
+  await both("a01 b12 c12");
+});
+check("a mark goes on over the edge of another, both ways", async () => {
+  const [sign, keys] = [{ b: "**", i: "*", s: "~~", c: "`" }, { b: "Control+b", i: "Control+i", c: "Control+e" }];
+  for (const one of "bisc")
+    for (const two of "bic")
+      for (const [first, from, to] of [["a", "|bb", "cc|"], ["b", "|aa", "bb|"]]) {
+        if (one === two) continue;
+        const [x, y] = first === "a" ? [`${sign[one]}aa bb${sign[one]} cc`, [0, 1]] : [`aa ${sign[one]}bb cc${sign[one]}`, [1, 2]];
+        await mount(`The ${x} end\n`);
+        await caret(from, to);
+        await key(keys[two]);
+        const tag = { b: "STRONG", i: "EM", s: "S", c: "CODE" };
+        const marks = () => page.evaluate(([words]) => words.map((word) => {
+          const walker = document.createTreeWalker(document.querySelector(".ed"), 4);
+          for (let n; (n = walker.nextNode()); ) if (n.data.includes(word)) {
+            const out = [];
+            for (let e = n.parentElement; !e.matches("p"); e = e.parentElement) out.push(e.tagName);
+            return out.sort().join();
+          }
+        }), [["aa", "bb", "cc"]]);
+        const want = [0, 1, 2].map((i) => [...(y.includes(i) ? [tag[one]] : []), ...((first === "a" ? i > 0 : i < 2) ? [tag[two]] : [])].sort().join());
+        assert.deepEqual(await marks(), want, `${one} ${two} ${x}`);
+        const written = await text();
+        await mount(written);
+        assert.deepEqual(await marks(), want, written);
+        await caret(from, to);
+        await key(keys[two]);
+        assert.deepEqual(await marks(), [0, 1, 2].map((i) => (y.includes(i) ? tag[one] : "")), written);
+      }
 });
 
 /** Any two places, and a key. Gives what can be seen. */

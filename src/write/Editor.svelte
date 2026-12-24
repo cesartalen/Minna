@@ -6,7 +6,7 @@
   import { app, go, say } from "../state.svelte.ts";
   import { mount, type Editor } from "./editor.ts";
   import { addPicture, find, picture } from "./links.ts";
-  import type { Clash } from "./md.ts";
+  import type { Clash } from "./versions.ts";
   import { differing, latest, said, when } from "./said.ts";
   import Tools from "./Tools.svelte";
   import Words from "./Words.svelte";
@@ -166,6 +166,7 @@
           say("The picture could not be saved, because the note is not in your folder yet.");
         },
         onleave: () => onleave?.(),
+        onredo: () => app.undone.length && run("redo"),
         onlink(to) {
           if ("url" in to) return void window.open(to.url, "_blank", "noopener");
           const id = find(to.note);
@@ -176,6 +177,7 @@
       const field = {
         text: editor.text,
         composing: editor.composing,
+        arriving: editor.arriving,
         editing: () => editing,
         outside(text: string) {
           editor.outside(text);
