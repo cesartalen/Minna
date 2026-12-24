@@ -41,7 +41,13 @@
   const half = $derived(Math.round(316 * zoom()));
   const reads = $derived(w >= half + 384 * zoom());
   const key = $derived(`read:${sheet.id}`);
-  const read = $derived(notes.get(String(app.remembered[key] ?? "")) ?? groups[0]?.[1][0]);
+  let stays: string | undefined;
+  /** What was chosen, or the first. That one stays when a newer note comes: somebody may be reading it, or writing. */
+  const read = $derived.by(() => {
+    const now = notes.get(String(app.remembered[key] ?? "")) ?? all.find((n) => n === notes.get(stays ?? "")) ?? groups[0]?.[1][0];
+    stays = now?.id;
+    return now;
+  });
   const beside = $derived({ id: `${sheet.id}:read`, form: "note", note: read?.id });
   const show = (n: Note) => (reads ? remember(key, n.id) : run("open", n.id));
   const day = (n: Note) => (placed(n) ? date(n.date, n.date.slice(0, 4) === today().slice(0, 4) ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" }) : "New");

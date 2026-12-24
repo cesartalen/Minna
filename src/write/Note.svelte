@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { notes, questions } from "../notes.svelte.ts";
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
@@ -86,8 +86,13 @@
   let room = $state(0);
   const lines = $derived(Math.max(1, Math.floor(room / 26)));
 
+  // Another note is read from the top. The same one, saved or with a new name, goes on where it was: the next letters are words.
+  const shows = $derived(sheet.note);
+  let was = untrack(() => shows);
   $effect(() => {
-    if (sheet.note === followed) return;
+    const same = shows === was || shows === followed || untrack(() => !!notes.get(was ?? "") && notes.get(was ?? "") === notes.get(shows ?? ""));
+    was = shows;
+    if (same) return;
     editing = false;
     scroll?.scrollTo(0, 0);
   });
