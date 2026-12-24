@@ -378,7 +378,8 @@ async function round(seed, { page, cdp, errors }) {
   }
   const file = await page.evaluate(() => R.settled());
   await look();
-  if (file.replace(/(\r?\n)+/g, "\n") !== now.text.replace(/(\r?\n)+/g, "\n")) wrong(`the file is ${JSON.stringify(file)}`);
+  const lines = (t) => t.replace(/\r?\n(\s*\r?\n)*/g, "\n"); // empty lines are only here
+  if (lines(file) !== lines(now.text)) wrong(`the file is ${JSON.stringify(file)}`);
   if (!others) assert.equal(await page.evaluate(() => R.undoAll()), began, `round ${seed}: undoing it all\n${log.join("\n")}`);
 }
 
