@@ -229,11 +229,11 @@
           </div>
         {:else if title}
           <h2 class={{ slim: at.w - title.length * 8.6 < (sheet.part ? 94 : 62) }}>{title}</h2>
-          {#if kin}<span class="part whole"><span>{kin}</span></span>{/if}
+          {#if kin}<span class="part fits"><span>{kin}</span></span>{/if}
         {/if}
         {#if said.count}
           <b class="count" aria-label="{said.count} belong to it">{said.count}</b>
-          {#if said.more}<span class="more whole"><button class="link" onclick={more}>{said.more}</button></span>{/if}
+          {#if said.more}<span class="more fits"><button class="link" onclick={more}>{said.more}</button></span>{/if}
         {/if}
       </div>
       <div class="tools" role="toolbar" aria-label="For {nameOf(sheet)}" bind:this={tools} {@attach arrows}>
@@ -287,8 +287,8 @@
   h2 { flex: 0 1 auto; min-width: min(100%, 64px); }
   .slim { font-stretch: 75%; letter-spacing: -.02em; }
   /* Shown whole or not at all: what has no room beside the first, empty one goes to a line that is not seen. */
-  .whole { display: flex; flex-wrap: wrap; min-width: 0; height: 28px; line-height: 28px; overflow: clip; }
-  .whole::before { content: ""; height: 100%; }
+  .fits { display: flex; flex-wrap: wrap; min-width: 0; height: 28px; line-height: 28px; overflow: clip; }
+  .fits::before { content: ""; height: 100%; }
   .part { flex: 0 1000 auto; padding-left: 8px; font-size: 13.5px; color: var(--sub); white-space: nowrap; }
   .panel .part { color: var(--psub); }
   .tabs { display: flex; min-width: 0; height: 100%; margin-left: -9px; }
