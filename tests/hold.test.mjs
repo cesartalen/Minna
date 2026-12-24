@@ -49,7 +49,7 @@ const ACTIONS = {
   yours: () => minna.run("yours"),
   layout: () => minna.run("layout", minna.openPage().layout === "tidy" ? "wall" : "tidy"),
   // On a phone what is added covers the text, which is meant.
-  put: () => !document.querySelector("[inert] [data-leaf], [data-leaf][inert]") && innerWidth > 760 && minna.run("put", "part:italian"),
+  put: () => !document.querySelector("[inert] [data-leaf], [data-leaf][inert]") && innerWidth > 760 && minna.run("put", "form:index"),
   fill: () => document.querySelector(".hand")?.closest("[data-leaf]")?.querySelector("[aria-label='Fill the page'], [aria-label='Beside the page']")?.click(),
   keep: () => document.querySelector(".keep")?.click(),
   away: () => { const all = [...document.querySelectorAll("[data-leaf]")].filter((l) => !l.querySelector(".hand") && !l.closest("[inert]")); all[0]?.querySelector("[aria-label='Take away']")?.click(); },
