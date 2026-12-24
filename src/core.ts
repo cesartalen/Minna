@@ -316,10 +316,6 @@ export interface Core {
   pickFolder(): Promise<string | null>;
   /** Looks and changes nothing, so the person can say yes to a folder they already have. */
   inspectFolder(path: string): Promise<Look>;
-  /** Makes Documents/Minna. made: it is new or empty, so go on with `openFolder`. Otherwise nothing was touched: ask first. Errors: folder, readonly, inside. */
-  makeFolder(): Promise<{ path: string; made: boolean }>;
-  /** Opens it in the file manager. The plugin folder is made if it is missing. Error: folder. */
-  showFolder(which: "notes" | "plugins"): Promise<void>;
   /** Leaves the old folder, if any, and gives what `start` gives. Creates `.minna` and, if missing, AGENTS.md. Errors: folder, running, newer. */
   openFolder(path: string): Promise<Start>;
   /** Makes "Minna" among the person's documents and opens nothing: go on with `openFolder(path)`. `made` is false when it was
@@ -456,8 +452,6 @@ const tauri: Core = {
   makeFolder: () => call("make_folder"),
   showFolder: (which) => call("show_folder", { which }),
   openFolder: (path) => begin("open_folder", { path }),
-  makeFolder: () => call("make_folder"),
-  showFolder: (which) => call("show_folder", { which }),
   read: (ids) => call("read", { ids }),
   pictures: (of) => call("pictures", { of }),
   // The bytes go as they are, since a list of numbers would take seconds.
