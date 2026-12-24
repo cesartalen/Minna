@@ -25,8 +25,12 @@ const plugins: Plugin = {
   configurePreviewServer: (server) => void server.middlewares.use(serve),
 };
 
+/** The class that keeps the styles of a component to itself. Short, since letters without a pattern cannot be compressed. */
+const files: string[] = [];
+const cssHash = ({ filename }: { filename: string }) => `s-${(files.includes(filename) ? files.indexOf(filename) : files.push(filename) - 1).toString(36)}`;
+
 export default defineConfig({
-  plugins: [svelte(), layer, plugins],
+  plugins: [svelte({ compilerOptions: { cssHash } }), layer, plugins],
   clearScreen: false,
   server: {
     port: 5199,

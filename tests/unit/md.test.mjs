@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { load } from "./load.mjs";
 
-const { parse, stringify, runs, inline, make, merge, reshape, source, textOf: read, withText: put } = await load("write/md.ts");
+const { parse, stringify, runs, inline, make, reshape, source, textOf: read, withText: put } = await load("write/md.ts");
+const { merge } = await load("write/versions.ts");
 const odd = readFileSync("tests/odd.txt", "utf8").replace(/\r\n/g, "\n");
 
 /** How many texts in it cannot be written back exactly, and are shown as their source. */
