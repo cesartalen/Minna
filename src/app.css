@@ -101,7 +101,7 @@ mark { background: var(--pen); color: var(--ink); border-radius: 2px; }
 
 /* What belongs to the chosen thing. Here and not in a component, because Svelte removes rules it cannot see used. */
 [data-lit] { text-decoration: underline var(--pen) .5em; text-underline-offset: -.3em; text-decoration-skip-ink: none; color: var(--ink); }
-.row[data-lit] { text-decoration: none; background: var(--pen); box-shadow: inset 4px 0 var(--blue); }
+.row[data-lit] { text-decoration: none; border-radius: 0; background: var(--pen); box-shadow: inset 4px 0 var(--blue); }
 .row[data-lit] :is(span, time) { color: var(--ink); }
 
 @media (max-width: 760px) {
