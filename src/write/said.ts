@@ -1,6 +1,7 @@
 import type { Change, Range } from "../core.ts";
 import { today } from "../ui.ts";
-import { hunks, runs } from "./md.ts";
+import { runs } from "./md.ts";
+import { hunks } from "./versions.ts";
 
 /** A paragraph without its marks. */
 export const said = (paragraph: string) => runs(paragraph.replace(/^(#+ |> )/, ""), "p").map((r) => r.t).join("");

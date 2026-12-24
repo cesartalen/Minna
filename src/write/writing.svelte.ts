@@ -4,7 +4,8 @@ import { run } from "../registry.svelte.ts";
 import { app, atEnd, remember, say, uid } from "../state.svelte.ts";
 import type { Json } from "../types.ts";
 import type { Editor } from "./editor.ts";
-import { merge, pairs, parse, source, type Block, type Clash } from "./md.ts";
+import { parse, source, type Block } from "./md.ts";
+import { merge, pairs, type Clash } from "./versions.ts";
 
 /**
  * Keeps what somebody writes. The text is saved to the folder when they pause, and until that is done every letter is
@@ -16,7 +17,7 @@ const TITLE = 4000; // ms: a file is named after its first line, so a new one wa
 const PATIENCE = 30_000; // ms: the longest wait before trying again
 
 /** An editor that shows the text. */
-type Field = Pick<Editor, "text" | "outside" | "composing"> & { editing(): boolean };
+type Field = Pick<Editor, "text" | "outside" | "composing" | "arriving"> & { editing(): boolean };
 interface Kept { id: NoteId | null; base: string; text: string; folder: string }
 
 const store = globalThis.localStorage as Storage | undefined; // not in Node
@@ -79,7 +80,14 @@ export class Writing {
   enter(field: Field) {
     this.fields.add(field);
   }
+  /** Saves also the pictures that are on their way into the text. */
+  async rest() {
+    await this.save();
+    for (const field of this.fields) while (field.arriving()) await field.arriving();
+    await this.save();
+  }
   async leave(field: Field) {
+    if (field.arriving()) await this.rest();
     this.fields.delete(field);
     await this.save();
     if (!this.fields.size && !this.dirty && this.id && open.get(this.id) === this) open.delete(this.id);
@@ -255,7 +263,9 @@ export class Writing {
     const text = this.text!;
     if (i < 0) return void this.put(`${text.trimEnd()}\n\n${theirs}\n`); // mine is not there any more, so nothing can be replaced
     const at = file.front.length + file.blocks.slice(0, i).reduce((n, b) => n + source(b).length + b.sep.length, 0);
-    const some = choice === "both" ? `${mine}\n\n${theirs}` : theirs;
+    // A second answer needs its question too.
+    const above = /^A: /.test(theirs) && file.blocks[i - 1] ? source(file.blocks[i - 1]!) : "";
+    const some = choice === "both" ? `${mine}\n\n${/^Q: .*$/.test(above) ? `${above}\n` : ""}${theirs}` : theirs;
     void this.put(text.slice(0, at) + some + text.slice(at + mine.length));
   }
 
@@ -295,7 +305,7 @@ core.on("changed", (c) => {
 core.on("status", ({ phase }) => phase !== "away" && all().forEach((w) => w.again()));
 const all = () => [...open.values(), ...(drafts.now && !drafts.now.id ? [drafts.now] : [])];
 globalThis.addEventListener?.("pagehide", () => open.forEach((w) => void w.save()));
-atEnd(() => Promise.all(all().map((w) => w.save())));
+atEnd(() => Promise.all(all().map((w) => w.rest())));
 
 export const writing = (id: NoteId) => open.get(id) ?? new Writing(id);
 
@@ -346,7 +356,7 @@ export async function jot(text: string) {
 /** A note that was begun and then emptied again is no note. */
 async function tidy(w: Writing) {
   await w.save();
-  if (!w.id || w.trouble || !isBlank(w.text ?? "x")) return;
+  if (!w.id || w.trouble || !isBlank(w.text ?? "x") || [...w.fields].some((f) => f.arriving())) return;
   await notes.remove(w.id);
   w.gone = true;
 }

@@ -37,6 +37,8 @@ export interface Block {
   check?: boolean;
   rows?: Row[];
   live?: Live;
+  /** Written here, and not as it was read. */
+  fresh?: boolean;
 }
 export interface File { front: string; blocks: Block[]; end: string; eol: string }
 /** What a new block is made from. */
@@ -48,10 +50,25 @@ const STARTS = /^ {0,3}(#{1,6}([ \t]|$)|>|```|~~~|([-*_])([ \t]*\3){2,}[ \t]*$)/
 /** Front matter, and empty lines at the top. */
 const FRONT = /^\uFEFF?(---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*)?(?:[ \t]*\r?\n)*/;
 export const DEEPEST = 5;
+/** A question or an answer. Each is a line, and a paragraph of its own although no empty line is between them. */
+const ASKS = /^[ \t]*[QA]: /;
 const width = (s: string) => s.replace(/\t/g, "    ").length;
 const lined = (s: string) => s.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const bare = (line: string) => line.replace(/\r?\n$/, "");
 const blank = (line: string | undefined) => line !== undefined && !line.trim();
+
+/**
+ * How deep an item stands, or a paragraph that belongs to one, by how far in those before it are. `list` remembers them
+ * from one block to the next.
+ */
+export function depthIn(list: number[], { type, pre, text }: Block) {
+  if (type === "li") {
+    const w = width(/^[ \t]*/.exec(pre)![0]);
+    while (list.length && list.at(-1)! > w) list.pop();
+    if (!list.length || list.at(-1)! + 1 < w) list.push(w);
+  } else if (type !== "p" || !/^[ \t]/.test(pre + text)) list.length = 0;
+  return list.length ? Math.min(list.length - 1, DEEPEST) : undefined;
+}
 
 // ------------------------------------------------------------------ files and blocks
 
@@ -60,7 +77,7 @@ export function parse(src: string): File {
   const lines = lined(src.slice(front.length));
   const blocks: Block[] = [];
   let n = 0;
-  let list: number[] = []; // how far in the open list items are
+  const list: number[] = [];
 
   const more = (test: (line: string, next: string) => boolean) => {
     while (n < lines.length && test(lines[n]!, lines[n + 1] ?? "")) n++;
@@ -95,12 +112,8 @@ export function parse(src: string): File {
       b.type = "hr";
       b.pre = line;
     } else if ((m = ITEM.exec(line))) {
-      const w = width(m[1]!);
-      while (list.length && list.at(-1)! > w) list.pop();
-      if (!list.length || list.at(-1)! + 1 < w) list.push(w);
       b.type = "li";
       b.pre = m[0];
-      b.depth = Math.min(list.length - 1, DEEPEST);
       b.ordered = /\d/.test(m[2]!);
       if (m[4]) b.check = /x/i.test(m[4]);
       more((l) => goesOn(l) && !ITEM.test(bare(l)));
@@ -118,11 +131,8 @@ export function parse(src: string): File {
       b.type = "raw";
       more((l) => !blank(l));
     } else {
-      if (/^[ \t]/.test(line) && list.length) {
-        b.pre = /^[ \t]+/.exec(line)![0];
-        b.depth = Math.min(list.length - 1, DEEPEST);
-      }
-      more(goesOn);
+      if (list.length) b.pre = /^[ \t]*/.exec(line)![0];
+      more((l) => goesOn(l) && !(ASKS.test(l) && ASKS.test(lines[n - 1]!)));
       if (n - from > 1 && /^ {0,3}=+[ \t]*$/.test(bare(lines[n - 1]!))) b.level = 1;
       else if (n < lines.length && /^ {0,3}-+[ \t]*$/.test(bare(lines[n]!))) {
         b.level = 2;
@@ -131,7 +141,8 @@ export function parse(src: string): File {
       under = !!b.level;
       if (under) b.type = "h";
     }
-    if (b.type !== "li" && !(b.type === "p" && b.pre)) list = [];
+    const depth = depthIn(list, b);
+    if (depth !== undefined) b.depth = depth;
 
     const body = lines.slice(from, n).join("");
     const tail = /(\r?\n)?$/.exec(body)![0];
@@ -180,8 +191,9 @@ function rows(src: string): Row[] {
   return out;
 }
 
+/** A paragraph that has lost its list is no longer indented, or it would be code. `pre` stays, for when the list comes back. */
 export const source = (b: Block) =>
-  b.rows && b.type === "table" ? b.rows.map((r) => r.cells.map((c) => c.pre + c.text).join("") + r.post).join("") : b.pre + b.text + b.post;
+  b.rows && b.type === "table" ? b.rows.map((r) => r.cells.map((c) => c.pre + c.text).join("") + r.post).join("") : (b.type === "p" && b.depth === undefined ? "" : b.pre) + b.text + b.post;
 
 /** Whether two blocks are still two with only a line break between them. */
 function apart(a: Block, b: Block) {
@@ -202,7 +214,9 @@ export function stringify({ front, blocks, end, eol }: File) {
     if (!next) return;
     if (b.type === "code" && !b.post) out += eol + /[`~]+/.exec(b.pre)![0]; // it went on to the end of the file
     const breaks = b.sep.split("\n").length - 1;
-    out += breaks > 1 || (breaks && apart(b, next)) ? b.sep : b.type === "li" && next.type === "li" ? eol : eol + eol;
+    // Only right after its question is it an answer.
+    const answers = (b.fresh || next.fresh) && b.type === "p" && next.type === "p" && /(^|\n)Q: .*$/.test(b.text) && /^A: /.test(next.text);
+    out += answers ? eol : breaks > 1 || (breaks && apart(b, next)) ? b.sep : b.type === "li" && next.type === "li" ? eol : eol + eol;
   });
   // A line at the very top must not be the beginning of front matter.
   if (/^---/.test(out) && FRONT.exec(front + out)![0] !== front) out = out.replace("---", "***");
@@ -337,7 +351,10 @@ function write(rs: Run[], escape = false) {
     let want = ORDER.flatMap((k): Open[] => (r[k] ? [[k, r[k]]] : []));
     if (!r.t.trim() && !r.c && (!r.e || isBreak(r))) {
       const [p, q] = [parts[i - 1], parts[i + 1]];
-      want = want.filter(([k, as]) => p?.[k] === as && q?.[k] === as && p.t.trim() && q.t.trim());
+      // It goes on over a space, but does not begin there.
+      want = want.filter(([k, as]) => p?.[k] === as && q?.[k] === as && p.t.trim() && q.t.trim() && open.some((o) => o[0] === k));
+      const stays = open.findIndex(([k]) => !want.some((w) => w[0] === k));
+      if (stays >= 0) want = want.filter(([k]) => open.findIndex((o) => o[0] === k) < stays);
     }
     let kept = 0;
     while (kept < open.length && want.some(([k, as]) => k === open[kept]![0] && as === open[kept]![1])) kept++;
@@ -427,7 +444,7 @@ function guard(s: string, kind: Kind) {
 }
 /** Whether a cell is still one cell, whatever is in the next. */
 const holds = (s: string) => {
-  const { cells } = rows(`|${s}|\` \`\` ]]|`)[0]!;
+  const { cells } = rows(`|${s}|\` \`\` ${s.match(/`+/g)?.join(" ") ?? ""} ]]|`)[0]!;
   return cells.length === 2 && cells[0]!.text === s.trim();
 };
 const BREAK = { quote: /^\r?\n {0,3}> ?$/, li: /^\r?\n[ \t]*$/ };
@@ -485,7 +502,7 @@ export function withText(b: Block, c: number, some: Run[], eol = "\n"): Block {
     let n = 0;
     return { ...b, rows: b.rows.map((r) => ({ ...r, cells: r.cells.map((x) => (n++ === c ? { ...x, text, live } : x)) })) };
   }
-  const next: Block = { ...b, text, live };
+  const next: Block = { ...b, text, live, fresh: true };
   if (/^(li|h)$/.test(b.type) && /\S$/.test(b.pre)) next.pre += " "; // others may have taken the last space of an empty line
   if (b.type === "code") {
     if (text && b.post && !/^\r?\n/.test(b.post)) next.post = eol + b.post;
@@ -550,199 +567,4 @@ export function reshape(b: Block, what: "row" | "column", at: number, add: boole
   const made = make({ type: "table", cells: text, eol });
   made.rows![0]!.post = ` |${eol}| ${rule.join(" | ")} |${all.length > 1 ? eol : ""}`;
   return { ...made, sep: b.sep };
-}
-
-// ------------------------------------------------------------------ from other places
-
-export function safe(address: string) {
-  try {
-    return /^(https?|mailto):$/.test(new URL(address).protocol) ? address : "";
-  } catch {
-    return "";
-  }
-}
-/** An address as it is written after a link's name. */
-export const address = (url: string) => `(${url.replace(/\s/g, encodeURIComponent).replace(/\(/g, "%28").replace(/\)/g, "%29")})`;
-
-const SKIPPED = /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|IFRAME|OBJECT|EMBED|SVG|MATH|HEAD|TITLE|META|LINK|BUTTON|INPUT|SELECT|TEXTAREA|XML)$/i;
-const BLOCK = /^(P|DIV|H[1-6]|LI|UL|OL|BLOCKQUOTE|PRE|TABLE|SECTION|ARTICLE|HEADER|FOOTER|MAIN|ASIDE|FIGURE|FIGCAPTION|DL|DT|DD|HR|NAV|ADDRESS|DETAILS|SUMMARY)$/;
-type Found = Plan & { rs: Run[] };
-/** What is around the text that is being read. */
-interface Around { type?: Type; depth?: number; ordered?: boolean; at?: Partial<Plan> }
-
-function trim(some: Run[]) {
-  const rs = some.map((r) => ({ ...r }));
-  while (rs[0] && !(rs[0].t = rs[0].t.replace(/^\s+/, ""))) rs.shift();
-  while (rs.length && !(rs.at(-1)!.t = rs.at(-1)!.t.replace(/\s+$/, ""))) rs.pop();
-  return rs;
-}
-
-/**
- * HTML from a web page or another program. DOMParser makes a document that runs nothing and loads nothing, and only
- * text and marks we know leave it.
- */
-export const fromHtml = (html: string) => collect(new DOMParser().parseFromString(html, "text/html").body).map(make);
-function collect(root: Element): Found[] {
-  const out: Found[] = [];
-  let now: Found | null = null;
-  const flush = () => {
-    const rs = now ? trim(now.rs) : [];
-    if (now && rs.length) out.push({ ...now, rs });
-    now = null;
-  };
-  const text = (t: string, marks: Omit<Run, "t">, c: Around) => {
-    now ??= { type: c.type ?? "p", ...c.at, rs: [] };
-    if (now.type !== "code") {
-      t = t.replace(/[ \t\r\n\u00a0]+/g, " ");
-      if (t[0] === " " && /\s$/.test(now.rs.at(-1)?.t ?? " ")) t = t.slice(1);
-    }
-    if (t) now.rs.push({ ...marks, t });
-  };
-  const walk = (el: Element, marks: Omit<Run, "t">, c: Around) => {
-    for (const n of el.childNodes) {
-      if (n.nodeType === 3) {
-        if (n.nodeValue!.trim() || now) text(n.nodeValue!, marks, c);
-        continue;
-      }
-      if (n.nodeType !== 1) continue;
-      const e = n as HTMLElement;
-      const tag = e.tagName;
-      const style = e.getAttribute("style") ?? "";
-      if (SKIPPED.test(tag) || /display:\s*none|mso-list:\s*ignore/i.test(style) || e.hidden) continue;
-      if (tag === "BR") {
-        now?.rs.push({ t: "\n" });
-        continue;
-      }
-      if (tag === "HR") {
-        flush();
-        out.push({ type: "hr", rs: [] });
-        continue;
-      }
-      if (tag === "TABLE") {
-        const cells = [...(e as HTMLTableElement).rows].map((r) => [...r.cells].map((x) => collect(x).flatMap((b, i) => (i ? [{ t: " " }, ...b.rs] : b.rs))));
-        if (cells.length > 1 && cells[0]!.length > 1) {
-          flush();
-          out.push({ type: "table", cells, rs: [] });
-          continue;
-        }
-      }
-      const weight = /(?:^|[;\s])font-weight:\s*(\w+)/i.exec(style)?.[1] ?? ""; // not Word's mso-bidi-font-weight
-      const k = { ...marks };
-      if ((/^(B|STRONG)$/.test(tag) && !/^(normal|[1-4]00)$/.test(weight)) || (/^(bold|[6-9]00)$/.test(weight) && !/^H/.test(tag))) k.b = "**";
-      if (/^(I|EM|CITE)$/.test(tag) || /(?:^|[;\s])font-style:\s*italic/i.test(style)) k.i = "*";
-      if (/^(S|DEL|STRIKE)$/.test(tag)) k.s = "~~";
-      if (/^(CODE|KBD|SAMP)$/.test(tag) && c.type !== "code") k.c = "`";
-      const url = tag === "A" && safe(e.getAttribute("href") ?? "");
-      if (url) k.a = address(url);
-      if (!BLOCK.test(tag)) {
-        walk(e, k, c);
-        continue;
-      }
-      flush();
-      const heading = /^H([1-6])$/.exec(tag);
-      const word = /mso-list:[^;]*level(\d)/i.exec(style); // Word's lists are paragraphs
-      let d = c;
-      if (heading) d = { type: "h", at: { level: Number(heading[1]) } };
-      else if (word) d = { type: "li", at: { depth: Math.min(Number(word[1]) - 1, DEEPEST), ordered: /^\s*(\(?\w{1,3}[.)])/.test(e.textContent!) } };
-      else if (/^[UO]L$/.test(tag)) d = { ...c, depth: Math.min((c.depth ?? -1) + 1, DEEPEST), ordered: tag === "OL" };
-      else if (tag === "LI") d = { ...c, type: "li", at: { depth: c.depth ?? 0, ordered: !!c.ordered } };
-      else if (tag === "BLOCKQUOTE") d = { type: "quote" };
-      else if (tag === "PRE") d = { type: "code" };
-      walk(e, k, d);
-      flush();
-    }
-  };
-  walk(root, {}, {});
-  flush();
-  return out;
-}
-
-// ------------------------------------------------------------------ two versions of one text
-
-/** `put` stands where a[from..to) was. `at` is where `put` is in b. */
-export interface Hunk { from: number; to: number; at: number; put: string[] }
-export function hunks(a: string[], b: string[]): Hunk[] {
-  let s = 0;
-  let e = 0;
-  while (s < a.length && s < b.length && a[s] === b[s]) s++;
-  while (e < a.length - s && e < b.length - s && a[a.length - 1 - e] === b[b.length - 1 - e]) e++;
-  const x = a.slice(s, a.length - e);
-  const y = b.slice(s, b.length - e);
-  if (!x.length && !y.length) return [];
-  if (x.length * y.length > 4e6) return [{ from: s, to: s + x.length, at: s, put: y }];
-  // The longest common sequence.
-  const len = Array.from({ length: x.length + 1 }, () => new Uint16Array(y.length + 1));
-  for (let i = x.length - 1; i >= 0; i--)
-    for (let j = y.length - 1; j >= 0; j--) len[i]![j] = x[i] === y[j] ? len[i + 1]![j + 1]! + 1 : Math.max(len[i + 1]![j]!, len[i]![j + 1]!);
-  const out: Hunk[] = [];
-  const equal = (i: number, j: number) => i < x.length && j < y.length && x[i] === y[j];
-  for (let i = 0, j = 0; i < x.length || j < y.length; ) {
-    if (equal(i, j)) {
-      i++;
-      j++;
-      continue;
-    }
-    const [f, g] = [i, j];
-    while ((i < x.length || j < y.length) && !equal(i, j)) if (j >= y.length || (i < x.length && len[i + 1]![j]! >= len[i]![j + 1]!)) i++;
-      else j++;
-    out.push({ from: s + f, to: s + i, at: s + g, put: y.slice(g, j) });
-  }
-  return out;
-}
-/** The same number of blocks on both sides: each is a change of its own. */
-const each = (h: Hunk): Hunk[] => (h.to - h.from === h.put.length ? h.put.map((put, i) => ({ from: h.from + i, to: h.from + i + 1, at: h.at + i, put: [put] })) : [h]);
-
-export const differences = (a: string[], b: string[]) => hunks(a, b).flatMap(each);
-
-/** Which blocks in `a` are the same as, or an edited version of, a block in `b`. */
-export function pairs(a: string[], b: string[]) {
-  const out: [number, number][] = [];
-  let i = 0;
-  let j = 0;
-  for (const h of [...hunks(a, b), { from: a.length, to: a.length, at: b.length, put: [] }]) {
-    while (i < h.from) out.push([i++, j++]);
-    if (h.to - h.from === h.put.length) while (i < h.to) out.push([i++, j++]);
-    i = h.to;
-    j = h.at + h.put.length;
-  }
-  return out;
-}
-
-/** The same paragraph, changed on both sides. "" if it was taken away. `at`: which block `mine` is, or -1. */
-export interface Clash { mine: string; theirs: string; at: number }
-/**
- * Puts what others did since `base` into `mine`, by whole blocks. Where both changed the same block mine stays, and the
- * other version is in the answer.
- */
-export function merge(base: string, mine: string, theirs: string): { text: string; clashes: Clash[] } {
-  if (mine === base || mine === theirs) return { text: theirs, clashes: [] };
-  if (theirs === base) return { text: mine, clashes: [] };
-  const [was, file, other] = [parse(base).blocks.map(source), parse(mine), parse(theirs)];
-  const A = differences(was, file.blocks.map(source));
-  const others = other.blocks.map(source);
-  const swaps: [from: number, count: number, put: Block[]][] = [];
-  const found: { hit: Hunk; block: Block | undefined; theirs: string }[] = [];
-  const crosses = (a: Hunk, h: Hunk) =>
-    (a.from < h.to && h.from < a.to) || (a.from === h.from && a.to === h.to) || (a.from === a.to && a.from > h.from && a.from < h.to) || (h.from === h.to && h.from > a.from && h.from < a.to);
-  for (const h of differences(was, others)) {
-    const hit = A.find((a) => crosses(a, h));
-    const shift = A.filter((a) => a.to <= h.from && a !== hit).reduce((n, a) => n + a.put.length - (a.to - a.from), 0);
-    const put = other.blocks.slice(h.at, h.at + h.put.length);
-    if (!hit) swaps.push([h.from + shift, h.to - h.from, put]);
-    else if (hit.put.join("\0") !== h.put.join("\0")) found.push({ hit, block: hit.put.length ? file.blocks[hit.at] : undefined, theirs: stringify({ front: "", blocks: put, end: "", eol: other.eol }) });
-  }
-  // Last first, so that earlier places hold.
-  for (const [from, count, put] of swaps.reverse()) file.blocks.splice(from, count, ...put);
-  const clashes = found.map(({ hit, block, theirs }) => ({ mine: hit.put.join("\n\n"), theirs, at: block ? file.blocks.indexOf(block) : -1 }));
-  for (const [i, j] of pairs(file.blocks.map(source), others)) file.blocks[i] = { ...file.blocks[i]!, sep: other.blocks[j]!.sep };
-  return { text: stringify({ ...file, front: other.front, end: other.end, eol: other.eol }), clashes };
-}
-
-/** Where a place in the old text is in the new one. */
-export function follow(a: string, b: string, at: number) {
-  let s = 0;
-  let e = 0;
-  while (s < a.length && a[s] === b[s]) s++;
-  while (e < Math.min(a.length, b.length) - s && a[a.length - 1 - e] === b[b.length - 1 - e]) e++;
-  return at <= s ? at : at >= a.length - e ? at + b.length - a.length : Math.min(at, b.length - e);
 }

@@ -1,7 +1,9 @@
 import {
-  address, cells, cut, DEEPEST, differences, END, follow, fromHtml, inline, isEmpty, kind, letters, make, MARKS, parse, PICTURE, reshape, runs, safe, source, stringify, textOf, withText,
+  cells, cut, DEEPEST, depthIn, END, inline, isEmpty, kind, letters, make, MARKS, parse, PICTURE, reshape, runs, source, stringify, textOf, withText,
   type Block, type Mark, type Plan, type Run, type Type,
 } from "./md.ts";
+import { address, fromHtml, safe } from "./html.ts";
+import { differences, follow } from "./versions.ts";
 
 /**
  * The editor: one `contenteditable` page over a list of blocks. The blocks decide what the text is, and the page shows
@@ -19,6 +21,8 @@ export interface Options {
   onchange?(): void;
   /** Escape: the way out for those who use the keyboard. */
   onleave?(): void;
+  /** Ctrl Y where nothing has been written. What was undone last is then something else. */
+  onredo?(): void;
   onlink?(to: { note: string } | { url: string }): void;
   /** The id of the note a [[link]] leads to. */
   find?(link: string): string | undefined;
@@ -35,6 +39,8 @@ export interface Editor {
   outside(text: string): void;
   /** In the middle of a composed word, when nobody else may change the text. */
   composing(): boolean;
+  /** Pictures that are still being saved, and come into the text when they are, even if it is no longer on the page. */
+  arriving(): Promise<unknown> | undefined;
   undo(): void;
   redo(): void;
   /** Off: the same page, only to read. Boxes can still be ticked. */
@@ -76,9 +82,17 @@ const size = (rs: Run[]) => letters(rs).length;
 const flat = (rs: Run[]): Run[] => [{ t: rs.map((r) => (r.t === PICTURE && r.e) || r.t).join("") }];
 const isSource = (b: Block) => b.type === "code" || b.type === "raw";
 const order = (x: Place, y: Place) => x.b - y.b || x.c - y.c || x.o - y.o;
-const shifted = (b: Block, by: number): Block => {
+/** An item one step in or out, in line with those above it. */
+const shifted = (b: Block, by: number, above: Block[]): Block => {
   const depth = Math.max(0, Math.min(DEEPEST, b.depth! + by));
-  return { ...b, depth, pre: "  ".repeat(depth) + b.pre.trimStart() };
+  const near = above.findLast((x) => x.type === "li" ? x.depth! <= depth : x.depth === undefined);
+  const indent = near?.type === "li" ? /^\s*/.exec(near.pre)![0] + "  ".repeat(depth - near.depth!) : "";
+  return { ...b, depth, pre: indent + b.pre.trimStart() };
+};
+const setDepth = (e: HTMLElement, { type, depth }: Block) => {
+  e.style.setProperty("--d", String(depth));
+  if (type === "li") e.ariaLevel = String(depth! + 1);
+  else e.className = depth === undefined ? "" : "in";
 };
 const ticked = (b: Block, check: boolean): Block => ({ ...b, check, pre: b.pre.replace(/\[[ xX]\]/, check ? "[x]" : "[ ]") });
 
@@ -104,6 +118,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   /** The block the browser is typing in, and the caret before it did. */
   let touched: HTMLElement | null = null;
   let caretBefore: Caret = null;
+  /** Places that stay with their words, whatever is changed around them. */
+  const kept = new Set<Place>();
+  let arriving: Promise<unknown> | undefined;
+  /** Where words were cut beside a picture, which is chosen now. Put back at once they go there, and not after it. */
+  let cutAt: Place | null = null;
 
   // What an element stands for.
   const lines = new WeakSet<Node>(); // elements that hold the text of a block or a cell
@@ -114,6 +133,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   const read = (b: Block, c = 0) => textOf(b, c, file.eol);
   const put = (b: Block, c: number, rs: Run[]) => withText(b, c, rs, file.eol);
   const paragraph = (rs: Run[], sep = ""): Block => ({ ...make({ type: "p", rs, eol: file.eol }), sep });
+  /** The same words as a paragraph. Without an empty line after it, other programs would read the rest of its list as part of it. */
+  const plain = (b: Block) => paragraph(read(b), b.type === "li" ? file.eol + file.eol : b.sep);
 
   // ---------------------------------------------------------------- drawing
 
@@ -184,20 +205,17 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
     const rs = read(b);
     if (b.type === "li") {
-      const li = el("li", { "aria-level": String(b.depth! + 1) });
+      const li = el("li");
       if (b.check !== undefined) li.append(el("span", { class: "box", role: "checkbox", tabindex: "0", "aria-checked": String(b.check), "aria-label": letters(rs) || "Done", contenteditable: "false" }));
       li.append(fill(el("div"), rs));
-      li.style.setProperty("--d", String(b.depth));
+      setDepth(li, b);
       return li;
     }
     if (b.type === "code") return el("pre", { spellcheck: "false" }, fill(el("code"), rs));
     if (b.type === "raw") return fill(el("div", { class: "raw", spellcheck: "false" }), rs);
     if (b.type === "h") return fill(el(`h${b.level}` as "h1"), rs);
     const e = fill(el(b.type === "quote" ? "blockquote" : "p"), rs);
-    if (b.depth !== undefined) {
-      e.className = "in";
-      e.style.setProperty("--d", String(b.depth));
-    }
+    if (b.depth !== undefined) setDepth(e, b);
     return e;
   }
   const linesOf = (e: Element): HTMLElement[] => (lines.has(e) ? [e as HTMLElement] : [...e.querySelectorAll<HTMLElement>("td, th, li > div, pre > code")]);
@@ -232,21 +250,37 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const above = before ? outer(before) : null;
       if (whole.parentNode !== root || whole.previousSibling !== above) root.insertBefore(whole, above ? above.nextSibling : root.firstChild);
     }
-    number(from);
-    number(to);
+    number(from, to);
   }
-  /** Numbers as every reader of Markdown shows them: the first as written, then one more each time. */
-  function number(i: number) {
-    const list = els[Math.min(i, els.length - 1)]?.parentNode;
-    if (!list || !lists.has(list)) return;
-    const at: number[] = [];
-    for (let k = els.indexOf(list.firstChild as HTMLElement); els[k]?.parentNode === list; k++) {
-      const { depth, ordered, pre } = blocks[k]!;
-      at.length = Math.min(at.length, depth! + 1);
+  /** Every item as deep as it is when the file is read, wherever it was before. Answers where the changes end. */
+  function nest(from: number, to: number) {
+    while (blocks[from - 1]?.depth !== undefined) from--;
+    const list: number[] = [];
+    for (let k = from; blocks[k] && (k < to || list.length); k++) {
+      const depth = depthIn(list, blocks[k]!);
+      if (depth === blocks[k]!.depth) continue;
+      setDepth(els[k]!, (blocks[k] = { ...blocks[k]!, depth }));
+      to = Math.max(to, k + 1);
+    }
+    return to;
+  }
+  /** Numbers in every list in [from, to], as every reader of Markdown shows them: the first as written, then one more each time. */
+  function number(from: number, to: number) {
+    // A paragraph that belongs to an item has a depth too.
+    const goesOn = (k: number) => blocks[k]?.depth !== undefined && blocks[k - 1]?.depth !== undefined;
+    let k = Math.min(from, blocks.length - 1);
+    while (goesOn(k)) k--;
+    let at: number[] = [];
+    for (; blocks[k] && (k <= to || goesOn(k)); k++) {
+      if (!goesOn(k)) at = [];
+      const { type, depth, ordered, pre } = blocks[k]!;
+      if (depth !== undefined) at.length = Math.min(at.length, depth + 1);
+      if (type !== "li") continue;
       if (ordered) els[k]!.dataset.n = String((at[depth!] = at[depth!] === undefined ? Number(/\d+/.exec(pre)![0]) : at[depth!]! + 1));
       else delete at[depth!];
     }
   }
+  const keep = (i: number, was: Block[], some: Block[]) => kept.forEach((p) => Object.assign(p, carried(p, i, i + was.length, was, some)));
   function swap(i: number, count: number, some: Block[]) {
     const here = root.contains(document.activeElement);
     for (const e of els.splice(i, count, ...some.map(draw))) {
@@ -254,8 +288,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       e.remove();
       if (whole !== e && !whole.firstChild) whole.remove();
     }
-    blocks.splice(i, count, ...some);
-    attach(i, i + some.length + 1);
+    keep(i, blocks.splice(i, count, ...some), some);
+    attach(i, nest(i, i + some.length + 1));
     // A box that had focus may be gone, and the next keys are for this text.
     if (here && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
   }
@@ -362,6 +396,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const empty = !order(from, to);
     return order(a, f) <= 0 ? { a: from, f: to, from, to, empty } : { a: to, f: from, from, to, empty };
   }
+  /** Only this place, as if the caret was there. */
+  const only = (p: Place): Selected => ({ a: p, f: p, from: p, to: p, empty: true, picture: isPicture(blocks[p.b]) });
   const caret = (s = selection()): Caret => s && [s.a, s.f];
   /** The other way: where in the page a place is. */
   function point({ b, c, o }: Place): [Node, number] {
@@ -416,12 +452,13 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   function titled(b: Block): Block {
     const rs = read(b);
     if (isPicture(b)) return b;
-    const short = size(rs) <= TITLE && !letters(rs).includes("\n");
+    const short = size(rs) <= TITLE && !/\n|^Q: /.test(letters(rs));
     if (b.type === "p" && short) return { ...make({ type: "h", rs, eol: file.eol }), sep: b.sep };
     return b.type === "h" && !short ? paragraph(rs, b.sep) : b;
   }
   /** The one way to change the text: `some` instead of `count` blocks at `i`. */
   function change(i: number, count: number, some: Block[], to: Place | null, typing = false) {
+    cutAt = null;
     const before = caret();
     const old = blocks.slice(i, i + count);
     if (blocks.length - count + some.length === 0) some = [paragraph([])];
@@ -437,7 +474,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const goesOn = step.typing && last?.typing && last.i === step.i && last.put.length === 1 && step.old.length === 1 && step.put.length === 1;
     if (goesOn && (composing ? composed : now - lastTyped < PAUSE)) {
       Object.assign(last, { put: step.put, after: step.after });
-      if (last.old.length === 1 && source(last.old[0]!) === source(last.put[0]!)) past.pop(); // typed and taken away again
+      if (last.old.length === 1 && source(last.old[0]!) === source(last.put[0]!)) {
+        // Typed and taken away again.
+        past.pop();
+        blocks[step.i] = { ...blocks[step.i]!, fresh: last.old[0]!.fresh };
+      }
     } else past.push(step);
     if (past.length > 500) past.shift();
     future = [];
@@ -449,7 +490,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (composing) return;
     const [from, to] = back ? [past, future] : [future, past];
     const step = from.pop();
-    if (!step) return;
+    if (!step) return void (back || to.length || on.onredo?.());
     swap(step.i, (back ? step.put : step.old).length, back ? step.old : step.put);
     to.push(step);
     step.typing = false;
@@ -502,7 +543,10 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (wrong.length && s) select(s.a, s.f);
     }
     if (b === old) return;
+    if (blocks[i] === old) keep(i, [old], [b]); // or it was done when it was drawn again
     blocks[i] = b;
+    const to = nest(i, i + 1);
+    if (to > i + 1) attach(i, to);
     record({ i, old: [old], put: [b], before: caretBefore, after: caret(s), typing: true });
     on.onchange?.();
   }
@@ -544,7 +588,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     // What is chosen in one line gives its look to what is typed over it.
     const [x, old] = [blocks[s.from.b]!, s.from.b === s.to.b && s.from.c === s.to.c ? s.to.o : at];
     const text = old > at && x.type !== "hr" ? over(read(x, s.from.c), at, old, rs) : over(all, at, at, rs);
-    change(s.from.b, s.to.b - s.from.b + 1, [put(b, s.from.c, text), ...rest], { ...s.from, o: at + size(rs) }, typing);
+    const to = { ...s.from, o: at + size(rs) };
+    change(s.from.b, s.to.b - s.from.b + 1, [put(b, s.from.c, text), ...rest], to, typing);
+    return to;
   }
   /** A new paragraph after block `b`, with the caret in it. */
   function below(b: number, instead: Block[] = [blocks[b]!]) {
@@ -558,7 +604,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (s.picture) enter({ ...s, from: s.to, empty: true, picture: false });
     else if (s.from.b === s.to.b && blocks[s.f.b]!.type === "hr") below(s.f.b);
     else return s;
-    return selection()!;
+    return only({ b: s.from.b + 1, c: 0, o: 0 });
   }
   function enter(s = selection()) {
     if (!s) return;
@@ -573,7 +619,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       return insert([{ t: `\n${indent}` }], s);
     }
     if (now.type === "table") return down(s.from);
-    if (s.empty && !said && (now.type === "li" || now.type === "quote")) return change(s.from.b, 1, [now.depth ? shifted(now, -1) : paragraph([], now.sep)], s.from);
+    if (s.empty && !said && (now.type === "li" || now.type === "quote")) return change(s.from.b, 1, [now.depth ? shifted(now, -1, blocks.slice(0, s.from.b)) : plain(now)], s.from);
     if (s.empty && now.type === "p" && /^```\w*$/.test(said)) return change(s.f.b, 1, [{ ...make({ type: "code", eol: file.eol }), pre: said + file.eol, sep: now.sep }], { ...s.f, o: 0 });
     if (s.empty && now.type === "p" && /^\|([^|]+\|)+$/.test(said)) {
       const head = said.split("|").slice(1, -1).map((t) => [{ t: t.trim() }]);
@@ -594,7 +640,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   /** Backspace at the start of a block. */
   function join(i: number) {
     const [b, before] = [blocks[i]!, blocks[i - 1]];
-    if (b.type !== "p" && cells(b).length === 1 && !(on.titled && !i)) return change(i, 1, [b.depth ? shifted(b, -1) : paragraph(read(b), b.sep)], { b: i, c: 0, o: 0 });
+    if (b.type !== "p" && cells(b).length === 1 && !(on.titled && !i)) return change(i, 1, [b.depth ? shifted(b, -1, blocks.slice(0, i)) : plain(b)], { b: i, c: 0, o: 0 });
     if (!before) return;
     if (before.type === "hr") return change(i - 1, 1, [], { b: i - 1, c: 0, o: 0 });
     if (isPicture(before)) return choose(i - 1, i);
@@ -697,7 +743,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const is = (b: Block) => b.type === to.type && (b.type !== "h" || b.level === to.level) && (b.type !== "li" || (b.check === undefined) === (to.check === undefined));
     const text = (b: Block) => /^(p|h|li|quote)$/.test(b.type);
     const back = some.filter(text).every(is);
-    change(s.from.b, some.length, some.map((b) => (!text(b) ? b : back ? paragraph(read(b), b.sep) : is(b) ? b : { ...make({ ...to, depth: b.depth, rs: read(b), eol: file.eol }), sep: b.sep })), s.f);
+    change(s.from.b, some.length, some.map((b) => (!text(b) ? b : back ? plain(b) : is(b) ? b : { ...make({ ...to, depth: b.depth, rs: read(b), eol: file.eol }), sep: b.sep })), s.f);
     select(s.a, s.f);
   }
   function tick(i: number) {
@@ -833,13 +879,13 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         return back ? join(s.f.b) : joinNext(s.f.b);
       }
       /** This much, and nothing else. */
-      const only = (some: string) => {
+      const erase = (some: string) => {
         e.preventDefault();
         const o = s!.f.o - (back ? some.length : 0);
         remove({ from: { ...s!.f, o }, to: { ...s!.f, o: o + some.length } });
       };
       const letter = line[s.f.o - Number(back)]!;
-      if (s.empty && /[\n\ufffc]/.test(letter)) return only(letter);
+      if (s.empty && /[\n\ufffc]/.test(letter)) return erase(letter);
       // With a letter before it in the same line. Otherwise the browser may leave the caret on the other side of a picture.
       const inOne = range && range.startContainer === range.endContainer && range.startContainer.nodeType === 3 && !marks.has(range.startContainer.parentNode!);
       if (s.empty && inOne && range.startOffset && range.startContainer.nodeValue![range.startOffset - 1] !== "\n") return native();
@@ -848,11 +894,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (from && to && order(from, to) && from.b === to.b && from.c === to.c) {
         // A word is not the picture beside it.
         const some = line.slice(from.o, to.o).split(PICTURE);
-        return only(some.at(back ? -1 : 0)!);
+        return erase(some.at(back ? -1 : 0)!);
       }
       // The browser finds nothing to take away beside a letter that cannot be seen.
       const signs = [...new Intl.Segmenter().segment(back ? line.slice(0, s.f.o) : line.slice(s.f.o))];
-      return only(signs.at(back ? -1 : 0)!.segment);
+      return erase(signs.at(back ? -1 : 0)!.segment);
     }
     e.preventDefault();
     if (type === "insertParagraph") enter();
@@ -919,10 +965,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
     if (!root.isContentEditable) return;
     if (points()) saw();
+    hold(); // where it cannot write, the browser does not even tell of a key
     const s = selection();
     if (!s) return;
-    // Where it cannot write, the browser does not even tell of a key.
-    if (getSelection()!.isCollapsed && (s.picture || !canWrite(getSelection()!.anchorNode))) select(s.f, s.f, false);
     const b = blocks[s.f.b]!;
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
@@ -951,7 +996,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         // One step in from the item above, or the file would say something else.
         const above = blocks[s.from.b - 1];
         if (!e.shiftKey && b.type === "li" && !(above?.type === "li" && above.depth! >= b.depth!)) return true;
-        const some = blocks.slice(s.from.b, s.to.b + 1).map((x) => (x.type === "li" ? shifted(x, e.shiftKey ? -1 : 1) : x));
+        const some: Block[] = [];
+        for (const x of blocks.slice(s.from.b, s.to.b + 1)) some.push(x.type === "li" ? shifted(x, e.shiftKey ? -1 : 1, [...blocks.slice(0, s.from.b), ...some]) : x);
         change(s.from.b, some.length, some, s.f);
         return did(select(s.a, s.f));
       }
@@ -960,14 +1006,14 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const lowest = b.type === "table" ? spot(s.f).row === b.rows!.length - 1 : isSource(b) && s.f.o === size(read(b));
       return key === "arrowdown" && last && lowest && !e.shiftKey && did(below(s.f.b));
     };
-    if (/^(arrow|home|end|page)/.test(key)) next = null;
+    if (/^(arrow|home|end|page)/.test(key)) next = cutAt = null;
     if (/^arrow/.test(key) && (!ctrl || s.picture) && !e.altKey && step(key, s, e.shiftKey)) return e.preventDefault();
     if (act()) return e.preventDefault();
     if (/^(arrow|home|end|page)/.test(key) || (ctrl && key === "a")) held = null;
   });
 
   listen("mousedown", (e) => {
-    next = held = null;
+    next = held = cutAt = null;
     const picture = (e.target as Element).closest(".picture");
     if (picture && root.isContentEditable && !e.button && !e.shiftKey) {
       // Alone it is chosen. Among words the caret is after it.
@@ -980,6 +1026,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     e.preventDefault(); // the caret stays where it is
     tick(blockAt(e.target as Element));
   });
+  // A choice that ends in a picture has its end beside it, also for what comes without a key, such as dictation.
+  listen("mouseup", () => void hold());
   const follows = (e: MouseEvent) => {
     const link = (e.target as Element).closest("a");
     if (!link) return;
@@ -1037,7 +1085,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }).join("\n"));
     data.setData("text/html", el("div", {}, getSelection()!.getRangeAt(0).cloneContents()).innerHTML.replaceAll(HOLD, ""));
     data.setData("text/x-minna", stringify({ front: "", blocks: mine, end: "", eol: file.eol }));
-    if (e.type === "cut" && root.isContentEditable) remove(s);
+    if (e.type !== "cut" || !root.isContentEditable) return;
+    remove(s);
+    cutAt = s.from;
   }
   listen("copy", copy);
   listen("cut", copy);
@@ -1060,49 +1110,70 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     take(e.clipboardData!);
   });
 
-  async function show(files: File[]) {
-    const chosen = JSON.stringify(caret());
+  /** Pictures go where they were pasted, also when somebody writes on, or has left, before they are saved. */
+  async function show(files: File[], s: Selected) {
+    const chosen = JSON.stringify(caret(s));
+    const at = { ...(s.picture ? s.to : s.from) };
+    kept.add(at);
     for (const file of files) {
       const e = await on.onpicture!(file);
-      if (!e || !root.isConnected) continue;
+      while (composing && root.isConnected) await new Promise((go) => setTimeout(go, 50));
+      if (!e) continue;
       sync();
-      const end = endOf(blocks.length - 1);
-      // Words chosen while it was being saved are not to be replaced.
-      if (selection() && JSON.stringify(caret()) !== chosen) select(selection()!.to);
-      insert([{ t: PICTURE, e }], beside(selection() ?? { a: end, f: end, from: end, to: end, empty: true }));
+      const now = selection();
+      // What was chosen gives way, if nothing else has happened.
+      const same = now && JSON.stringify(caret(now)) === chosen;
+      const mine = now && !same ? ([{ ...(now.picture ? now.f : now.a) }, { ...now.f }] as const) : [];
+      mine.forEach((p) => kept.add(p));
+      const after = [...kept].filter((p) => !order(p, at));
+      const to = insert([{ t: PICTURE, e }], beside(same ? now : only({ ...at })))!;
+      for (const p of after) Object.assign(p, to);
+      if (mine[0]) select(mine[0], mine[1]);
+      mine.forEach((p) => kept.delete(p));
     }
+    kept.delete(at);
   }
   /** Text and pictures from the clipboard, or that were dropped here. */
   function take(data: DataTransfer, s = selection()) {
     if (!s) return;
     const text = data.getData("text/plain").replace(/\r\n?/g, "\n");
     const pictures = [...data.files].filter((f) => f.type.startsWith("image/"));
-    if (pictures.length && !text.trim() && on.onpicture) return void show(pictures);
+    if (pictures.length && !text.trim() && on.onpicture) {
+      const all: Promise<unknown> = Promise.all([arriving, show(pictures, s)]).then(() => {
+        if (arriving === all) arriving = undefined;
+      });
+      return void (arriving = all);
+    }
     const now = blocks[s.from.b]!;
     const own = data.getData("text/x-minna");
     const html = data.getData("text/html");
-    const parts = () => (own ? parse(own).blocks : html ? fromHtml(html) : foreign(text)).filter((b) => !isEmpty(b) || b.rows);
+    const parts = () => (own ? parse(own).blocks : html ? fromHtml(html, text) : foreign(text)).filter((b) => !isEmpty(b) || b.rows);
     if (now.type === "table" && s.from.b === s.to.b && fillCells(s, parts())) return;
     if (now.type === "table" || isSource(now)) return text ? insert([{ t: now.type === "table" ? text.replace(/\s*\n\s*/g, " ") : text }], s) : undefined;
     const url = safe(text.trim());
     if (url && !s.empty && !/\s/.test(text.trim())) return mark("a", address(url)); // the chosen words become a link
     const some = parts().filter((b) => !isEmpty(b));
-    if (!some.length) return text ? insert([{ t: text }], beside(s)) : undefined;
+    const back = cutAt;
+    s = back && s.picture && back.b === s.from.b ? only(back) : beside(s);
+    if (!some.length) return text ? void insert([{ t: text }], s) : undefined;
     checked(some, file.eol);
-    s = beside(s);
-    if (some.length === 1 && some[0]!.type === "p") return insert(read(some[0]!), s);
 
     const [b, ...rest] = without(s);
     const rs = read(b);
     const [head, tail] = [cut(rs, 0, s.from.o), cut(rs, s.from.o)];
+    // A break or a space at the edge of what was copied keeps its words apart from those here.
+    const t = html ? " " : "\n";
+    const edge = (space: string, near = t) => (own || near === t || !space || space.includes("\n") === !!html ? [] : [{ t }]);
+    const [first, end] = [edge(/^\s*/.exec(text)![0], letters(head).at(-1)), edge(/\s*$/.exec(text)![0], letters(tail)[0])];
+    if (some.length === 1 && some[0]!.type === "p") return void insert([...first, ...read(some[0]!), ...end], s);
     if (size(head)) {
-      if (some[0]!.type === "p") some[0] = put(b, 0, [...head, ...read(some[0]!)]);
+      if (some[0]!.type === "p") some[0] = put(b, 0, [...head, ...first, ...read(some[0]!)]);
       else some.unshift(put(b, 0, head));
     }
     const last = some.at(-1)!;
     const c = Math.max(0, cells(last).length - 1);
     const at = { b: s.from.b + some.length - 1, c, o: size(read(last, c)) };
-    if (last.type === "p") some[some.length - 1] = put(last, 0, [...read(last), ...tail]);
+    if (last.type === "p") some[some.length - 1] = put(last, 0, [...read(last), ...end, ...tail]);
     else if (size(tail)) some.push(paragraph(tail));
     some[some.length - 1] = { ...some.at(-1)!, sep: b.sep };
     change(s.from.b, s.to.b - s.from.b + 1, [...some, ...rest], at);
@@ -1203,7 +1274,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   if (on.titled) blocks[0] = titled(blocks[0]!);
   els.push(...blocks.map(draw));
   root.append(together());
-  els.forEach((e, i) => lists.has(e.parentNode!) && !e.previousSibling && number(i));
+  number(0, els.length);
   edit(true);
 
   /** Everything at once, which is much faster than one by one. */
@@ -1227,6 +1298,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     text: () => (sync(), stringify(file)),
     outside,
     composing: () => composing,
+    arriving: () => arriving,
     undo: () => travel(true),
     redo: () => travel(false),
     edit,
@@ -1247,8 +1319,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     table,
     shown(paragraph, at = -1) {
       const own = blocks.filter((b) => !isEmpty(b));
-      const b = own[at] && source(own[at]) === paragraph ? own[at] : own.find((b) => source(b) === paragraph);
-      return b && els[blocks.indexOf(b)];
+      const some = parse(paragraph).blocks.map(source); // a question and its answer are two
+      const i = [at, ...own.keys()].find((i) => some.every((s, k) => own[i + k] && source(own[i + k]!) === s));
+      return i === undefined ? i : els[blocks.indexOf(own[i + some.length - 1]!)];
     },
   };
 }

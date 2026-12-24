@@ -31,6 +31,10 @@ const seen = (at: Element) =>
     .map((line) => leaves(line).map(([t, marks]) => [...t].map((c) => (c === "\n" ? c : `${c}${/\s/.test(c) ? "" : `{${marks}}`}`)).join("")).join(""))
     .join("\n").split("\n").map((l) => l.trim()).filter(Boolean).join("\n").replaceAll("{}", "");
 
+/** What stands in front of each item: how far in it is, and its number, its box, or nothing but a dot. */
+const signs = (at: Element) => [...at.querySelectorAll<HTMLElement>("li")].map((li) => `${">".repeat(Number(li.style.getPropertyValue("--d")))}${li.querySelector(".box")?.ariaChecked ?? ""}${li.dataset.n ?? "•"}`).join(" ");
+let slow = 0;
+
 export async function begin(text: string, titled: boolean) {
   if (w) {
     await w.leave(field);
@@ -46,8 +50,8 @@ export async function begin(text: string, titled: boolean) {
   while (w.text === undefined) await new Promise((go) => setTimeout(go));
   root = document.createElement("div");
   main.replaceChildren(root);
-  ed = mount(root, w.text, { titled, onchange: () => (w.typed(field), texts?.add(shown())), picture: (window as any).show, onpicture: async () => (await new Promise((go) => setTimeout(go)), "![photo](pictures/a.png)") });
-  Object.assign(field, { text: ed.text, outside: ed.outside, composing: ed.composing, editing: () => true });
+  ed = mount(root, w.text, { titled, onchange: () => (w.typed(field), texts?.add(shown())), picture: (window as any).show, onpicture: async () => (await new Promise((go) => setTimeout(go, slow)), "![photo](pictures/a.png)") });
+  Object.assign(field, { text: ed.text, outside: ed.outside, composing: ed.composing, arriving: ed.arriving, editing: () => true });
   w.enter(field);
   if (titled) w.typed(field);
   root.focus();
@@ -87,6 +91,8 @@ export async function state() {
   const problems = [];
   if (!ed.composing() && live !== back) problems.push(`opened again it is\n${back}\nand not\n${live}`);
   const all = linesOf(root).map(said);
+  // An empty paragraph is not in the file, and may stand in the middle of a list.
+  if (!ed.composing() && all.every((l) => l.trim()) && signs(root) !== signs(again)) problems.push(`opened again the items have ${signs(again)} and not ${signs(root)}`);
   const [from, to] = [offset(s.anchorNode, s.anchorOffset), offset(s.focusNode, s.focusOffset)];
   // A picture that stands alone is chosen, and it is seen.
   let [first, last] = from && to && (from[0] - to[0] || from[1] - to[1]) > 0 ? [to, from] : [from, to];
@@ -118,8 +124,9 @@ export async function state() {
     clashes: w.clashes.map((c) => c.theirs).join("\n"),
   };
 }
-/** Any two places. */
-export function choose([a, x]: [number, number], [b, y]: [number, number]) {
+/** Any two places. `n`: it ends on this picture, as when the mouse is let go there. */
+export function choose([a, x]: [number, number], [b, y]: [number, number], n = -1) {
+  const boxes = root.querySelectorAll(".picture");
   const lines = linesOf(root);
   const at = (line: number, share: number): [Node, number] => {
     const l = lines[line % lines.length]!;
@@ -137,7 +144,9 @@ export function choose([a, x]: [number, number], [b, y]: [number, number]) {
     }
     return [l, 0];
   };
-  getSelection()!.setBaseAndExtent(...at(a, x), ...at(b, y));
+  const end = n < 0 || !boxes.length ? at(b, y) : ([boxes[n % boxes.length]!, 0] as const);
+  getSelection()!.setBaseAndExtent(...at(a, x), ...end);
+  if (n >= 0) root.dispatchEvent(new MouseEvent("mouseup"));
 }
 /** With a clipboard of its own, since other programs use the real one. */
 export function clip(type: "cut" | "paste", text?: string) {
@@ -147,12 +156,16 @@ export function clip(type: "cut" | "paste", text?: string) {
   (n.nodeType === 3 ? n.parentNode! : n).dispatchEvent(new ClipboardEvent(type, { clipboardData: held, bubbles: true, cancelable: true }));
 }
 /** A picture from the clipboard, or let go over a line. */
-export async function picture(line = -1) {
+export async function picture(line = -1, wait = 0) {
+  slow = wait;
   const data = new DataTransfer();
   data.items.add(new File(["x"], "photo", { type: "image/png" }));
   const { x, y, width, height } = (linesOf(root)[line] ?? root).getBoundingClientRect();
   root.dispatchEvent(line < 0 ? new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }) : new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true, clientX: x + width / 3, clientY: y + height / 2 }));
-  await new Promise((go) => setTimeout(go, 20));
+  if (!wait) await arrived();
+}
+export async function arrived() {
+  while (ed.arriving()) await ed.arriving();
 }
 /** The middle of a picture, and the place after it. */
 export function pictureAt(n: number) {
