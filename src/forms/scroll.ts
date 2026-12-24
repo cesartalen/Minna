@@ -15,14 +15,13 @@ export const fill =
       const enlarge = (by: number) => text.style.setProperty("--fill", `${by}`);
       enlarge(1);
       for (const e of extra) e.hidden = true;
-      if (!overflows(box)) {
-        reveal(box, extra);
+      reveal(box, extra);
+      if (!overflows(box))
         for (const scale of scales.filter((s) => box.clientWidth / s >= 380)) {
           enlarge(scale);
           if (!overflows(box)) break;
           enlarge(1);
         }
-      }
       whole(box);
     });
   };

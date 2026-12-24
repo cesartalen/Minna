@@ -62,7 +62,7 @@
   <Poster {sheet} {w} {h} text={lift(all)[0]!.title} />
 {:else if size === "brief"}
   {const some = $derived(lift(all.toSorted((a, b) => Number(placed(a)) - Number(placed(b)))).slice(0, 12))}
-  <Brief {sheet} {w} {h} of={[some]} poster={some[0]!.title} scales={[0.92, 1.06, 1.14]} air={12} wide count={all.length}>
+  <Brief {sheet} {w} {h} of={some} poster={some[0]!.title} scales={[0.92, 1.06, 1.14]} air={12} wide count={all.length}>
     <div class="rows">{#each some as n (n.id)}<button class="row" data-opt data-row data-note={n.id} onclick={() => run("open", n.id)}>{@render inside(n)}</button>{/each}</div>
   </Brief>
 {:else}
@@ -100,7 +100,7 @@
   h2 { font-size: 14px; font-weight: 600; color: var(--sub); padding: 14px 12px 4px; }
   b, span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
   /* What it is about, and then how it begins. */
-  span:has(+ .more:global(:not([hidden]))) { color: var(--ink); }
+  .row:global([data-says]) > span:not(.more) { color: var(--ink); }
   .more { margin-top: 4px; -webkit-line-clamp: none; line-clamp: none; }
   /* Only where there is room, which is measured. */
   .more:global([hidden]) { display: none; }
