@@ -257,6 +257,9 @@ function opening(words: string, w: World): Wish {
 /** In this order: the first that has an answer is what was meant. `own` gives words as they were written, with their capitals. */
 const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wish | null][] = [
   [/^(undo|redo)(?: that| it)?$/, ([, what]) => ({ say: `${cap(what!)} the last change`, run: [what!] })],
+  [/^(?:undo |show |see )?what (?:did )?(?:the |my )?agent (?:did|do|has done|changed)$|^(?:open |show |go to )?last night$/, () => ({ say: "See what the agent did. Each change has its own Undo there", button: "Show it", go: "form:night" })],
+  [/^(?:make|turn) (?:this|it|that) (?:into )?a (?:question|card)$/, () => ({ say: "Write it on one line in a note, with two colons between: “il conto :: the bill”. Then it is a question." })],
+  [/^(?:use|choose|open|change) (?:to )?(?:an?other|a different|an?|the|my)?(?: notes)? ?folder$|^(?:turn|switch) (?:on|off) (?:a |the |my )?plugins?$|^plugins?$/, () => ({ say: "Open Settings, where that is done", button: "Open Settings", run: ["settings"] })],
   [/^(?:open |show |go to )?(?:the |my )?(settings|help)$/, ([, what]) => ({ say: `Open ${cap(what!)}`, run: [what!] })],
   [/^(?:(?:change|open|show) )?(?:the |my )?(?:look|colou?rs|fonts?)$|^(?:open )?make it (?:mine|yours)$/, () => ({ say: "Open Make it yours", run: ["yours"] })],
   [/^(?:close|hide) (?:this|it)$|^(?:go )?back$/, () => ({ say: "Go one step back", run: ["back"] })],
@@ -274,7 +277,7 @@ const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wi
     const look = w.looks.find((l) => fold(l.title) === name);
     return look ? { say: `Use the look ${look.title}`, run: ["look", look.id] } : null;
   }],
-  [/^(?:practi[sc]e|quiz me|test me|five questions)(?: (?:on |in |my )?(.+))?$/, ([, what], w) => {
+  [/^(?:practi[sc]e|quiz me|test me|(?:five |my |ask me )?questions)(?: (?:on |in |my )?(.+))?$/, ([, what], w) => {
     if (!w.asides.some((a) => a.id === "quiz")) return null;
     const thing = what ? meant(what, w, false) : null;
     if (what && !thing) return unknown(what, w);
@@ -301,7 +304,7 @@ const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wi
     const { page, parts } = newPage(own(words!), w);
     return { say: `Make a page called ${page.name}${parts ? `, and a part called ${page.name} in the column` : page.root ? "" : ". It starts empty"}`, page, parts };
   }],
-  [/^(?:(?:make|create|start|add|give me) )?(?:a |an )?(?:new )?part (?:for|about|called|named|with|on) (.{2,})$/, ([, words], w, own) => {
+  [/^(?:(?:make|create|start|add|give me) )?(?:a |an )?(?:(?:new )?part (?:for|about|called|named|with|on)|new part) (.{2,})$/, ([, words], w, own) => {
     const had = named(words!, w.parts);
     if (had) return { say: `You have ${had.title} already`, button: "Go there", go: `part:${had.id}` };
     const part = newPart(own(words!), w);

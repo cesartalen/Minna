@@ -190,6 +190,18 @@ test("a new page, a new part, settings, wider and dark", async () => {
   assert.equal(await said("turn off dark mode"), "Use light colours");
 });
 
+test("what a new person asks for", async () => {
+  for (const words of ["last night", "undo what the agent did", "what did the agent do"]) assert.equal((await ask(words)).go, "form:night", words);
+  assert.deepEqual((await ask("my questions")).run, ["quiz"]);
+  assert.deepEqual([(await ask("questions")).run, (await ask("questions")).mild], [["quiz"], true]);
+  for (const words of ["use another folder", "choose a folder", "turn on a plugin", "turn off plugins"]) assert.deepEqual((await ask(words)).run, ["settings"], words);
+  assert.equal(await said("new part Garden"), "Make a part of everything about Garden");
+  assert.equal(await said("new part about Garden"), "Make a part of everything about Garden");
+  const how = await ask("make this a question");
+  assert.match(how.say, /::/);
+  assert.equal(does(how), false);
+});
+
 test("one word is mostly something to find, so Enter does not do it", async () => {
   for (const words of ["dark", "wall", "free", "look", "fonts", "undo", "settings"]) assert.equal((await ask(words)).mild, true, words);
   assert.equal((await ask("use dark colours")).mild, undefined);
