@@ -96,7 +96,7 @@
     if (left || unseen || at.h <= head() + 1) return;
     inner = room_();
     // Set anew after it has only been scaled, it comes forward instead of jumping.
-    if (late && !calm.current) body.animate({ opacity: [0.5, 1] }, { duration: 220, easing: "ease-out" });
+    if (late && !calm.current) body?.animate({ opacity: [0.5, 1] }, { duration: 220, easing: "ease-out" });
   };
   $effect(() => {
     const { w, h } = room_();

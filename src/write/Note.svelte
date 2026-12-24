@@ -3,18 +3,20 @@
   import { notes, questions } from "../notes.svelte.ts";
   import { get, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
-  import { app, say, trouble } from "../state.svelte.ts";
-  import type { Note, Sheet } from "../types.ts";
+  import { app, change, remember, say, trouble } from "../state.svelte.ts";
+  import type { Json, Note, NoteId, Sheet } from "../types.ts";
   import { date } from "../ui.ts";
   import { said } from "./said.ts";
   import { writing } from "./writing.svelte.ts";
 
   /** A note, to read, and in the same place to write in. What does not fit in a small sheet is one click away. */
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
-  const note = $derived(notes.get(sheet.note ?? ""));
+  let editing = $state(false);
+  let last: Note | undefined;
+  /** While somebody writes in a note it stays here, even if it is taken away: the next letters are words and no commands. */
+  const note = $derived((last = notes.get(sheet.note ?? "") ?? (editing ? last : undefined)));
   const news = $derived(note?.kind === "news");
 
-  let editing = $state(false);
   let button = $state<HTMLElement>();
   let scroll = $state<HTMLElement>();
   async function done() {
@@ -47,8 +49,18 @@
   const beside = (n: Note) => (n.kind !== "note" ? date(n.date) : notes.partOf(n) !== notes.partOf(note!) ? notes.partOf(n)?.title : "");
   const asked = $derived(get("command", "quiz") && note ? questions.all.filter((q) => q.note === note.id).length : 0);
 
+  let followed: NoteId | undefined;
+  /** What was written here is kept as a new note, and this sheet goes on with that one. */
+  function follow(to: NoteId) {
+    followed = to;
+    const mine = <T,>(x: T): T => JSON.parse(JSON.stringify(x, (_, v) => (v?.id === sheet.id && v.form === "note" ? { ...v, note: to } : v)));
+    if (app.remembered.open) remember("open", mine(app.remembered.open as Json));
+    change("", (all) => void Object.assign(all, mine(all)));
+  }
+
   async function remove() {
     const { id, title } = note!;
+    editing = false;
     try {
       // What was just typed is part of what an undo brings back.
       await writing(id).save();
@@ -64,7 +76,7 @@
   const lines = $derived(Math.max(1, Math.floor(room / 26)));
 
   $effect(() => {
-    void sheet.note;
+    if (sheet.note === followed) return;
     editing = false;
     scroll?.scrollTo(0, 0);
   });
@@ -107,7 +119,7 @@
           {@render under(false)}
           <p class="quiet">{{ big: "This file is too large to show here.", refused: "This file could not be read.", cloud: "This file is still in the cloud. It shows here once it has been fetched.", binary: "This file is not text." }[note.problem]}</p>
         {:else}
-          <Slot kind="piece" id="editor" props={{ note: note.id, editing, flow: true, under, onleave: done }} />
+          <Slot kind="piece" id="editor" props={{ note: note.id, editing, flow: true, under, onleave: done, onmoved: follow }} />
         {/if}
       </article>
       <div class="nears">

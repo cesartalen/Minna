@@ -13,6 +13,7 @@ async function start(options) {
   context = await app.context(options);
   page = await context.newPage();
   page.setDefaultTimeout(8000);
+  page.setDefaultNavigationTimeout(30_000); // patience with a busy computer
   errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -92,12 +93,45 @@ test("two clicks on a word begin writing there, with a bar for what is chosen", 
   await page.locator("section.beside .ed p").first().dblclick({ position: { x: 60, y: 12 } });
   const bar = page.getByRole("toolbar", { name: "What to do with these words" });
   await bar.waitFor();
+  const over = await page.evaluate(() => {
+    const [a, b] = [document.querySelector(".tools[popover]"), getSelection().getRangeAt(0)].map((x) => x.getBoundingClientRect());
+    return a.top - b.bottom;
+  });
+  assert.ok(over > 30, `it lies over the next line: ${over}`);
   await bar.getByRole("button", { name: /^Bold/ }).click();
   await folderHas(boiler, "The **boiler** showed");
   await bar.getByRole("button", { name: /^List/ }).click();
   await folderHas(boiler, "- The **boiler** showed");
+  await bar.getByRole("button", { name: /^Link/ }).click();
+  await page.keyboard.type("Lena"); // the field has the keys
+  await page.keyboard.press("Enter");
+  await folderHas(boiler, "- The **[[Lena|boiler]]** showed");
   await page.keyboard.press("ArrowRight");
   await bar.waitFor({ state: "hidden" });
+});
+
+test("a new note may begin with a picture, and undoing it is said and can be taken back", async () => {
+  const count = await page.evaluate(() => minna.notes.all.length);
+  await page.evaluate(() => minna.run("write"));
+  await page.waitForFunction(() => document.activeElement?.matches(".titled .ed"));
+  await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
+    const data = new DataTransfer();
+    data.items.add(new File([await new Promise((ok) => canvas.toBlob(ok))], "image.png", { type: "image/png" }));
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await page.locator(".titled .ed .picture").waitFor();
+  await page.keyboard.type("Below it");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction((n) => minna.notes.all.length === n + 1, count);
+  const id = await page.evaluate(() => minna.notes.all.find((n) => n.id.startsWith("inbox/Note") || /pictures/.test(n.title) || /Below/.test(n.title))?.id);
+  await folderHas(id, "Below it");
+  assert.match(await inFolder(id), /!\[\]\(pictures\/[^)]+\)\n\nBelow it/);
+  await page.evaluate(() => minna.undo());
+  await say("The note is not in your folder now.");
+  await page.locator(".message button", { hasText: "Redo" }).click();
+  await page.waitForFunction((n) => minna.notes.all.length === n + 1, count);
+  await folderHas(id, "Below it");
 });
 
 test("changed by others while somebody writes: put together, and shown where both changed the same", async () => {
@@ -168,6 +202,7 @@ test("reloading in the middle of a sentence, in a note and in a new one", async 
   await page.locator(".titled .ed").waitFor();
   await page.keyboard.type("Half a ti");
   await page.reload();
+  await ready();
   await page.waitForFunction(() => document.querySelector(".titled .ed h1")?.textContent === "Half a ti");
   await page.waitForFunction(() => minna.notes.get("inbox/Half a ti"));
   assert.equal(await page.evaluate(() => minna.notes.all.filter((n) => n.title.startsWith("Half")).length), 1);
@@ -217,6 +252,91 @@ test("letters typed with the hand somewhere else land in the open text, and a sh
   await page.keyboard.press("Escape");
   await page.locator("section .small b", { hasText: "Next" }).waitFor();
   assert.equal(await page.locator(".write").count(), 0);
+});
+
+/** Letters are words, not commands: nothing new has opened. */
+const stillHere = async () => assert.deepEqual(await page.evaluate(() => [minna.app.page, document.activeElement.isContentEditable]), ["today", true]);
+test("a word is composed while somebody else writes in another paragraph", async () => {
+  await show(boiler);
+  await edit();
+  const cdp = await context.newCDPSession(page);
+  const compose = (text) => cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+  await compose(" he");
+  await elsewhere(boiler, "Open the small valve", "Slowly open the small valve");
+  await compose(" hel");
+  await page.waitForTimeout(1200); // a save falls in the middle of it
+  assert.doesNotMatch(await shown(), /Slowly/, "not while a word is composed");
+  await cdp.send("Input.insertText", { text: " hello" });
+  await page.waitForFunction(() => /Slowly open[^]* hello/.test(document.querySelector("section.beside .ed").textContent));
+  await page.keyboard.type(" you");
+  await folderHas(boiler, " hello you");
+  assert.match(await inFolder(), /Slowly open the small valve/);
+});
+test("removed by somebody else while a person writes: the text stays, and the next letters are words", async () => {
+  for (const unsaved of [true, false]) {
+    await start();
+    await show(boiler);
+    await edit();
+    await page.keyboard.type(" One");
+    if (!unsaved) await folderHas(boiler, " One");
+    const remove = page.evaluate(async (id) => {
+      const [{ head }] = await minna.core.read([id]);
+      await minna.core.remove(id, head);
+    }, boiler);
+    await page.keyboard.type(" note later on", { delay: 15 });
+    await remove;
+    await page.keyboard.type(", new.", { delay: 15 });
+    await stillHere();
+    await say("What you wrote is kept as a new note.");
+    assert.match(await shown(), / One note later on, new\./);
+    const id = await page.evaluate(() => minna.notes.all.find((n) => n.title === "Boiler service").id);
+    await page.keyboard.type(" More");
+    await folderHas(id, " One note later on, new. More");
+    await stillHere();
+    assert.equal(await page.evaluate(() => minna.notes.all.filter((n) => n.title === "Boiler service").length), 1);
+  }
+});
+test("a new note on a full disk: Escape says where it is", async () => {
+  await page.evaluate(() => {
+    minna.core.create = async () => { throw { code: "full", message: "full" }; };
+  });
+  await page.evaluate(() => minna.run("write"));
+  await page.locator(".hint").waitFor();
+  await page.keyboard.type("Not lost");
+  await page.keyboard.press("Escape");
+  await say("Kept on this device, and saved to your folder as soon as it can be.");
+  await page.reload();
+  await ready();
+  await page.waitForFunction(() => minna.notes.get("inbox/Not lost"));
+});
+test("a box ticked while reading is one step at once", async () => {
+  await elsewhere(boiler, "1.5 bar, then", "1.5 bar.\n\n- [ ] ring Lena\n\nThen");
+  await elsewhere("The house/Paint colours", "left", "still left"); // so that the box is a sitting of its own
+  await show(boiler);
+  await page.locator("section.beside .box").click();
+  await page.waitForTimeout(150); // long before typing would be saved
+  assert.match(await inFolder(), /- \[x\] ring Lena/);
+  assert.equal(await steps(), 1);
+  await page.keyboard.press("Control+z");
+  await folderHas(boiler, "- [ ] ring Lena");
+});
+test("a pasted picture is kept beside the note and shown", async () => {
+  await show(boiler);
+  await edit();
+  await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
+    const data = new DataTransfer();
+    data.items.add(new File([await new Promise((ok) => canvas.toBlob(ok))], "image.png", { type: "image/png" }));
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await folderHas(boiler, "![](pictures/");
+  await page.waitForFunction(() => document.querySelector("section.beside .ed img")?.naturalWidth === 40);
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["no"], "x.tiff", { type: "image/tiff" }));
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await say("Only png, jpg, gif and webp pictures can be put in a note.");
 });
 
 test("a quick note from the bar", async () => {
