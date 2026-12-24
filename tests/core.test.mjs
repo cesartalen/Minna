@@ -8,9 +8,9 @@ import { choose, fresh, launch, many, place, put, run, sleep, words } from "./wi
 
 async function open(data, args = []) {
   const { page, began, ended, kill } = await launch(data, args);
-  // Asked again and again: waiting inside the page ends with the empty one that is there first.
+  // The page itself has asked for `start` by then, or it would take the events from us when it does.
   let there = false;
-  for (let i = 0; !there && i < 300; i++) there = await page.evaluate(() => !!window.__TAURI_INTERNALS__).catch(() => false) || (await sleep(25), false);
+  for (let i = 0; !there && i < 300; i++) there = await page.evaluate(() => !!document.querySelector("#app > *")).catch(() => false) || (await sleep(25), false);
   if (!there) await kill();
   assert.ok(there, "the window answers");
   await page.evaluate(() => {
