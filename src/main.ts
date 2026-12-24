@@ -45,6 +45,7 @@ const start = await folder
 if (start) {
   try {
     for (const area of areas) area.start?.();
+    registry.watch(() => folder.notes.parts, state.follow);
     await plugins.open(asked || !!start.safe);
     if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
   } catch (e) {

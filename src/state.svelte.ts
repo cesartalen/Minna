@@ -15,7 +15,7 @@ export const leaf = (...tabs: Sheet[]): Leaf => ({ t: "leaf", id: uid(), on: 0, 
 /** How everything looks on the first day. */
 export function first(parts: Part[]): Arrangement {
   const column = (some: Part[]): Node[] => {
-    const kids = some.map((p) => leaf({ id: uid(), part: p.id }));
+    const kids = some.map((p) => ({ ...leaf({ id: `first ${p.id}`, part: p.id }), id: `first ${p.id}` })); // the same each time it is made
     return kids.length > 1 ? [{ t: "col", size: kids.map(() => 1 / kids.length), kids }] : kids;
   };
   const kids = [...column(parts.slice(0, 2)), ...column(parts.slice(2, 5))];
@@ -97,16 +97,24 @@ export async function leaving(run: () => Promise<unknown>) {
 /** Many changes in a row, such as scrolling, are written once. */
 const keepSoon = () => (timer ??= setTimeout(keep, 200));
 
+/** Until somebody has arranged something, the first day's page is made anew when other parts are found, and is not kept. */
+let untouched: Arrangement | undefined;
+export function follow(parts: Part[]) {
+  if (app.arrangement !== untouched) return;
+  kept.arrangement = app.arrangement = untouched = first(parts);
+}
+
 export async function open(parts: Part[]) {
   const saved = (await core.settings("app")) as unknown as Partial<Saved>;
   const start = first(parts);
   app.arrangement = { ...start, ...saved.arrangement, look: { ...look, ...saved.arrangement?.look } };
+  if (!saved.arrangement) untouched = app.arrangement;
   app.remembered = saved.remembered ?? {};
   app.steps = saved.steps ?? [];
   app.undone = saved.undone ?? [];
   app.opened = app.page;
   const { arrangement, remembered, steps, undone } = app;
-  kept = { ...(saved.arrangement && { arrangement }), remembered, steps, undone };
+  kept = { arrangement, remembered, steps, undone };
   ready = true;
   addEventListener("pagehide", () => timer && keep());
 }
