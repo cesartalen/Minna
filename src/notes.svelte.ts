@@ -178,6 +178,11 @@ class Notes {
     return saved;
   };
 
+  /** What takes the core long is asked for before anybody goes there, one at a time so that nothing else has to wait. */
+  ahead() {
+    const about = this.parts.flatMap((p) => p.about || []);
+    [() => this.index, ...about.map((words) => () => this.gather(words))].forEach((ask, i) => setTimeout(ask, 300 * i));
+  }
   open(start: Start) {
     this.folder = start.folder;
     this.status = start.status;
