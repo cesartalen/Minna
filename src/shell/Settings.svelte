@@ -86,7 +86,7 @@
         </div>
         {#if asking?.id === p.id}{#key asking}
           <div class="box" role="group" aria-label="Turn on {p.name}?">
-            {#if asking.again}<p role="alert"><b>The files of {p.name} were changed while you were being asked.</b> So this is a new question, about the new files.</p>{/if}
+            {#if asking.again}<p role="alert"><b>The files of {p.name} were changed while you were being asked.</b> This is about the new files.</p>{/if}
             <p>{p.name} will be able to read all your notes, change them, and send them to others. Minna cannot check what it does. Turn it on only if you trust whoever made it.</p>
             <button class="btn" disabled={!!busy} onclick={(e) => yes(e, p)}>I trust it, turn it on</button>
             <button class="btn alt" onclick={() => { asking = null; void back(p.id); }} {@attach (el) => el.focus()}>Not now</button>
@@ -110,7 +110,7 @@
   {/if}
 
   <h2>Start over</h2>
-  <p>Pages, looks and choices are as on the first day. Your notes and parts stay as they are.</p>
+  <p>Pages, looks and choices are as on the first day. Your notes and parts stay.</p>
   <button class="btn alt" onclick={over}>Start over</button>
 </article>
 

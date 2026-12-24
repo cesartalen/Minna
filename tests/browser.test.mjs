@@ -48,7 +48,7 @@ test("pages, a form, a look, commands and undo work through the registry", async
   await page.waitForFunction(() => document.querySelectorAll("section:not(section section)").length === 4);
   await page.evaluate(() => minna.run("look", "evening"));
   await settled();
-  assert.equal(await style("main", "backgroundColor"), "oklch(0.213 0.013 42)");
+  assert.equal(await style("main", "backgroundColor"), "oklch(0.213 0.01 42)");
   await page.getByRole("button", { name: "Back to Lisbon", exact: true }).click();
   await page.waitForFunction(() => document.querySelector(".ed")?.textContent.includes("Tram 28"));
   assert.deepEqual(errors, []);
@@ -132,7 +132,7 @@ test("a plugin's form inside our window, its CSS and its look", async () => {
   assert.equal(await style("body", "backgroundColor"), "rgb(0, 0, 0)");
   await stop("clash");
   await settled();
-  assert.equal(await style("body", "backgroundColor"), "oklch(0.975 0.006 262)");
+  assert.equal(await style("body", "backgroundColor"), "oklch(0.975 0.01 262)");
 });
 
 test("a view that throws is taken out, and the message names the plugin", async () => {

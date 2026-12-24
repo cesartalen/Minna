@@ -15,14 +15,15 @@
   --face: Mona, "Segoe UI", system-ui, sans-serif; --read: "Text Serif", Georgia, serif;
   --bg: #fff; --hover: #0c11170c; --del: #a02d2d;
   --ease: cubic-bezier(.25, .8, .25, 1);
-  /* The greys have a touch of the hue. */
-  --col: oklch(.975 calc(.006 * var(--c)) var(--h)); --wall: oklch(.935 calc(.011 * var(--c)) var(--h)); --line: oklch(.905 calc(.014 * var(--c)) var(--h));
-  --sub: oklch(.485 calc(.025 * var(--c)) var(--h)); --ink: oklch(.175 calc(.014 * var(--c)) var(--h));
+  /* The touch of the hue that the greys have. */
+  --t: calc(.01 * var(--c)) var(--h);
+  --col: oklch(.975 var(--t)); --wall: oklch(.935 var(--t)); --line: oklch(.905 var(--t));
+  --sub: oklch(.485 var(--t)); --ink: oklch(.175 var(--t));
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: oklch(.213 calc(.013 * var(--c)) var(--h)); --col: oklch(.185 calc(.011 * var(--c)) var(--h)); --wall: oklch(.15 calc(.009 * var(--c)) var(--h));
-  --line: oklch(.315 calc(.018 * var(--c)) var(--h)); --sub: oklch(.745 calc(.02 * var(--c)) var(--h)); --ink: oklch(.955 calc(.007 * var(--c)) var(--h));
+  --bg: oklch(.213 var(--t)); --col: oklch(.185 var(--t)); --wall: oklch(.15 var(--t));
+  --line: oklch(.315 var(--t)); --sub: oklch(.745 var(--t)); --ink: oklch(.955 var(--t));
   --hover: #ffffff10; --del: #f29a94;
 }
 /* Everything made from the hue. A sheet with a hue of its own repeats it: `.own` for its accents, `.tint` for its paper too. */
@@ -37,7 +38,6 @@
   --blue: oklch(.81 calc(.105 * var(--c)) var(--h));
   --soft: oklch(.29 calc(.05 * var(--c)) var(--h));
   --panel: oklch(.44 calc(.125 * var(--c)) var(--h));
-  --psub: oklch(.87 calc(.05 * var(--c)) var(--h));
   --pen: oklch(.42 calc(.1 * var(--c)) var(--h));
 }
 .own, .tint { --c: 1; }

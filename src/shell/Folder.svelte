@@ -29,7 +29,7 @@
       look = await core.inspectFolder(path);
       had = true;
     } catch (e) {
-      if ((e as { code?: string })?.code === "folder") say("There is no folder for documents here. Choose a folder instead.");
+      if ((e as { code?: string })?.code === "folder") say("There is no folder for documents. Choose one yourself.");
       else trouble(e);
     }
   }
@@ -61,7 +61,7 @@
     <div class="found" role="status">
       <p class="path">{look.path}</p>
       <p><b>{had ? `You have a folder called Minna already, with ${found}. Use it?` : look.notes ? `${found} found.` : "It is empty, ready for your first note."}</b>
-        {look.notes ? "They stay exactly as they are. Minna only adds a folder called .minna beside them, for its own things." : ""}
+        {look.notes ? "They stay as they are. Minna only adds a folder called .minna, for its own things." : ""}
         {look.cloud ? "The folder is kept in the cloud, so notes that are not on this computer yet are fetched when you open them." : ""}</p>
     </div>
   {/if}
@@ -91,7 +91,7 @@
   <section>
     <Name />
     <h1>Where should your notes live?</h1>
-    <p>Every note is an ordinary text file in a folder of yours. Minna can make one among your documents, or you choose one you have, with or without notes in it.</p>
+    <p>Every note is an ordinary text file in a folder of yours. Minna can make one among your documents, or you choose one you have.</p>
     {@render choice("Choose a folder")}
     <ul>
       <li><Icon of="note" />The files are yours. Any other program can read them.</li>

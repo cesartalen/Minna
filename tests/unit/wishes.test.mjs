@@ -16,7 +16,7 @@ async function world(page = pages[0]) {
     page, name: page.name, pages, parts: parts.list, size: [1200, 740],
     titles: notes.map((note) => ({ plain: plain(note.title), note })),
     look: { size: 1, dense: 1 }, looks: [{ id: "clear", title: "Clear" }, { id: "ink", title: "Ink" }],
-    asides: [{ id: "night", title: "Last night" }, { id: "index", title: "Every word" }, { id: "quiz", title: "Five questions" }],
+    asides: [{ id: "night", title: "What changed" }, { id: "index", title: "Index" }, { id: "quiz", title: "Five questions" }],
     gather: (word) => known.get(word),
     note: (id) => notes.find((n) => n.id === id),
     partOf,
@@ -67,7 +67,8 @@ test("opening, adding, taking away", async () => {
   assert.deepEqual((await ask("open boiler service")).run, ["open", "The house/Boiler service"]);
   assert.equal((await ask("go to lisbon")).go, "lisbon");
   assert.equal((await ask("open the diary")).go, "part:diary");
-  assert.equal((await ask("open last night")).go, "form:night");
+  for (const words of ["open last night", "open what changed"]) assert.equal((await ask(words)).go, "form:night");
+  for (const words of ["open every word", "open the index"]) assert.equal((await ask(words)).go, "form:index");
   assert.match(shape((await ask("add boiler service")).root), /Boiler service/);
   assert.equal((await ask("only news")).run[0], "fill");
   assert.equal(await said("add news"), "News is here already. Show where?");
@@ -191,10 +192,10 @@ test("a new page, a new part, settings, wider and dark", async () => {
 });
 
 test("what a new person asks for", async () => {
-  for (const words of ["last night", "undo what the agent did", "what did the agent do"]) assert.equal((await ask(words)).go, "form:night", words);
+  for (const words of ["last night", "what changed", "undo what the agent did", "what did the agent do"]) assert.equal((await ask(words)).go, "form:night", words);
   assert.deepEqual((await ask("my questions")).run, ["quiz"]);
   assert.deepEqual([(await ask("questions")).run, (await ask("questions")).mild], [["quiz"], true]);
-  for (const words of ["use another folder", "choose a folder", "turn on a plugin", "turn off plugins"]) assert.deepEqual((await ask(words)).run, ["settings"], words);
+  for (const words of ["use another folder", "choose a folder", "open my notes folder", "turn on a plugin", "turn off plugins"]) assert.deepEqual((await ask(words)).run, ["settings"], words);
   assert.equal(await said("new part Garden"), "Make a part of everything about Garden");
   assert.equal(await said("new part about Garden"), "Make a part of everything about Garden");
   const how = await ask("make this a question");

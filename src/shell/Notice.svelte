@@ -31,7 +31,7 @@
 <!-- One calm line at the top of the page, only when there is something to know. -->
 <div role="status">
   {#if notes.status.phase === "away"}
-    <p><b>Your notes folder is away.</b> <span>Perhaps a drive is not connected. What you see is from last time, and all of it comes back with the folder.</span>
+    <p><b>Your notes folder is away.</b> <span>Perhaps a drive is not connected. What you see is from last time.</span>
       <button class="tool" onclick={() => (app.dialog = "settings")}>Look for it</button></p>
   {:else if lost}
     <p><b>Something you wrote was not saved{notes.unsaved.length > 1 ? ` (${notes.unsaved.length})` : ""}.</b> <span class="words">“{lost.text.replace(/^---\n[^]*?\n---\n/, "").trim().slice(0, 120)}”</span>

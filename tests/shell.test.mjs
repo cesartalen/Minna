@@ -598,7 +598,7 @@ test("text of any size: the frame follows, and nothing is cut or outside the win
   await start();
   const height = (name) => page.getByText(name, { exact: true }).last().evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().height; });
   const all = async () => {
-    const got = [await height("Every word")];
+    const got = [await height("Index")];
     await button("More for this page").click();
     got.push(await height("Make a copy of this page"));
     await page.keyboard.press("Escape");
@@ -630,6 +630,7 @@ test("text of any size: the frame follows, and nothing is cut or outside the win
     for (const id of ["settings", "help"]) {
       await page.evaluate((id) => minna.run(id), id);
       await within(id);
+      assert.ok(await page.locator("dialog").evaluate((e) => [...e.querySelectorAll("li")].every((li) => li.scrollWidth <= li.clientWidth) && e.scrollWidth <= e.clientWidth), `a row is wider than the others in ${id} at ${width}`);
       await page.keyboard.press("Escape");
     }
   }
@@ -640,11 +641,11 @@ test("what is new since one last looked, and how much waits, is told in the colu
   const sign = (id) => page.locator(`.foot [data-drag="form:${id}"] small`);
   assert.equal(await sign("night").innerText(), "new");
   assert.equal(await sign("index").count(), 0);
-  await button("Last night").click();
+  await button("What changed").click();
   await sign("night").waitFor({ state: "detached" });
   await page.waitForTimeout(400);
   await page.reload();
-  await button("Last night").waitFor();
+  await button("What changed").waitFor();
   await until(() => minna.changes.all.length);
   assert.equal(await sign("night").count(), 0);
   await page.evaluate(() => minna.add("form", { ...minna.get("form", "quiz"), waits: () => 12 }, "test"));
@@ -668,11 +669,42 @@ test("Settings and Help close with a cross, and the keys are a second step", asy
   }
 });
 
-test("a message hides nothing on the page", async () => {
+test("a message lies over the field for writing, or where it covers least, and its Undo can be pressed", async () => {
   await start();
-  await page.evaluate(() => minna.say("Boiler service is in The house now.", { title: "Undo", run() {} }));
-  const [message, place] = await page.evaluate(() => [".message", ".place"].map((q) => document.querySelector(q).getBoundingClientRect().toJSON()));
-  assert.ok(message.bottom <= place.top && message.left >= place.left, JSON.stringify([message, place]));
+  for (const [width, size, pick] of [[1440, 1, false], [1440, 3, false], [1024, 1, false], [768, 1, false], [1440, 1, true], [1024, 1, true]]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.evaluate(([size, pick]) => {
+      minna.change("", (d) => { d.look.size = size; });
+      minna.app.pick = pick ? { label: "Boiler", word: "boiler", notes: minna.notes.all.slice(0, 5).map((n) => n.id) } : null;
+      minna.say("Boiler service is in The house now.", { title: "Undo", run: () => { window.undone = true; } });
+    }, [size, pick]);
+    await page.waitForTimeout(300);
+    const at = await page.evaluate(() => Object.fromEntries([".message", ".place", ".jot", ".title", ".picked .keep"].map((q) => [q, document.querySelector(q)?.getBoundingClientRect().toJSON()])));
+    const [message, place, jot, title, keep] = Object.values(at);
+    const where = `${width}, ${size}, ${pick}: ${JSON.stringify(at)}`;
+    assert.ok(message.bottom <= place.top && message.left >= place.left, where);
+    if (pick) assert.ok(message.right <= keep.left, where);
+    else assert.ok(Math.abs(message.right - jot.right) < 2, where);
+    if (!pick && width === 1440) assert.ok(message.left >= title.right, where);
+    await page.locator(".message").getByRole("button", { name: "Undo" }).click();
+    assert.ok(await page.evaluate(() => { const was = window.undone; window.undone = false; return was; }));
+  }
+});
+
+test("nothing is new before something outside Minna has changed", async () => {
+  await start();
+  await page.evaluate(async () => {
+    const { list } = await minna.core.changes(0, "outside");
+    window.list = [];
+    minna.core.changes = async () => ({ list: window.list, more: false });
+    window.tell = (some) => { window.list = some; minna.notes.apply({ seq: 9e9, by: "outside", renamed: [], removed: [], files: [], notes: [], parts: null, stale: { questions: false, index: false, changes: true, plugins: false } }); };
+    window.tell([]);
+    window.one = list.slice(0, 1);
+  });
+  const sign = page.locator('.foot [data-drag="form:night"] small');
+  await sign.waitFor({ state: "detached" });
+  await page.evaluate(() => window.tell(window.one));
+  await sign.waitFor();
 });
 
 test("the field for writing has room for its words in a narrow window", async () => {

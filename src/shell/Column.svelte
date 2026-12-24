@@ -45,7 +45,7 @@
       <div class="foot" role="group" aria-label="Other things" {@attach arrows}>
         {#each asides() as { id, title, waits } (id)}
           {const sign = $derived(id === "night" ? unseen && "new" : waits?.())}
-          <button data-drag="form:{id}" aria-current={app.page === `form:${id}` ? "page" : undefined} onclick={() => visit(`form:${id}`)} title={sign ? (id === "night" ? "There is something new" : `${sign} waiting`) : undefined}>{title}{#if sign}<small aria-hidden="true">{sign}</small>{/if}</button>
+          <button data-drag="form:{id}" aria-current={app.page === `form:${id}` ? "page" : undefined} onclick={() => visit(`form:${id}`)} title={sign ? `${title}: ${sign}` : undefined}>{title}{#if sign}<small aria-hidden="true">{sign}</small>{/if}</button>
         {/each}
         <button aria-expanded={shell.yours} onclick={() => run("yours")}>Make it yours</button>
         <button onclick={() => run("settings")}>Settings</button>

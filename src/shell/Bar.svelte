@@ -90,7 +90,7 @@
   .title input:focus { outline: 2px solid var(--blue); }
   .date { margin-right: 12px; font-size: 16px; color: var(--sub); white-space: nowrap; }
   /* Beside the tools, and as wide whatever the title is, so that it lies still from page to page. A long title takes from it. */
-  .jot { flex: 0 1000 clamp(190px, 100cqi - 500px, 420px); min-width: clamp(90px, 24cqi, 184px); margin: 0 14px 0 auto; }
+  .jot { anchor-name: --jot; flex: 0 1000 clamp(190px, 100cqi - 500px, 420px); min-width: clamp(90px, 24cqi, 184px); margin: 0 14px 0 auto; }
   .seg { margin: 0 4px; }
   .bar > :global(.add) { margin: 0 2px 0 4px; padding: 0 12px 0 9px; background: var(--ink); color: var(--bg); font-weight: 600; }
   .bar > :global(.add:hover), .bar > :global(.add[aria-expanded="true"]) { background: var(--ink); opacity: .86; }

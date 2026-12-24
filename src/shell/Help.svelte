@@ -9,9 +9,9 @@
 <article>
   <h1>How this works</h1>
   <p>You write, read, and answer a few questions when you feel like it. A line such as “<b>il conto :: the bill</b>” in a note is a question.</p>
-  <p>An agent can place and tidy your notes: start it in your notes folder, where AGENTS.md tells it how. What it did is under Last night, and you can undo all of it.</p>
-  <p>{#if !shell.phone}Drag a name, a heading or a search result to an edge of what is on a page, and the space divides. In the middle, the two change places. Pull any border.{/if} Nothing you do to a page touches your notes.</p>
-  <p>In the search field you can also say what you want: “diary beside Italian”, “a page for Lisbon”, “larger text”. You see what would happen before it does.</p>
+  <p>An agent can place and tidy your notes: start it in your notes folder, where AGENTS.md tells it how. What it did is under What changed, and you can undo all of it.</p>
+  <p>{#if !shell.phone}Drag a name, a heading or a search result to an edge of what is on a page, and the space divides. In the middle, the two change places. Pull any border.{/if} Nothing you do here touches your notes.</p>
+  <p>In the search field you can also say what you want: “diary beside Italian”, “larger text”. You see what would happen before it does.</p>
   {#if !shell.phone}
     <details>
       <summary>Keys</summary>
