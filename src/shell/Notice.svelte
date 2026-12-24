@@ -40,6 +40,8 @@
   {:else if reading}
     <p class="reading"><b>Reading your notes.</b> <span>{count(left, "note")} left, newest first. You can begin already.</span>
       <progress max={notes.status.total} value={notes.status.done} aria-label="Notes read"></progress></p>
+  {:else if !notes.all.length}
+    <p><span>A part is one subject, such as Italian. Each folder among your notes is one. An agent can make them: start it in your notes folder, where AGENTS.md tells it how.</span></p>
   {/if}
 </div>
 

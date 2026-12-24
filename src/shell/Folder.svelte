@@ -2,13 +2,15 @@
   import Icon from "../Icon.svelte";
   import { core, type Look } from "../core.ts";
   import { notes } from "../notes.svelte.ts";
-  import { app, leaving, trouble } from "../state.svelte.ts";
+  import { app, leaving, say, trouble } from "../state.svelte.ts";
   import Name from "./Name.svelte";
   import { count } from "./wishes.ts";
 
   /** Choosing the notes folder: the `whole` window at the first start and when the folder could not be opened, a few lines in Settings. */
   let { whole = false }: { whole?: boolean } = $props();
   let look = $state.raw<Look | null>(null);
+  /** The folder that was to be made was there. */
+  let had = $state(false);
   let opening = $state(false);
 
   const REFUSED = {
@@ -19,9 +21,22 @@
   };
   const found = $derived(look && `${count(look.notes, "note")}${look.more ? " or more" : ""}`);
 
+  /** The easy way: a folder made for the person. If there is something in it already, that is asked about first. */
+  async function make() {
+    try {
+      const { path, made } = await core.makeFolder();
+      if (made) return void use(path);
+      look = await core.inspectFolder(path);
+      had = true;
+    } catch (e) {
+      if ((e as { code?: string })?.code === "folder") say("There is no folder for documents here. Choose a folder instead.");
+      else trouble(e);
+    }
+  }
   async function pick() {
     try {
       const path = await core.pickFolder();
+      had = false;
       if (path) look = await core.inspectFolder(path);
     } catch (e) {
       trouble(e);
@@ -45,7 +60,7 @@
   {:else if look}
     <div class="found" role="status">
       <p class="path">{look.path}</p>
-      <p><b>{look.notes ? `${found} found.` : "It is empty, ready for your first note."}</b>
+      <p><b>{had ? `You have a folder called Minna already, with ${found}. Use it?` : look.notes ? `${found} found.` : "It is empty, ready for your first note."}</b>
         {look.notes ? "They stay exactly as they are. Minna only adds a folder called .minna beside them, for its own things." : ""}
         {look.cloud ? "The folder is kept in the cloud, so notes that are not on this computer yet are fetched when you open them." : ""}</p>
     </div>
@@ -55,7 +70,9 @@
       <button class="btn" disabled={opening} onclick={() => use(look!.path)}>{opening ? "Opening…" : "Use this folder"}</button>
       <button class="btn alt" disabled={opening} onclick={pick}>Choose another</button>
     {:else}
-      <button class={["btn", { alt: !whole || app.halted }]} onclick={pick}>{look ? "Choose another" : first}</button>
+      {#if whole && !app.halted}<button class="btn" disabled={opening} onclick={make}>Make a folder for me</button>
+      {:else if !whole}<button class="btn alt" onclick={() => core.showFolder("notes").catch(trouble)}>Open the folder</button>{/if}
+      <button class="btn alt" disabled={opening} onclick={pick}>{look ? "Choose another" : first}</button>
     {/if}
   </div>
 {/snippet}
@@ -78,7 +95,7 @@
   <section>
     <Name />
     <h1>Where should your notes live?</h1>
-    <p>Every note is an ordinary text file in a folder of yours. Choose one you have, with or without notes in it, or make a new one in the window that opens.</p>
+    <p>Every note is an ordinary text file in a folder of yours. Minna can make one among your documents, or you choose one you have, with or without notes in it.</p>
     {@render choice("Choose a folder")}
     <ul>
       <li><Icon of="note" />The files are yours. Any other program can read them.</li>
