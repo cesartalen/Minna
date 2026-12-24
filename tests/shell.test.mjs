@@ -636,6 +636,17 @@ test("text of any size: the frame follows, and nothing is cut or outside the win
   }
 });
 
+test("a dialog that is opened as another closes stays open", async () => {
+  await start();
+  await page.evaluate(() => minna.run("settings"));
+  await page.locator("dialog").waitFor();
+  await page.evaluate(() => { document.querySelector("dialog").close(); minna.run("help"); });
+  await page.waitForTimeout(200);
+  await page.getByRole("dialog", { name: "How this works" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("dialog").waitFor({ state: "detached" });
+});
+
 test("what is new since one last looked, and how much waits, is told in the column", async () => {
   await start();
   const sign = (id) => page.locator(`.foot [data-drag="form:${id}"] small`);
