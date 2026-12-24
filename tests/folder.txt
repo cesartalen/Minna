@@ -150,7 +150,7 @@ why: Looked up in a hurry, read once.
 
 ## Everything else
 id: rest
-folders: The kitchen, Sleep and health, How things work, People and places
+folders: The kitchen, Sleep and health, How things work, People and places, *
 form: list
 why: Mixed notes. The index finds them.
 

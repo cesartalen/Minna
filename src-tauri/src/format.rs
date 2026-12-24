@@ -1079,7 +1079,7 @@ fn free(id: &str, taken: &HashSet<String>) -> String {
 }
 
 /// `.minna/parts.md`. None: no such file, one part per folder at the top. Every folder must belong somewhere,
-/// so what no part names is "Everything else". `top` are the folders that hold notes, in order; "" is the top itself.
+/// also the inbox, so what no part names is "Everything else". `top` are the folders that hold notes, in order; "" is the top itself.
 pub fn parts(text: Option<&str>, top: &[String]) -> Parts {
     let (mut list, bad) = written_parts(text.unwrap_or(""));
     let part = |id: String, title: &str, folder: &str| Part {
@@ -1088,14 +1088,14 @@ pub fn parts(text: Option<&str>, top: &[String]) -> Parts {
         folders: vec![folder.to_string()],
         ..Part::default()
     };
-    let mut top = top.iter().filter(|f| !f.eq_ignore_ascii_case("inbox"));
     if list.is_empty() {
-        let named = top.clone().filter(|f| !f.is_empty());
+        let named = top.iter().filter(|f| !matches!(&*f.to_lowercase(), "" | "inbox"));
         list = named.map(|f| part(f.to_lowercase(), f, f)).collect();
     }
     let folders = list.iter().flat_map(|p| &p.folders);
     let named: HashSet<String> = folders.map(|f| f.to_lowercase()).collect();
-    if !named.contains("*") && top.any(|f| !named.contains(&f.to_lowercase())) {
+    let left = top.iter().any(|f| !named.contains(&f.to_lowercase()));
+    if !named.contains("*") && (left || list.is_empty()) {
         let ids = list.iter().map(|p| p.id.clone()).collect();
         list.push(part(free("rest", &ids), "Everything else", "*"));
     }
@@ -1435,14 +1435,12 @@ mod tests {
         }
         let p = parts(
             Some(get(".minna/parts")),
-            &["Diary".into(), "drawings".into()],
+            &["Diary".into(), "inbox".into()],
         );
         let ids: Vec<&str> = p.list.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(
             ids,
-            [
-                "news", "italian", "diary", "house", "rest", "lisbon", "rest-2"
-            ]
+            ["news", "italian", "diary", "house", "rest", "lisbon"]
         );
         assert_eq!(p.list[1].lang, "it");
         assert_eq!(
@@ -1718,7 +1716,9 @@ mod tests {
                 && !new.contains("## Old")
         );
         assert_eq!(write_parts(&new, &list), new);
-        assert_eq!(parts(None, &["B".into(), "inbox".into()]).list.len(), 1);
+        // A note belongs somewhere also when it is the first of all, or only in the inbox.
+        assert_eq!(parts(None, &["B".into(), "inbox".into()]).list[1].id, "rest");
+        assert_eq!(parts(None, &[]).list[0].folders, ["*"]);
         assert_eq!(parts(None, &["".into(), "B".into()]).list[1].folders, ["*"]);
         assert_eq!(parts(Some(&write_parts("", &list)), &[]).list, list);
         let twice = parts(Some("## A\n## a\n## A"), &[]).list;

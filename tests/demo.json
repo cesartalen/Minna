@@ -2638,7 +2638,8 @@
         "The kitchen",
         "Sleep and health",
         "How things work",
-        "People and places"
+        "People and places",
+        "*"
       ],
       "form": "list",
       "id": "rest",
