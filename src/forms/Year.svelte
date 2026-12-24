@@ -24,7 +24,7 @@
   // Among days that were lived, the news is only mentioned.
   const news = $derived(everything.some((n) => n.kind !== "news") ? everything.filter((n) => n.kind === "news") : []);
   const days = $derived(news.length ? everything.filter((n) => n.kind !== "news") : everything);
-  const months = $derived(group(days, (n) => month(n.date)));
+  const months = $derived(group(everything, (n) => month(n.date)).map(([m, all]): [string, Note[]] => [m, news.length ? all.filter((n) => n.kind !== "news") : all]));
   const years = $derived([...new Set(months.map(([m]) => m.slice(0, 4)))]);
 
   /** The month at the top while one scrolls. */
@@ -120,12 +120,14 @@
   <Scroll {sheet} name="year" {w} {h} of={[months, year]} {ready} {onmove} scales={[1.8, 1.6, 1.4, 1.3, 1.2, 1.1]}>
     <div class="year" bind:this={list} {@attach arrows}>
       <div class="top" data-over>{@render strip()}</div>
-      {#if news.length}<p class="also news">In the news: {#each news.slice(0, 6) as n, i (n.id)}{@render named(n, i < Math.min(5, news.length - 1))}{/each}</p>{/if}
       {#each months as [m, own], i (m)}
         <section data-month={m}>
-          {#each pieces(own, PIECE) as some, p}
+          {#each own.length ? pieces(own, PIECE) : [[]] as some, p}
             <Later of={ids(some)} height={some.length * 130 + (p ? 0 : 130)} now={i + p < 2 || some.includes(first!)}>
-              {#if !p}<h2>{date(`${m}-01`, { month: "long" })}{#if !thisYear(m)}{" "}<small>{m.slice(0, 4)}</small>{/if}</h2>{/if}
+              {#if !p}<h2>{date(`${m}-01`, { month: "long" })}{#if !thisYear(m)}{" "}<small>{m.slice(0, 4)}</small>{/if}</h2>
+                {const told = $derived(news.filter((n) => month(n.date) === m).slice(0, 3))}
+                {#if told.length}<p class="also news">In the news {#each told as n (n.id)}<button class="link" dir="auto" {...to(n)}>{n.title}</button>{/each}</p>{/if}
+              {/if}
               {#each some as n, j (n.id)}
                 {const k = $derived(inside(n))}
                 {const refs = $derived(away(n))}
@@ -146,7 +148,7 @@
                   {/if}
                 </div>
               {/each}
-              {const others = $derived((p + 1) * PIECE < own.length ? [] : also(m, own))}
+              {const others = $derived(!own.length || (p + 1) * PIECE < own.length ? [] : also(m, own))}
               {#if others.length}<p class="also">Also written in {date(`${m}-01`, { month: "long" })}: {#each others as n, i (n.id)}{@render named(n, i < others.length - 1)}{/each}</p>{/if}
             </Later>
           {/each}
@@ -179,7 +181,7 @@
   /* Every day. Never wider than one can read across, with its links in reach. */
   .year { --side: 128px; padding-bottom: 24px; overflow-wrap: anywhere; }
   .top { position: sticky; top: 0; z-index: 2; background: var(--bg); margin: 0 calc(-1 * var(--p)); padding: 4px var(--p) 6px; }
-  section { position: relative; padding-left: var(--side); max-width: 1060px; }
+  section, .end { position: relative; padding-left: var(--side); max-width: 1060px; margin: 0 auto; }
   section::before { content: ""; position: absolute; left: calc(var(--side) - 31px); top: 0; bottom: 0; width: 3px; background: var(--ink); }
   h2 { font-size: clamp(44px, 8.6cqi, 84px); line-height: 1; font-weight: 750; font-stretch: 112%; letter-spacing: -.05em; padding: 26px 0 14px; position: relative; z-index: 1; /* above the colour of a chosen day */ }
   h2 small { font-size: .36em; font-weight: 600; letter-spacing: -.02em; color: var(--sub); margin-left: .6em; }
@@ -206,8 +208,8 @@
   .also { font-size: 15px; color: var(--sub); padding: 0 0 26px; max-width: 62ch; }
   .named { white-space: nowrap; }
   .named button { white-space: normal; }
-  .news { padding: 14px 0 0 var(--side); }
-  .end { padding: 0 0 8px var(--side); color: var(--sub); font-size: 15px; }
+  .news button { display: block; }
+  .end { padding-bottom: 8px; color: var(--sub); font-size: 15px; }
   .end::before { content: ""; display: block; width: 17px; height: 3px; margin: 0 0 12px -38px; background: var(--ink); }
   @container (min-width: 860px) {
     .day { display: flex; gap: 36px; min-height: 88px; }
