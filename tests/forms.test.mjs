@@ -622,6 +622,19 @@ test("in a small list a title has at most two lines, and what has the focus show
   assert.deepEqual([...new Set(all)], ["true,-2px,true"]);
 });
 
+test("a new size of text is there before the forms are fitted to it", async () => {
+  await start();
+  for (const height of [760, 844]) {
+    await page.setViewportSize({ width: 390, height });
+    for (const size of [1, 3, 2, 0, 3]) {
+      await page.evaluate((size) => minna.change("A look", (draft) => (draft.look.size = size)), size);
+      await page.waitForTimeout(400);
+      const cut = await page.evaluate(() => [...document.querySelectorAll("[data-leaf] .trim")].flatMap((box) => [...box.querySelectorAll("h2, h3, p")].filter((e) => e.offsetHeight && e.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom + 3).map((e) => e.textContent)));
+      assert.deepEqual(cut, [], `size ${size}, ${height} high`);
+    }
+  }
+});
+
 test("larger text begins where the heading of its sheet does", async () => {
   await start();
   await page.evaluate(() => minna.change("A look", (draft) => (draft.look.size = 3)));
