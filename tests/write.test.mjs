@@ -339,6 +339,33 @@ test("a pasted picture is kept beside the note and shown", async () => {
   await say("Only png, jpg, gif and webp pictures can be put in a note.");
 });
 
+test("a picture that is slow to save is in the note, also when that is left at once", async () => {
+  await page.evaluate(() => {
+    const { savePicture } = minna.core;
+    minna.core.savePicture = async (...all) => (await new Promise((go) => setTimeout(go, 900)), savePicture(...all));
+  });
+  const paste = () => page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
+    const data = new DataTransfer();
+    data.items.add(new File([await new Promise((ok) => canvas.toBlob(ok))], "image.png", { type: "image/png" }));
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await show(boiler);
+  await edit();
+  await paste();
+  await page.evaluate(() => minna.run("open", "People/Lena"));
+  await folderHas(boiler, "1.5 bar![](pictures/");
+  // A new note with nothing else in it.
+  await page.evaluate(() => minna.run("write"));
+  await page.waitForFunction(() => document.activeElement?.matches(".titled .ed"));
+  const before = await page.evaluate(() => minna.notes.all.map((n) => n.id));
+  await paste();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction((n) => minna.notes.all.length > n, before.length);
+  const id = await page.evaluate((before) => minna.notes.all.find((n) => !before.includes(n.id)).id, before);
+  await folderHas(id, "![](pictures/");
+});
+
 test("a quick note from the bar", async () => {
   const field = page.getByPlaceholder("Write anything");
   await field.fill("Buy yeast");

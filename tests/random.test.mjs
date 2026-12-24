@@ -209,6 +209,19 @@ async function round(seed, { page, cdp, errors }) {
       expect(was, [`${head}\ufffc${tail}`], letters, true);
       caret(was, [`${head}\ufffc`], true, 0);
     },
+    /** Somebody writes on while it is being saved. */
+    async late() {
+      const was = now;
+      const { head, tail, empty } = around(was, true);
+      if (!empty && was.chosen < 0) return;
+      log.push("paste a picture, and type abc before it is saved");
+      await page.evaluate(() => R.picture(-1, 40));
+      await page.keyboard.type("abc");
+      await page.evaluate(() => R.arrived());
+      await look();
+      expect(was, [`${head}\ufffcabc${tail}`], letters, true);
+      caret(was, [`${head}\ufffcabc`], true);
+    },
     async drop() {
       const was = now;
       const line = random(now.lines.length);
@@ -240,11 +253,10 @@ async function round(seed, { page, cdp, errors }) {
       expect(was, [head + tail]);
       caret(was, [head], false, 0);
       if (a[0] !== b[0] && (was.kinds.includes("TABLE") || was.text.includes("***"))) return;
-      const { chosen } = now; // then it goes after the picture
       log.push("and paste");
       await page.evaluate(() => R.clip("paste"));
       await look();
-      if (chosen < 0 && none(letters(now.lines)) !== none(letters(was.lines))) wrong(`cut and pasted it is\n${JSON.stringify(now.lines)}\nand was\n${JSON.stringify(was.lines)}`);
+      if (none(letters(now.lines)) !== none(letters(was.lines))) wrong(`cut and pasted it is\n${JSON.stringify(now.lines)}\nand was\n${JSON.stringify(was.lines)}`);
     },
     async compose() {
       const was = now;
@@ -320,8 +332,9 @@ async function round(seed, { page, cdp, errors }) {
     if (kind < 4) {
       const at = [random(99), random(101) / 100];
       const to = kind < 2 ? at : random(2) ? [at[0], random(101) / 100] : [at[0] + random(3), random(101) / 100];
-      log.push(`choose ${at} ${to}`);
-      await page.evaluate(([a, b]) => R.choose(a, b), [at, to]);
+      const n = random(8) ? -1 : random(9);
+      log.push(`choose ${at} ${n < 0 ? to : `picture ${n}`}`);
+      await page.evaluate(([a, b, n]) => R.choose(a, b, n), [at, to, n]);
     } else if (kind < 5) {
       const line = random(99);
       const clicks = some([1, 2, 3, 3]);
@@ -361,7 +374,7 @@ async function round(seed, { page, cdp, errors }) {
       now = await page.evaluate(() => R.state());
     }
   };
-  const often = ["type", "type", "type", "type", "type", "erase", "erase", "erase", "enter", "enter", "paste", "picture", "picture", "drop", "cut", "correct", "compose", "outside", "undo", "look", "save"];
+  const often = ["type", "type", "type", "type", "type", "erase", "erase", "erase", "enter", "enter", "paste", "picture", "picture", "late", "drop", "cut", "correct", "compose", "outside", "undo", "look", "save"];
   for (let i = 0; i < ACTIONS; i++) {
     await move();
     if (!now.from || !now.to) break; // nothing but a line

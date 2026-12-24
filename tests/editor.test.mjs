@@ -1044,14 +1044,14 @@ check("a picture never takes words that were not chosen for it", async () => {
   await bring("paste", 0);
   await caret("|four", "four|");
   await page.waitForTimeout(300);
-  await same("one two\n\nthree four![](a.png)\n");
+  await same("one two![](a.png)\n\nthree four\n");
   // And at the same place in another paragraph.
   await slow();
   await caret("|one", "one|");
   await bring("paste", 0);
   await caret("|thr", "thr|");
   await page.waitForTimeout(300);
-  await same("one two\n\nthr![](a.png)ee four\n");
+  await same("one![](a.png) two\n\nthree four\n");
   // Chosen for it.
   await slow();
   await caret("|four", "four|");
