@@ -155,7 +155,7 @@
 </Form>
 
 <style>
-  .scroll { height: 100%; overflow: hidden auto; overflow-anchor: none; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  .scroll { height: 100%; overflow: hidden auto; overflow-anchor: none; }
   .scroll:focus-visible { outline: 0; }
   .text { padding: 0 var(--p); display: flow-root; zoom: var(--fill, 1); }
 </style>
