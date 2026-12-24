@@ -191,8 +191,9 @@ function rows(src: string): Row[] {
   return out;
 }
 
+/** A paragraph that has lost its list is no longer indented, or it would be code. `pre` stays, for when the list comes back. */
 export const source = (b: Block) =>
-  b.rows && b.type === "table" ? b.rows.map((r) => r.cells.map((c) => c.pre + c.text).join("") + r.post).join("") : b.pre + b.text + b.post;
+  b.rows && b.type === "table" ? b.rows.map((r) => r.cells.map((c) => c.pre + c.text).join("") + r.post).join("") : (b.type === "p" && b.depth === undefined ? "" : b.pre) + b.text + b.post;
 
 /** Whether two blocks are still two with only a line break between them. */
 function apart(a: Block, b: Block) {

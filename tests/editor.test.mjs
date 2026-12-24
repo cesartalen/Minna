@@ -1407,6 +1407,14 @@ check("items stand as deep as the file says, wherever they are put", async () =>
   await caret("|more");
   await type(" ");
   await both("a01 b12");
+  // Without its list it is a paragraph like others, and not code. Undo gives back every space.
+  const more = "1. a\n   - b\n\n     more ![](a.png)\n\nend\n";
+  await mount(more);
+  await caret("|a", "b|");
+  await key("Delete", "Backspace");
+  await same("more ![](a.png)\n\nend\n");
+  await key("Control+z", "Control+z");
+  await same(more);
   // In a list with wide steps, one step is one step.
   await mount("- a\n    - b\n    - c\n");
   await caret("c|");
