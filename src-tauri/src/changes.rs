@@ -573,6 +573,7 @@ fn put_back(
             author: Author::Undo,
             part_of,
             undoes: Some(change),
+            on: None,
         };
         return match core.put(put) {
             Ok(Outcome::Done(version)) => Ok(Ok(version)),
@@ -601,6 +602,7 @@ fn take_away(core: &mut Core, note: i64, by: i64) -> R<()> {
         author: Author::Undo,
         part_of: None,
         undoes: Some(by),
+        on: None,
     })?;
     Ok(())
 }

@@ -217,7 +217,9 @@ impl World {
                         theirs,
                     )
                 });
-                let result = core.write(&id, base, &text);
+                // In the same sitting, or after another thing.
+                let last = core.change_of(head).ok().filter(|_| self.r.below(3) > 0);
+                let result = core.write_on(&id, base, &text, last);
                 if let Some((other, theirs)) = other
                     && other.join().unwrap()
                 {
@@ -502,7 +504,99 @@ fn nothing_is_lost_whatever_happens() {
     }
 }
 
-/// Found by the test above: another note takes the name of one that has a text waiting.
+/// The page's list of steps, one for each change, against what the folder was after each of them.
+#[test]
+fn undo_and_redo_go_through_the_same_texts_both_ways() {
+    let folder = |core: &Core| -> BTreeSet<(String, Vec<u8>)> {
+        let own = core.files.values().filter(|r| !r.path.contains("outside"));
+        own.map(|r| (r.path.clone(), core.state(r.id).unwrap().0.content))
+            .collect()
+    };
+    for seed in 1..=8u64 {
+        let bench = Bench::new(&format!("steps{seed}"));
+        for name in ["a", "b", "c", "outside"] {
+            bench.write(&format!("{name}.md"), "Begun. [[a]]\n");
+        }
+        let mut core = bench.ready();
+        let (mut r, mut clock) = (Rng(seed * 7919), 1_766_400_000_000);
+        let mut steps: Vec<String> = vec![];
+        let mut undone: Vec<String> = vec![];
+        let mut states = vec![folder(&core)];
+        // The note that is open for writing, and the change of its last save.
+        let mut open: Option<(i64, i64)> = None;
+        for i in 0..120 {
+            clock += [1000, 1000, 100_000, 700_000][r.below(4)];
+            core.test.clock = Some(clock);
+            let mut own: Vec<(String, i64, i64)> = core
+                .files
+                .values()
+                .filter(|f| !f.path.contains("outside") && !names::own(&f.path))
+                .map(|f| (names::id(&f.path).into(), f.id, f.head))
+                .collect();
+            own.sort();
+            let (id, note, head) = r.of(&own).cloned().unwrap_or_default();
+            let change = match r.below(12) {
+                0..=4 if note > 0 => {
+                    let same = open.filter(|_| r.below(4) > 0);
+                    let (id, note, head) = same
+                        .and_then(|o| own.iter().find(|n| n.1 == o.0).cloned())
+                        .unwrap_or((id, note, head));
+                    let on = same.filter(|o| {
+                        o.0 == note && undone.is_empty() && steps.last() == Some(&o.1.to_string())
+                    });
+                    let old = text(&core.state(note).unwrap().0);
+                    let new = match r.below(5) {
+                        0 => format!("Anew {i}.\n"),
+                        _ => format!("{old}More {i}.\n"),
+                    };
+                    let saved = core.write_on(&id, head, &new, on.map(|o| o.1)).unwrap();
+                    let change = saved.change.unwrap();
+                    open = Some((note, change.parse().unwrap()));
+                    change
+                }
+                5 | 6 => core
+                    .create("inbox", &format!("# Quick {i}\n"))
+                    .unwrap()
+                    .change
+                    .unwrap(),
+                7 if note > 0 => core.rename(&id, &format!("x/moved {i}")).unwrap().change,
+                8 if own.len() > 2 => core.remove(&id, head).unwrap().unwrap(),
+                9 => {
+                    bench.write("outside.md", format!("Theirs {i}. [[a]]\n"));
+                    core.look_now().unwrap();
+                    continue;
+                }
+                _ => {
+                    let back = r.below(2) == 0;
+                    for _ in 0..r.below(6) {
+                        let (from, to) = match back {
+                            true => (&mut steps, &mut undone),
+                            false => (&mut undone, &mut steps),
+                        };
+                        let Some(one) = from.pop() else { break };
+                        let done = undo(&mut core, &[one]).unwrap();
+                        assert_eq!(done.refused, [], "seed {seed}, {i}");
+                        to.push(done.done[0].by.clone());
+                        assert_eq!(folder(&core), states[steps.len()], "seed {seed}, {i}");
+                    }
+                    continue;
+                }
+            };
+            if steps.last() != Some(&change) {
+                assert!(!steps.contains(&change) && !undone.contains(&change));
+                steps.push(change);
+                undone.clear();
+                states.truncate(steps.len());
+                states.push(folder(&core));
+            } else {
+                *states.last_mut().unwrap() = folder(&core);
+            }
+        }
+        core.check_all();
+    }
+}
+
+/// Found by `nothing_is_lost_whatever_happens`: another note takes the name of one that has a text waiting.
 #[test]
 fn a_waiting_text_is_not_replaced_by_another_note() {
     for by_app in [false, true] {

@@ -85,8 +85,10 @@ export async function keep() {
 /** What has to be done before the window closes or another folder is opened. */
 const last = new Set<() => Promise<unknown>>();
 export const atEnd = (run: () => Promise<unknown>) => void last.add(run);
+const settled = () => Promise.allSettled([...last].map((run) => run()));
 export async function end() {
-  await Promise.allSettled([...last].map((run) => run()));
+  await settled();
+  await hops;
   await keep();
 }
 /** `run` opens another folder. From then on nothing is written, since how things lie belongs to the one before. */
@@ -107,21 +109,29 @@ const keepSoon = () => (timer ??= setTimeout(keep, 200));
 /** Until somebody has arranged something, the first day's page is made anew when other parts are found, and is not kept. */
 let untouched: Arrangement | undefined;
 export function follow(parts: Part[]) {
-  if (app.arrangement !== untouched) return;
-  kept.arrangement = app.arrangement = untouched = first(parts);
+  if (app.arrangement === untouched) kept.arrangement = app.arrangement = untouched = first(shown(parts));
+}
+/** The parts on that page. Those a person has seen there stay in their places, and what is new comes after them. */
+function shown(parts: Part[]) {
+  const had = ((app.remembered.first ?? []) as string[]).flatMap((id) => parts.find((p) => p.id === id) ?? []);
+  const rest = had.filter((p) => p.folders.includes("*"));
+  const some = [...had.filter((p) => !rest.includes(p)), ...parts.filter((p) => !had.includes(p)).slice(0, 5 - had.length), ...rest];
+  const ids = some.map((p) => p.id);
+  if (`${ids}` !== `${app.remembered.first}`) remember("first", ids);
+  return some;
 }
 
 export async function open(parts: Part[]) {
   const saved = (await core.settings("app")) as unknown as Partial<Saved>;
-  const start = first(parts);
+  app.remembered = saved.remembered ?? {};
+  const start = first(saved.arrangement ? parts : shown(parts));
   app.arrangement = { ...start, ...saved.arrangement, look: { ...look, ...saved.arrangement?.look } };
   if (!saved.arrangement) untouched = app.arrangement;
-  app.remembered = saved.remembered ?? {};
   app.steps = saved.steps ?? [];
   app.undone = saved.undone ?? [];
   app.opened = app.page;
-  const { arrangement, remembered, steps, undone } = app;
-  kept = { arrangement, remembered, steps, undone };
+  const { arrangement, steps, undone } = app;
+  kept = { arrangement, remembered: saved.remembered, steps, undone };
   ready = true;
   addEventListener("pagehide", () => timer && keep());
 }
@@ -238,11 +248,18 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   }
   keepSoon();
 }
-// One at a time: undoing in files takes a moment, and the next may build on it.
-let turn: Promise<void> = Promise.resolve();
-export const undo = () => (turn = turn.then(() => hop("steps", "undone")));
-export const redo = () => (turn = turn.then(() => hop("undone", "steps")));
-atEnd(() => turn);
+let turn: Promise<unknown> = Promise.resolve();
+/** What changes files is done one at a time, so that the steps lie in the order of the core's changes. */
+export function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const next = turn.then(run);
+  turn = next.catch(() => {});
+  return next;
+}
+let hops: Promise<void> = Promise.resolve();
+/** What was just typed is a step first. */
+const travel = (from: "steps" | "undone", to: "steps" | "undone") => (hops = hops.then(settled).then(() => inTurn(() => hop(from, to))));
+export const undo = () => travel("steps", "undone");
+export const redo = () => travel("undone", "steps");
 
 // ------------------------------------------------------------------ pages
 
@@ -297,7 +314,7 @@ let away: ReturnType<typeof setTimeout> | undefined;
 export function say(text: string, ...actions: Message["actions"]) {
   clearTimeout(away);
   app.message = { text, actions };
-  away = setTimeout(() => (app.message = null), actions.length ? 8000 : 5000);
+  away = setTimeout(() => (app.message = null), actions.length ? 6000 : 4000);
 }
 
 const SAID: Partial<Record<CoreError["code"], string>> = {

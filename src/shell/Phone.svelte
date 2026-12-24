@@ -20,7 +20,7 @@
 </nav>
 
 <style>
-  nav { grid-row: 4; display: flex; padding: 0 4px env(safe-area-inset-bottom); background: var(--col); border-top: 1px solid var(--line); }
+  nav { zoom: var(--tz); grid-row: 4; display: flex; padding: 0 4px env(safe-area-inset-bottom); background: var(--col); border-top: 1px solid var(--line); }
   div { flex: 1; display: flex; overflow: auto; scrollbar-width: none; }
   button { flex: none; height: 58px; min-width: 66px; padding: 7px 10px 0; display: grid; justify-items: center; align-content: start; gap: 5px; font-size: 13px; line-height: 17px; font-weight: 550; color: var(--sub); white-space: nowrap; --map-w: 26px; --map-h: 18px; }
   span { max-width: 132px; overflow: hidden; text-overflow: ellipsis; }

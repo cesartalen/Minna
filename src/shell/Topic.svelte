@@ -24,10 +24,11 @@
   /** What a page for this would begin with. */
   const plan = $derived(page && about && size(about) ? newPage(word, { ...world(), gather: () => about }) : undefined);
   const starts = $derived(plan ? leaves(plan.page.root).map((l) => l.tabs[0]!).map((s) => notes.get(s.note ?? "")?.title ?? (plan.parts ?? notes.parts).find((p) => p.id === s.part)?.title ?? "") : []);
-  function make(what: string, empty?: boolean) {
+  /** `other`: a page that is empty, or a part with a folder. */
+  function make(what: string, other?: boolean) {
     close();
     shell.over = false;
-    void (page ? makePage(what, empty) : makePart(what));
+    void (page ? makePage(what, other) : makePart(what, other));
   }
 </script>
 
@@ -36,7 +37,8 @@
 {#if had}
   <button class="mi" onclick={() => { close(); visit(`part:${had.id}`); }}><span>Open {had.title}, you have it</span></button>
 {:else if word}
-  <button class="mi" onclick={() => make(word)}><Icon of="plus" /><span>{page ? `Make the page ${cap(word)}` : `Make ${cap(word)} a part`}</span></button>
+  {#if !page}<h2>{cap(word)}, a part that</h2>{/if}
+  <button class="mi" onclick={() => make(word)}><Icon of={page ? "plus" : "find"} /><span>{page ? `Make the page ${cap(word)}` : "Gathers notes by itself"}</span></button>
   {#if plan}<button class="mi" onclick={() => make(word, true)}><Icon of="note" /><span>Make it empty</span></button>{/if}
   <p>
     {#if !about}&nbsp;
@@ -45,6 +47,7 @@
     {:else if page}It starts empty, ready to fill.
     {:else}Nothing about “{word}” yet. What you write about it will gather here.{/if}
   </p>
+  {#if !page}<button class="mi" onclick={() => make(word, true)}><Icon of="note" /><span>You put notes in yourself</span></button>{/if}
 {:else}
   {#if often.length}<h2>Things you come back to</h2>{/if}
   {#each often as t (t.term)}<button class="mi" onclick={() => make(t.term)}><span>{t.term}</span><small>{count(t.notes, "note")}</small></button>{/each}

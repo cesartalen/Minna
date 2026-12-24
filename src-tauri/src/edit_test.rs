@@ -285,6 +285,7 @@ fn removing() {
         author: Author::Undo,
         part_of: None,
         undoes: Some(1),
+        on: None,
     };
     assert!(matches!(core.put(put).unwrap(), Outcome::Done(_)));
     assert_eq!(bench.read("a.md").unwrap(), "theirs");
@@ -344,7 +345,7 @@ fn own_files_are_written_but_are_no_notes() {
     let next = core
         .write(".minna/data/atlas/places.json", made.head, "{\"a\":1}")
         .unwrap();
-    assert_eq!(next.change, made.change);
+    assert_ne!(next.change, made.change);
     assert!(
         !core
             .write(".minna/data/atlas/places.json", 0, "x")

@@ -52,13 +52,13 @@ test("texts asked for together are fetched together, and only once", async () =>
   core.read = read;
 });
 
-test("saves in a row are no conflict and one undo step", async () => {
+test("saves in a row are no conflict, and a step each", async () => {
   const was = notes.text(boiler);
   const steps = app.steps.length;
   const saved = await Promise.all(["one", "two", "three"].map((word) => notes.save(boiler, `${was}${word}\n`)));
   assert.ok(saved.every((s) => s.ok));
-  assert.equal(app.steps.length, steps + 1);
-  await undo();
+  assert.equal(app.steps.length, steps + 3);
+  await Promise.all([undo(), undo(), undo()]);
   await settled();
   notes.text(boiler);
   await settled();

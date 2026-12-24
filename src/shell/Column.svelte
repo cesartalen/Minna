@@ -72,7 +72,7 @@
   .foot :is([aria-current], [aria-expanded="true"]) { color: var(--blue); font-weight: 600; }
   @media (max-width: 1180px) { aside:not(.finding) { width: 206px; } }
   @media (max-width: 760px) {
-    aside, aside.finding, aside:not(.finding) { position: fixed; z-index: 20; inset: 0 0 calc((59px + env(safe-area-inset-bottom)) / var(--tz)); width: auto; border: 0; }
+    aside, aside.finding, aside:not(.finding) { position: fixed; z-index: 20; inset: 0 0 calc(59px + env(safe-area-inset-bottom)); width: auto; border: 0; }
     aside.finding { bottom: 0; z-index: 21; }
     header .tool { width: 44px; height: 44px; }
     .head :global(.tool) { width: 44px; height: 40px; }

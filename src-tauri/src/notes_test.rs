@@ -171,8 +171,11 @@ impl Core {
     pub fn head_of(&self, id: &str) -> i64 {
         self.state(self.note(id)).unwrap().1
     }
+    /// A save in a sitting that goes on.
     pub fn set(&mut self, id: &str, text: &str) -> crate::types::Saved {
-        self.write(id, self.head_of(id), text).unwrap()
+        let head = self.head_of(id);
+        let on = self.change_of(head).ok();
+        self.write_on(id, head, text, on).unwrap()
     }
     pub fn versions(&self, note: i64) -> Vec<Told> {
         let mut state = self.state(note).unwrap().0;
@@ -417,7 +420,7 @@ fn many_saves_are_one_version_and_one_change() {
     let mut heads = vec![first.head];
     let mut text = "start\n1".to_string();
     for i in 0..200 {
-        now += 15_000;
+        now += 2_900;
         core.test.clock = Some(now);
         text.push_str(&format!(" word{i}"));
         let saved = core.set("a", &text);
@@ -488,9 +491,9 @@ fn a_sitting_never_hides_much_text() {
         let longest = kept.iter().map(Vec::len).max().unwrap();
         assert!(whole.len() - longest < 200, "{longest} of {}", whole.len());
     }
-    // Ever longer, and never quiet for ten minutes: at least a version an hour.
+    // Ever longer, and never quiet: a version for each ten minutes.
     let before = core.versions(core.note("a")).len();
-    for i in 0..3 * 60 {
+    for i in 0..30 {
         text += &format!("{i} ");
         save(&mut core, &text, 60);
     }

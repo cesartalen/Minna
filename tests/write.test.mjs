@@ -630,6 +630,23 @@ test("a note is moved to another part where it says where it lies, and back with
   await page.getByRole("button", { name: "The house. Move to another part" }).waitFor();
 });
 
+test("the buttons for a table stand just above it, never over its words, and at the foot on a phone", async () => {
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+    await start({ viewport });
+    const id = await page.evaluate(async () => (await minna.core.create("inbox", "# Trip\n\nWhere we go.\n\n| Day | Place |\n|---|---|\n| Monday | Rome |\n")).id);
+    await show(id);
+    await page.locator("section.beside").getByRole("button", { name: "Edit" }).click();
+    for (const choose of ["click", "dblclick"]) {
+      await page.locator("section.beside td").first()[choose](); // the caret, then a word in the second row
+      await page.locator(".tools[popover]").waitFor();
+      await page.waitForTimeout(200);
+      const [bar, table] = await page.evaluate(() => [".tools[popover]", "section.beside table"].map((x) => document.querySelector(x).getBoundingClientRect().toJSON()));
+      if (viewport.width > 760) assert.ok(bar.bottom <= table.top && table.top - bar.bottom < 12 && (Math.abs(bar.left - table.left) < 12 || viewport.width - bar.right < 9), JSON.stringify([choose, bar, table]));
+      else assert.ok(bar.bottom > viewport.height - 80 && bar.top > table.bottom, JSON.stringify([choose, bar, table]));
+    }
+  }
+});
+
 test("the chosen words become the answer to a question, and the caret waits for it", async () => {
   await show(boiler);
   await page.locator("section.beside .ed p").first().dblclick({ position: { x: 60, y: 12 } });
@@ -697,4 +714,31 @@ test("enough contrast in light and dark, and nothing cut, from phone to large", 
         assert.deepEqual(bad, [], `${colorScheme} ${viewport.width} ${go}`);
       }
     }
+});
+
+test("written, Done, and written again: Ctrl Z takes the last sitting only, and redo ends where undo began", async () => {
+  await show(boiler);
+  const was = await inFolder();
+  const write = async (word) => {
+    await edit();
+    await page.keyboard.type(` ${word}`);
+    await page.locator("section.beside").getByRole("button", { name: "Done" }).click();
+    await folderHas(boiler, word);
+  };
+  const press = async (key, times) => {
+    for (let i = 0; i < times; i++) await page.keyboard.press(key);
+  };
+  await write("ONE");
+  await write("TWO");
+  await press("Control+z", 1);
+  await page.waitForFunction(() => minna.app.undone.length === 1);
+  assert.match(await inFolder(), /ONE(?! TWO)/);
+  await write("THREE");
+  assert.equal(await steps(), 2);
+  await press("Control+z", 3);
+  await page.waitForFunction(() => minna.app.undone.length === 2);
+  assert.equal(await inFolder(), was);
+  await press("Control+y", 3);
+  await page.waitForFunction(() => minna.app.steps.length === 2);
+  assert.match(await inFolder(), /ONE THREE/);
 });

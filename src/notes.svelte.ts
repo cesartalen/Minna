@@ -1,5 +1,5 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
-import { app, keep, step, trouble } from "./state.svelte.ts";
+import { app, inTurn, keep, step, trouble } from "./state.svelte.ts";
 
 /**
  * What is fetched when somebody first reads it. `get` gives undefined until it is here, and then all that read it run again.
@@ -58,16 +58,20 @@ const terms = one(async () => (await core.index()).list);
 const asked = one(() => core.questions());
 const outside = one(async () => (await core.changes(0, "outside")).list);
 
-/** Saves of one sitting are one change in the core, and so one undo step. No id: nothing was new. */
+/** A change in the core is one undo step. No id: nothing was new. */
 function changed(say: string, id: string) {
-  if (id && !app.steps.at(-1)?.changes?.includes(id)) step({ say, page: app.page, changes: [id] });
+  if (id && !app.steps.some((s) => s.changes?.includes(id))) step({ say, page: app.page, changes: [id] });
+}
+/** Is this change the last step, and all of it? Then it may be written on. */
+function goesOn(id: string) {
+  const { was, changes } = app.steps.at(-1) ?? {};
+  return !app.undone.length && !was && changes?.length === 1 && changes[0] === id;
 }
 
 const last = (id: NoteId) => id.split("/").pop();
 
-/** The head after our own last save, and the save that runs now. */
+/** The head after our own last save. */
 const written = new Map<NoteId, number>();
-let saving: Promise<unknown> = Promise.resolve();
 
 /** What the page knows about the folder. The lists change by the core's events only. */
 class Notes {
@@ -137,15 +141,18 @@ class Notes {
     return note ? [...new Set([...note.near, ...(this.#into.get(note.id) ?? [])])].flatMap((x) => this.get(x) ?? []) : [];
   };
 
-  /** `base` is the head of the text it was made from: by default the one `text` gave last. A conflict writes nothing. */
-  save = (id: NoteId, text: string, base?: number): Promise<Saved> => {
+  /**
+   * `base` is the head of the text it was made from: by default the one `text` gave last. A conflict writes nothing.
+   * `on` is the change of the sitting it belongs to.
+   */
+  save = (id: NoteId, text: string, base?: number, on = ""): Promise<Saved> => {
     const mine = written.get(id);
     const seen = texts.get(id)?.head;
-    const next = saving.then(async () => {
+    return inTurn(async () => {
       // Our own save that was still on its way is no conflict, unless somebody says exactly what they had seen.
       base ??= written.get(id) !== mine ? written.get(id) : seen;
       base ??= (await core.read([id]))[0]?.head ?? 0;
-      const saved = await core.write(id, base, text);
+      const saved = await core.write(id, base, text, goesOn(on) ? on : undefined);
       if (saved.ok) {
         written.set(id, saved.head);
         texts.put(id, { id, head: saved.head, text });
@@ -153,32 +160,34 @@ class Notes {
       }
       return saved;
     });
-    saving = next.catch(() => {});
-    return next;
   };
   /** Not placed yet, so it goes to the inbox. */
-  create = async (text: string, folder = "inbox") => {
-    const saved = await core.create(folder, text);
-    if (saved.ok) changed(`Writing “${this.get(saved.id)?.title}”`, saved.change);
-    return saved;
-  };
-  remove = async (id: NoteId) => {
-    const note = this.get(id);
-    if (!note) return;
-    const gone = await core.remove(note.id, note.head);
-    if (gone.ok) changed(`Removing “${note.title}”`, gone.change);
-    else throw { code: "changed", message: `“${note.title}” was changed just now, so it was not removed.` };
-  };
-  rename = async (id: NoteId, to: NoteId) => {
-    const renamed = await core.rename(id, to);
-    changed(`${last(id) === last(to) ? "Moving" : "Renaming"} “${this.get(renamed.id)?.title}”`, renamed.change);
-    return renamed;
-  };
-  setParts = async (say: string, list: Part[]) => {
-    const saved = await core.setParts(this.#parts.head, list);
-    if (saved.ok) changed(say, saved.change);
-    return saved;
-  };
+  create = (text: string, folder = "inbox") =>
+    inTurn(async () => {
+      const saved = await core.create(folder, text);
+      if (saved.ok) changed(`Writing “${this.get(saved.id)?.title}”`, saved.change);
+      return saved;
+    });
+  remove = (id: NoteId) =>
+    inTurn(async () => {
+      const note = this.get(id);
+      if (!note) return;
+      const gone = await core.remove(note.id, note.head);
+      if (gone.ok) changed(`Removing “${note.title}”`, gone.change);
+      else throw { code: "changed", message: `“${note.title}” was changed just now, so it was not removed.` };
+    });
+  rename = (id: NoteId, to: NoteId) =>
+    inTurn(async () => {
+      const renamed = await core.rename(id, to);
+      changed(`${last(id) === last(to) ? "Moving" : "Renaming"} “${this.get(renamed.id)?.title}”`, renamed.change);
+      return renamed;
+    });
+  setParts = (say: string, list: Part[]) =>
+    inTurn(async () => {
+      const saved = await core.setParts(this.#parts.head, list);
+      if (saved.ok) changed(say, saved.change);
+      return saved;
+    });
 
   /** What takes the core long is asked for before anybody goes there, one at a time so that nothing else has to wait. */
   ahead() {
@@ -231,11 +240,12 @@ export const changes = {
   get all(): Change[] {
     return outside.get("") ?? [];
   },
-  undo: async (ids: string[]) => {
-    const undone = await core.undo(ids);
-    if (undone.done.length) step({ say: undone.done.length > 1 ? "Undoing several changes" : "Undoing a change", page: app.page, changes: undone.done.map((d) => d.by) });
-    return undone;
-  },
+  undo: (ids: string[]) =>
+    inTurn(async () => {
+      const undone = await core.undo(ids);
+      if (undone.done.length) step({ say: undone.done.length > 1 ? "Undoing several changes" : "Undoing a change", page: app.page, changes: undone.done.map((d) => d.by) });
+      return undone;
+    }),
 };
 
 /** Fills `notes` and follows the folder from then on. */
