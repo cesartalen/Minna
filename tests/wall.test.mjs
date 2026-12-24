@@ -418,6 +418,7 @@ test("a note begun in a small place belongs to it, and Enter begins one without 
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.activeElement.isContentEditable);
   await page.keyboard.type("Without a mouse");
+  await rest();
   const at = Object.values((await free()).at);
   const c = await page.locator("[data-leaf] .here").boundingBox();
   assert.ok(at.length === 3 && c.x >= s.x && c.x + c.width <= s.x + s.width);
