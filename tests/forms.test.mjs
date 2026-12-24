@@ -48,7 +48,7 @@ async function filled([count, length, titles]) {
       const id = `${folder}/${i}`;
       const text = body.join(" ");
       world.notes.push({ id, was: [], head: 1, title, untitled: false, folder, date, kind, span: null, question: "", gist: kind !== "day" && i % 3 ? SAID[i % 5] : "", source: kind === "news" ? "The Post" : "", because: "", near: i % 2 ? [`The house/${i}`] : [], meta: {}, start: text.slice(0, 200), words: text.split(" ").length, picture: null, problem: "" });
-      if (count < 100) world.texts[id] = `# ${title}\n\n${body.join("\n\n")}\n`;
+      world.texts[id] = count < 100 ? `# ${title}\n\n${body.join("\n\n")}\n` : ""; // there is not room for more
       const pair = (id, front, when) => world.questions.push({ id: `${id}${i}`, note: `${folder}/${i}`, kind: "pair", front, back: "Where is it?", when, from: "", near: [], at: null });
       if (folder === "Learning Italian") (pair("p", titles ? title : length > 3 ? some(i, 2) : `Dov'è ${i}?`, i % 2 ? "In town" : "At home"), pair("w", `il pane ${i}`, ""));
     }
@@ -272,13 +272,117 @@ test("a month leads to its days, and the place is remembered", async () => {
   const top = () => page.locator("#all .scroll").evaluate((e) => e.scrollTop);
   await page.waitForFunction(() => document.querySelector(".month[aria-current]")?.getAttribute("aria-label") === "July");
   await page.waitForTimeout(1200);
-  const seen = () => page.locator("#all .scroll").evaluate((box) => [...box.querySelectorAll("h2, .day")].map((e) => [e.innerText.slice(0, 20), Math.round(e.getBoundingClientRect().top - box.getBoundingClientRect().top)]).find(([, top]) => top > 90));
-  const was = await seen();
   assert.ok((await top()) > 300);
   assert.deepEqual(await cut(), [], "whole lines where it stopped");
+  /** What is seen at the end of a frame. Whoever leaves does so in the same moment, so that nothing moves in between. */
+  const seen = (leave) =>
+    page.locator("#all .scroll").evaluate(
+      (box, leave) =>
+        new Promise((ok) =>
+          requestAnimationFrame(() => {
+            const observer = new ResizeObserver(() => {
+              observer.disconnect();
+              ok([...box.querySelectorAll(".day")].map((e) => [e.innerText.slice(0, 20), Math.round(e.getBoundingClientRect().top - box.getBoundingClientRect().top)]).find(([, top]) => top > 90));
+              if (leave) window.mounted.splice(0).forEach((view) => view.stop());
+            });
+            observer.observe(box);
+          }),
+        ),
+      leave,
+    );
+  const was = await seen(true);
   await show([[1024, 700]], {}, ["year"]);
   assert.deepEqual(await seen(), was);
 });
+
+/** Leaves a form and comes back, on a slow computer that draws late: the line that was there, where it was, and where it is, at once and at rest. */
+async function leave(form, start, after) {
+  return page.evaluate(
+    async ([form, part, start, after]) => {
+      const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      const box = document.querySelector("#there");
+      const sheet = { id: "there", part, form };
+      const mount = () => minna.get("form", form).mount(box, { sheet, w: 760, h: 640 });
+      const all = () => [...box.querySelectorAll(".row, .entry, .line, .words li, .day, article")];
+      const top = (e) => e.getBoundingClientRect().top - box.getBoundingClientRect().top;
+      const seen = () => all().filter((e) => top(e) < 600 && top(e) + e.offsetHeight > 0);
+      /** What one reads: what lies a third of the way down. */
+      const line = () => seen().find((e) => top(e) + e.getBoundingClientRect().height > 0.3 * 640);
+      /** Asks at the end of a frame, when all is in the place where it is painted. */
+      const painted = (ask) =>
+        new Promise((ok) =>
+          requestAnimationFrame(() => {
+            const observer = new ResizeObserver(() => (observer.disconnect(), ok(ask())));
+            observer.observe(box);
+          }),
+        );
+      box.view ??= mount();
+      while (!(await painted(line))) await wait(20);
+      if (start === "July") box.querySelector(".month[aria-label=July]").click();
+      else box.querySelector(".scroll").scrollBy({ top: start, behavior: after < 1000 ? "smooth" : "instant" });
+      await wait(after);
+      let was;
+      const go = () => {
+        const e = line();
+        if (!e) return; // not drawn yet
+        was = { text: e.textContent, top: top(e), seen: seen().length };
+        box.view.stop();
+        box.replaceChildren();
+        return true;
+      };
+      while (!(await painted(go)));
+      await wait(50);
+      box.view = mount();
+      const off = () => Math.round(Math.min(9999, ...all().filter((e) => e.textContent === was.text).map((e) => Math.abs(top(e) - was.top))));
+      // Nor may it be empty around it. One more or less may fit, since what is new is not filled in the middle of a scroll.
+      const [first, missing] = await painted(() => [off(), was.seen - seen().length]);
+      await wait(2500);
+      return { text: was.text.slice(0, 30), was: Math.round(was.top), first, missing, off: await painted(off) };
+    },
+    [form, PARTS[form], start, after],
+  );
+}
+for (const slow of [1, 6])
+  test(`whoever comes back sees the same line in the same place, ${slow} times slower`, async () => {
+    await start([1000, 1]);
+    if (slow > 1) await page.evaluate(() => {
+      const Real = IntersectionObserver;
+      window.IntersectionObserver = class extends Real {
+        constructor(tell, options) { super((all, eye) => setTimeout(() => tell(all, eye), 250), options); }
+      };
+    });
+    await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: slow });
+    const wrong = [];
+    for (const form of Object.keys(PARTS)) {
+      await page.evaluate(() => {
+        document.querySelector("#there")?.remove();
+        const box = document.createElement("section");
+        box.id = "there";
+        box.style.cssText = "position: fixed; z-index: 9; inset: 0 auto auto 0; width: 760px; height: 640px; background: var(--bg)";
+        document.body.append(box);
+      });
+      // At rest far down, in the middle of a scroll, near the end, and right after a jump.
+      for (const [start, after] of [[9000, 2000], [2500, 150], [1e6, 1500], ...(form === "year" ? [["July", 120], ["July", 2500]] : [])]) {
+        const seen = await leave(form, start, after);
+        if (seen.first > 3 || seen.off > 3 || seen.missing > 1) wrong.push(`${form} ${start} ${after}: ${JSON.stringify(seen)}`);
+      }
+      await page.evaluate(() => document.querySelector("#there").view.stop());
+    }
+    assert.deepEqual(wrong, []);
+    // And on a page, when one goes to another one.
+    await page.evaluate(() => (document.querySelector("#there").remove(), minna.go("part:diary")));
+    await page.waitForTimeout(1500); // the page before it has gone
+    await page.locator("section .month[aria-label=July]").click({ timeout: 30000 });
+    await page.waitForTimeout(2500);
+    const seen = () => page.locator("section .scroll:has(.day)").evaluate((box) => [...box.querySelectorAll(".day")].map((e) => [e.textContent, Math.round(e.getBoundingClientRect().top - box.getBoundingClientRect().top)]).find(([, top]) => top > 90));
+    const was = await seen();
+    await page.evaluate(() => minna.go("home"));
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => minna.go("part:diary"));
+    await page.waitForTimeout(2500);
+    assert.deepEqual(await seen(), was);
+    assert.deepEqual(errors, []);
+  });
 
 test("folders far down are fitted like the first one, at any height", async () => {
   await start();
@@ -617,7 +721,7 @@ test("what is far away is let go, and the place is kept", async () => {
     }
     assert.ok(most < few * 4 + 600, `${form}: ${few} elements at first and ${most} after scrolling`);
     await box.evaluate((e) => e.scrollTo({ top: 0, behavior: "instant" }));
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(1500); // at rest, also on a slow computer
     assert.deepEqual(await cut(), []);
   }
 });

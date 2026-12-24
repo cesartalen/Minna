@@ -6,7 +6,7 @@
   import { app, remember, zoom } from "../state.svelte.ts";
   import type { Note, Sheet } from "../types.ts";
   import { date, today } from "../ui.ts";
-  import { folderOf, lift, notesOf, picked, placed } from "./about.ts";
+  import { folderOf, ids, lift, notesOf, picked, placed } from "./about.ts";
   import Brief from "./Brief.svelte";
   import Empty from "./Empty.svelte";
   import { level } from "./fit.ts";
@@ -73,9 +73,9 @@
           {#if name}<h2>{name}</h2>{/if}
           <div role="list" aria-label={name || part?.title}>
           {#each pieces(list, 50) as some, i}
-            <Later height={some.length * 62} now={(!g && !i) || some.includes(first!)}>
+            <Later of={ids(some)} height={some.length * 62} now={(!g && !i) || some.includes(first!)}>
               {#each some as n, j (n.id)}
-                <div role="listitem" {...place(list, i * 50 + j)}><button class="row" data-note={n.id} aria-current={(reads && n === read) || undefined} onclick={() => show(n)}>{@render inside(n)}</button></div>
+                <div role="listitem" {...place(n.id, list, i * 50 + j)}><button class="row" data-note={n.id} aria-current={(reads && n === read) || undefined} onclick={() => show(n)}>{@render inside(n)}</button></div>
               {/each}
             </Later>
           {/each}
