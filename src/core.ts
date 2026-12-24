@@ -178,7 +178,7 @@ export interface Look { path: string; notes: number; /** Counting stops at 20,00
 /** Every changing call resolves with the `seq` of its event. */
 export interface Done { seq: number }
 export type Saved =
-  /** `change`: give it to `undo`. It stays the same for all saves of one sitting. "" when the text was already the same. */
+  /** `change`: give it to `undo`. The same as `on` when it went on with that. "" when the text was already the same. */
   | (Done & { ok: true; id: NoteId; head: number; change: string })
   /** Somebody else was first. Nothing was written. `text` is what the note is now (null: it was removed), also in the history,
    *  and the text you sent is in `unsaved`. Merge, then write again with this `head`. If it was removed: `create`. */
@@ -341,7 +341,9 @@ export interface Core {
 
   /** The whole text. Same text: ok and no new version. All saves of one sitting become one version. Also for `.minna/data/`,
    *  where a missing file is made when `base` is 0. Errors: missing, busy, readonly, full, big (4 MB). */
-  write(id: NoteId, base: number, text: string): Promise<Saved>;
+  /** `on`: the change this may go on with, so that both are undone as one. Only the note's last change, and at most ten minutes of
+   *  writing. Give it only while nothing else has been done since. Otherwise it is a change of its own. */
+  write(id: NoteId, base: number, text: string, on?: string): Promise<Saved>;
   /** The name comes from the first line, with " 2" and so on if taken. The core adds `date:` unless the name begins with one. */
   create(folder: string, text: string): Promise<Saved>;
   /** To another name or folder, which is made if needed. References in other notes, the index and parts follow, all as one change.
@@ -461,7 +463,7 @@ const tauri: Core = {
   gather: (about) => call("gather", { about }),
   search: (query) => call("search", { query }),
   related: (text, count, except) => call("related", { text, count, except }),
-  write: (id, base, text) => change("write", { id, base, text }),
+  write: (id, base, text, on) => change("write", { id, base, text, on }),
   create: (folder, text) => change("create", { folder, text }),
   rename: (id, to) => change("rename", { id, to }),
   remove: (id, base) => change("remove", { id, base }),

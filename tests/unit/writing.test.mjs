@@ -25,16 +25,16 @@ const boiler = "The house/Boiler service";
 const inFolder = async (id = boiler) => (await core.read([id]))[0]?.text;
 const kept = () => [...box.keys()].filter((k) => k.startsWith("minna writing"));
 /** A field without a page: it shows what it is told, and types when asked. */
-const field = (w) => {
+const field = (w, editing = true) => {
   let text = w.text;
-  const f = { text: () => text, composing: () => false, arriving: () => undefined, editing: () => false, outside: (t) => void (text = t), type: (t) => ((text = t), w.typed(f)) };
+  const f = { text: () => text, composing: () => false, arriving: () => undefined, editing: () => editing, outside: (t) => void (text = t), type: (t) => ((text = t), w.typed(f)) };
   w.enter(f);
   return f;
 };
-const opened = async (id) => {
+const opened = async (id, editing) => {
   const w = writing(id);
   await until(() => w.text !== undefined, "not read");
-  return [w, field(w)];
+  return [w, field(w, editing)];
 };
 /** Something else for one call of the core, as many times as asked. */
 const instead = (name, run, times = 1) => {
@@ -228,7 +228,7 @@ test("a paragraph that waits for an answer: remembered after a rename, and the r
 });
 
 test("a clean note that is removed is just gone", async () => {
-  const [w] = await opened("The kitchen/Sunday ragù");
+  const [w] = await opened("The kitchen/Sunday ragù", false);
   await notes.remove("The kitchen/Sunday ragù");
   assert.equal(w.gone, true);
   assert.equal(notes.get("The kitchen/Sunday ragù"), undefined);
