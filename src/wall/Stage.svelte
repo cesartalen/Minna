@@ -3,6 +3,7 @@
   import Icon from "../Icon.svelte";
   import { drag, pull, target, type Drop, type Held } from "../page/drag.svelte.ts";
   import Empty from "../page/Empty.svelte";
+  import { arrive, stands } from "../page/glide.ts";
   import { besideWidth, flash, opened } from "../page/open.svelte.ts";
   import Sheet from "../page/Sheet.svelte";
   import { belonging, formOf, head, itself, least, nameOf, sizeOf } from "../page/sheets.ts";
@@ -25,6 +26,7 @@
   const room = $derived<[number, number]>([open.beside && !open.wide ? W - besideWidth(W) : W, H - 52]);
   const all = $derived(leaves(page.root));
   const byId = $derived(new Map(all.map((l) => [l.id, l])));
+  arrive(untrack(() => [...byId.keys()]));
 
   /** The next press begins the frame of a place. */
   let placing = $state(false);
@@ -594,6 +596,7 @@
   {onfocusin}
   onfocusout={settle}
   {@attach look.wheel}
+  {@attach stands}
   {@attach target(over)}
 >
   {#if W && !page.root && !base.areas.length && !drag.held}<div class="empty"><Empty {page} /></div>{/if}

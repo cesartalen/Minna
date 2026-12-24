@@ -7,6 +7,7 @@
   import Borders from "./Borders.svelte";
   import { drag, target, type Drop, type Held } from "./drag.svelte.ts";
   import Empty from "./Empty.svelte";
+  import { arrive, stands } from "./glide.ts";
   import { besideWidth, calm, focus, frame, narrow, opened, set, stage, undoing } from "./open.svelte.ts";
   import Sheet from "./Sheet.svelte";
   import { belonging, head, itself, least, nameOf, sizeOf } from "./sheets.ts";
@@ -15,6 +16,7 @@
   import type { Laid, Rect, Spot } from "./tree.ts";
 
   let { page }: { page: Page } = $props();
+  arrive(untrack(() => tree.leaves(page.root)).map((l) => l.id));
   let W = $state(0);
   let H = $state(0);
   let box = $state<HTMLElement>();
@@ -229,6 +231,7 @@
       aria-label="The page"
       bind:this={box}
       {@attach room}
+      {@attach stands}
       onscroll={() => (slide = Math.round(box!.scrollLeft / Math.max(1, W)))}
       onscrollcapture={(e) => e.target !== box && scrolled.set(e.target as Element, (e.target as Element).scrollTop)}
       {onfocusin}

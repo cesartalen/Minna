@@ -5,6 +5,7 @@
 
 <script lang="ts">
   import { tick, untrack, type Snippet } from "svelte";
+  import { cubicOut } from "svelte/easing";
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
   import Slot from "../Slot.svelte";
@@ -16,6 +17,7 @@
   import { answer, bring, goBack, lits, whereIs, type Answer, type Went } from "./answers.ts";
   import { drag } from "./drag.svelte.ts";
   import Forms from "./Forms.svelte";
+  import { glide, was } from "./glide.ts";
   import { back, calm, close, closeNote, fill, keepNote, opened, show, stage } from "./open.svelte.ts";
   import { belonging, formOf, head, hueOf, itself, nameOf, pageName } from "./sheets.ts";
   import SheetMenu from "./SheetMenu.svelte";
@@ -59,7 +61,25 @@
   /** The page shows at once with its headings, and the sheets are filled in while they fade in. */
   let drawn = $state(false);
   const fillIn = () => soon(make);
-  const make = () => (drawn = true);
+  const make = () => {
+    drawn = true;
+    void tick().then(clear);
+  };
+  /** Where it lay in the layout before this one, and a picture of what was in it, until the form has found its sizes. */
+  const old = untrack(() => was.get(leaf.id));
+  const picture = old?.body as HTMLElement | undefined;
+  function clear() {
+    if (body?.querySelector(".wait")) return void requestAnimationFrame(clear);
+    if (old) picture!.remove();
+    else if (!calm.current) body?.animate({ opacity: [0, 1] }, 120);
+  }
+  function come(el: HTMLElement) {
+    if (!old) return;
+    body.before(picture!);
+    picture!.inert = true;
+    picture!.style.cssText += "position:absolute;top:var(--head)";
+    untrack(() => glide(el, old.at, at));
+  }
   // What is in sight comes first, and what is not is ready before anybody gets there.
   $effect(() => {
     if (drawn) return;
@@ -75,12 +95,14 @@
     }, 400);
     return () => clearTimeout(timer);
   });
-  /** Whoever comes back before it has faded away finds it as new, not as it was left. */
-  let visit = $state(0);
   let left = false;
-
-  /** Unlike Svelte's own `fade` it does not ask for the opacity now, which would lay out the whole page once more. */
-  const fade = (_: Element, duration: number) => ({ duration: calm.current ? 0 : duration, css: (t: number) => `opacity: ${t}` });
+  const home = app.page;
+  /** Pages change at once, and never show through each other. A note comes in from the side, as solid as it is. */
+  const pass = (_: Element, coming: boolean) => ({
+    duration: calm.current || (coming ? !beside : app.page !== home) ? 0 : 240,
+    easing: cubicOut,
+    css: (t: number) => (beside ? `translate: ${100 - 100 * t}%` : `opacity: ${t}`),
+  });
 
   let menu = $state(false);
   let pictures = $state(false);
@@ -193,15 +215,10 @@
   style:height="{at.h}px"
   style:z-index={at.z}
   onoutrostart={() => (left = true)}
-  onintrostart={() => {
-    if (left) {
-      visit++;
-      if (sheet.id === app.page) app.opened = sheet.id; // it was told to the one that has gone
-    }
-    left = false;
-  }}
-  in:fade={300}
-  out:fade={160}
+  onintrostart={() => (left = false)}
+  in:pass={true}
+  out:pass={false}
+  {@attach come}
 >
   <div class={["paper", { panel: strong, own: strong && hueOf(sheet) !== null, tint: !strong && hueOf(sheet) !== null }]} style:--h={hueOf(sheet)}>
     <header>
@@ -241,7 +258,7 @@
           <button class="tool keep" onclick={keepNote}>Keep it here</button>
           <button class="tool sq" aria-label={open.wide ? "Beside the page" : "Fill the page"} title={open.wide ? "Beside the page (F)" : "Fill the page (F)"} onclick={() => fill(leaf.id)}><Icon of="fill" /></button>
           <button class="tool sq" aria-label="Close this note" title="Close (Escape)" onclick={closeNote}><Icon of="close" /></button>
-        {:else if drawn}
+        {:else if drawn || old}
           {#if !tight && !filled && !(alone && page.layout === "tidy")}
             <button class="tool sq hov" aria-label="Fill the page" title="Fill the page (F)" onclick={() => fill(leaf.id)}><Icon of="fill" /></button>
           {/if}
@@ -262,7 +279,7 @@
       </div>
     </header>
     <div class="body" bind:this={body} hidden={at.h <= head() + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} {@attach marks}>
-      {#if drawn}{#key `${sheet.id} ${visit}`}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
+      {#if drawn}{#key sheet.id}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
     </div>
   </div>
   {@render children?.()}
