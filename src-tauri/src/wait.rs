@@ -35,7 +35,7 @@ impl Owed {
         let start = Instant::now();
         let owed = lock(&self.0).map_or(Duration::ZERO, |until| until.duration_since(start));
         loop {
-            let most = match LEAVING.load(Ordering::Relaxed) {
+            let most = match is_leaving() {
                 true => HURRY,
                 false => PATIENCE,
             };
@@ -190,6 +190,10 @@ pub fn late() -> io::Error {
 /// Is there work on this file, or on any in this folder, that has not come back?
 pub fn is_late(path: &Path) -> bool {
     lock(&LATE).iter().any(|x| x.0.starts_with(path))
+}
+
+pub fn is_leaving() -> bool {
+    LEAVING.load(Ordering::Relaxed)
 }
 
 /// The window is closed: from now on nobody waits for long.

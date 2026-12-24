@@ -558,3 +558,39 @@ fn a_note_waits_no_longer_for_six_that_never_open_than_for_one() {
     }
     assert_eq!(edit::unsaved(&folder.reader().db).unwrap().len(), 6);
 }
+
+/// Ends as when the window is closed, just after something was typed and while something else hangs. Only for the test
+/// below, which starts it.
+#[test]
+fn a_process_that_is_closed() {
+    let Some(base) = std::env::var_os("MINNA_CLOSED") else {
+        return;
+    };
+    let bench = std::mem::ManuallyDrop::new(Bench { base: base.into() });
+    let page = Page::open(&bench);
+    let folder = page.app.folder().unwrap().unwrap();
+    // The first looks are over.
+    thread::sleep(Duration::from_secs(1));
+    let core = folder.core().unwrap();
+    let app = page.app.clone();
+    thread::spawn(move || app.typed(Some("a"), "typed", |c| c.write("a", 0, "typed")));
+    thread::sleep(Duration::from_millis(50));
+    page.app.end();
+    std::mem::forget(core);
+    std::process::exit(0);
+}
+
+#[test]
+fn what_was_typed_just_before_the_end_is_kept() {
+    let bench = Bench::new("closed");
+    bench.write("a.md", "a");
+    let done = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["commands::tests::a_process_that_is_closed", "--exact"])
+        .env("MINNA_CLOSED", &bench.base)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+    let core = bench.ready();
+    let kept = edit::unsaved(&core.db).unwrap();
+    assert_eq!((kept.len(), &*kept[0].text), (1, "typed"));
+}

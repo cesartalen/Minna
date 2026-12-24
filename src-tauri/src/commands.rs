@@ -260,7 +260,12 @@ impl App {
         let app = self.clone();
         let stopping = thread::spawn(move || app.stop());
         let start = Instant::now();
-        while !stopping.is_finished() && start.elapsed() < Duration::from_secs(3) {
+        let early = || {
+            folder
+                .as_ref()
+                .is_some_and(|f| f.early.load(Ordering::SeqCst) > 0)
+        };
+        while (early() || !stopping.is_finished()) && start.elapsed() < Duration::from_secs(3) {
             thread::sleep(Duration::from_millis(10));
         }
         if let Some(folder) = folder {
