@@ -557,18 +557,19 @@ fn with_date(text: &str, day: &str) -> String {
 
 /// Every note, from what is stored: nothing is read from the folder and no text is parsed.
 pub fn notes(db: &Connection) -> R<Vec<Note>> {
-    let names = Names::load(db)?;
     let mut query =
         db.prepare_cached("SELECT info,path,head,was FROM note WHERE gone=0 ORDER BY key")?;
     let mut rows = query.query([])?;
-    let mut all = vec![];
+    let mut all: Vec<(String, String, i64, Vec<String>)> = vec![];
     while let Some(row) = rows.next()? {
-        let (info, path, was): (String, String, String) = (row.get(0)?, row.get(1)?, row.get(3)?);
-        if !names::own(&path) {
-            all.push(fill(&info, &path, row.get(2)?, &was, &names)?);
-        }
+        let was = serde_json::from_str(row.get_ref(3)?.as_str().map_err(store::odd)?)?;
+        all.push((row.get(0)?, row.get(1)?, row.get(2)?, was));
     }
-    Ok(all)
+    let names = Names::of(all.iter().map(|(_, path, _, was)| (&**path, &**was)));
+    let notes = all.iter().filter(|(_, path, ..)| !names::own(path));
+    notes
+        .map(|(info, path, head, was)| fill(info, path, *head, was, &names))
+        .collect()
 }
 
 /// The texts in the order asked for, and the ids of those that have not been read yet.
@@ -624,12 +625,17 @@ pub fn questions(db: &Connection) -> R<Vec<Question>> {
 
 /// Texts that were typed but could not be saved, oldest first.
 pub fn unsaved(db: &Connection) -> R<Vec<Unsaved>> {
-    let names = Names::load(db)?;
     let mut query =
         db.prepare_cached("SELECT id,path,base IS NULL,content,at FROM unsaved ORDER BY id")?;
     let mut rows = query.query([])?;
     let mut all = vec![];
+    let mut names = None;
     while let Some(row) = rows.next()? {
+        // Most often there are none, and the names take a while.
+        let names = match &mut names {
+            Some(names) => names,
+            none => none.insert(Names::load(db)?),
+        };
         let path: String = row.get(1)?;
         let id = id(&path);
         let new: bool = row.get(2)?;

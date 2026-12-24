@@ -8,7 +8,7 @@ use crate::{
     repair,
     search::Words,
     store::{self, Core},
-    types::{By, CoreError, Phase, Problem, R, Repaired, Status, Text},
+    types::{By, CoreError, Note, Phase, Problem, R, Repaired, Status, Text},
     wait,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -42,6 +42,8 @@ pub struct Folder {
     /// How many are in `keep_early`. The program does not end before they are done.
     pub early: AtomicUsize,
     reader: Mutex<Reader>,
+    /// Made for `start` before the page asks for it, and the number of the last event by then.
+    pub ready: Mutex<Option<(u64, Vec<Note>)>>,
     status: Mutex<Status>,
     /// Nobody else opens the folder while this is locked.
     lock: Arc<File>,
@@ -76,6 +78,7 @@ impl Folder {
             core: Mutex::new(core),
             forgot: AtomicBool::new(false),
             early: AtomicUsize::new(0),
+            ready: Mutex::default(),
             reader: Mutex::new(Reader {
                 db,
                 words: Words::default(),
@@ -291,6 +294,9 @@ impl Watching {
                     faults = 0;
                     if !ready && self.folder.status().phase == Phase::Ready {
                         ready = true;
+                        if self.until_shown() {
+                            return;
+                        }
                         self.when_ready();
                     }
                     self.copy_now_and_then();
@@ -427,6 +433,20 @@ impl Watching {
             self.told = Instant::now();
             self.folder.set_status(status);
         }
+    }
+
+    /// What can wait leaves the computer to the page until its first frame is there. True: close.
+    fn until_shown(&mut self) -> bool {
+        let start = Instant::now();
+        while !self.folder.events.shown.load(Ordering::SeqCst)
+            && start.elapsed() < Duration::from_secs(3)
+        {
+            if self.closing() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        false
     }
 
     /// The first search should not have to wait for the list of words.

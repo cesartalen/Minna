@@ -619,7 +619,7 @@ impl Core {
         }
         let mut parts = None;
         if delta.names || parts_file {
-            let now = store::parts(&self.db)?;
+            let now = self.parts_now()?;
             if now != self.parts {
                 self.parts = now.clone();
                 parts = Some(now);
@@ -927,9 +927,8 @@ fn discard(path: &Path) -> io::Result<()> {
 // ---- for the reading side
 
 /// A note for the page, from what `info` holds.
-pub(crate) fn fill(info: &str, path: &str, head: i64, was: &str, names: &Names) -> R<Note> {
+pub(crate) fn fill(info: &str, path: &str, head: i64, was: &[String], names: &Names) -> R<Note> {
     let mut note: Note = serde_json::from_str(info)?;
-    let was: Vec<String> = serde_json::from_str(was)?;
     note.id = id(path).into();
     note.head = head;
     note.near = names.resolve_all(&note.near, &note.id);
@@ -944,9 +943,14 @@ fn one_note(db: &Connection, note: i64, names: &Names) -> R<Option<Note>> {
         .query_row([note], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .optional()?;
     match row {
-        Some((info, path, head, was)) if !names::own(&path) => {
-            fill(&info, &path, head, &was, names).map(Some)
-        }
+        Some((info, path, head, was)) if !names::own(&path) => fill(
+            &info,
+            &path,
+            head,
+            &serde_json::from_str::<Vec<_>>(&was)?,
+            names,
+        )
+        .map(Some),
         _ => Ok(None),
     }
 }

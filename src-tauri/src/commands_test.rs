@@ -14,6 +14,7 @@ impl Page {
         let app = Arc::new(app);
         let (page, heard) = channel();
         let start = app.start(page).unwrap();
+        app.events.shown.store(true, Ordering::SeqCst);
         (Page { app, heard }, start)
     }
     pub fn open(bench: &Bench) -> Page {
