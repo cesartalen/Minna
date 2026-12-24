@@ -44,7 +44,7 @@ const BLOCKS = [
   "over\n![photo](pictures/a.png)\nunder", "| ![photo](pictures/a.png) | x |\n|---|---|\n| y | ![photo](pictures/a.png) z |",
 ];
 const PASTES = ["plain å", "two\r\nlines", "old\rmac", "one para\n\nnext para", "---\nMeeting notes\n---\nBuy tea", "a\u200bb 👩‍👩‍👧", "C:\\_old\\.git", "x &amp; y", " spaced "];
-const TYPED = ["Q: a", "A: b", "a", "b", "word", "å", " ", " ", "x y", "*", "_", "`", "~", "[", "]", "|", "#", "&", "&amp;", "\\", "-", "- ", "1. ", ">", "<b>", "```", "---", "| b", "===", "+Shift", "\u200b", "👍🏽", "a\u030a", ":", "[x]: ", "[[Lena]]", "[x](https://a.se)"];
+const TYPED = ["Q: a", "A: b", "a", "b", "word", "å", " ", " ", "x y", "*", "_", "`", "~", "[", "]", "|", "#", "&", "&amp;", "\\", "-", "- ", "1. ", ">", "<b>", "```", "---", "| b", "===", "+Shift", "\u200b", "👍🏽", "a\u030a", ":", "[x]: ", "[[Lena]]", "[y](https://a.se)"];
 
 const none = (s) => s.replace(/\s+/g, "");
 // In code a picture is what is written.
@@ -353,7 +353,7 @@ async function round(seed, { page, cdp, errors }) {
       await press(key);
       now = await page.evaluate(() => R.state());
       if (now.problems.length) wrong(now.problems.join("\n"));
-      const [at, before] = [now.from, was.from];
+      const [at, before] = [now.from, was.chosen >= 0 ? [was.chosen, 0] : was.from]; // from a chosen picture it is one step
       const last = was.lines.length - 1;
       const single = String(was.from) === String(was.to) || was.chosen >= 0;
       const far = at && at[0] - before[0];
