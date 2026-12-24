@@ -68,6 +68,8 @@ export function evenTop(box: HTMLElement) {
 function lastLine(area: HTMLElement, edge: number, not: HTMLElement[]) {
   const near = edge - 260;
   const lines = linesIn(area, near, edge, not);
+  // A heading does not stand alone at the foot: it goes with the first line under it.
+  for (const e of find(area, "[data-heads]")) lines.push([e.getBoundingClientRect().top, e.getBoundingClientRect().bottom + 40]);
   let y = edge;
   while (y > near) {
     const cut = lines.filter(([top, bottom]) => top < y && bottom > (y < edge ? y + 1 : y - 6)); // nor one that touches the edge
