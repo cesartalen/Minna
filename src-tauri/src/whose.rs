@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Default)]
 pub struct Choice {
     pub id: String,
     /// The history that a new one begins as a copy of.
@@ -20,6 +21,16 @@ pub struct Choice {
     pub waiting: Option<PathBuf>,
     /// There is one that this folder does not get: the last one here, or that of its id, which this computer does not have.
     pub denied: bool,
+}
+
+impl Choice {
+    /// The history with this id, or a new one.
+    fn of(id: String) -> Choice {
+        Choice {
+            id,
+            ..Choice::default()
+        }
+    }
 }
 
 /// Which history belongs to this folder?
@@ -36,55 +47,63 @@ pub struct Choice {
 /// Nothing is taken from anybody. A folder that comes back finds its history by its id, and gets a copy if another has it.
 pub fn choose(data: &Path, root: &Path) -> R<Choice> {
     let dir = |id: &str| data.join("folders").join(id);
-    let choice = |id: String, from: Option<PathBuf>| Choice {
-        id,
-        from,
-        waiting: None,
-        denied: false,
-    };
     let mine = read_id(root)?;
     let last = last_here(data, root);
     let taken = mine
         .as_ref()
         .is_some_and(|id| elsewhere(&dir(id), root, id));
-    let known = mine.as_ref().filter(|id| begun(&dir(id)));
-    if let Some(id) = known
+
+    // The first case: the id says it.
+    if let Some(id) = &mine
         && !taken
+        && begun(&dir(id))
         && (last.contains(id) || holds(&dir(id), root)?.is_none_or(|h| h.half || h.known == 0))
     {
-        return Ok(choice(id.clone(), None));
+        return Ok(Choice::of(id.clone()));
     }
-    let mut denied = None;
-    for last in last.iter().filter(|last| mine.as_ref() != Some(*last)) {
-        if holds(&dir(last), root)?.is_some_and(|h| h.half) {
-            return Ok(match mine {
-                // Somebody who shares the folder has given it a new id, which must stay.
-                Some(id) if !taken && !dir(&id).exists() => choice(id, Some(dir(last))),
-                mine => Choice {
-                    waiting: mine.filter(|_| !taken).map(|id| dir(&id)),
-                    ..choice(last.clone(), None)
-                },
-            });
+
+    // Else a history from this path that fits.
+    let others: Vec<&String> = last.iter().filter(|l| mine.as_ref() != Some(l)).collect();
+    for last in &others {
+        if !holds(&dir(last), root)?.is_some_and(|h| h.half) {
+            continue;
         }
-        if denied.is_none() && begun(&dir(last)) {
-            denied = Some(dir(last));
-        }
+        return Ok(match mine.filter(|_| !taken) {
+            // Somebody who shares the folder has given it a new id, which must stay.
+            Some(id) if !dir(&id).exists() => Choice {
+                from: Some(dir(last)),
+                ..Choice::of(id)
+            },
+            mine => Choice {
+                waiting: mine.map(|id| dir(&id)),
+                ..Choice::of(last.to_string())
+            },
+        });
     }
+
+    // Else a new one, which begins with what there is to copy.
+    let copy = |from: Option<PathBuf>| Choice {
+        from,
+        ..Choice::of(new_id())
+    };
     Ok(match mine {
         Some(id) if taken => {
             let any = holds(&dir(&id), root)?.is_some_and(|h| h.any);
-            choice(new_id(), any.then(|| dir(&id)))
+            copy(any.then(|| dir(&id)))
         }
-        Some(id) if begun(&dir(&id)) => choice(new_id(), Some(dir(&id))),
+        Some(id) if begun(&dir(&id)) => copy(Some(dir(&id))),
         Some(id) => Choice {
             denied: !dir(&id).exists(),
-            ..choice(id, None)
+            ..Choice::of(id)
         },
-        None => Choice {
-            denied: denied.is_some(),
-            waiting: denied,
-            ..choice(new_id(), None)
-        },
+        None => {
+            let not_ours = others.iter().map(|l| dir(l)).find(|d| begun(d));
+            Choice {
+                denied: not_ours.is_some(),
+                waiting: not_ours,
+                ..copy(None)
+            }
+        }
     })
 }
 
