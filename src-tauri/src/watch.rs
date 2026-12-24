@@ -2,6 +2,7 @@
 
 use crate::{
     commands::Events,
+    files,
     look::{BATCH, is_away},
     names::{self, key},
     notes::{Author, Delta},
@@ -11,12 +12,13 @@ use crate::{
     types::{By, CoreError, Phase, Problem, R, Repaired, Status, Text},
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use std::{
     collections::HashSet,
+    fs::File,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, TryLockError,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
@@ -39,6 +41,8 @@ pub struct Folder {
     pub forgot: AtomicBool,
     reader: Mutex<Reader>,
     status: Mutex<Status>,
+    /// Nobody else opens the folder while this is locked.
+    lock: Arc<File>,
     pub events: Arc<Events>,
     wake: Sender<Wake>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -66,6 +70,7 @@ impl Folder {
             dir: core.dir.clone(),
             repaired: core.repaired,
             status: Mutex::new(count(&core, Phase::Names)),
+            lock: core.lock.clone(),
             core: Mutex::new(core),
             forgot: AtomicBool::new(false),
             reader: Mutex::new(Reader {
@@ -92,6 +97,34 @@ impl Folder {
         }
     }
 
+    /// The program ends, whatever still hangs. The next one must be able to open the folder.
+    pub fn let_go(&self) {
+        let _ = self.lock.unlock();
+    }
+
+    /// Keeps a text at once if somebody else is changing something and does not get done: the window may be closed before
+    /// it is our turn. Gives its row in `unsaved`. None: it is our turn.
+    pub fn keep_early(&self, id: Option<&str>, text: &str) -> R<Option<i64>> {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(300) {
+            if !matches!(self.core.try_lock(), Err(TryLockError::WouldBlock)) {
+                return Ok(None);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let db = &self.reader().db;
+        db.prepare_cached(
+            "INSERT INTO unsaved(path,base,content,at,stuck) VALUES(?1,iif(?2,x'',NULL),?3,?4,1)",
+        )?
+        .execute(params![
+            names::path(id.unwrap_or("new")),
+            id.is_some(),
+            text.as_bytes(),
+            store::clock()
+        ])?;
+        Ok(Some(db.last_insert_rowid()))
+    }
+
     /// As when the minute is over.
     #[cfg(test)]
     pub fn nudge(&self) {
@@ -115,6 +148,7 @@ impl Folder {
         };
         if self.forgot.swap(false, Ordering::SeqCst) {
             core.told.clear();
+            core.followed.clear();
         }
         Ok(core)
     }
@@ -249,6 +283,8 @@ impl Watching {
                     match again {
                         true => Duration::from_millis(250),
                         false if !self.compare.is_empty() => Duration::from_millis(500),
+                        // Nobody tells when a file that did not answer does.
+                        false if files::is_late(&self.folder.root) => Duration::from_secs(2),
                         // Some drives never tell. Listing the folder is quick.
                         false => Duration::from_secs(60),
                     }
@@ -291,7 +327,13 @@ impl Watching {
                 self.watcher = Some(watcher);
             }
         }
-        let back = folder.core()?.put_back()?;
+        let back = {
+            let mut core = folder.core()?;
+            if core.finish_late()? {
+                folder.tell(&mut core, By::App)?;
+            }
+            core.put_back()?
+        };
         if !back && self.held < 80 {
             // A note without its file must not look removed. After 20 seconds the others are looked at all the same.
             self.held += 1;

@@ -4,12 +4,17 @@ use crate::{
     format,
     names::{self, key},
     types::{Code, R, fail},
+    watch::lock,
 };
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -17,6 +22,159 @@ use std::{
 /// A larger text is listed but not read.
 pub const LIMIT: u64 = 4 << 20;
 pub const PICTURE_LIMIT: u64 = 10 << 20;
+
+// ---- files that never open
+
+/// How long anybody waits for one file. A virus scanner, or a drive that went, can keep an open from ever coming back.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// The same when the window has been closed and only has a few seconds left.
+const HURRY: Duration = Duration::from_secs(1);
+static LEAVING: AtomicBool = AtomicBool::new(false);
+/// Work on files that nobody waits for any more, and that has not come back. Until it has, everybody else who asks for the
+/// same file is refused at once, so nothing old can happen to it after something new.
+static LATE: Mutex<Vec<(PathBuf, Arc<AtomicU8>)>> = Mutex::new(vec![]);
+
+/// Asked just before the first change to a file. After a yes the work is done to its end, however long that takes. A no
+/// means that somebody has been told that nothing was changed.
+#[derive(Clone, Default)]
+pub struct Go(Arc<AtomicU8>);
+const WAITING: u8 = 0;
+const GONE_ON: u8 = 1;
+const GIVEN_UP: u8 = 2;
+
+impl Go {
+    pub fn on(&self) -> io::Result<()> {
+        match self.become_(GONE_ON) {
+            true => Ok(()),
+            false => Err(late()),
+        }
+    }
+    fn become_(&self, what: u8) -> bool {
+        let was = self
+            .0
+            .compare_exchange(WAITING, what, Ordering::SeqCst, Ordering::SeqCst);
+        was.map_or_else(|was| was == what, |_| true)
+    }
+}
+
+pub enum Work<T> {
+    Done(io::Result<T>),
+    /// It had begun to change files when nobody could wait any longer. What became of it comes here.
+    Late(Receiver<io::Result<T>>),
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+/// Threads that have nothing to do. A new one for every file would cost more than most of the work.
+static IDLE: Mutex<Vec<Sender<Job>>> = Mutex::new(vec![]);
+
+fn on_a_thread(mut job: Job) -> io::Result<()> {
+    let idle = lock(&IDLE).pop();
+    if let Some(idle) = idle {
+        match idle.send(job) {
+            Ok(()) => return Ok(()),
+            Err(back) => job = back.0,
+        }
+    }
+    let run = move || {
+        let (tell, told) = mpsc::channel();
+        loop {
+            job();
+            lock(&IDLE).push(tell.clone());
+            let Ok(next) = told.recv() else { return };
+            job = next;
+        }
+    };
+    let thread = thread::Builder::new().name("file".into()).spawn(run);
+    thread.map(|_| ())
+}
+
+/// Runs something on another thread, since a call to the system cannot be taken back, and waits only so long. For all that
+/// opens a file: to ask what is there, as `is_there` does, waits for nobody.
+pub fn work<T: Send + 'static>(
+    path: &Path,
+    run: impl FnOnce(&Go) -> io::Result<T> + Send + 'static,
+) -> Work<T> {
+    if is_late(path) {
+        return Work::Done(Err(late()));
+    }
+    let go = Go::default();
+    let (tell, told) = mpsc::channel();
+    let theirs = go.clone();
+    let job = move || {
+        let run = std::panic::AssertUnwindSafe(|| run(&theirs));
+        let result = std::panic::catch_unwind(run);
+        // Both at once: whoever sees that it is over also gets the answer.
+        let mut all = lock(&LATE);
+        all.retain(|x| !Arc::ptr_eq(&x.1, &theirs.0));
+        let _ = tell.send(result.unwrap_or_else(|_| Err(io::Error::other("panicked"))));
+    };
+    if let Err(e) = on_a_thread(Box::new(job)) {
+        return Work::Done(Err(e));
+    }
+    let mut result = wait(&told);
+    let given_up = result.is_none() && go.become_(GIVEN_UP);
+    if result.is_none() && !given_up {
+        // Between two moves, most likely. It is better to know.
+        result = wait(&told);
+    }
+    let mut all = lock(&LATE);
+    if let Some(result) = result.or_else(|| told.try_recv().ok()) {
+        return Work::Done(result);
+    }
+    all.push((path.into(), go.0));
+    match given_up {
+        true => Work::Done(Err(late())),
+        false => Work::Late(told),
+    }
+}
+
+/// `work` that nobody needs to hear of when it is late.
+pub fn timed<T: Send + 'static>(
+    path: &Path,
+    run: impl FnOnce(&Go) -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    match work(path, run) {
+        Work::Done(result) => result,
+        Work::Late(_) => Err(late()),
+    }
+}
+
+fn wait<T>(told: &Receiver<T>) -> Option<T> {
+    let start = Instant::now();
+    loop {
+        let most = match LEAVING.load(Ordering::Relaxed) {
+            true => HURRY,
+            false => PATIENCE,
+        };
+        let left = most.saturating_sub(start.elapsed());
+        let got = told.recv_timeout(left.min(Duration::from_millis(100)));
+        if got.is_ok() || left.is_zero() {
+            return got.ok();
+        }
+    }
+}
+
+pub fn late() -> io::Error {
+    let why = "the file does not answer, since another program or the drive holds it";
+    io::Error::new(io::ErrorKind::TimedOut, why)
+}
+
+/// Is there work on this file, or on any in this folder, that has not come back?
+pub fn is_late(path: &Path) -> bool {
+    lock(&LATE).iter().any(|x| x.0.starts_with(path))
+}
+
+/// The window is closed: from now on nobody waits for long.
+pub fn hurry() {
+    LEAVING.store(true, Ordering::Relaxed);
+}
+
+/// Is there a file, or anything else?
+pub fn is_there(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+// ---- listing and reading
 
 /// Nanoseconds since 1970.
 pub fn nanos(time: SystemTime) -> i64 {
@@ -154,6 +312,11 @@ pub struct OnDisk {
 
 /// Time and size come from the open file: a listing can be old while somebody is writing.
 pub fn read(path: &Path) -> io::Result<OnDisk> {
+    let file = path.to_path_buf();
+    timed(path, move |_| read_now(&file))
+}
+
+fn read_now(path: &Path) -> io::Result<OnDisk> {
     let file = File::open(path)?;
     let meta = file.metadata()?;
     let mut bytes = Vec::with_capacity(meta.len().min(LIMIT) as usize);
@@ -506,6 +669,7 @@ pub fn swap(
     new: &Path,
     old: &Path,
     base: &[u8],
+    go: &Go,
     mut between: impl FnMut() -> io::Result<()>,
 ) -> io::Result<bool> {
     let Some(file) = still(to, base, true)? else {
@@ -515,6 +679,7 @@ pub fn swap(
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     system::carry_over(&file, to, new)?;
+    go.on()?;
     system::move_held(&file, to, old)?;
     between()?;
     let Err(error) = move_new(new, to) else {
@@ -524,7 +689,7 @@ pub fn swap(
     match system::move_held(&file, old, to) {
         Ok(()) => Err(error),
         // Somebody has made the file again.
-        Err(_) if fs::symlink_metadata(to).is_ok() => Ok(false),
+        Err(_) if is_there(to) => Ok(false),
         Err(e) => Err(e),
     }
 }
@@ -548,8 +713,8 @@ fn held(error: &io::Error) -> bool {
 }
 
 /// To the system's bin. The one place that knows the `trash` crate, which nobody maintains.
-pub fn bin(path: &Path) -> R<()> {
-    trash::delete(path).map_err(|e| fail(Code::Inside, format!("the bin: {e}")))
+pub fn bin(path: &Path) -> io::Result<()> {
+    trash::delete(path).map_err(|e| io::Error::other(format!("the bin: {e}")))
 }
 
 // ---- pictures
@@ -557,6 +722,13 @@ pub fn bin(path: &Path) -> R<()> {
 /// A picture in the folder as a data: address. None: missing, too big, not a picture, or outside the folder.
 /// `link` is as written in the note: from the note's folder, else from the top.
 pub fn picture(root: &Path, note: &str, link: &str) -> Option<String> {
+    let (top, note, link) = (root.to_path_buf(), note.to_string(), link.to_string());
+    // Not a path, but a name for the one thing that may never come back.
+    let name = root.join(format!("{note}|{link}"));
+    timed(&name, move |_| Ok(picture_now(&top, &note, &link))).ok()?
+}
+
+fn picture_now(root: &Path, note: &str, link: &str) -> Option<String> {
     let link = format::unescape(link.split(['?', '#']).next()?);
     let ending = key(link.rsplit_once('.')?.1);
     let kind = match &*ending {
@@ -749,8 +921,8 @@ mod tests {
         fs::write(&to, "old").unwrap();
         let (new, old) = (root.join("new"), root.join("old"));
         write_flushed(&new, b"new").unwrap();
-        assert!(!swap(&to, &new, &old, b"odd", || Ok(())).unwrap());
-        assert!(swap(&to, &new, &old, b"old", || Ok(())).unwrap());
+        assert!(!swap(&to, &new, &old, b"odd", &Go::default(), || Ok(())).unwrap());
+        assert!(swap(&to, &new, &old, b"old", &Go::default(), || Ok(())).unwrap());
         assert_eq!(
             (fs::read(&to).unwrap(), fs::read(&old).unwrap()),
             (b"new".into(), b"old".into())
@@ -778,8 +950,17 @@ mod tests {
         };
         let held = hold();
         let start = Instant::now();
-        let error =
-            patiently(|| swap(&at("a"), &at("new"), &at("old"), b"old", || Ok(()))).unwrap_err();
+        let error = patiently(|| {
+            swap(
+                &at("a"),
+                &at("new"),
+                &at("old"),
+                b"old",
+                &Go::default(),
+                || Ok(()),
+            )
+        })
+        .unwrap_err();
         assert_eq!(crate::types::CoreError::from(error).code, Code::Busy);
         assert!(start.elapsed() >= Duration::from_secs(2));
         assert_eq!(bench.read("a").unwrap(), "old");
@@ -790,7 +971,17 @@ mod tests {
             thread::sleep(Duration::from_millis(300));
             drop(held);
         });
-        patiently(|| swap(&at("a"), &at("new"), &at("old"), b"old", || Ok(()))).unwrap();
+        patiently(|| {
+            swap(
+                &at("a"),
+                &at("new"),
+                &at("old"),
+                b"old",
+                &Go::default(),
+                || Ok(()),
+            )
+        })
+        .unwrap();
         letting_go.join().unwrap();
         assert_eq!(bench.read("a").unwrap(), "new");
     }
@@ -825,7 +1016,17 @@ mod tests {
             drop(file);
             let before = run("icacls", &[&path]);
             write_flushed(&at("new"), b"new").unwrap();
-            assert!(swap(&at("a"), &at("new"), &at("old"), b"old", || Ok(())).unwrap());
+            assert!(
+                swap(
+                    &at("a"),
+                    &at("new"),
+                    &at("old"),
+                    b"old",
+                    &Go::default(),
+                    || Ok(())
+                )
+                .unwrap()
+            );
             assert_eq!(bench.read("a").unwrap(), "new");
             assert_eq!(run("icacls", &[&path]), before, "{more:?}");
             let meta = fs::metadata(at("a")).unwrap();
@@ -844,7 +1045,17 @@ mod tests {
         bench.write("a", "old");
         bench.write("new", "new");
         let theirs = || fs::write(at("a"), "theirs");
-        assert!(!swap(&at("a"), &at("new"), &at("old"), b"old", theirs).unwrap());
+        assert!(
+            !swap(
+                &at("a"),
+                &at("new"),
+                &at("old"),
+                b"old",
+                &Go::default(),
+                theirs
+            )
+            .unwrap()
+        );
         assert_eq!(bench.read("a").unwrap(), "theirs");
         assert_eq!(bench.read("old").unwrap(), "old");
         // When the second move cannot be made, the old file is back at once.
@@ -852,7 +1063,17 @@ mod tests {
         fs::remove_file(at("old")).unwrap();
         bench.write("new", "new");
         let gone = || fs::remove_file(at("new"));
-        assert!(swap(&at("a"), &at("new"), &at("old"), b"theirs", gone).is_err());
+        assert!(
+            swap(
+                &at("a"),
+                &at("new"),
+                &at("old"),
+                b"theirs",
+                &Go::default(),
+                gone
+            )
+            .is_err()
+        );
         assert_eq!(bench.read("a").unwrap(), "theirs");
     }
 

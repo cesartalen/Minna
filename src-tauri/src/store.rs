@@ -2,9 +2,9 @@
 //! The page's questions are answered over a second connection (`connect`), so they never wait for a save or a first reading.
 
 use crate::{
-    folder,
+    files, folder,
     names::{self, Names},
-    notes::Delta,
+    notes::{Delta, Late},
     repair, search,
     types::{Code, CoreError, LogEntry, Parts, Problem, R, Repaired, fail},
 };
@@ -13,7 +13,9 @@ use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -106,6 +108,10 @@ pub struct Core {
     pub(crate) refused: HashSet<String>,
     /// Rows in `unsaved` whose text the page itself sent and still has, by `names::key`.
     pub(crate) told: HashMap<String, i64>,
+    /// Saves that nobody could wait for, see there.
+    pub(crate) late: Vec<Late>,
+    /// Heads that came from such a save: note to the head the page still has and the one that is. They follow each other.
+    pub(crate) followed: HashMap<i64, (i64, i64)>,
     /// What `write_down_kept` last wrote: row, time and size.
     pub(crate) written_down: Option<Vec<(i64, i64, i64)>>,
     /// The names behind the references the page has been given.
@@ -117,7 +123,7 @@ pub struct Core {
     pub(crate) came_or_went: bool,
     #[cfg(test)]
     pub(crate) test: crate::notes::Test,
-    _lock: fs::File,
+    pub(crate) lock: Arc<fs::File>,
 }
 
 /// Milliseconds since 1970.
@@ -245,7 +251,12 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
     }
     let tmp = names::inside(&root, ".minna/tmp/x")?;
     fs::create_dir_all(tmp.parent().unwrap_or(&root)).map_err(away)?;
-    let (id, from) = choose(data, &root)?;
+    let Choice {
+        id,
+        from,
+        waiting,
+        denied,
+    } = choose(data, &root)?;
     let dir = data.join("folders").join(&id);
     fs::create_dir_all(&dir)?;
     let lock = fs::File::create(dir.join("lock"))?;
@@ -256,13 +267,22 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         copy(&from, &dir)?;
     }
     // Not before it has its history: a stop here must not leave it with an empty one.
-    if read_id(&root).as_ref() != Some(&id) {
+    if read_id(&root)?.as_ref() != Some(&id) {
         fs::write(id_file(&root), &id)?;
     }
     fs::write(dir.join("folder"), root.to_string_lossy().as_bytes())?;
-    let (db, repaired) = repair::open(&dir)?;
+    let (db, mut repaired) = repair::open(&dir)?;
+    if let Some(waiting) = waiting {
+        repair::bring_waiting(&waiting, &db)?;
+    }
+    if denied {
+        // The person is told that undo and reviews begin again.
+        repaired = Repaired::Empty;
+    }
     // Not before the database: a newer Minna's text must not be replaced.
-    if let Err(e) = folder::welcome(&root) {
+    let top = root.clone();
+    let welcome = files::timed(&root.join("AGENTS.md"), move |_| Ok(folder::welcome(&top)));
+    if let Err(e) = welcome.map_err(CoreError::from).flatten() {
         // The text for agents is no reason to keep somebody from their notes.
         eprintln!("the text for agents: {}", e.message);
     }
@@ -282,6 +302,8 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         missing: HashMap::new(),
         refused: HashSet::new(),
         told: HashMap::new(),
+        late: vec![],
+        followed: HashMap::new(),
         written_down: None,
         told_names: Names::default(),
         fresh_names: false,
@@ -289,7 +311,7 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         came_or_went: false,
         #[cfg(test)]
         test: Default::default(),
-        _lock: lock,
+        lock: Arc::new(lock),
     };
     core.reload()?;
     core.told_names = core.names.clone();
@@ -297,43 +319,85 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
     Ok(core)
 }
 
-/// Which history belongs to this folder? Gives its id, and the history that a new one begins as a copy of.
+struct Choice {
+    id: String,
+    /// The history that a new one begins as a copy of.
+    from: Option<PathBuf>,
+    /// Another history from this path. The texts that wait for the person there are offered here too.
+    waiting: Option<PathBuf>,
+    /// It is the last one, and this folder does not get it.
+    denied: bool,
+}
+
+/// Which history belongs to this folder?
 ///
-/// - The id in `.minna/id` says it, wherever the folder is: renamed, moved, emptied, or put back from a backup.
-/// - If another folder that is there has the same id, this is a copy: it gets its own id and a copy of the history, if it
-///   has any note from it.
+/// - The id in `.minna/id` says it, if this is where that history was last open, or if the folder holds half of its notes:
+///   it was renamed or moved. A folder with fewer has been given somebody else's `.minna`, or has changed a lot on the way.
+///   It gets its own id and a copy of the history.
+/// - If another folder that is there has the same id, one of them is a copy. This one goes on with the last history from its
+///   own path if it holds half of those notes. Otherwise it gets its own id, and a copy if it has any note from there.
 /// - Without an id, or with one that has no history here: the last history from this path, if the folder still holds half of
-///   its notes. Then `.minna` was removed. If it holds fewer it is a new folder in an old one's place, and begins empty.
+///   its notes. Then `.minna` was removed. If it holds fewer it is a new folder in an old one's place, and begins empty. The
+///   person is told so.
 ///
 /// Nothing is taken from anybody. A folder that comes back finds its history by its id, and gets a copy if another has it.
-fn choose(data: &Path, root: &Path) -> R<(String, Option<PathBuf>)> {
+fn choose(data: &Path, root: &Path) -> R<Choice> {
     let dir = |id: &str| data.join("folders").join(id);
-    let mine = read_id(root);
-    if let Some(id) = &mine
-        && elsewhere(&dir(id), root, id)
+    let choice = |id: String, from: Option<PathBuf>| Choice {
+        id,
+        from,
+        waiting: None,
+        denied: false,
+    };
+    let mine = read_id(root)?;
+    let last = last_here(data, root);
+    let taken = mine
+        .as_ref()
+        .is_some_and(|id| elsewhere(&dir(id), root, id));
+    let known = mine.as_ref().filter(|id| begun(&dir(id)));
+    if let Some(id) = known
+        && !taken
+        && (last.contains(id) || holds(&dir(id), root)?.is_none_or(|h| h.half || h.known == 0))
     {
-        let any = holds(&dir(id), root)?.is_some_and(|h| h.any);
-        return Ok((new_id(), any.then(|| dir(id))));
+        return Ok(choice(id.clone(), None));
     }
-    for last in last_here(data, root) {
-        if mine.as_ref() == Some(&last) || !holds(&dir(&last), root)?.is_some_and(|h| h.half) {
-            continue;
+    let mut denied = None;
+    for last in last.iter().filter(|last| mine.as_ref() != Some(*last)) {
+        if holds(&dir(last), root)?.is_some_and(|h| h.half) {
+            return Ok(match mine {
+                // Somebody who shares the folder has given it a new id, which must stay.
+                Some(id) if !taken && !dir(&id).exists() => choice(id, Some(dir(last))),
+                mine => Choice {
+                    waiting: mine.filter(|_| !taken).map(|id| dir(&id)),
+                    ..choice(last.clone(), None)
+                },
+            });
         }
-        return Ok(match mine {
-            Some(id) if begun(&dir(&id)) => (id, None),
-            // Somebody who shares the folder has given it a new id, which must stay.
-            Some(id) if !dir(&id).exists() => (id, Some(dir(&last))),
-            _ => (last, None),
-        });
+        if denied.is_none() && begun(&dir(last)) {
+            denied = Some(dir(last));
+        }
     }
-    Ok((mine.unwrap_or_else(new_id), None))
+    Ok(match mine {
+        Some(id) if taken => {
+            let any = holds(&dir(&id), root)?.is_some_and(|h| h.any);
+            choice(new_id(), any.then(|| dir(&id)))
+        }
+        Some(id) if begun(&dir(&id)) => choice(new_id(), Some(dir(&id))),
+        Some(id) => choice(id, None),
+        None => Choice {
+            denied: denied.is_some(),
+            waiting: denied,
+            ..choice(new_id(), None)
+        },
+    })
 }
 
 /// Is the folder that this history was last open for still there, in another place?
 fn elsewhere(dir: &Path, root: &Path, id: &str) -> bool {
     let other = fs::read_to_string(dir.join("folder")).ok();
     let other = other.and_then(|o| fs::canonicalize(o).ok());
-    other.is_some_and(|o| o != root && read_id(&o).as_deref() == Some(id))
+    // One that is there and does not answer may have it.
+    other.is_some_and(|o| o != root && read_id(&o).map_or(true, |i| i.as_deref() == Some(id)))
 }
 
 /// The ids this path has had, the last one first.
@@ -354,34 +418,41 @@ fn last_here(data: &Path, root: &Path) -> Vec<String> {
 }
 
 struct Holds {
-    /// At least one note, also of those that are gone.
-    any: bool,
-    /// At least half of those that are not.
+    /// Its notes, without those that are gone.
+    known: usize,
+    /// The folder has at least half of them.
     half: bool,
+    /// The folder has at least one note, also of those that are gone.
+    any: bool,
 }
 
 /// How much of a history is in this folder: files with the same path and size. None if it cannot be read.
 fn holds(dir: &Path, root: &Path) -> R<Option<Holds>> {
+    let files = files::list(root)?.files.into_iter();
+    let sizes: HashMap<String, u64> = files.map(|f| (names::key(&f.path), f.size)).collect();
     let count = |file: &Path| -> R<Holds> {
         let db = Connection::open(file)?;
         version(&db)?;
-        let mut query = db.prepare("SELECT path,length(content),gone FROM note")?;
+        let mut query = db.prepare("SELECT path,content,gone FROM note")?;
         let mut rows = query.query([])?;
         let (mut any, mut known, mut there) = (false, 0, 0);
         while let Some(row) = rows.next()? {
-            let (path, size, gone): (String, i64, bool) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            let (path, gone): (String, bool) = (row.get(0)?, row.get(2)?);
             if names::own(&path) {
                 continue;
             }
-            let file = names::inside(root, &path).and_then(|f| Ok(fs::metadata(f)?));
-            let same = file.is_ok_and(|m| m.len() as i64 == size);
+            let content = row.get_ref(1)?.as_bytes().map_err(odd)?;
+            let same = sizes
+                .get(&names::key(&path))
+                .is_some_and(|size| fits(content, *size as usize));
             any |= same;
             known += usize::from(!gone);
             there += usize::from(!gone && same);
         }
         Ok(Holds {
-            any,
+            known,
             half: known > 0 && there * 2 >= known,
+            any,
         })
     };
     for file in repair::both(dir) {
@@ -394,12 +465,20 @@ fn holds(dir: &Path, root: &Path) -> R<Option<Holds>> {
     Ok(None)
 }
 
-/// Has anything happened in this history that cannot be read from the folder again?
+/// Can a file of this size be this text? Also with other line ends, as when a program has changed them in the whole folder.
+fn fits(content: &[u8], size: usize) -> bool {
+    let lines = content.iter().filter(|b| **b == b'\n').count();
+    let returns = content.windows(2).filter(|w| w == b"\r\n").count();
+    let least = content.len() - returns;
+    size == content.len() || size == least || size == least + lines
+}
+
+/// Has anything happened in this history that cannot be read from the folder again? Texts that wait are for `Choice`.
 fn begun(dir: &Path) -> bool {
     let file = dir.join("minna.db");
     let ask = || {
         Connection::open(&file)?.query_row(
-            "SELECT EXISTS(SELECT 1 FROM log) OR EXISTS(SELECT 1 FROM unsaved) OR EXISTS(SELECT 1 FROM version
+            "SELECT EXISTS(SELECT 1 FROM log) OR EXISTS(SELECT 1 FROM version
                WHERE author IN ('user','undo') OR (author='outside' AND old_gone=0))",
             [],
             |r| r.get(0),
@@ -438,10 +517,16 @@ fn id_file(root: &Path) -> PathBuf {
 }
 
 /// The id of a folder, from `.minna/id`. It becomes part of a path, so only what we could have written counts.
-pub fn read_id(root: &Path) -> Option<String> {
-    let id = fs::read_to_string(id_file(root)).ok()?;
+/// Error `folder` if there is no answer, as from a drive that is on its way out.
+pub fn read_id(root: &Path) -> R<Option<String>> {
+    let id = match files::read(&id_file(root)) {
+        Err(e) if e.kind() == ErrorKind::TimedOut => {
+            return Err(fail(Code::Folder, "the folder does not answer"));
+        }
+        id => id.map_or(String::new(), |d| files::text(&d.bytes)),
+    };
     let id = id.trim();
-    is_id(id).then(|| id.to_lowercase())
+    Ok(is_id(id).then(|| id.to_lowercase()))
 }
 
 pub fn new_id() -> String {

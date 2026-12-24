@@ -6,9 +6,11 @@ use crate::{
     format,
     look::is_away,
     names::{self, Names, id, key},
-    notes::{Author, Outcome, Put, State, fill},
+    notes::{Author, Outcome, Put, State, fill, real_path},
     store::{self, Core, Row},
-    types::{Code, Note, Part, Problem, Question, R, Renamed, Saved, Text, Unsaved, fail},
+    types::{
+        Code, CoreError, Note, Part, Problem, Question, R, Renamed, Saved, Text, Unsaved, fail,
+    },
 };
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
@@ -66,6 +68,11 @@ impl Core {
         let path = names::path(id);
         let row = match self.known(id) {
             Ok(row) => row,
+            Err(e) if e.code == Code::Readonly => {
+                // It could be read when the person began to write.
+                self.hold(&path, Some(b""), text.as_bytes(), true)?;
+                return Err(e);
+            }
             Err(e) if e.code != Code::Missing => return Err(e),
             Err(e) => {
                 let gone = self.gone(&path)?.is_some();
@@ -91,6 +98,9 @@ impl Core {
         if content.len() as u64 > files::LIMIT {
             return Err(fail(Code::Big, "a note may be 4 MB").about(id));
         }
+        // The page's own text, which was on its way when it was told to try again.
+        let own = self.followed.get(&row.id) == Some(&(base, head));
+        let base = if own { head } else { base };
         if head != base || row.head == 0 {
             self.hold(&row.path, Some(&now.content), &content, true)?;
             return self.conflict(id, &row.path);
@@ -217,49 +227,20 @@ impl Core {
             .rsplit_once('/')
             .map_or(String::new(), |p| format!("{}/", p.0));
         let day = store::day(&self.db, self.now() / 1000)?;
-        let tmp = self.tmp(0, "new");
-        files::write_flushed(&tmp, bytes)?;
-        let result = self.place_picture(&tmp, &folder, &day, ending);
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        result.map_err(|e| e.about(note))
-    }
-
-    fn place_picture(&self, tmp: &Path, folder: &str, day: &str, ending: &str) -> R<String> {
-        for n in 1..10_000 {
-            let last = if n > 1 {
-                format!("-{n}")
-            } else {
-                String::new()
-            };
-            let path = self.real_path(&format!("{folder}pictures/{day}{last}.{ending}"))?;
-            // `pictures` may be a link to another place in the folder. Then it is not beside the note.
-            let link = match path.get(folder.len()..) {
-                Some(link)
-                    if key(&path).starts_with(&key(folder)) && link.matches('/').count() == 1 =>
-                {
-                    link
-                }
-                _ => {
-                    return Err(fail(
-                        Code::Name,
-                        "the folder for pictures is somewhere else",
-                    ));
-                }
-            };
-            let to = names::inside(&self.root, &path)?;
-            if to.exists() {
-                continue;
+        let (tmp, root, bytes) = (self.tmp(0, "new"), self.root.clone(), bytes.to_vec());
+        let placed = files::timed(&tmp.clone(), move |go| {
+            files::write_flushed(&tmp, &bytes)?;
+            go.on()?;
+            let result = place_picture(&root, &tmp, &folder, &day, ending);
+            if result.is_err() {
+                let _ = std::fs::remove_file(&tmp);
             }
-            match files::patiently(|| files::move_new(tmp, &to)) {
-                Ok(()) => return Ok(link.to_string()),
-                // Somebody else was first.
-                Err(_) if to.exists() => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Err(fail(Code::Taken, "too many pictures from one day"))
+            Ok(result)
+        });
+        placed
+            .map_err(CoreError::from)
+            .flatten()
+            .map_err(|e| e.about(note))
     }
 
     /// The person said no to a text that was kept.
@@ -382,7 +363,10 @@ impl Core {
             let to = match target {
                 Some(t) if t == old => new,
                 Some(t) if own && link.relative => t,
-                None if own && link.relative && names::full(&self.root, &link.to).exists() => {
+                None if own
+                    && link.relative
+                    && files::is_there(&names::full(&self.root, &link.to)) =>
+                {
                     &link.to
                 }
                 _ => continue,
@@ -433,6 +417,42 @@ impl Core {
         let saved = self.put(put)?;
         Ok(Some(matches!(saved, Outcome::Done(_))))
     }
+}
+
+fn place_picture(root: &Path, tmp: &Path, folder: &str, day: &str, ending: &str) -> R<String> {
+    for n in 1..10_000 {
+        let last = if n > 1 {
+            format!("-{n}")
+        } else {
+            String::new()
+        };
+        let path = real_path(root, &format!("{folder}pictures/{day}{last}.{ending}"))?;
+        // `pictures` may be a link to another place in the folder. Then it is not beside the note.
+        let link = match path.get(folder.len()..) {
+            Some(link)
+                if key(&path).starts_with(&key(folder)) && link.matches('/').count() == 1 =>
+            {
+                link
+            }
+            _ => {
+                return Err(fail(
+                    Code::Name,
+                    "the folder for pictures is somewhere else",
+                ));
+            }
+        };
+        let to = names::inside(root, &path)?;
+        if to.exists() {
+            continue;
+        }
+        match files::patiently(|| files::move_new(tmp, &to)) {
+            Ok(()) => return Ok(link.to_string()),
+            // Somebody else was first.
+            Err(_) if to.exists() => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(fail(Code::Taken, "too many pictures from one day"))
 }
 
 /// A reference in the way it was written: from the note's folder, a name alone, or a path from the top.

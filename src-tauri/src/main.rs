@@ -198,7 +198,7 @@ fn data_folder(identifier: &str) -> Option<PathBuf> {
 fn main() {
     let mut context = tauri::generate_context!();
     let data = data_folder(&context.config().identifier).expect("no place to keep data");
-    let Some(_only) = first(&data) else {
+    let Some(only) = first(&data) else {
         return;
     };
     let app = Arc::new(App::new(
@@ -290,6 +290,7 @@ fn main() {
                 // What was typed in the last second is saved first. The page answers with `closed`.
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
+                    files::hurry();
                     let _ = window.hide();
                     let _ = window.eval("dispatchEvent(new Event('closing'))");
                     thread::spawn(move || {
@@ -304,7 +305,8 @@ fn main() {
         .expect("Minna could not start")
         .run(move |_, event| {
             if let tauri::RunEvent::Exit = event {
-                app.stop();
+                app.end();
+                let _ = only.unlock();
             }
         });
 }

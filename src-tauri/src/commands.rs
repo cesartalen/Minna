@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{
     State, WebviewWindow,
@@ -251,6 +251,22 @@ impl App {
         });
     }
 
+    /// The end of the program. It waits for `stop`, but not for long, since a file may never answer. The system cannot end
+    /// a program that waits for one, so what the next start needs is let go by hand.
+    pub fn end(self: &Arc<App>) {
+        files::hurry();
+        let folder = self.now.try_lock().ok().and_then(|now| now.clone());
+        let app = self.clone();
+        let stopping = thread::spawn(move || app.stop());
+        let start = Instant::now();
+        while !stopping.is_finished() && start.elapsed() < Duration::from_secs(3) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        if let Some(folder) = folder {
+            folder.let_go();
+        }
+    }
+
     pub fn stop(&self) {
         if let Some(folder) = lock(&self.now).take() {
             folder.close();
@@ -270,6 +286,9 @@ impl App {
     fn change<T>(&self, run: impl FnOnce(&mut Core) -> R<(T, By)>) -> R<(T, u64)> {
         let folder = self.chosen()?;
         let mut core = folder.core()?;
+        if core.finish_late()? {
+            folder.tell(&mut core, By::App)?;
+        }
         let answer = run(&mut core);
         let by = answer.as_ref().map_or(By::Outside, |a| a.1);
         // Also after an error: what others had done may have been found on the way.
@@ -291,6 +310,24 @@ impl App {
             saved.seq = Some(seq);
         }
         Ok(saved)
+    }
+
+    /// `save` for what somebody has typed, see `keep_early`.
+    fn typed(
+        &self,
+        id: Option<&str>,
+        text: &str,
+        run: impl FnOnce(&mut Core) -> R<Saved>,
+    ) -> R<Saved> {
+        let early = self.chosen()?.keep_early(id, text)?;
+        self.save(|c| {
+            let saved = run(c);
+            if let Some(row) = early {
+                // `run` has kept it itself, if it has to be kept.
+                c.db.execute("DELETE FROM unsaved WHERE id=?", [row])?;
+            }
+            saved
+        })
     }
 
     /// For the wrapper around the app's own files in `main.rs`.
@@ -424,12 +461,12 @@ pub fn related(app: Now, text: String, count: usize, except: Option<String>) -> 
 
 #[tauri::command(async)]
 pub fn write(app: Now, id: String, base: i64, text: String) -> R<Saved> {
-    app.save(|c| c.write(&id, base, &text))
+    app.typed(Some(&id), &text, |c| c.write(&id, base, &text))
 }
 
 #[tauri::command(async)]
 pub fn create(app: Now, folder: String, text: String) -> R<Saved> {
-    app.save(|c| c.create(&folder, &text))
+    app.typed(None, &text, |c| c.create(&folder, &text))
 }
 
 #[tauri::command(async)]

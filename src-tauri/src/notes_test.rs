@@ -1,8 +1,11 @@
 use super::*;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU32, Ordering},
+};
 
 /// Things only tests set.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Test {
     /// Milliseconds since 1970, instead of the real clock.
     pub clock: Option<i64>,
@@ -10,13 +13,19 @@ pub struct Test {
     pub stop: u8,
     /// Another program does this just before step `out_at`. None: removes the file.
     pub out_at: u8,
-    pub out: Option<Option<&'static str>>,
+    pub out: Arc<Mutex<Option<Option<&'static str>>>>,
+    /// The disk takes its time before this step, until somebody lets go of the gate.
+    pub slow_at: u8,
+    pub gate: Arc<Mutex<()>>,
 }
 
 impl Test {
     pub fn step(&mut self, step: u8, root: &Path, path: &str) -> R<()> {
+        if self.slow_at == step {
+            drop(self.gate.lock());
+        }
         if self.out_at == step + 1
-            && let Some(out) = self.out.take()
+            && let Some(out) = self.out.lock().unwrap().take()
         {
             let full = root.join(path);
             let _ = match out {
@@ -307,7 +316,7 @@ fn crash((create, stop, out_at, out, after, again): Case) -> Vec<&'static str> {
     core.test = Test {
         stop,
         out_at,
-        out: (out_at > 0).then_some(out),
+        out: Arc::new(Mutex::new((out_at > 0).then_some(out))),
         ..Test::default()
     };
     let to = State {
@@ -316,7 +325,7 @@ fn crash((create, stop, out_at, out, after, again): Case) -> Vec<&'static str> {
         content: MINE.into(),
     };
     let _ = core.put(Put::new(note, base, &to, Author::User));
-    let acted = out_at > 0 && core.test.out.is_none();
+    let acted = out_at > 0 && core.test.out.lock().unwrap().is_none();
     drop(core);
 
     let ran = bench.read("n.md");
@@ -614,7 +623,10 @@ fn two_of_us_on_one_folder_do_not_mix_the_notes() {
     assert_eq!(bench.read("a.md").unwrap(), "text of a");
     drop(two);
     let mut two = store::open(&bench.base.join("data-2"), &bench.root()).unwrap();
-    assert!(there(&two.tmp(1, "new")), "only one's own are tidied away");
+    assert!(
+        is_there(&two.tmp(1, "new")),
+        "only one's own are tidied away"
+    );
     two.recover().unwrap();
     assert_eq!(bench.read("b.md").unwrap(), "text of b");
 }
@@ -707,6 +719,10 @@ fn lived_in(bench: &Bench) -> String {
     for name in ["a", "b", "c", "d"] {
         bench.write(&format!("{name}.md"), format!("text of {name}"));
     }
+    lived_in_as_it_is(bench)
+}
+
+fn lived_in_as_it_is(bench: &Bench) -> String {
     let mut core = bench.ready();
     core.set("a", "new text of a");
     store::log_append(&core.db, "cards", vec![serde_json::json!(1)]).unwrap();
@@ -714,16 +730,24 @@ fn lived_in(bench: &Bench) -> String {
     core.folder_id.clone()
 }
 
-/// All of a folder's history, or nothing of it.
+/// All of a folder's history, or nothing of it but the waiting text, which is offered with a word about the rest.
 fn has_lived(core: &Core) -> bool {
-    let texts = core.all_texts();
     let reviews = store::log_read(&core.db, "cards", 0).unwrap().len();
     let found = [
-        texts.contains(&b"text of a"[..]),
-        texts.contains(&b"typed"[..]),
-        reviews == 1,
+        core.db
+            .query_row(
+                "SELECT count(*) FROM version WHERE author='user'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+            > 0,
+        core.all_texts().contains(&b"typed"[..]),
+        reviews > 0,
     ];
-    assert!(found[0] == found[1] && found[1] == found[2], "{found:?}");
+    let told = core.repaired == crate::types::Repaired::Empty;
+    assert!(found[1] && found[0] == found[2], "{found:?}");
+    assert_eq!(told, !found[0]);
     found[0]
 }
 
@@ -842,6 +866,94 @@ fn an_id_from_somebody_who_shares_the_folder_stays() {
     let core = bench.ready();
     assert!(has_lived(&core));
     assert_eq!(core.folder_id, "0123456789abcdef");
+}
+
+fn waiting(core: &Core) -> Vec<String> {
+    let all = crate::edit::unsaved(&core.db).unwrap();
+    all.into_iter().map(|u| u.text).collect()
+}
+
+#[test]
+fn without_its_minna_a_folder_keeps_its_history_or_the_person_is_told() {
+    for changed in ["line ends", "one", "three"] {
+        let bench = Bench::new("no-minna");
+        for name in ["a", "b", "c", "d"] {
+            bench.write(&format!("{name}.md"), "one\ntwo\n");
+        }
+        lived_in_as_it_is(&bench);
+        bench.take_out(".minna");
+        let names = ["a", "b", "c", "d"];
+        let count = [4, 1, 3][["line ends", "one", "three"]
+            .iter()
+            .position(|c| *c == changed)
+            .unwrap()];
+        for name in &names[..count] {
+            let text = match changed {
+                "line ends" => bench
+                    .read(&format!("{name}.md"))
+                    .unwrap()
+                    .replace('\n', "\r\n"),
+                _ => "something else, written by somebody".into(),
+            };
+            bench.write(&format!("{name}.md"), text);
+        }
+        let core = bench.ready();
+        assert_eq!(has_lived(&core), changed != "three", "{changed}");
+        assert_eq!(waiting(&core), ["typed"], "{changed}");
+        drop(core);
+        let core = bench.ready();
+        assert_eq!(core.repaired, crate::types::Repaired::No, "told once");
+        assert_eq!(waiting(&core), ["typed"], "{changed}");
+    }
+}
+
+/// Used here and on another computer, which puts back the id from before the copy was made.
+#[test]
+fn a_folder_with_a_copys_id_goes_on_with_its_own_last_history() {
+    let bench = Bench::new("newest");
+    let old = lived_in(&bench);
+    let copy = bench.base.join("copy");
+    let away = bench.base.join("away");
+    fs::create_dir_all(copy.join(".minna")).unwrap();
+    for name in ["a.md", "b.md", "c.md", "d.md", ".minna/id"] {
+        fs::copy(bench.root().join(name), copy.join(name)).unwrap();
+    }
+    fs::rename(bench.root(), &away).unwrap();
+    assert_eq!(open_ready(&bench, &copy).folder_id, old);
+    fs::rename(&away, bench.root()).unwrap();
+    let core = bench.ready();
+    let id = core.folder_id.clone();
+    assert!(id != old && has_lived(&core));
+    for i in 0..5 {
+        store::log_append(&core.db, "cards", vec![serde_json::json!(i)]).unwrap();
+    }
+    drop(core);
+    bench.write(".minna/id", &old);
+    let core = bench.ready();
+    let reviews = |core: &Core| store::log_read(&core.db, "cards", 0).unwrap().len();
+    assert_eq!((reviews(&core), &core.folder_id), (6, &id));
+    let copy = open_ready(&bench, &copy);
+    assert_eq!((reviews(&copy), &copy.folder_id), (1, &old));
+}
+
+#[test]
+fn somebody_elses_minna_does_not_take_over_their_history() {
+    let bench = Bench::new("elses");
+    let id = lived_in(&bench);
+    let (away, other) = (bench.base.join("away"), bench.base.join("other"));
+    fs::create_dir_all(other.join(".minna")).unwrap();
+    fs::copy(bench.root().join(".minna/id"), other.join(".minna/id")).unwrap();
+    fs::write(other.join("mine.md"), "another note").unwrap();
+    fs::rename(bench.root(), &away).unwrap();
+    let core = open_ready(&bench, &other);
+    assert!(core.folder_id != id && has_lived(&core));
+    let list = crate::changes::changes(&core.db, 0, None).unwrap().list;
+    assert_eq!(list.len(), 1, "only what was changed there: {list:?}");
+    drop(core);
+    fs::rename(&away, bench.root()).unwrap();
+    let core = bench.ready();
+    assert!(core.folder_id == id && has_lived(&core));
+    assert!(!core.all_texts().contains(&b"another note"[..]));
 }
 
 /// Made by the program at 6b29285, the last one with version 1.
@@ -1018,7 +1130,7 @@ fn a_killed_process_loses_nothing() {
             while start.elapsed() < least
                 || (round % 4 != 0
                     && start.elapsed() < Duration::from_secs(5)
-                    && there(&bench.root().join("n.md")))
+                    && is_there(&bench.root().join("n.md")))
             {
                 thread::yield_now();
             }
@@ -1043,4 +1155,202 @@ fn a_killed_process_loses_nothing() {
         assert_eq!(left.count(), 0, "{round}");
     }
     println!("{rounds} rounds, {without} kills left no file");
+}
+
+/// A file that nobody else can open, neither with an answer nor with an error, for as long as this lives. Any program can
+/// make one by asking Windows to be told before others open the file, and then not answering when it is told.
+#[cfg(windows)]
+pub struct Stuck {
+    _file: fs::File,
+}
+
+#[cfg(windows)]
+impl Stuck {
+    pub fn new(path: &Path) -> Stuck {
+        use std::{
+            ffi::c_void,
+            os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+            ptr::null_mut,
+        };
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn DeviceIoControl(
+                file: *mut c_void,
+                code: u32,
+                input: *const c_void,
+                input_size: u32,
+                output: *mut c_void,
+                output_size: u32,
+                done: *mut u32,
+                overlapped: *mut c_void,
+            ) -> i32;
+        }
+        const OVERLAPPED: u32 = 0x4000_0000;
+        const REQUEST_BATCH_OPLOCK: u32 = 0x9_0008;
+        const PENDING: i32 = 997;
+        let mut how = fs::File::options();
+        let file = how.read(true).custom_flags(OVERLAPPED).open(path).unwrap();
+        // The system writes there when the file is closed, so it is never given back.
+        let overlapped = Box::leak(Box::new([0u64; 4])).as_mut_ptr().cast();
+        // SAFETY: the handle is open, nothing goes in or out, and `overlapped` is as large as asked for and lives for ever.
+        let done = unsafe {
+            DeviceIoControl(
+                file.as_raw_handle(),
+                REQUEST_BATCH_OPLOCK,
+                null_mut(),
+                0,
+                null_mut(),
+                0,
+                null_mut(),
+                overlapped,
+            )
+        };
+        let error = io::Error::last_os_error().raw_os_error();
+        assert_eq!((done, error), (0, Some(PENDING)), "nobody else has it open");
+        Stuck { _file: file }
+    }
+}
+
+// ---- a disk that answers when nobody waits any more
+
+/// A save of "typed first" that stands still before `step`, and the gate that holds it.
+fn slow<'a>(
+    core: &mut Core,
+    id: &str,
+    step: u8,
+    gate: &'a Mutex<()>,
+) -> std::sync::MutexGuard<'a, ()> {
+    let held = gate.lock().unwrap();
+    core.test.slow_at = step;
+    let answer = match core.files.contains_key(&key(&names::path(id))) {
+        true => core.write(id, core.head_of(id), "typed first"),
+        false => core.create("", id),
+    };
+    assert_eq!(answer.unwrap_err().code, Code::Busy);
+    core.test.slow_at = 0;
+    held
+}
+
+/// Lets go of it and waits until it is over.
+fn wake(core: &Core, id: &str, held: std::sync::MutexGuard<()>) {
+    drop(held);
+    let file = names::full(&core.root, &names::path(id));
+    while files::is_late(&file) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_save_that_wakes_up_late_never_writes_over_newer_text() {
+    for step in [2, 3, 4] {
+        let bench = Bench::new("wakes");
+        bench.write("n.md", "first");
+        bench.write("other.md", "other");
+        let mut core = bench.ready();
+        let gate = core.test.gate.clone();
+        let head = core.head_of("n");
+        let held = slow(&mut core, "n", step, &gate);
+        // Meanwhile: the note is refused at once and stays in the list, and others are saved.
+        let again = core.write("n", head, "typed first and then more");
+        assert_eq!(again.unwrap_err().code, Code::Busy, "{step}");
+        assert!(core.set("other", "changed").ok);
+        assert!(core.put_back().unwrap());
+        core.look_now().unwrap();
+        assert!(core.files.contains_key("n.md"), "{step}");
+        assert!(waiting(&core).contains(&"typed first and then more".into()));
+        wake(&core, "n", held);
+        // Before the two moves it has been called off. Between them it is carried through.
+        let on_disk = if step == 4 { "typed first" } else { "first" };
+        assert_eq!(bench.read("n.md").unwrap(), on_disk, "{step}");
+        assert_eq!(core.finish_late().unwrap(), step == 4);
+        assert_eq!(core.text("n"), on_disk);
+        assert_eq!(waiting(&core), ["typed first and then more"], "{step}");
+        // The page has the head from before.
+        assert!(core.write("n", head, "typed last").unwrap().ok, "{step}");
+        assert_eq!(bench.read("n.md").unwrap(), "typed last");
+        assert_eq!(waiting(&core), [""; 0]);
+        core.look_now().unwrap();
+        assert!(!core.authors(core.note("n")).contains(&"outside".into()));
+        core.check_all();
+    }
+}
+
+#[test]
+fn a_late_save_meets_what_another_program_has_written() {
+    let bench = Bench::new("late-theirs");
+    bench.write("n.md", "first");
+    let mut core = bench.ready();
+    let gate = core.test.gate.clone();
+    let held = slow(&mut core, "n", 4, &gate);
+    bench.write("n.md", "theirs");
+    wake(&core, "n", held);
+    core.finish_late().unwrap();
+    assert_eq!(bench.read("n.md").unwrap(), "theirs");
+    assert_eq!(core.text("n"), "theirs");
+    assert_eq!(waiting(&core), ["typed first"]);
+    core.check_all();
+}
+
+#[test]
+fn a_program_that_ends_while_a_save_hangs_loses_nothing() {
+    for (step, newer) in [(3, false), (4, false), (4, true)] {
+        let bench = Bench::new("late-end");
+        bench.write("n.md", "first");
+        let mut core = bench.ready();
+        let gate = core.test.gate.clone();
+        let held = slow(&mut core, "n", step, &gate);
+        if newer {
+            let head = core.head_of("n");
+            core.write("n", head, "typed last").unwrap_err();
+        }
+        // The next start finds the disk as the save has left it.
+        wake(&core, "n", held);
+        drop(core);
+        let mut core = bench.ready();
+        let texts = core.all_texts();
+        for text in ["first", "typed first", "typed last"] {
+            let has = texts.contains(text.as_bytes());
+            assert!(has || (text == "typed last" && !newer), "{step}: {text}");
+        }
+        assert_eq!(bench.read("n.md").unwrap(), "typed first");
+        core.check_all();
+    }
+}
+
+#[test]
+fn a_new_note_that_comes_late_is_there_once() {
+    let bench = Bench::new("late-new");
+    let mut core = bench.ready();
+    let gate = core.test.gate.clone();
+    let held = slow(&mut core, "A new one", 3, &gate);
+    wake(&core, "A new one", held);
+    assert!(!core.finish_late().unwrap());
+    assert_eq!(bench.read("A new one.md"), None, "called off");
+    assert_eq!(waiting(&core).len(), 1);
+    assert!(core.create("", "A new one").unwrap().ok);
+    assert_eq!(waiting(&core), [""; 0]);
+    core.check_all();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_note_is_not_removed_or_renamed_after_the_person_was_told_that_it_failed() {
+    let bench = Bench::new("late-remove");
+    bench.write("a.md", "a");
+    bench.write("b.md", "b");
+    let mut core = bench.ready();
+    let stuck = ["a.md", "b.md"].map(|name| Stuck::new(&bench.root().join(name)));
+    let (a, b) = (core.remove("a", core.head_of("a")), core.rename("b", "c"));
+    assert_eq!(a.unwrap_err().code, Code::Busy);
+    assert_eq!(b.unwrap_err().code, Code::Busy);
+    drop(stuck);
+    while files::is_late(&core.root) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    core.look_now().unwrap();
+    assert_eq!(
+        (bench.read("a.md"), bench.read("b.md")),
+        (Some("a".into()), Some("b".into()))
+    );
+    core.check_all();
 }

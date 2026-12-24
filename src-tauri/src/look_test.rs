@@ -115,7 +115,10 @@ fn removing_our_own_folder_does_not_remove_the_notes() {
     fs::rename(bench.root().join(".minna"), bench.base.join("minna-out")).unwrap();
     core.look_now().unwrap();
     assert!(core.set("a", "b").ok);
-    assert_eq!(store::read_id(&bench.root()), Some(core.folder_id.clone()));
+    assert_eq!(
+        store::read_id(&bench.root()).unwrap(),
+        Some(core.folder_id.clone())
+    );
     core.check_all();
 }
 

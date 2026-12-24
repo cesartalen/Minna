@@ -203,6 +203,15 @@ pub fn write_down(dir: &Path, db: &Connection) -> R<()> {
     Ok(())
 }
 
+/// The texts that wait in another folder's history, which keeps them.
+pub fn bring_waiting(from: &Path, db: &Connection) -> R<()> {
+    // The last one may not be written down yet. If that cannot be done, those that are will do.
+    let _ = Connection::open(from.join("minna.db"))
+        .map_err(CoreError::from)
+        .and_then(|old| write_down(from, &old));
+    bring_kept(from, db)
+}
+
 /// Those that the database in `dir` does not have any more.
 fn bring_kept(dir: &Path, db: &Connection) -> R<()> {
     for entry in fs::read_dir(dir.join("kept"))

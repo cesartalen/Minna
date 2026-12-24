@@ -1,7 +1,7 @@
 use super::*;
 use crate::notes::tests::Bench;
 use serde_json::json;
-use std::{collections::BTreeSet, sync::mpsc, time::Instant};
+use std::{collections::BTreeSet, sync::mpsc};
 
 /// A page that writes down what it hears.
 pub struct Page {
@@ -399,4 +399,125 @@ fn only_a_folder_that_was_chosen_is_opened() {
         );
         assert!(body.contains("app.is_chosen(&path)?;"), "{name}");
     }
+}
+
+// ---- a file that never opens
+
+/// Runs it on a thread of its own, since it may never come back.
+#[cfg(windows)]
+fn answer<T: Send + 'static>(
+    page: &Page,
+    run: impl FnOnce(&App) -> T + Send + 'static,
+) -> impl FnOnce() -> T {
+    let (tell, told) = mpsc::channel();
+    let app = page.app.clone();
+    thread::spawn(move || tell.send(run(&app)));
+    move || {
+        told.recv_timeout(Duration::from_secs(20))
+            .expect("no answer in 20 seconds")
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_that_never_opens_stops_only_its_own_note() {
+    let bench = Bench::new("never-opens");
+    bench.write("a.md", "a");
+    bench.write("b.md", "b");
+    let page = Page::open(&bench);
+    let folder = page.app.folder().unwrap().unwrap();
+    let head = |id: &str| folder.core().unwrap().head_of(id);
+    let (a, b) = (head("a"), head("b"));
+    let stuck = crate::notes::tests::Stuck::new(&bench.root().join("a.md"));
+    let write = |id: &'static str, base: i64, text: &'static str| {
+        answer(&page, move |app| {
+            app.typed(Some(id), text, |c| c.write(id, base, text))
+        })
+    };
+    let first = write("a", a, "typed in a");
+    thread::sleep(Duration::from_millis(300));
+    let other = write("b", b, "typed in b");
+    let found = answer(&page, |app| {
+        app.ask(|_, r| search::search(&r.db, &mut r.words, "b"))
+    });
+    let start = Instant::now();
+    assert_eq!(found().unwrap().hits.len(), 1);
+    assert!(start.elapsed() < Duration::from_secs(2), "search waits");
+    assert_eq!(first().unwrap_err().code, Code::Busy);
+    assert!(other().unwrap().ok);
+    // The same note again: at once, and the newer text is the one that is kept.
+    let start = Instant::now();
+    let again = write("a", a, "typed in a, and more")();
+    assert_eq!(again.unwrap_err().code, Code::Busy);
+    assert!(start.elapsed() < Duration::from_secs(2), "waits again");
+    let kept = edit::unsaved(&folder.reader().db).unwrap();
+    let kept: Vec<_> = kept.iter().map(|u| &*u.text).collect();
+    assert_eq!(kept, ["typed in a, and more"]);
+
+    drop(stuck);
+    let end = Instant::now() + Duration::from_secs(20);
+    while !write("a", a, "typed last")().is_ok_and(|s| s.ok) {
+        assert!(Instant::now() < end, "never saved");
+        thread::sleep(Duration::from_millis(20));
+    }
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(bench.read("a.md").unwrap(), "typed last");
+    assert_eq!(bench.read("b.md").unwrap(), "typed in b");
+    let core = folder.core().unwrap();
+    assert_eq!(core.authors(core.note("a")), ["user", "found"]);
+    assert_eq!(edit::unsaved(&core.db).unwrap().len(), 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn the_first_reading_goes_on_past_a_file_that_never_opens() {
+    let bench = Bench::new("never-read");
+    bench.write("a.md", "a");
+    bench.write("b.md", "b");
+    let (page, _) = Page::new(App::new(bench.data(), false));
+    let stuck = crate::notes::tests::Stuck::new(&bench.root().join("a.md"));
+    page.app.open(&bench.root()).unwrap();
+    let folder = page.app.folder().unwrap().unwrap();
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(Instant::now() < end, "never: {what}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait("ready", &|| folder.status().phase == Phase::Ready);
+    assert_eq!(folder.core().unwrap().text("b"), "b");
+    drop(stuck);
+    wait("read", &|| {
+        let core = folder.core().unwrap();
+        core.head_of("a") > 0 && core.text("a") == "a"
+    });
+    let core = folder.core().unwrap();
+    assert_eq!(core.authors(core.note("a")), ["found"]);
+}
+
+#[test]
+fn a_text_that_has_to_wait_for_its_turn_is_kept_at_once() {
+    let bench = Bench::new("early");
+    bench.write("a.md", "a");
+    let page = Page::open(&bench);
+    let folder = page.app.folder().unwrap().unwrap();
+    let kept = || edit::unsaved(&folder.reader().db).unwrap();
+    let core = folder.core().unwrap();
+    let base = core.head_of("a");
+    thread::scope(|s| {
+        let app = &page.app;
+        let write = s.spawn(move || app.typed(Some("a"), "typed", |c| c.write("a", base, "typed")));
+        let create = s.spawn(move || app.typed(None, "new", |c| c.create("", "new")));
+        thread::sleep(Duration::from_secs(1));
+        let mut now: Vec<_> = kept().into_iter().map(|u| (u.id, u.text)).collect();
+        now.sort();
+        assert_eq!(
+            now,
+            [(None, "new".into()), (Some("a".into()), "typed".into())]
+        );
+        drop(core);
+        assert!(write.join().unwrap().unwrap().ok && create.join().unwrap().unwrap().ok);
+    });
+    assert_eq!(kept(), []);
 }

@@ -1,7 +1,7 @@
 //! Notes and their versions: recording, saving, recovery. What the page asks for is in `edit.rs`, what others do in `look.rs`.
 
 use crate::{
-    files::{self, OnDisk},
+    files::{self, OnDisk, Work, is_there},
     format,
     names::{self, Names, id, key},
     repair, search,
@@ -13,6 +13,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
+    sync::mpsc::{Receiver, TryRecvError},
     time::Duration,
 };
 
@@ -124,6 +125,15 @@ struct Pending {
     undoes: Option<i64>,
 }
 
+/// A save that had begun to change files when nobody could wait for it any longer. The caller has been told `busy`.
+pub struct Late {
+    save: Pending,
+    told: Receiver<io::Result<Written>>,
+}
+
+/// False: somebody else has written there. And the time and size of the new file.
+type Written = (bool, Mark);
+
 /// What a stop in the middle of a save has left in `.minna/tmp`.
 struct Left {
     new: PathBuf,
@@ -186,14 +196,14 @@ impl Core {
     /// Is the folder there, and still ours? An unplugged drive, or another folder in its place, must not look like
     /// "everything was removed".
     pub fn here(&self) -> R<()> {
-        match store::read_id(&self.root) {
+        match store::read_id(&self.root)? {
             Some(id) if id == self.folder_id => return Ok(()),
             Some(_) => return Err(fail(Code::Folder, "another folder is in its place")),
             None => {}
         }
-        let some = |row: &Row| names::full(&self.root, &row.path).exists();
-        let known = self.files.values().filter(|r| !names::own(&r.path));
-        if !self.root.is_dir() || (self.files.len() > 1 && !known.take(200).any(some)) {
+        let listing = files::list(&self.root)?;
+        let ours = |path: &str| !names::own(path) && self.files.contains_key(&key(path));
+        if self.files.len() > 1 && !listing.files.iter().any(|e| ours(&e.path)) {
             return Err(fail(Code::Folder, "the folder is away"));
         }
         // Somebody removed `.minna`, but the notes are there.
@@ -765,19 +775,28 @@ impl Core {
 
     fn put_away(&mut self, note: i64, live: &State, put: Put) -> R<Outcome> {
         let full = names::inside(&self.root, &live.path)?;
-        // What somebody writes just now must not go to the bin with it.
-        let still = files::patiently(|| files::still(&full, &live.content, false))?;
-        if still.is_none() {
-            self.look_at(&live.path)?;
-            return Ok(Outcome::Conflict);
-        }
         // If the program stops before it is recorded, it was still the person who did it.
         store::set(&self.db, "core", "removing", Some(&live.path))?;
-        let result = discard(&full);
-        drop(still);
-        if let Err(e) = result {
+        let content = live.content.clone();
+        let result = files::work(&full.clone(), move |go| {
+            // What somebody writes just now must not go to the bin with it.
+            let still = files::patiently(|| files::still(&full, &content, false))?;
+            if still.is_some() {
+                go.on()?;
+                discard(&full)?;
+            }
+            Ok(still.is_some())
+        });
+        let Work::Done(result) = result else {
+            // If it goes in the end, a look finds out.
+            return Err(files::late().into());
+        };
+        if !matches!(result, Ok(true)) {
             store::set(&self.db, "core", "removing", None)?;
-            return Err(e);
+        }
+        if !result? {
+            self.look_at(&live.path)?;
+            return Ok(Outcome::Conflict);
         }
         self.step(7, &live.path)?;
         let to = State {
@@ -798,7 +817,7 @@ impl Core {
 
     /// A new note, or one that was gone.
     fn bring(&mut self, put: Put) -> R<Outcome> {
-        let path = self.real_path(&put.to.path)?;
+        let path = real_path(&self.root, &put.to.path)?;
         self.look_at(&path)?;
         if self.files.contains_key(&key(&path)) {
             return Ok(Outcome::Taken);
@@ -816,7 +835,7 @@ impl Core {
         {
             return self.respell(live, put);
         }
-        let path = self.real_path(&put.to.path)?;
+        let path = real_path(&self.root, &put.to.path)?;
         if path == live.path {
             return Ok(Outcome::Done(put.base));
         }
@@ -824,7 +843,7 @@ impl Core {
         let to = names::inside(&self.root, &path)?;
         if key(&path) != key(&live.path) {
             self.look_at(&path)?;
-            if self.files.contains_key(&key(&path)) || to.exists() {
+            if self.files.contains_key(&key(&path)) || is_there(&to) {
                 return Ok(Outcome::Taken);
             }
         }
@@ -832,7 +851,10 @@ impl Core {
             self.look_at(&live.path)?;
             return Ok(Outcome::Conflict);
         };
-        files::patiently(|| files::move_new(&from, &to))?;
+        files::timed(&from.clone(), move |go| {
+            go.on()?;
+            files::patiently(|| files::move_new(&from, &to))
+        })?;
         let to = State {
             path,
             ..live.clone()
@@ -850,13 +872,17 @@ impl Core {
             return Ok(Outcome::Conflict);
         }
         let parts: Vec<&str> = put.to.path.split('/').collect();
-        let mut at = self.root.clone();
-        for (new, old) in parts.iter().zip(live.path.split('/')) {
-            if *new != old {
-                files::patiently(|| fs::rename(at.join(old), at.join(new)))?;
+        let (mut at, was, to) = (self.root.clone(), live.path.clone(), put.to.path.clone());
+        let at = files::timed(&from, move |go| {
+            go.on()?;
+            for (new, old) in to.split('/').zip(was.split('/')) {
+                if new != old {
+                    files::patiently(|| fs::rename(at.join(old), at.join(new)))?;
+                }
+                at.push(new);
             }
-            at.push(new);
-        }
+            Ok(at)
+        })?;
         let new = |path: &str| {
             let mut same = true;
             let mut all: Vec<&str> = path.split('/').collect();
@@ -901,25 +927,6 @@ impl Core {
         })
     }
 
-    /// The path with its folder made, and written as the disk writes it: "the HOUSE/x" when "The house" is there.
-    pub(crate) fn real_path(&self, path: &str) -> R<String> {
-        let full = names::inside(&self.root, path)?;
-        let (Some(parent), Some(name)) = (full.parent(), path.rsplit('/').next()) else {
-            return Err(fail(Code::Name, format!("no name: {path:?}")));
-        };
-        fs::create_dir_all(parent)?;
-        let parent = fs::canonicalize(parent)?;
-        let folder = parent
-            .strip_prefix(&self.root)
-            .map_err(|_| fail(Code::Name, "leads out of the folder"))?;
-        let mut parts: Vec<_> = folder
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        parts.push(name.into());
-        Ok(parts.join("/"))
-    }
-
     // ---- saving, see "Saving" in arch-core
 
     /// Tests stop here, or let another program act.
@@ -954,7 +961,11 @@ impl Core {
             Ok(Outcome::Done(_)) => false,
             Ok(_) => true,
             // With an old file set aside, the row is what recovers it.
-            Err(e) => e.code != Code::Inside && !there(&self.tmp(row, "old")),
+            Err(e) => {
+                e.code != Code::Inside
+                    && !self.late.iter().any(|l| l.save.row == row)
+                    && !is_there(&self.tmp(row, "old"))
+            }
         };
         if ours && failed {
             // Nothing the person has written, so nothing to offer them.
@@ -1014,48 +1025,93 @@ impl Core {
 
     fn finish(&mut self, p: Pending) -> R<Outcome> {
         let to = names::inside(&self.root, &p.path)?;
-        let (new, old) = (self.tmp(p.row, "new"), self.tmp(p.row, "old"));
-        // Enough to put things right without the database.
-        let about = format!("{}\n{}", p.content.len(), p.path);
-        fs::write(self.tmp(p.row, "path"), about)?;
+        let [new, old, about] = ["new", "old", "path"].map(|kind| self.tmp(p.row, kind));
+        let (path, base, content) = (p.path.clone(), p.base.clone(), p.content.clone());
         #[cfg(test)]
-        {
-            fs::write(&new, &p.content[..p.content.len() / 2])?;
-            self.step(2, &p.path)?;
-        }
-        let mark = files::write_flushed(&new, &p.content)?;
-        self.step(3, &p.path)?;
-        let swapped = match &p.base {
-            Some(base) => files::patiently(|| {
-                let between = || {
-                    self.step(4, &p.path)
-                        .map_err(|_| io::Error::other("stopped"))
-                };
-                files::swap(&to, &new, &old, base, between)
-            })?,
-            None => match files::patiently(|| files::move_new(&new, &to)) {
-                Err(_) if there(&to) => false,
-                moved => moved.map(|_| true)?,
-            },
+        let (mut test, root) = (self.test.clone(), self.root.clone());
+        let mut step = move |_step: u8, _path: &str| {
+            #[cfg(test)]
+            test.step(_step, &root, _path)
+                .map_err(|_| io::Error::other("stopped"))?;
+            io::Result::Ok(())
         };
+        let written = files::work(&to.clone(), move |go| {
+            // Enough to put things right without the database.
+            fs::write(about, format!("{}\n{path}", content.len()))?;
+            #[cfg(test)]
+            fs::write(&new, &content[..content.len() / 2])?;
+            step(2, &path)?;
+            let mark = files::write_flushed(&new, &content)?;
+            step(3, &path)?;
+            let swapped = match &base {
+                Some(base) => {
+                    files::patiently(|| files::swap(&to, &new, &old, base, go, || step(4, &path)))?
+                }
+                None => {
+                    go.on()?;
+                    match files::patiently(|| files::move_new(&new, &to)) {
+                        Err(_) if is_there(&to) => false,
+                        moved => moved.map(|_| true)?,
+                    }
+                }
+            };
+            Ok((swapped, mark))
+        });
+        match written {
+            Work::Done(written) => self.finished(&p, written?),
+            Work::Late(told) => {
+                // What the page sends from now on is another text, and gets a row of its own.
+                self.told.retain(|_, row| *row != p.row);
+                self.late.push(Late { save: p, told });
+                Err(files::late().into())
+            }
+        }
+    }
+
+    fn finished(&mut self, p: &Pending, (swapped, mark): Written) -> R<Outcome> {
         if !swapped {
-            let outcome = self.stuck(&p);
+            let outcome = self.stuck(p);
             // The old one held `base`, which is in the history, and the new one is in `unsaved`.
-            self.clear(p.row);
+            self.clear(p);
             return outcome;
         }
         self.step(5, &p.path)?;
-        let version = self.commit(&p, mark)?;
+        let version = self.commit(p, mark)?;
         self.step(6, &p.path)?;
-        self.clear(p.row);
+        self.clear(p);
         Ok(Outcome::Done(version))
     }
 
-    fn clear(&self, row: i64) {
-        // The path last: without it nobody knows what the others are.
-        for kind in ["new", "old", "path"] {
-            let _ = fs::remove_file(self.tmp(row, kind));
+    /// Records the late saves that have come to their end since. True: there were some.
+    pub fn finish_late(&mut self) -> R<bool> {
+        let mut any = false;
+        for late in std::mem::take(&mut self.late) {
+            let written = match late.told.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    self.late.push(late);
+                    continue;
+                }
+                Ok(Ok(written)) => written,
+                // The old file is back, or `put_back` sees to it. The text is in `unsaved`.
+                _ => continue,
+            };
+            any = true;
+            let row = self.files.get(&key(&late.save.path));
+            let before = row.map(|r| (r.id, r.head));
+            if let (Outcome::Done(head), Some((note, base))) =
+                (self.finished(&late.save, written)?, before)
+            {
+                self.followed.insert(note, (base, head));
+            }
         }
+        Ok(any)
+    }
+
+    /// Removes what a save has left in `.minna/tmp`.
+    fn clear(&self, p: &Pending) {
+        // The path last: without it nobody knows what the others are.
+        let all = ["new", "old", "path"].map(|kind| self.tmp(p.row, kind));
+        remove(&names::full(&self.root, &p.path), all);
     }
 
     /// The text is on the disk. Records it.
@@ -1093,8 +1149,13 @@ impl Core {
     }
 
     /// The text is safe: it and what the page sent before it for this note need not be kept.
+    /// `row` 0: whatever the page sent. Otherwise what it has sent since stays.
     pub(crate) fn saved(&mut self, path: &str, row: i64, content: &[u8]) -> R<()> {
-        let mine = self.told.remove(&key(path)).unwrap_or(row);
+        let path_key = key(path);
+        let mine = match self.told.get(&path_key) {
+            Some(told) if row == 0 || row == *told => self.told.remove(&path_key).unwrap_or(row),
+            _ => row,
+        };
         self.db
             .prepare_cached("DELETE FROM unsaved WHERE id IN (?1,?2) OR (content=?3 AND (path=?4 OR base IS NULL))")?
             .execute(params![row, mine, content, path])?;
@@ -1118,7 +1179,7 @@ impl Core {
             store::set(&self.db, "core", "removing", None)?;
             let row = self.files.get(&key(&path)).cloned();
             if let Some(row) = row
-                && !there(&names::inside(&self.root, &path)?)
+                && !is_there(&names::inside(&self.root, &path)?)
             {
                 self.within(|c| c.record_gone(&row, Author::User))?;
             }
@@ -1170,7 +1231,7 @@ impl Core {
                 return Ok(());
             }
             self.take_text(&p.path, replaced)?;
-            files::patiently(|| fs::remove_file(&old))?;
+            files::timed(&to, move |_| files::patiently(|| fs::remove_file(&old)))?;
         }
         if disk.as_ref() == Some(&p.content) {
             self.commit(&p, UNSURE)?;
@@ -1199,7 +1260,7 @@ impl Core {
             let Some((token, Ok(row))) = name.map(|(token, row)| (token, row.parse())) else {
                 continue;
             };
-            let about = fs::read_to_string(entry.path()).unwrap_or_default();
+            let about = files::read(&entry.path()).map_or(String::new(), |d| files::text(&d.bytes));
             let Some((Ok(size), path)) = about.split_once('\n').map(|(s, p)| (s.parse(), p)) else {
                 continue;
             };
@@ -1228,13 +1289,19 @@ impl Core {
     pub fn put_back(&self) -> R<bool> {
         let mut all = true;
         for left in self.left()? {
-            let to = names::inside(&self.root, &left.path)?;
-            if there(&to) || !there(&left.old) {
+            let Ok(to) = names::inside(&self.root, &left.path) else {
                 continue;
-            }
-            all &= left.over
-                && to.parent().is_some_and(|p| fs::create_dir_all(p).is_ok())
-                && files::move_new(&left.old, &to).is_ok();
+            };
+            let back = files::timed(&to.clone(), move |go| {
+                if is_there(&to) || !is_there(&left.old) {
+                    return Ok(true);
+                }
+                go.on()?;
+                to.parent().map_or(Ok(()), fs::create_dir_all)?;
+                Ok(left.over && files::move_new(&left.old, &to).is_ok())
+            });
+            // One that does not answer is not waited for, and `lost` leaves it alone.
+            all &= back.unwrap_or_else(|e| e.kind() == io::ErrorKind::TimedOut);
         }
         Ok(all)
     }
@@ -1262,9 +1329,8 @@ impl Core {
             )?;
         }
         if left.ours {
-            for file in [&left.new, &left.old, &left.about] {
-                let _ = fs::remove_file(file);
-            }
+            let all = [left.new, left.old, left.about];
+            remove(&names::full(&self.root, &left.path), all);
         }
         Ok(())
     }
@@ -1322,8 +1388,33 @@ impl Core {
     }
 }
 
-fn there(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
+/// The path with its folder made, and written as the disk writes it: "the HOUSE/x" when "The house" is there.
+pub(crate) fn real_path(root: &Path, path: &str) -> R<String> {
+    let full = names::inside(root, path)?;
+    let (Some(parent), Some(name)) = (full.parent(), path.rsplit('/').next()) else {
+        return Err(fail(Code::Name, format!("no name: {path:?}")));
+    };
+    fs::create_dir_all(parent)?;
+    let parent = fs::canonicalize(parent)?;
+    let folder = parent
+        .strip_prefix(root)
+        .map_err(|_| fail(Code::Name, "leads out of the folder"))?;
+    let mut parts: Vec<_> = folder
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    parts.push(name.into());
+    Ok(parts.join("/"))
+}
+
+/// Removes temporary files that belong to the note at `to`. If it takes too long, nobody saves that note meanwhile.
+fn remove(to: &Path, all: [PathBuf; 3]) {
+    let _ = files::timed(to, move |_| {
+        for file in all {
+            let _ = fs::remove_file(file);
+        }
+        Ok(())
+    });
 }
 
 /// None: no such file. Errors are for files that are there but cannot be read just now.
@@ -1337,16 +1428,16 @@ pub(crate) fn read(path: &Path) -> io::Result<Option<OnDisk>> {
 
 /// To the bin. Where there is none (a network drive, a very long path) the file is just removed: the history has its text.
 #[cfg(not(test))]
-fn discard(path: &Path) -> R<()> {
-    if files::bin(path).is_err() && there(path) {
+fn discard(path: &Path) -> io::Result<()> {
+    if files::bin(path).is_err() && is_there(path) {
         files::patiently(|| fs::remove_file(path))?;
     }
     Ok(())
 }
 /// Tests remove thousands of files. Only the one in `files.rs` that is about the bin uses it.
 #[cfg(test)]
-fn discard(path: &Path) -> R<()> {
-    Ok(files::patiently(|| fs::remove_file(path))?)
+fn discard(path: &Path) -> io::Result<()> {
+    files::patiently(|| fs::remove_file(path))
 }
 
 // ---- for the reading side

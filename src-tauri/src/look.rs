@@ -73,13 +73,19 @@ impl Core {
             let same = row.is_some_and(|r| {
                 r.path == entry.path && r.mtime == entry.mtime && r.size == entry.size
             });
+            let full = names::full(&self.root, &entry.path);
+            // It has been told of, and nobody has to wait for it again.
+            if row.is_some_and(|r| r.head > 0 || r.problem == Problem::Refused)
+                && files::is_late(&full)
+            {
+                continue;
+            }
             // Comparing must not fetch what the person has let the cloud keep.
             let forced = force.contains(&key) && !(same && entry.cloud);
             if !forced && (same || self.refused.contains(&key)) {
                 continue;
             }
             let had = row.map(|r| (r.id, r.head));
-            let full = names::full(&self.root, &entry.path);
             want.push(Want { entry, full, had });
         }
         // What is only in the cloud last, else the newest first.
@@ -153,14 +159,16 @@ impl Core {
                     now_seen.again = true;
                     continue;
                 }
-                Err(_) => {
-                    // Not again until something happens to it, or the person opens it.
+                Err(e) => {
                     let problem = if want.entry.cloud {
                         Problem::Cloud
                     } else {
                         Problem::Refused
                     };
-                    self.refused.insert(key);
+                    if e.kind() != io::ErrorKind::TimedOut {
+                        // Not again until something happens to it, or the person opens it.
+                        self.refused.insert(key);
+                    }
                     self.set_problem(&want.entry, row, problem, (-1, 0))?;
                     continue;
                 }
@@ -196,7 +204,15 @@ impl Core {
                 again = true;
                 continue;
             }
-            let author = self.author();
+            // One that the person has removed, but that took so long that nobody waited.
+            let removed = store::get(&self.db, "core", "removing")?;
+            let author = match removed.as_ref() == Some(&row.path) {
+                true => Author::User,
+                false => self.author(),
+            };
+            if author == Author::User {
+                store::set(&self.db, "core", "removing", None)?;
+            }
             self.record_gone(&row, author)?;
         }
         self.moved_and_edited()?;
@@ -312,9 +328,11 @@ impl Core {
             return Ok(vec![]);
         };
         let gone = |row: &&Row| {
-            // Asked again, since the app may have made or moved it after the listing.
+            // Asked again, since the app may have made or moved it after the listing. And between the two moves of a save
+            // that takes too long it has no file.
             let full = names::full(&self.root, &row.path);
-            matches!(std::fs::symlink_metadata(full), Err(e) if e.kind() == io::ErrorKind::NotFound)
+            !files::is_late(&full)
+                && matches!(std::fs::symlink_metadata(full), Err(e) if e.kind() == io::ErrorKind::NotFound)
         };
         let known = self
             .files
