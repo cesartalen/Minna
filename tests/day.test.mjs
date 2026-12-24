@@ -133,7 +133,7 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     put(file(name), "# Roof tiles\nTwo tiles are loose.\n\nThe roofer comes on Monday.\n");
     await until(() => has(name, "Two tiles are loose. Mine.\n\nThe roofer comes on Monday."));
     await home();
-    await button("Last night").click();
+    await button("What changed").click();
     await says("What was changed outside Minna");
     await page.locator("main").getByText("Roof tiles").first().waitFor();
   });

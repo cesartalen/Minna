@@ -37,5 +37,5 @@ export default [
   }),
   form("year", "Year", Year, ["One day", "The year in short", "Every day"], (notes) => several(notes) && new Set(notes.map((n) => month(n.date))).size > 2),
   form("list", "List", List, ["One title", "The newest", "The whole list"]),
-  form("index", "Every word", Index, ["A to Z", "Some words", "Every word"], several),
+  form("index", "Index", Index, ["A to Z", "Some words", "All words"], several),
 ] satisfies Entry[];
