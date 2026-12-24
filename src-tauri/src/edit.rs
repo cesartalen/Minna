@@ -7,9 +7,7 @@ use crate::{
     names::{self, Names, id, key},
     notes::{Author, Outcome, Put, State, fill, real_path},
     store::{self, Core, Row},
-    types::{
-        Code, CoreError, Note, Part, Problem, Question, R, Renamed, Saved, Text, Unsaved, fail,
-    },
+    types::{Code, CoreError, Note, Part, Problem, Question, R, Renamed, Saved, Text, fail},
     wait,
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -95,7 +93,7 @@ impl Core {
         let content = encoding::encode(text, how);
         fits(content.len()).map_err(|e| e.about(id))?;
         // The page's own text, which was on its way when it was told to try again.
-        let own = self.followed.get(&row.id) == Some(&(base, head));
+        let own = self.page.followed.get(&row.id) == Some(&(base, head));
         let base = if own { head } else { base };
         if head != base || row.head == 0 {
             self.hold(&row.path, Some(&now.content), &content, true)?;
@@ -181,10 +179,7 @@ impl Core {
             // If this was a kept text, it is a note now. And if it is kept once more, once is enough.
             let away = result.as_ref().is_err_and(CoreError::is_away);
             if away || matches!(result, Ok(Outcome::Done(_))) {
-                self.db.execute(
-                    "DELETE FROM unsaved WHERE content IN (?,?)",
-                    [sent.as_bytes(), text.as_bytes()],
-                )?;
+                self.drop_texts([sent, &text])?;
             }
             if away {
                 self.hold(&to.path, None, &to.content, false)?;
@@ -227,16 +222,6 @@ impl Core {
             .map_err(|e| e.about(note))
     }
 
-    /// The person said no to a text that was kept.
-    pub fn forget(&mut self, kept: &str) -> R<()> {
-        let row: i64 = kept
-            .parse()
-            .map_err(|_| fail(Code::Missing, "no such text"))?;
-        self.drop_kept(row)?;
-        self.told.retain(|_, r| *r != row);
-        Ok(())
-    }
-
     pub fn set_parts(&mut self, base: i64, list: &[Part]) -> R<Saved> {
         const PARTS: &str = ".minna/parts";
         let old = match self.row(PARTS).map(|r| r.id) {
@@ -245,7 +230,7 @@ impl Core {
         };
         let saved = self.write(PARTS, base, &format::write_parts(&old, list))?;
         if !saved.ok
-            && let Some(row) = self.told.remove(&names::path(PARTS))
+            && let Some(row) = self.page.sent.remove(&names::path(PARTS))
         {
             // Not something the person has written, so nothing to offer them.
             self.drop_kept(row)?;
@@ -609,33 +594,6 @@ pub fn questions(db: &Connection) -> R<Vec<Question>> {
         question.note = id(&row.get::<_, String>(1)?).into();
         question.near = names.resolve_all(&question.near, "");
         all.push(question);
-    }
-    Ok(all)
-}
-
-/// Texts that were typed but could not be saved, oldest first.
-pub fn unsaved(db: &Connection) -> R<Vec<Unsaved>> {
-    let mut query =
-        db.prepare_cached("SELECT id,path,base IS NULL,content,at FROM unsaved ORDER BY id")?;
-    let mut rows = query.query([])?;
-    let mut all = vec![];
-    let mut names = None;
-    while let Some(row) = rows.next()? {
-        // Most often there are none, and the names take a while.
-        let names = match &mut names {
-            Some(names) => names,
-            none => none.insert(Names::load(db)?),
-        };
-        let path: String = row.get(1)?;
-        let id = id(&path);
-        let new: bool = row.get(2)?;
-        let content: Vec<u8> = row.get(3)?;
-        all.push(Unsaved {
-            key: row.get::<_, i64>(0)?.to_string(),
-            id: (!new).then(|| names.resolve(id).unwrap_or(id).to_string()),
-            text: encoding::typed(&content),
-            at: row.get(4)?,
-        });
     }
     Ok(all)
 }

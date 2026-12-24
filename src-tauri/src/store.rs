@@ -9,6 +9,7 @@ use crate::{
     save::Late,
     search,
     types::{Code, CoreError, LogEntry, Parts, Problem, R, Repaired, fail},
+    underway::Page,
     wait,
     whose::{Choice, choose, copy},
 };
@@ -121,12 +122,9 @@ pub struct Core {
     pub(crate) missing: HashMap<String, u32>,
     /// Files that could not be read. Left alone until something happens to them.
     pub(crate) refused: HashSet<String>,
-    /// Rows in `unsaved` whose text the page itself sent and still has, by `names::key`.
-    pub(crate) told: HashMap<String, i64>,
-    /// Saves that nobody could wait for, see there.
+    // These two and `written_down` are described in `underway`.
+    pub(crate) page: Page,
     pub(crate) late: Vec<Late>,
-    /// Heads that came from such a save: note to the head the page still has and the one that is. They follow each other.
-    pub(crate) followed: HashMap<i64, (i64, i64)>,
     /// What `write_down_kept` last wrote: row, time and size.
     pub(crate) written_down: Option<Vec<(i64, i64, i64)>>,
     /// The names behind the references the page has been given.
@@ -331,9 +329,8 @@ fn open_now(data: &Path, path: &Path) -> R<Core> {
         earlier: HashMap::new(),
         missing: HashMap::new(),
         refused: HashSet::new(),
-        told: HashMap::new(),
+        page: Page::default(),
         late: vec![],
-        followed: HashMap::new(),
         written_down: None,
         told_names: Names::default(),
         fresh_names: false,

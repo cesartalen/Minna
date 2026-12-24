@@ -4,7 +4,7 @@ use crate::{
     changes, edit, files, folder, format, names, plugins, search,
     store::{self, Core},
     types::*,
-    wait,
+    underway, wait,
     watch::{Folder, Reader, Wake, lock},
 };
 use serde::{Deserialize, Serialize};
@@ -265,7 +265,7 @@ impl App {
             status: folder.status(),
             notes,
             parts,
-            unsaved: edit::unsaved(&reader.db)?,
+            unsaved: underway::unsaved(&reader.db)?,
             repaired,
             ..empty
         })

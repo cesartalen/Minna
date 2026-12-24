@@ -350,13 +350,10 @@ impl Core {
             None => self.earlier_of(note)?,
         };
         let moved = live.filter(|b| key(&b.path) != new_key);
-        // A kept text goes with its note. Another note that gets that name has nothing to do with it.
-        let kept = moved.and_then(|b| self.told.remove(&key(&b.path)));
-        if moved.is_some() || (live.is_none() && !to.gone) {
-            self.told.remove(&new_key);
-        }
-        if let Some(kept) = kept {
-            self.told.insert(new_key.clone(), kept);
+        if let Some(b) = moved {
+            self.page.moved(&key(&b.path), &new_key);
+        } else if live.is_none() && !to.gone {
+            self.page.sent.remove(&new_key);
         }
         if to.gone {
             self.earlier.retain(|_, owner| *owner != note);
@@ -724,10 +721,7 @@ impl Core {
     fn put_away(&mut self, note: i64, live: &State, put: Put) -> R<Outcome> {
         let full = names::inside(&self.root, &live.path)?;
         // If the program stops before it is recorded, it was still not somebody else who did it.
-        self.db.execute(
-            "DELETE FROM doing WHERE path=? AND content IS NULL",
-            [&live.path],
-        )?;
+        self.end_removal(&live.path)?;
         let row = self.begin(&live.path, None, &put)?;
         let content = live.content.clone();
         let result = wait::work(&full.clone(), move |go| {

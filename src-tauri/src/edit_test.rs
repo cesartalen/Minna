@@ -1,5 +1,5 @@
 use super::*;
-use crate::{notes::tests::Bench, types::By};
+use crate::{notes::tests::Bench, types::By, underway::unsaved};
 
 #[test]
 fn a_conflict_gives_their_text_and_keeps_mine() {

@@ -9,10 +9,11 @@ use crate::{
     search::Words,
     store::{self, Core},
     types::{By, CoreError, Note, Phase, Problem, R, Repaired, Status, Text},
+    underway::{self, Page},
     wait,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use std::{
     collections::HashSet,
     fs::File,
@@ -121,25 +122,11 @@ impl Folder {
         let start = Instant::now();
         while matches!(self.core.try_lock(), Err(TryLockError::WouldBlock)) {
             if start.elapsed() > Duration::from_millis(300) || wait::is_leaving() {
-                return self.keep_now(id, text).map(Some);
+                return underway::early(&self.reader().db, id, text).map(Some);
             }
             thread::sleep(Duration::from_millis(10));
         }
         Ok(None)
-    }
-
-    fn keep_now(&self, id: Option<&str>, text: &str) -> R<i64> {
-        let db = &self.reader().db;
-        db.prepare_cached(
-            "INSERT INTO unsaved(path,base,content,at,stuck) VALUES(?1,iif(?2,x'',NULL),?3,?4,1)",
-        )?
-        .execute(params![
-            names::path(id.unwrap_or("new")),
-            id.is_some(),
-            text.as_bytes(),
-            store::clock()
-        ])?;
-        Ok(db.last_insert_rowid())
     }
 
     /// As when the minute is over.
@@ -164,8 +151,7 @@ impl Folder {
             }
         };
         if self.forgot.swap(false, Ordering::SeqCst) {
-            core.told.clear();
-            core.followed.clear();
+            core.page = Page::default();
         }
         Ok(core)
     }

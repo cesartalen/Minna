@@ -2,7 +2,7 @@
 //! or sent by the person may be gone: it is in a file, in the history or among the texts that were kept.
 
 use super::*;
-use crate::{edit, notes::tests::Bench};
+use crate::{edit, notes::tests::Bench, underway};
 use std::{
     fmt::Write,
     fs, io,
@@ -524,7 +524,7 @@ fn a_waiting_text_is_not_replaced_by_another_note() {
             let base = head(&core, "b");
             assert!(core.write("b", base, "another text").unwrap().ok);
         }
-        let waits = edit::unsaved(&core.db).unwrap();
+        let waits = underway::unsaved(&core.db).unwrap();
         assert!(waits.iter().any(|u| u.text == "mine"), "{by_app}");
     }
 }
@@ -645,7 +645,7 @@ fn both_texts_are_kept_when_two_save_at_once() {
             found.extend(core.versions(r.id).into_iter().map(|v| v.state.content));
         }
         found.extend(
-            edit::unsaved(&core.db)
+            underway::unsaved(&core.db)
                 .unwrap()
                 .into_iter()
                 .map(|u| u.text.into_bytes()),

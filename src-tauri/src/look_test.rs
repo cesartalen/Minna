@@ -80,7 +80,7 @@ fn a_folder_that_is_away_removes_nothing() {
     assert_eq!(core.files.len(), 4);
     // Kept, and saved when it can be.
     assert_eq!(
-        crate::edit::unsaved(&core.db).unwrap()[0].text,
+        crate::underway::unsaved(&core.db).unwrap()[0].text,
         "typed meanwhile"
     );
     fs::rename(bench.root(), bench.base.join("other")).unwrap();

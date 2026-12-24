@@ -495,7 +495,7 @@ fn a_file_that_never_opens_stops_only_its_own_note() {
     let again = write("a", a, "typed in a, and more")();
     assert_eq!(again.unwrap_err().code, Code::Busy);
     assert!(start.elapsed() < Duration::from_secs(2), "waits again");
-    let kept = edit::unsaved(&folder.reader().db).unwrap();
+    let kept = underway::unsaved(&folder.reader().db).unwrap();
     let kept: Vec<_> = kept.iter().map(|u| &*u.text).collect();
     assert_eq!(kept, ["typed in a, and more"]);
 
@@ -510,7 +510,7 @@ fn a_file_that_never_opens_stops_only_its_own_note() {
     assert_eq!(bench.read("b.md").unwrap(), "typed in b");
     let core = folder.core().unwrap();
     assert_eq!(core.authors(core.note("a")), ["user", "found"]);
-    assert_eq!(edit::unsaved(&core.db).unwrap().len(), 0);
+    assert_eq!(underway::unsaved(&core.db).unwrap().len(), 0);
 }
 
 #[cfg(windows)]
@@ -547,7 +547,7 @@ fn a_text_that_has_to_wait_for_its_turn_is_kept_at_once() {
     bench.write("a.md", "a");
     let page = Page::open(&bench);
     let folder = page.app.folder().unwrap().unwrap();
-    let kept = || edit::unsaved(&folder.reader().db).unwrap();
+    let kept = || underway::unsaved(&folder.reader().db).unwrap();
     let core = folder.core().unwrap();
     let base = core.head_of("a");
     thread::scope(|s| {
@@ -610,7 +610,7 @@ fn a_note_waits_no_longer_for_six_that_never_open_than_for_one() {
     for (saved, _) in saves {
         assert_eq!(saved.unwrap_err().code, Code::Busy);
     }
-    assert_eq!(edit::unsaved(&folder.reader().db).unwrap().len(), 6);
+    assert_eq!(underway::unsaved(&folder.reader().db).unwrap().len(), 6);
 }
 
 /// Ends as when the window is closed, just after something was typed and while something else hangs. Only for the test
@@ -643,6 +643,6 @@ fn what_was_typed_just_before_the_end_is_kept() {
         .unwrap();
     assert!(done.status.success(), "{done:?}");
     let core = bench.ready();
-    let kept = edit::unsaved(&core.db).unwrap();
+    let kept = underway::unsaved(&core.db).unwrap();
     assert_eq!((kept.len(), &*kept[0].text), (1, "typed"));
 }

@@ -757,7 +757,7 @@ fn check_regret(
     let (now, last) = told(&core);
     let lost: Vec<_> = texts.difference(&now).collect();
     assert!(lost.is_empty(), "{what}: lost {lost:?}");
-    assert_eq!(crate::edit::unsaved(&core.db).unwrap(), [], "{what}");
+    assert_eq!(crate::underway::unsaved(&core.db).unwrap(), [], "{what}");
     let is = folder(&core);
     for path in was.keys().chain(wanted.keys()) {
         let (is, was, wanted) = (is.get(path), was.get(path), wanted.get(path));
@@ -877,7 +877,7 @@ fn what_a_late_undo_or_rename_wanted_to_write_is_not_offered() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         core.finish_late().unwrap();
-        assert_eq!(crate::edit::unsaved(&core.db).unwrap(), [], "{rename}");
+        assert_eq!(crate::underway::unsaved(&core.db).unwrap(), [], "{rename}");
         assert_eq!(core.text("ref"), "theirs");
         assert!(told(&core).0.contains("typed [[a]]"));
         core.check_all();
