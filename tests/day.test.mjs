@@ -1,6 +1,6 @@
 // A person's first day, in the real release window with real files: every area once, by clicks and keys.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { choose, fresh, launch, put, sample, sleep } from "./window.mjs";
@@ -136,6 +136,23 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     await button("Last night").click();
     await says("What was changed outside Minna");
     await page.locator("main").getByText("Roof tiles").first().waitFor();
+  });
+
+  await t.test("a picture that is pasted lies beside the note", async () => {
+    await find("paint colours");
+    await beside().getByRole("button", { name: "Edit" }).click();
+    await beside().locator(".ed p").first().click();
+    // An event in the page, so that the clipboard is left alone.
+    await beside().locator(".ed").evaluate(async (ed) => {
+      const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
+      const picture = await new Promise((ok) => canvas.toBlob(ok));
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([picture], "image.png", { type: "image/png" }));
+      ed.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await until(() => beside().locator(".ed img").first().evaluate((e) => e.naturalWidth === 40).catch(() => false));
+    await until(() => has("The house/Paint colours.md", "](pictures/"));
+    assert.equal(readdirSync(file("The house/pictures")).length, 1);
   });
 
   await t.test("search by other words, and a picture", async () => {
