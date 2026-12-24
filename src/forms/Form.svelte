@@ -16,6 +16,8 @@
 <div class={["form", { panel, wait: !ready && !late }]} data-panel={panel || undefined}>{@render children()}</div>
 
 <style>
-  .form { height: 100%; min-width: 0; container-type: size; zoom: var(--tz); font-family: var(--face); font-stretch: var(--wide); }
+  /* The margin stays in line with the heading, which larger text does not move. */
+  .form { --edge: calc(var(--p) / var(--tz)); height: 100%; min-width: 0; container-type: size; zoom: var(--tz); font-family: var(--face); font-stretch: var(--wide); }
+  .form > :global(*) { --p: var(--edge); }
   .wait > :global(*) { visibility: hidden; }
 </style>
