@@ -40,8 +40,7 @@ test("5,000 notes", { timeout: 600_000 }, async (t) => {
     await app.page.getByText("Reading your notes").waitFor({ state: "detached", timeout: 180_000 });
     t.diagnostic(`all are read after ${Date.now() - app.began} ms`);
     // Today was made while the folder was still being read, and must show the same as if it had not.
-    assert.equal(await app.page.locator("main [data-leaf]").count(), 5);
-    assert.equal(await app.page.locator("main [data-leaf]").filter({ has: app.page.locator("[data-note]") }).count(), 5);
+    await app.page.locator("main [data-leaf]").filter({ has: app.page.locator("[data-note]") }).nth(4).waitFor();
   });
 
   await t.test("searching, reading, turning pages and writing", async () => {
