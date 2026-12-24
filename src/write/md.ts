@@ -37,6 +37,8 @@ export interface Block {
   check?: boolean;
   rows?: Row[];
   live?: Live;
+  /** Written here, and not as it was read. */
+  fresh?: boolean;
 }
 export interface File { front: string; blocks: Block[]; end: string; eol: string }
 /** What a new block is made from. */
@@ -48,6 +50,8 @@ const STARTS = /^ {0,3}(#{1,6}([ \t]|$)|>|```|~~~|([-*_])([ \t]*\3){2,}[ \t]*$)/
 /** Front matter, and empty lines at the top. */
 const FRONT = /^\uFEFF?(---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*)?(?:[ \t]*\r?\n)*/;
 export const DEEPEST = 5;
+/** A question or an answer. Each is a line, and a paragraph of its own although no empty line is between them. */
+const ASKS = /^[ \t]*[QA]: /;
 const width = (s: string) => s.replace(/\t/g, "    ").length;
 const lined = (s: string) => s.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const bare = (line: string) => line.replace(/\r?\n$/, "");
@@ -122,7 +126,7 @@ export function parse(src: string): File {
         b.pre = /^[ \t]+/.exec(line)![0];
         b.depth = Math.min(list.length - 1, DEEPEST);
       }
-      more(goesOn);
+      more((l) => goesOn(l) && !(ASKS.test(l) && ASKS.test(lines[n - 1]!)));
       if (n - from > 1 && /^ {0,3}=+[ \t]*$/.test(bare(lines[n - 1]!))) b.level = 1;
       else if (n < lines.length && /^ {0,3}-+[ \t]*$/.test(bare(lines[n]!))) {
         b.level = 2;
@@ -202,7 +206,9 @@ export function stringify({ front, blocks, end, eol }: File) {
     if (!next) return;
     if (b.type === "code" && !b.post) out += eol + /[`~]+/.exec(b.pre)![0]; // it went on to the end of the file
     const breaks = b.sep.split("\n").length - 1;
-    out += breaks > 1 || (breaks && apart(b, next)) ? b.sep : b.type === "li" && next.type === "li" ? eol : eol + eol;
+    // Only right after its question is it an answer.
+    const answers = (b.fresh || next.fresh) && b.type === "p" && next.type === "p" && /(^|\n)Q: .*$/.test(b.text) && /^A: /.test(next.text);
+    out += answers ? eol : breaks > 1 || (breaks && apart(b, next)) ? b.sep : b.type === "li" && next.type === "li" ? eol : eol + eol;
   });
   // A line at the very top must not be the beginning of front matter.
   if (/^---/.test(out) && FRONT.exec(front + out)![0] !== front) out = out.replace("---", "***");
@@ -485,7 +491,7 @@ export function withText(b: Block, c: number, some: Run[], eol = "\n"): Block {
     let n = 0;
     return { ...b, rows: b.rows.map((r) => ({ ...r, cells: r.cells.map((x) => (n++ === c ? { ...x, text, live } : x)) })) };
   }
-  const next: Block = { ...b, text, live };
+  const next: Block = { ...b, text, live, fresh: true };
   if (/^(li|h)$/.test(b.type) && /\S$/.test(b.pre)) next.pre += " "; // others may have taken the last space of an empty line
   if (b.type === "code") {
     if (text && b.post && !/^\r?\n/.test(b.post)) next.post = eol + b.post;

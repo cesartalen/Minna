@@ -79,11 +79,14 @@ export class Writing {
   enter(field: Field) {
     this.fields.add(field);
   }
+  /** Saves also the pictures that are on their way into the text. */
+  async rest() {
+    await this.save();
+    for (const field of this.fields) while (field.arriving()) await field.arriving();
+    await this.save();
+  }
   async leave(field: Field) {
-    if (field.arriving()) {
-      await this.save();
-      while (field.arriving()) await field.arriving();
-    }
+    if (field.arriving()) await this.rest();
     this.fields.delete(field);
     await this.save();
     if (!this.fields.size && !this.dirty && this.id && open.get(this.id) === this) open.delete(this.id);
@@ -259,7 +262,9 @@ export class Writing {
     const text = this.text!;
     if (i < 0) return void this.put(`${text.trimEnd()}\n\n${theirs}\n`); // mine is not there any more, so nothing can be replaced
     const at = file.front.length + file.blocks.slice(0, i).reduce((n, b) => n + source(b).length + b.sep.length, 0);
-    const some = choice === "both" ? `${mine}\n\n${theirs}` : theirs;
+    // A second answer needs its question too.
+    const above = /^A: /.test(theirs) && file.blocks[i - 1] ? source(file.blocks[i - 1]!) : "";
+    const some = choice === "both" ? `${mine}\n\n${/^Q: .*$/.test(above) ? `${above}\n` : ""}${theirs}` : theirs;
     void this.put(text.slice(0, at) + some + text.slice(at + mine.length));
   }
 
@@ -299,7 +304,7 @@ core.on("changed", (c) => {
 core.on("status", ({ phase }) => phase !== "away" && all().forEach((w) => w.again()));
 const all = () => [...open.values(), ...(drafts.now && !drafts.now.id ? [drafts.now] : [])];
 globalThis.addEventListener?.("pagehide", () => open.forEach((w) => void w.save()));
-atEnd(() => Promise.all(all().map((w) => w.save())));
+atEnd(() => Promise.all(all().map((w) => w.rest())));
 
 export const writing = (id: NoteId) => open.get(id) ?? new Writing(id);
 

@@ -19,6 +19,8 @@ export interface Options {
   onchange?(): void;
   /** Escape: the way out for those who use the keyboard. */
   onleave?(): void;
+  /** Ctrl Y where nothing has been written. What was undone last is then something else. */
+  onredo?(): void;
   onlink?(to: { note: string } | { url: string }): void;
   /** The id of the note a [[link]] leads to. */
   find?(link: string): string | undefined;
@@ -429,7 +431,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   function titled(b: Block): Block {
     const rs = read(b);
     if (isPicture(b)) return b;
-    const short = size(rs) <= TITLE && !letters(rs).includes("\n");
+    const short = size(rs) <= TITLE && !/\n|^Q: /.test(letters(rs));
     if (b.type === "p" && short) return { ...make({ type: "h", rs, eol: file.eol }), sep: b.sep };
     return b.type === "h" && !short ? paragraph(rs, b.sep) : b;
   }
@@ -463,7 +465,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (composing) return;
     const [from, to] = back ? [past, future] : [future, past];
     const step = from.pop();
-    if (!step) return;
+    if (!step) return void (back || to.length || on.onredo?.());
     swap(step.i, (back ? step.put : step.old).length, back ? step.old : step.put);
     to.push(step);
     step.typing = false;
@@ -996,6 +998,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     e.preventDefault(); // the caret stays where it is
     tick(blockAt(e.target as Element));
   });
+  // A choice that ends in a picture has its end beside it, also for what comes without a key, such as dictation.
+  listen("mouseup", () => void hold());
   const follows = (e: MouseEvent) => {
     const link = (e.target as Element).closest("a");
     if (!link) return;
@@ -1287,8 +1291,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     table,
     shown(paragraph, at = -1) {
       const own = blocks.filter((b) => !isEmpty(b));
-      const b = own[at] && source(own[at]) === paragraph ? own[at] : own.find((b) => source(b) === paragraph);
-      return b && els[blocks.indexOf(b)];
+      const some = parse(paragraph).blocks.map(source); // a question and its answer are two
+      const i = [at, ...own.keys()].find((i) => some.every((s, k) => own[i + k] && source(own[i + k]!) === s));
+      return i === undefined ? i : els[blocks.indexOf(own[i + some.length - 1]!)];
     },
   };
 }

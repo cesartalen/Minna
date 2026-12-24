@@ -1283,6 +1283,56 @@ check("the first item becomes a paragraph, and the rest is still a list to other
   await same("1. one\n2. two\n3. three\n");
 });
 
+check("a question and its answer stand on lines after each other, however they came there", async () => {
+  // Typed.
+  await mount("One.\n");
+  await caret("One.|");
+  for (const line of ["Q: Why?", "A: Because.", "Q: When?", "A: Now, [[Lena]]"]) {
+    await key("Enter");
+    await type(line);
+  }
+  const both = "One.\n\nQ: Why?\nA: Because.\n\nQ: When?\nA: Now, [[Lena]]\n";
+  await same(both);
+  await mount(both);
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".ed p")].map((p) => p.textContent)), ["One.", "Q: Why?", "A: Because.", "Q: When?", "A: Now, Lena"]);
+  await caret("|One");
+  await type("X");
+  await same(`X${both}`);
+  // An answer that others have written before a person: elsewhere nothing is moved, there it becomes one.
+  const old = "One.\r\n\r\n\r\nQ: Why?\r\n\r\nA: Because.\r\n\r\nQ: b\r\nA: c\r\nQ: d\r\nA: e\r\nmore of it\r\n";
+  await mount(old);
+  await same(old);
+  await caret("One|");
+  await type("X");
+  await same(old.replace("One", "OneX"));
+  await caret("Because|");
+  await type("X");
+  await same(old.replace("One", "OneX").replace("?\r\n\r\nA: Because", "?\r\nA: BecauseX"));
+  await key("Control+z", "Control+z");
+  await same(old);
+  // It is no question any more, and is one again.
+  await mount("Q: a\nA: b\n");
+  await caret("|A: b", "A:| b");
+  await type("Hm");
+  await same("Q: a\n\nHm b\n");
+  await key("Control+z");
+  await same("Q: a\nA: b\n");
+  // The first line of a note that is begun.
+  await mount("", { titled: true });
+  await type("Q: Why?");
+  await key("Enter");
+  await type("A: So.");
+  await same("Q: Why?\nA: So.");
+  // Joined, and parted.
+  await mount("Q: a\nA: b\n");
+  await caret("|A: b");
+  await key("Backspace");
+  await same("Q: aA: b\n");
+  await key("Enter");
+  await same("Q: a\nA: b\n");
+  assert.equal(await page.evaluate(() => E.shown("Q: a\nA: b")?.textContent), "A: b");
+});
+
 /** Any two places, and a key. Gives what can be seen. */
 const wild = async (random, keys) => {
   await page.evaluate(([a, b, c, one]) => {

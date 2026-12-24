@@ -166,6 +166,7 @@
           say("The picture could not be saved, because the note is not in your folder yet.");
         },
         onleave: () => onleave?.(),
+        onredo: () => app.undone.length && run("redo"),
         onlink(to) {
           if ("url" in to) return void window.open(to.url, "_blank", "noopener");
           const id = find(to.note);

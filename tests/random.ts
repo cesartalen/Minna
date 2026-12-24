@@ -146,6 +146,7 @@ export function choose([a, x]: [number, number], [b, y]: [number, number], n = -
   };
   const end = n < 0 || !boxes.length ? at(b, y) : ([boxes[n % boxes.length]!, 0] as const);
   getSelection()!.setBaseAndExtent(...at(a, x), ...end);
+  if (n >= 0) root.dispatchEvent(new MouseEvent("mouseup"));
 }
 /** With a clipboard of its own, since other programs use the real one. */
 export function clip(type: "cut" | "paste", text?: string) {

@@ -37,6 +37,7 @@ async function fresh(body) {
 after(() => browser?.close()); // only our connection to it
 
 const BLOCKS = [
+  "Q: Why so?\nA: Because", "Q: one\n\nA: two", "Q: b\nA: c\nQ: d\nA: e\nmore",
   "Plain words here", "One **bold words** and *slanted* end", "Press `Ctrl C` now", "See [[Paint colours|the colours]] and [[Lena]] too", "A [link to it](https://example.com/a_(b)) in text",
   "Escaped \\*stars\\* and \\[x\\] a_b_c 2 * 3", "Line one\nline **two**\nline three", "Zero\u200bwidth\u200bแม่น้ำ\u200bhere", "Emoji 👩‍👩‍👧 and 👍🏽 and 🇸🇪 end", "a\u030angstro\u0308m and ångström",
   "***both*** ~~gone~~ __other__ _under_", "Word &amp; word &lt;b&gt;", "**[[Lena]] `code` x**", "# Heading *one*", "## Sharp C \\#", "Under\n===", "## Closed ##", "~~~\ntilde\n~~~", "* [X] star\n+ plus", "3) three\n4) four",
@@ -46,7 +47,7 @@ const BLOCKS = [
   "over\n![photo](pictures/a.png)\nunder", "| ![photo](pictures/a.png) | x |\n|---|---|\n| y | ![photo](pictures/a.png) z |",
 ];
 const PASTES = ["plain å", "two\r\nlines", "old\rmac", "one para\n\nnext para", "---\nMeeting notes\n---\nBuy tea", "a\u200bb 👩‍👩‍👧", "C:\\_old\\.git", "x &amp; y", " spaced "];
-const TYPED = ["a", "b", "word", "å", " ", " ", "x y", "*", "_", "`", "~", "[", "]", "|", "#", "&", "&amp;", "\\", "-", "- ", "1. ", ">", "<b>", "```", "---", "| b", "===", "+Shift", "\u200b", "👍🏽", "a\u030a", ":", "[x]: ", "[[Lena]]", "[x](https://a.se)"];
+const TYPED = ["Q: a", "A: b", "a", "b", "word", "å", " ", " ", "x y", "*", "_", "`", "~", "[", "]", "|", "#", "&", "&amp;", "\\", "-", "- ", "1. ", ">", "<b>", "```", "---", "| b", "===", "+Shift", "\u200b", "👍🏽", "a\u030a", ":", "[x]: ", "[[Lena]]", "[x](https://a.se)"];
 
 const none = (s) => s.replace(/\s+/g, "");
 // In code a picture is what is written.

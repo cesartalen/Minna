@@ -30,7 +30,7 @@ const show = async (id) => {
   await page.waitForTimeout(400); // it has slid in
 };
 /** Begins writing at the end of a paragraph, by default the short "A: 1.5 bar". */
-const edit = async (at = "section.beside .ed p >> nth=3") => {
+const edit = async (at = "section.beside .ed p >> nth=5") => {
   await page.locator("section.beside").getByRole("button", { name: "Edit" }).click();
   await page.locator(at).click();
   await page.keyboard.press("End");
@@ -365,6 +365,55 @@ test("a picture that is slow to save is in the note, also when that is left at o
   await page.waitForFunction((n) => minna.notes.all.length > n, before.length);
   const id = await page.evaluate((before) => minna.notes.all.find((n) => !before.includes(n.id)).id, before);
   await folderHas(id, "![](pictures/");
+});
+
+test("the window waits for a picture that is being saved", async () => {
+  await show(boiler);
+  await edit();
+  const text = await page.evaluate(async () => {
+    const { savePicture } = minna.core;
+    minna.core.savePicture = async (...all) => (await new Promise((go) => setTimeout(go, 700)), savePicture(...all));
+    const closed = new Promise((go) => (minna.core.closed = async () => go((await minna.core.read(["The house/Boiler service"]))[0].text)));
+    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
+    const data = new DataTransfer();
+    data.items.add(new File([await new Promise((ok) => canvas.toBlob(ok))], "image.png", { type: "image/png" }));
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    dispatchEvent(new Event("closing"));
+    return closed;
+  });
+  assert.match(text, /1\.5 bar!\[\]\(pictures\//);
+});
+test("a question is made by typing it, in a new note and in an old one", async () => {
+  const asked = (id) => page.evaluate(async (id) => (await minna.core.read([id]))[0].text.split("---\n").at(-1), id);
+  await page.evaluate(() => minna.run("write", "The oven"));
+  await page.waitForFunction(() => document.activeElement?.matches(".titled .ed"));
+  for (const line of ["Q: How hot?", "A: 250 degrees, for the first ten minutes, and then 210 until the crust is dark.", "Q: How long?", "A: Forty minutes."]) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(line);
+  }
+  await page.keyboard.press("Escape");
+  await say("Kept in your inbox.");
+  assert.match(await asked("inbox/The oven"), /\n\nQ: How hot\?\nA: 250 [^\n]* dark\.\n\nQ: How long\?\nA: Forty minutes\.\n?$/);
+});
+test("Ctrl Y and Ctrl Shift Z bring back a note, as Redo does", async () => {
+  const count = await page.evaluate(() => minna.notes.all.length);
+  const there = (n) => page.waitForFunction((n) => minna.notes.all.length === n, n);
+  for (const redo of ["Control+y", "Control+Shift+z"]) {
+    await page.evaluate(() => minna.run("write"));
+    await page.waitForFunction(() => document.activeElement?.matches(".titled .ed"));
+    await page.keyboard.type("Bread");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await say("Kept in your inbox.");
+    await there(count + 1);
+    await page.keyboard.press("Control+z");
+    await there(count);
+    await say("The note is not in your folder now.");
+    await page.keyboard.press(redo);
+    await there(count + 1);
+    await page.waitForTimeout(300);
+    await page.evaluate(() => minna.undo());
+    await there(count);
+  }
 });
 
 test("a quick note from the bar", async () => {
