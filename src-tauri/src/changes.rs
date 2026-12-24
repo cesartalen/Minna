@@ -472,7 +472,7 @@ fn refusal(
 }
 
 fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
-    let mut parts = parts(&core.db, &[change])?
+    let parts = parts(&core.db, &[change])?
         .remove(&change)
         .unwrap_or_default();
     // The note it is about. The others are references that followed a rename, or none.
@@ -494,78 +494,39 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
     // to the right note by its earlier name, so it is no reason to refuse.
     let crossed = parts.iter().any(|p| p.after.gone != p.before.gone) && parts.len() > 1;
     let needed = |p: &Part| p.note == main || (crossed && p.after.gone != p.before.gone);
-    let mut free = vec![];
-    for p in parts.drain(..) {
+    let refused = |core: &Core, p: &Part, why: &str| {
         let now = state(&core.db, p.note)?;
-        // Of a note that is gone, only that matters.
-        let same = !p.mixed && now.gone == p.after.gone && (now.gone || now == p.after);
-        if same {
-            free.push(p);
-        } else if needed(&p) {
-            let refused = refusal(change, &id, "touched", Some(&p.before), Some(&now));
-            out.refused.push(refused);
-            return Ok(());
-        }
+        R::Ok(refusal(change, &id, why, Some(&p.before), Some(&now)))
+    };
+
+    let (mut free, touched) = untouched(core, parts)?;
+    if let Some(p) = touched.iter().find(|p| needed(p)) {
+        out.refused.push(refused(core, p, "touched")?);
+        return Ok(());
     }
     // First those that come back: if one cannot, nothing has been taken away.
-    free.retain(|p| !(p.before.gone && p.after.gone));
     free.sort_by_key(|p| (p.before.gone, p.note != main));
-    let mut first: Option<i64> = None;
-    let mut done_parts: Vec<i64> = vec![];
+    // The change that this undo is, and the notes it has put back so far.
+    let mut by: Option<i64> = None;
+    let mut back: Vec<i64> = vec![];
     for p in &free {
-        let mut to = p.before.clone();
-        let mut n = 1;
-        let result = loop {
-            let put = Put {
-                note: Some(p.note),
-                base: core.state(p.note)?.1,
-                to: &to,
-                author: Author::Undo,
-                part_of: first,
-                undoes: Some(change),
-            };
-            match core.put(put) {
-                Ok(Outcome::Taken) if p.after.gone && n < 1000 => {
-                    n += 1;
-                    let old = names::id(&p.before.path);
-                    let ending = &p.before.path[old.len()..];
-                    to.path = format!("{old} {n}{ending}");
+        match put_back(core, p, change, by).map_err(|e| e.about(&id))? {
+            Ok(version) => {
+                by = by.or(Some(core.change_of(version)?));
+                back.push(p.note);
+            }
+            Err(why) if needed(p) => {
+                out.refused.push(refused(core, p, why)?);
+                // Half a change undone is worse than none. What came back a moment ago is in the history.
+                if let (Some(by), [one]) = (by, &back[..]) {
+                    take_away(core, *one, by)?;
                 }
-                other => break other,
+                return Ok(());
             }
-        };
-        let why = match result {
-            Ok(Outcome::Done(version)) => {
-                first = first.or(Some(core.change_of(version)?));
-                done_parts.push(p.note);
-                continue;
-            }
-            Ok(Outcome::Taken) => "taken",
-            Ok(Outcome::Conflict) => "touched",
-            Err(e) if matches!(e.code, Code::Busy | Code::Readonly) => "busy",
-            Err(e) => return Err(e.about(&id)),
-        };
-        if needed(p) {
-            let now = state(&core.db, p.note)?;
-            let no = refusal(change, &id, why, Some(&p.before), Some(&now));
-            out.refused.push(no);
-            // Half a change undone is worse than none. What came back a moment ago is in the history.
-            if let (Some(first), [one]) = (first, &done_parts[..]) {
-                let (now, base) = core.state(*one)?;
-                let put = Put {
-                    note: Some(*one),
-                    base,
-                    to: &State { gone: true, ..now },
-                    author: Author::Undo,
-                    part_of: None,
-                    undoes: Some(first),
-                };
-                core.put(put)?;
-            }
-            return Ok(());
+            Err(_) => {}
         }
     }
-    let Some(by) = first else {
+    let Some(by) = by else {
         return Ok(());
     };
     let came = free.iter().find(|p| p.after.gone).map(|p| p.note);
@@ -576,6 +537,71 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
     }
     let note = state(&core.db, came.unwrap_or(main))?.path;
     out.done.push(done(by, names::id(&note)));
+    Ok(())
+}
+
+/// The parts that are still as the change left them, and those that are not. Without notes that only came and went.
+fn untouched(core: &Core, parts: Vec<Part>) -> R<(Vec<Part>, Vec<Part>)> {
+    let (mut free, mut touched) = (vec![], vec![]);
+    for p in parts {
+        let now = state(&core.db, p.note)?;
+        // Of a note that is gone, only that matters.
+        let same = !p.mixed && now.gone == p.after.gone && (now.gone || now == p.after);
+        match same {
+            true => free.push(p),
+            false => touched.push(p),
+        }
+    }
+    free.retain(|p| !(p.before.gone && p.after.gone));
+    Ok((free, touched))
+}
+
+/// Gives a note the state it had before, under another name if its own is taken. Gives the version, or why it cannot be done.
+fn put_back(
+    core: &mut Core,
+    p: &Part,
+    change: i64,
+    part_of: Option<i64>,
+) -> R<Result<i64, &'static str>> {
+    let mut to = p.before.clone();
+    let mut n = 1;
+    loop {
+        let put = Put {
+            note: Some(p.note),
+            base: core.state(p.note)?.1,
+            to: &to,
+            author: Author::Undo,
+            part_of,
+            undoes: Some(change),
+        };
+        return match core.put(put) {
+            Ok(Outcome::Done(version)) => Ok(Ok(version)),
+            Ok(Outcome::Taken) if p.after.gone && n < 1000 => {
+                n += 1;
+                let old = names::id(&p.before.path);
+                let ending = &p.before.path[old.len()..];
+                to.path = format!("{old} {n}{ending}");
+                continue;
+            }
+            Ok(Outcome::Taken) => Ok(Err("taken")),
+            Ok(Outcome::Conflict) => Ok(Err("touched")),
+            Err(e) if matches!(e.code, Code::Busy | Code::Readonly) => Ok(Err("busy")),
+            Err(e) => Err(e),
+        };
+    }
+}
+
+/// Removes a note that the undo `by` has brought back.
+fn take_away(core: &mut Core, note: i64, by: i64) -> R<()> {
+    let (now, base) = core.state(note)?;
+    core.put(Put {
+        note: Some(note),
+        base,
+        to: &State { gone: true, ..now },
+        author: Author::Undo,
+        part_of: None,
+        undoes: Some(by),
+    })?;
     Ok(())
 }
 

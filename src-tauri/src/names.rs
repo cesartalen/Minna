@@ -6,6 +6,7 @@ use crate::{
 };
 use rusqlite::Connection;
 use std::{
+    cmp::Ordering,
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
@@ -61,6 +62,34 @@ pub fn folder(path: &str) -> &str {
 /// "Boiler service.md" of "The house/Boiler service.md".
 pub fn leaf(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
+}
+
+/// As people sort: 1, 2, 10, and capital letters make no difference.
+pub fn order(a: &str, b: &str) -> Ordering {
+    let (ka, kb) = (key(a), key(b));
+    let (mut x, mut y) = (&*ka, &*kb);
+    loop {
+        // What is the same in both, up to a number or a letter that differs.
+        let digits = |s: &str| s.len() - s.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let (n, m) = (digits(x), digits(y));
+        let (one, two, by) = if n > 0 && m > 0 {
+            let number = |s: &str| {
+                let s = s.trim_start_matches('0');
+                (s.len(), s.to_string())
+            };
+            let by = number(&x[..n]).cmp(&number(&y[..m]));
+            (n, m, by)
+        } else {
+            let (Some(c), Some(d)) = (x.chars().next(), y.chars().next()) else {
+                return x.len().cmp(&y.len()).then_with(|| a.cmp(b));
+            };
+            (c.len_utf8(), d.len_utf8(), c.cmp(&d))
+        };
+        if by.is_ne() {
+            return by;
+        }
+        (x, y) = (&x[one..], &y[two..]);
+    }
 }
 
 /// Where a file we know is on the disk. For a name from anywhere else: `inside`.
@@ -255,6 +284,41 @@ impl Names {
 mod tests {
     use super::*;
     use crate::notes::tests::Bench;
+
+    #[test]
+    fn numbers_are_sorted_as_people_count() {
+        let mut all = [
+            "b",
+            "Part 10",
+            "part 2",
+            "Part 1",
+            "A",
+            "part 02 b",
+            "10",
+            "9",
+            "Älg",
+            "",
+        ];
+        all.sort_by(|a, b| order(a, b));
+        let right = [
+            "",
+            "9",
+            "10",
+            "A",
+            "b",
+            "Part 1",
+            "part 2",
+            "part 02 b",
+            "Part 10",
+            "Älg",
+        ];
+        assert_eq!(all, right);
+        assert_eq!(
+            order("a", "A"),
+            "a".cmp("A"),
+            "never the same unless they are"
+        );
+    }
 
     /// Every letter that has a small one, on the real disk.
     #[test]

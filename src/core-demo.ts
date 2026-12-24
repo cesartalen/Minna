@@ -182,12 +182,27 @@ function replaceParts(list: Part[]) {
 
 const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 const words = (s: string) => fold(s).match(/[\p{L}\p{N}]+/gu) ?? [];
-const DULL = new Set("a an the is are was were be of to in on at by from with about as or if so do does did have has had can what when where how why who which i me my we our you your he she it they his her for and that this there".split(" "));
+const DULL = new Set("a an the is are was were be of to in on at by from with about as or if so do does did have has had can what when where how why who which i me my we our you your he she it they his her for and that this there find show".split(" "));
 const wanted = (q: string) => {
   const all = words(q);
-  const real = all.filter((w) => !DULL.has(w));
+  const real = all.filter((w, i) => !DULL.has(w) && !(/^(write|wrote|written)$/.test(w) && /^(i|have)$/.test(all[i - 1] ?? "")) && !(/^(notes|everything)$/.test(w) && /^(about|from|on|in)$/.test(all[i + 1] ?? "")));
   return real.length ? real : all;
 };
+const MONTHS = "january february march april may june july august september october november december".split(" ");
+/** The days that "july", "14 october", "2025" or "last week" stand for, without the rest that the core knows. */
+function time(q: string): ((date: string) => boolean) | null {
+  const all = words(q).filter((w) => !/^(in|on|from|of|notes|the)$/.test(w));
+  const month = MONTHS.findIndex((m) => all.includes(m)) + 1;
+  const [day, year] = [all.find((w) => /^\d{1,2}$/.test(w)), all.find((w) => /^(19|20)\d\d$/.test(w))];
+  if (all.join(" ") === "last week") {
+    const at = (days: number) => new Date(Date.now() - days * 864e5).toLocaleDateString("sv-SE");
+    const since = (new Date().getDay() + 6) % 7; // Monday
+    return (date) => date >= at(since + 7) && date <= at(since + 1);
+  }
+  if (all.length !== +!!month + +!!day + +!!year || (day && !month) || !(month || year)) return null;
+  return (date) => (!year || date.startsWith(year)) && (!month || +date.slice(5, 7) === month) && (!day || +date.slice(8) === +day);
+}
+const said = (date: string) => `${+date.slice(8)} ${MONTHS[+date.slice(5, 7) - 1]!.replace(/^./, (c) => c.toUpperCase())} ${date.slice(0, 4)}`;
 /** At most one letter wrong, missing, added or swapped with the next. */
 function near(a: string, b: string) {
   if (Math.abs(a.length - b.length) > 1) return false;
@@ -200,7 +215,8 @@ const like = (word: string, want: string, loose: boolean) => word.startsWith(wan
 
 /** The first sentence with one of the words, and where they are in it. */
 function snippet(text: string, want: string[], loose: boolean) {
-  const sentences = text.split(/(?<=[.?!])\s+|\n+/).filter((s) => s && !s.startsWith("#"));
+  const plain = text.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/!?\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|`/g, "");
+  const sentences = plain.split(/(?<=[.?!])\s+|\n+/).filter((s) => s && !s.startsWith("#"));
   const found = sentences.find((s) => words(s).some((w) => want.some((x) => like(w, x, loose)))) ?? sentences[0] ?? "";
   const marks = [...found.matchAll(/[\p{L}\p{N}]+/gu)].filter((m) => want.some((x) => like(fold(m[0]), x, loose))).map((m): Range => [m.index, m.index + m[0].length]);
   return { text: found.slice(0, 300), marks: marks.filter(([, to]) => to <= 300) };
@@ -209,6 +225,8 @@ function snippet(text: string, want: string[], loose: boolean) {
 function search(query: string, loose = false): Found {
   const want = wanted(query);
   if (!want.length) return { hits: [], via: null, loose: false };
+  const when = time(query);
+  const dated = (n: Note) => !!when?.(n.date) && (n.kind === "day" || "date" in n.meta || /^\d{4}-/.test(n.id.split("/").pop()!));
   const all = (s: string) => want.every((x) => words(s).some((w) => like(w, x, loose)));
   const score = new Map<NoteId, number>();
   const add = (id: NoteId, n: number) => score.set(id, (score.get(id) ?? 0) + n);
@@ -217,13 +235,15 @@ function search(query: string, loose = false): Found {
     if (all(n.title)) add(n.id, 10);
     if (all(`${n.question} ${n.gist}`)) add(n.id, 5);
     if (all(`${n.title} ${n.question} ${n.gist} ${text}`)) add(n.id, 3);
+    if (dated(n)) add(n.id, n.kind === "day" ? 40 + +n.date.replaceAll("-", "") / 1e8 : 2);
   }
   const refs = (t: Term, n: number) => t.refs.forEach((r) => noteOf(r.note) && add(r.note, n));
   let via: Found["via"] = null;
   for (const t of world.index.filter((t) => all(t.term))) {
     refs(t, 14);
-    for (const s of world.index.filter((s) => t.see.includes(s.term))) refs(s, t.refs.length ? 3 : 10);
-    if (!t.refs.length) via = { term: t.term, see: t.see };
+    if (t.refs.length) continue;
+    for (const s of world.index.filter((s) => t.see.includes(s.term))) refs(s, 10);
+    via = { term: t.term, see: t.see };
   }
   if (!score.size && !loose) return search(query, true);
   // Nothing has all of it. Then a word few notes have says more than one that many have.
@@ -235,7 +255,13 @@ function search(query: string, loose = false): Found {
   const show = via ? via.see.flatMap(words) : want;
   const hits = [...score].sort((a, b) => b[1] - a[1]).slice(0, 50).map(([note]) => {
     const phrase = world.questions.find((q) => q.note === note && q.kind === "pair" && all(`${q.front} ${q.back}`));
-    return { note, question: phrase?.id ?? null, at: phrase?.at ?? null, ...snippet(phrase ? `${phrase.front} ${phrase.back}` : body(world.texts[note]!), show, loose) };
+    const at = { note, question: phrase?.id ?? null, at: phrase?.at ?? null };
+    const found = snippet(phrase ? `${phrase.front} ${phrase.back}` : body(world.texts[note]!), show, loose);
+    const n = noteOf(note)!;
+    // What the words are in, when it is not the text.
+    const indexed = world.index.flatMap((t) => (all(t.term) ? t.refs.filter((r) => r.note === note).map((r) => `${t.term}: ${r.label}`) : []))[0];
+    const why = dated(n) ? said(n.date) : !found.marks.length && !all(n.title) ? indexed : "";
+    return { ...at, ...(why ? snippet(`${why}: ${found.text}`, show, loose) : found) };
   });
   return { hits, via, loose };
 }

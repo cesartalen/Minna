@@ -9,6 +9,7 @@ use crate::{
     save::Late,
     search,
     types::{Code, CoreError, LogEntry, Parts, Problem, R, Repaired, fail},
+    underway::Page,
     wait,
     whose::{Choice, choose, copy},
 };
@@ -121,12 +122,9 @@ pub struct Core {
     pub(crate) missing: HashMap<String, u32>,
     /// Files that could not be read. Left alone until something happens to them.
     pub(crate) refused: HashSet<String>,
-    /// Rows in `unsaved` whose text the page itself sent and still has, by `names::key`.
-    pub(crate) told: HashMap<String, i64>,
-    /// Saves that nobody could wait for, see there.
+    // These two and `written_down` are described in `underway`.
+    pub(crate) page: Page,
     pub(crate) late: Vec<Late>,
-    /// Heads that came from such a save: note to the head the page still has and the one that is. They follow each other.
-    pub(crate) followed: HashMap<i64, (i64, i64)>,
     /// What `write_down_kept` last wrote: row, time and size.
     pub(crate) written_down: Option<Vec<(i64, i64, i64)>>,
     /// The names behind the references the page has been given.
@@ -264,7 +262,16 @@ fn from_1(db: &Connection) -> R<()> {
 }
 
 /// Opens a folder and its database. Looks at nothing else in the folder: `recover`, then `look`, come after.
+/// Error `folder` if it is not there, also when it goes in the middle of this: then it is waited for.
 pub fn open(data: &Path, path: &Path) -> R<Core> {
+    open_now(data, path).map_err(|e| match e.code {
+        Code::Missing => fail(Code::Folder, e.message),
+        _ if !files::is_there(path) => fail(Code::Folder, e.message),
+        _ => e,
+    })
+}
+
+fn open_now(data: &Path, path: &Path) -> R<Core> {
     let away = |e: std::io::Error| fail(Code::Folder, format!("{}: {e}", path.display()));
     let root = fs::canonicalize(path).map_err(away)?;
     if !root.is_dir() {
@@ -322,9 +329,8 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         earlier: HashMap::new(),
         missing: HashMap::new(),
         refused: HashSet::new(),
-        told: HashMap::new(),
+        page: Page::default(),
         late: vec![],
-        followed: HashMap::new(),
         written_down: None,
         told_names: Names::default(),
         fresh_names: false,
@@ -377,7 +383,7 @@ pub fn parts<'a>(db: &Connection, notes: impl Iterator<Item = &'a str>) -> R<Par
         .map(|n| n.split_once('/').map_or("", |n| n.0))
         .collect();
     let mut top: Vec<String> = top.into_iter().map(String::from).collect();
-    top.sort_by_key(|n| n.to_lowercase());
+    top.sort_by(|a, b| names::order(a, b));
     let text = file
         .as_ref()
         .and_then(|f| crate::encoding::decode(&f.1))
@@ -559,6 +565,42 @@ mod tests {
         let gone = bench.base.join("no such");
         assert_eq!(open(&bench.data(), &gone).err().unwrap().code, Code::Folder);
         assert!(!gone.exists());
+    }
+
+    #[test]
+    fn a_folder_that_goes_while_it_is_opened_is_away() {
+        let bench = Bench::new("goes");
+        for i in 0..20 {
+            bench.write(&format!("{i}.md"), "x");
+        }
+        bench.open();
+        let (root, away) = (bench.root(), bench.base.join("away"));
+        let over = std::sync::atomic::AtomicBool::new(false);
+        let (mut opened, mut refused) = (0, 0);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !over.load(std::sync::atomic::Ordering::SeqCst) {
+                    if fs::rename(&root, &away).is_ok() {
+                        std::thread::sleep(Duration::from_millis(3));
+                        while fs::rename(&away, &root).is_err() {}
+                    }
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            });
+            let wrong = (0..300).find_map(|_| match open(&bench.data(), &root) {
+                Ok(_) => {
+                    opened += 1;
+                    None
+                }
+                Err(e) => {
+                    refused += 1;
+                    (e.code != Code::Folder).then_some(e)
+                }
+            });
+            over.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(wrong, None);
+        });
+        println!("opened {opened}, away {refused}");
     }
 
     #[test]

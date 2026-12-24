@@ -35,6 +35,18 @@ test("finds by words, by the index and with a typing error", async () => {
   assert.ok(lisbon.rest.includes("Diary/2026-07-05"));
 });
 
+test("finds by sentences and times, and says why, as the core does", async () => {
+  const notes = async (q) => (await demo.search(q)).hits.map((h) => h.note);
+  const found = await notes("boiler");
+  for (const q of ["what did I write about the boiler", "find boiler", "about the boiler"]) assert.deepEqual(await notes(q), found);
+  assert.ok(!found.includes("People and places/Books people recommended"));
+  const { hits } = await demo.search("july");
+  assert.deepEqual(hits.slice(0, 2).map((h) => h.note), ["Diary/2026-07-05", "Diary/2026-07-02"]);
+  assert.match(hits[1].text, /^2 July 2026: Took the ferry/);
+  assert.equal((await notes("14 october"))[0], "Diary/2026-10-14");
+  for (const q of ["boiler", "tides", "river", "coffee"]) for (const h of (await demo.search(q)).hits) assert.doesNotMatch(h.text, /\]\(|\[\[|\*\*/);
+});
+
 test("tells before it answers, and refuses a stale base", async () => {
   const seen = [];
   const off = demo.on("changed", (c) => seen.push(c.seq));

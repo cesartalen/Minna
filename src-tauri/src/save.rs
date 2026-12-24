@@ -8,9 +8,9 @@ use crate::{
     repair,
     store::Core,
     types::{Code, R},
+    underway::{Doing, WAITS},
     wait::{self, Work},
 };
-use rusqlite::params;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -47,16 +47,6 @@ impl Pending {
     }
 }
 
-/// A row in `doing`, see there.
-pub(crate) struct Doing {
-    row: i64,
-    pub note: Option<i64>,
-    path: String,
-    content: Option<Vec<u8>>,
-    part_of: Option<i64>,
-    undoes: Option<i64>,
-}
-
 /// A save that had begun to change files when nobody could wait for it any longer. The caller has been told `busy`.
 pub struct Late {
     save: Pending,
@@ -84,9 +74,6 @@ struct Left {
 
 /// Longer than a save can take. Only asked about what another computer has left.
 const SAVING: Duration = Duration::from_secs(10);
-
-/// Is this row still needed?
-const WAITS: &str = "SELECT 1 FROM unsaved WHERE id=?1 UNION ALL SELECT 1 FROM doing WHERE id=?1";
 
 impl Core {
     /// Tests stop here, or let another program act.
@@ -123,121 +110,6 @@ impl Core {
             self.end(row)?;
         }
         result
-    }
-
-    /// Before the app itself changes a file, not because of what somebody has typed. Gives the row in `doing`.
-    pub(crate) fn begin(&self, path: &str, content: Option<&[u8]>, put: &Put) -> R<i64> {
-        // The temporary files are named by the row, so none may be one in `unsaved` too.
-        self.db
-            .prepare_cached(
-                "INSERT INTO doing(id,note,path,content,part_of,undoes)
-                 SELECT iif(EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='doing'),NULL,1<<40),?,?,?,?,?",
-            )?
-            .execute(params![put.note, path, content, put.part_of, put.undoes])?;
-        Ok(self.db.last_insert_rowid())
-    }
-
-    /// A text that need not be kept any more: it is a note now, or nobody wants it.
-    pub(crate) fn drop_kept(&self, row: i64) -> R<()> {
-        self.db
-            .prepare_cached("DELETE FROM unsaved WHERE id=?")?
-            .execute([row])?;
-        Ok(())
-    }
-
-    /// It is recorded, or came to nothing.
-    pub(crate) fn end(&self, row: i64) -> R<()> {
-        self.db
-            .prepare_cached("DELETE FROM doing WHERE id=?")?
-            .execute([row])?;
-        Ok(())
-    }
-
-    /// Is the app in the middle of giving this file this text, or of removing it?
-    pub(crate) fn doing(&self, path: &str, content: Option<&[u8]>) -> R<Option<Doing>> {
-        let all = self.all_doing()?.into_iter();
-        let mut same = all.filter(|d| d.path == path && d.content.as_deref() == content);
-        Ok(same.next())
-    }
-
-    fn all_doing(&self) -> R<Vec<Doing>> {
-        let mut query = self
-            .db
-            .prepare_cached("SELECT id,note,path,content,part_of,undoes FROM doing ORDER BY id")?;
-        let all = query.query_map([], |r| {
-            Ok(Doing {
-                row: r.get(0)?,
-                note: r.get(1)?,
-                path: r.get(2)?,
-                content: r.get(3)?,
-                part_of: r.get(4)?,
-                undoes: r.get(5)?,
-            })
-        })?;
-        Ok(all.collect::<Result<_, _>>()?)
-    }
-
-    /// The disk says that it was done, but it was never recorded. Inside `within`.
-    pub(crate) fn record_doing(&mut self, doing: Doing, mark: Mark) -> R<()> {
-        self.end(doing.row)?;
-        let to = State {
-            path: doing.path,
-            gone: doing.content.is_none(),
-            content: match (doing.content, doing.note) {
-                (Some(content), _) => content,
-                (None, Some(note)) => self.state(note)?.0.content,
-                (None, None) => vec![],
-            },
-        };
-        let author = match doing.undoes {
-            Some(_) => Author::Undo,
-            None => Author::User,
-        };
-        let put = Put {
-            part_of: doing.part_of,
-            undoes: doing.undoes,
-            ..Put::new(doing.note, 0, &to, author)
-        };
-        self.record(put, mark)?;
-        Ok(())
-    }
-
-    /// Keeps a text in the database until it is safe on the disk. The page has it too, so the next one for this note replaces it;
-    /// but texts from before the page was started stay until the person has said what to do.
-    pub(crate) fn hold(
-        &mut self,
-        path: &str,
-        base: Option<&[u8]>,
-        content: &[u8],
-        stuck: bool,
-    ) -> R<i64> {
-        let at = self.now();
-        // A new note has sent nothing before, even if one with its name has.
-        let mine = base.and_then(|_| self.told.get(&key(path)).copied());
-        let changed = match mine {
-            Some(row) => self
-                .db
-                .prepare_cached(
-                    "UPDATE unsaved SET path=?,base=?,content=?,at=?,stuck=? WHERE id=?",
-                )?
-                .execute(params![path, base, content, at, stuck, row])?,
-            None => 0,
-        };
-        if let (Some(row), 1) = (mine, changed) {
-            return Ok(row);
-        }
-        let row = self.keep(path, base, content, stuck)?;
-        if base.is_some() {
-            self.told.insert(key(path), row);
-        }
-        Ok(row)
-    }
-
-    fn keep(&self, path: &str, base: Option<&[u8]>, content: &[u8], stuck: bool) -> R<i64> {
-        self.db
-            .prepare_cached("INSERT INTO unsaved(path,base,content,at,stuck) VALUES(?,?,?,?,?)")?
-            .execute(params![path, base, content, self.now(), stuck])?;
-        Ok(self.db.last_insert_rowid())
     }
 
     /// `row`: in `unsaved`, or 0, which none of them has. What a stop leaves there is then removed at the next start.
@@ -289,7 +161,7 @@ impl Core {
             Work::Done(written) => self.finished(&p, written?),
             Work::Late(told) => {
                 // What the page sends from now on is another text, and gets a row of its own.
-                self.told.retain(|_, row| *row != p.row);
+                self.page.has_not(p.row);
                 self.late.push(Late { save: p, told });
                 Err(wait::late().into())
             }
@@ -329,7 +201,7 @@ impl Core {
             if let (Outcome::Done(head), Some((note, base))) =
                 (self.finished(&late.save, written)?, before)
             {
-                self.followed.insert(note, (base, head));
+                self.page.followed.insert(note, (base, head));
             }
         }
         Ok(any)
@@ -371,29 +243,11 @@ impl Core {
         })
     }
 
-    /// The text is safe: it and what the page sent before it for this note need not be kept.
-    /// `row` 0: whatever the page sent. Otherwise what it has sent since stays.
-    pub(crate) fn saved(&mut self, path: &str, row: i64, content: &[u8]) -> R<()> {
-        let path_key = key(path);
-        let mine = match self.told.get(&path_key) {
-            Some(told) if row == 0 || row == *told => self.told.remove(&path_key).unwrap_or(row),
-            _ => row,
-        };
-        self.db
-            .prepare_cached("DELETE FROM unsaved WHERE id IN (?1,?2) OR (content=?3 AND (path=?4 OR base IS NULL))")?
-            .execute(params![row, mine, content, path])?;
-        Ok(())
-    }
-
     /// Somebody else has written there. Theirs stays, and what the person has typed is kept to be offered.
     fn stuck(&mut self, p: &Pending) -> R<Outcome> {
         match p.ours() {
             true => self.end(p.row)?,
-            false => self
-                .db
-                .prepare_cached("UPDATE unsaved SET stuck=1 WHERE id=?")?
-                .execute([p.row])
-                .map(|_| ())?,
+            false => self.offer(p.row)?,
         }
         self.look_at(&p.path)?;
         Ok(Outcome::Conflict)
@@ -609,21 +463,6 @@ impl Core {
                 let _ = fs::remove_file(entry.path());
             }
         }
-        Ok(())
-    }
-
-    /// The texts that wait for the person, also as files beside the database. They are nowhere else, and it may be damaged.
-    pub fn write_down_kept(&mut self) -> R<()> {
-        let mut query = self
-            .db
-            .prepare_cached("SELECT id,at,length(content) FROM unsaved ORDER BY id")?;
-        let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        let now: Vec<(i64, i64, i64)> = rows.collect::<Result<_, _>>()?;
-        if self.written_down.as_ref() == Some(&now) {
-            return Ok(());
-        }
-        repair::write_down(&self.dir, &self.db)?;
-        self.written_down = Some(now);
         Ok(())
     }
 }

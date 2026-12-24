@@ -2,12 +2,14 @@
 //! Reading functions take the reading connection, so they never wait for a save.
 
 use crate::{
-    encoding, format,
+    encoding, files, format,
     names::{self, Names},
-    store::Core,
+    store::{self, Core},
     types::{
-        Code, Found, Gathered, Hit, Index, Kind, Note, Question, R, Range, Ref, Term, Via, fail,
+        Code, Found, Gathered, Hit, Index, Kind, Meta, Note, Question, R, Range, Ref, Term, Via,
+        fail,
     },
+    when::{self, Asked, When},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
@@ -125,6 +127,9 @@ pub struct Words {
     letters: HashMap<char, Option<char>>,
     names: Names,
     index: Vec<Entry>,
+    /// The kind and date of those notes that say when they are from. Without a date of its own a note only has the day its
+    /// file came here, and a whole folder may have come on one day.
+    dates: HashMap<i64, (Kind, String)>,
     /// What the index says about each note, and the words it quotes there.
     said: HashMap<String, Vec<(String, String)>>,
 }
@@ -167,8 +172,12 @@ impl Words {
                 let mask = letters(&word);
                 self.all.insert(word, (row.get(1)?, mask));
             }
+            self.dates.clear();
+            self.read_dates(db, None)?;
         } else {
             for (note, _) in changed {
+                self.dates.remove(&note);
+                self.read_dates(db, Some(note))?;
                 let content: Vec<u8> = db
                     .prepare_cached("SELECT content FROM note WHERE id=?")?
                     .query_row([note], |r| r.get(0))?;
@@ -187,10 +196,10 @@ impl Words {
         self.said.clear();
         for (_, text) in index_files(db)? {
             for word in format::index(&text).0 {
-                let tokens = self.tokens(db, &word.term)?;
+                let tokens = told(self.tokens(db, &word.term)?);
                 for r in word.refs.iter().filter(|r| !r.quote.is_empty()) {
                     if let Some(id) = self.names.resolve(&r.to) {
-                        let said = format!("{} {}", word.term, r.label);
+                        let said = format!("{}: {}", word.term, r.label);
                         let all = self.said.entry(id.to_string()).or_default();
                         all.push((said, r.quote.clone()));
                     }
@@ -199,6 +208,27 @@ impl Words {
             }
         }
         self.newest = newest;
+        Ok(())
+    }
+
+    /// Of one note, or of all.
+    fn read_dates(&mut self, db: &Connection, note: Option<i64>) -> R<()> {
+        let which = match note {
+            Some(_) => "id=?",
+            None => "? IS NULL",
+        };
+        let mut query = db.prepare_cached(&format!(
+            "SELECT id,path,info FROM note WHERE {which} AND gone=0 AND head>0"
+        ))?;
+        let mut rows = query.query([note])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(1)?;
+            let info: Note = serde_json::from_str(row.get_ref(2)?.as_str().unwrap_or("{}"))?;
+            let own = info.meta.contains_key("date") || format::day(names::leaf(&path)).is_some();
+            if own && !names::own(&path) {
+                self.dates.insert(row.get(0)?, (info.kind, info.date));
+            }
+        }
         Ok(())
     }
 
@@ -381,55 +411,235 @@ impl Wanted {
         }
         format!("({any})")
     }
+    fn list(tokens: Vec<String>, open: bool) -> Vec<Wanted> {
+        let last = tokens.len().saturating_sub(1);
+        let one = |(i, word): (usize, String)| Wanted {
+            word,
+            prefix: open && i == last,
+            others: vec![],
+        };
+        tokens.into_iter().enumerate().map(one).collect()
+    }
+    fn together(all: &[Wanted], how: &str) -> String {
+        let all: Vec<String> = all.iter().map(Wanted::query).collect();
+        all.join(how)
+    }
 }
 
-fn wanted(tokens: Vec<String>, open: bool) -> Vec<Wanted> {
-    let last = tokens.len().saturating_sub(1);
-    let one = |(i, word): (usize, String)| Wanted {
-        word,
-        prefix: open && i == last,
-        others: vec![],
-    };
-    tokens.into_iter().enumerate().map(one).collect()
-}
-
+/// The best first. What a person wrote comes before news that says as much.
 fn matching(db: &Connection, all: &[Wanted], how: &str) -> R<Vec<i64>> {
-    let query = all.iter().map(Wanted::query).collect::<Vec<_>>().join(how);
-    rows_of(db, &query, HITS as i64)
+    let query = Wanted::together(all, how);
+    let mut found = db.prepare_cached(
+        "SELECT id FROM (SELECT rowid AS row, bm25(find,10,8,1) AS points FROM find WHERE find MATCH ? ORDER BY points, row LIMIT ?)
+         JOIN note ON id=row ORDER BY points * iif(json_extract(info,'$.kind')='news', 0.7, 1), id",
+    )?;
+    let rows = found.query_map(params![query, HITS as i64], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Words that only hold a sentence together. "may" is not one: it is also a month.
+const SMALL: &str = " a an the is are was were be been am of to in on at by from with about as or if so do does did \
+    have has had can could would should will shall what when where how why who which whose i me my mine we us our you your \
+    he him his she her it its they them their for and but that this these those there here any some please s t ll re ve ";
+
+/// Which words say what is sought: only "boiler" in "what did I write about the boiler" and in "find boiler".
+fn telling(tokens: &[String]) -> Vec<bool> {
+    let mut keep: Vec<bool> = vec![];
+    for (i, word) in tokens.iter().enumerate() {
+        let next = tokens.get(i + 1).map_or("", String::as_str);
+        let before = if i > 0 { &*tokens[i - 1] } else { "" };
+        let small = SMALL.contains(&format!(" {word} "))
+            || match &**word {
+                "find" | "show" | "search" | "look" | "get" | "give" | "tell" => {
+                    !keep.contains(&true) && !next.is_empty()
+                }
+                "write" | "wrote" | "written" | "say" | "said" | "noted" => {
+                    matches!(before, "i" | "we" | "have")
+                }
+                "note" | "notes" | "anything" | "everything" | "something" | "all" => {
+                    matches!(next, "about" | "on" | "from" | "in" | "for" | "of")
+                }
+                _ => false,
+            };
+        keep.push(!small);
+    }
+    keep
+}
+
+/// Those that say what is sought, or all if none does.
+fn told(tokens: Vec<String>) -> Vec<String> {
+    let keep = telling(&tokens);
+    let any = keep.contains(&true);
+    let both = tokens.into_iter().zip(keep);
+    both.filter(|(_, keep)| *keep || !any)
+        .map(|(word, _)| word)
+        .collect()
 }
 
 pub fn search(db: &Connection, words: &mut Words, query: &str) -> R<Found> {
+    let now = files::nanos(std::time::SystemTime::now()) / 1_000_000_000;
+    search_on(db, words, query, &store::day(db, now)?)
+}
+
+fn search_on(db: &Connection, words: &mut Words, query: &str, today: &str) -> R<Found> {
     let now = db.unchecked_transaction()?;
     let db: &Connection = &now;
     words.refresh(db)?;
     // Nobody types more than this, and a pasted page must not be split.
     let query = format::cut(query, 500);
     let mut tokens = words.tokens(db, query)?;
-    tokens.truncate(8);
-    if tokens.is_empty() {
-        return Ok(Found::default());
+    tokens.truncate(20);
+    let open = query
+        .trim_end_matches(['?', '!', '.'])
+        .ends_with(char::is_alphanumeric);
+    let mut asked = when::asked(db, &tokens, open, today)?;
+    let from_then = match &asked {
+        Some(asked) => by_date(db, words, &tokens, asked, open)?,
+        None => None,
+    };
+    let timed = from_then.is_some();
+    let mut got = match from_then {
+        Some(got) => got,
+        None => by_words(db, words, told(tokens.clone()), open)?,
+    };
+    // Nothing from that time and nothing that says so: then without the time.
+    if let Some(Asked { at, .. }) = &asked
+        && !timed
+        && (got.notes.is_empty() || got.loose)
+        && at.len() < tokens.len()
+    {
+        tokens.drain(at.clone());
+        asked = None;
+        got = by_words(db, words, told(tokens), open)?;
+        got.loose = true;
     }
-    let open = query.ends_with(char::is_alphanumeric);
-    let mut all = wanted(tokens, open);
+    let mut seen = HashSet::new();
+    got.notes.retain(|n| seen.insert(*n));
+    let mut hits = vec![];
+    for note in got.notes.into_iter().take(HITS) {
+        hits.extend(hit(
+            db,
+            words,
+            &got.all,
+            asked.as_ref().map(|a| &a.when),
+            note,
+        )?);
+    }
+    let loose = got.loose && !hits.is_empty();
+    let via = got.via;
+    Ok(Found { hits, via, loose })
+}
+
+/// Rows of notes, the best first, and what was looked for in the end.
+#[derive(Default)]
+struct Got {
+    notes: Vec<i64>,
+    all: Vec<Wanted>,
+    via: Option<Via>,
+    loose: bool,
+}
+
+/// The notes of a time, the diary first, with those that name it in the text. If there are other words too, those that
+/// have them. None: there are none, and the words may mean something else.
+fn by_date(
+    db: &Connection,
+    words: &Words,
+    tokens: &[String],
+    asked: &Asked,
+    open: bool,
+) -> R<Option<Got>> {
+    let last = asked.at.end == tokens.len();
+    let phrase = tokens[asked.at.clone()].join(" ");
+    let half = open && last && !asked.sure;
+    let star = if half { "*" } else { "" };
+    let phrase = format!("\"{phrase}\"{star}");
+    let named = Wanted::list(tokens[asked.at.clone()].to_vec(), half);
+    let keep = telling(tokens);
+    let rest = (0..tokens.len()).filter(|i| keep[*i] && !asked.at.contains(i));
+    let rest: Vec<String> = rest.map(|i| tokens[i].clone()).collect();
+    let mut dated = dated(words, &asked.when);
+    let mut got = Got::default();
+    if rest.is_empty() {
+        let text = rows_of(db, &phrase, HITS as i64)?;
+        let others = dated.split_off(dated.partition_point(|n| n.1 == Kind::Day));
+        let days = dated.into_iter().map(|n| n.0);
+        let others = others.into_iter().map(|n| n.0);
+        got.notes = match asked.sure {
+            true => days.chain(text).chain(others).collect(),
+            false => text.into_iter().chain(days).chain(others).collect(),
+        };
+        got.all = named;
+        return Ok(Some(got).filter(|g| asked.sure || !g.notes.is_empty()));
+    }
+    got.all = Wanted::list(rest, open && !last);
+    let query = Wanted::together(&got.all, " AND ");
+    let then: HashSet<i64> = dated.iter().map(|n| n.0).collect();
+    got.notes = rows_of(db, &query, -1)?;
+    got.notes.retain(|n| then.contains(n));
+    if !got.notes.is_empty() {
+        got.notes.extend(rows_of(
+            db,
+            &format!("({query}) AND {phrase}"),
+            HITS as i64,
+        )?);
+        got.all.extend(named);
+    }
+    Ok(Some(got).filter(|g| !g.notes.is_empty()))
+}
+
+/// Notes from then, by kind (the diary, other notes, news) and the newest first.
+fn dated(words: &Words, when: &When) -> Vec<(i64, Kind)> {
+    let then = words.dates.iter().filter(|(_, d)| when.has(&d.1));
+    let mut out: Vec<_> = then
+        .map(|(row, (kind, date))| {
+            let first = match kind {
+                Kind::Day => 0,
+                Kind::Note => 1,
+                Kind::News => 2,
+            };
+            (first, Reverse(date), *row, *kind)
+        })
+        .collect();
+    out.sort_by_key(|n| (n.0, n.1, n.2));
+    out.into_iter().map(|n| (n.2, n.3)).collect()
+}
+
+fn by_words(db: &Connection, words: &mut Words, tokens: Vec<String>, open: bool) -> R<Got> {
+    if tokens.is_empty() {
+        return Ok(Got::default());
+    }
+    let mut all = Wanted::list(tokens, open);
+    all.truncate(8);
     let mut notes = matching(db, &all, " AND ")?;
     let mut via = None;
     if let Some((term, see, ids)) = by_index(db, words, &all, notes.is_empty())? {
         // What the index leads to comes first, and its words are what to mark.
-        let mut more = wanted(words.tokens(db, &see.join(" "))?, false);
+        let mut more = Wanted::list(words.tokens(db, &see.join(" "))?, false);
         notes = ids.into_iter().chain(notes).collect();
         notes.extend(matching(db, &more, " OR ")?);
         all.append(&mut more);
         via = Some(Via { term, see });
     }
-    let mut loose = false;
     if notes.len() < 5 {
         for w in &mut all {
             w.others = words.holding(&w.word);
         }
         notes.extend(matching(db, &all, " AND ")?);
     }
-    if notes.is_empty() {
-        loose = true;
+    if notes.is_empty() && all.len() > 1 {
+        // Small words in other languages: nearly every note has them.
+        let count: u32 = db
+            .prepare_cached("SELECT count(*) FROM find")?
+            .query_row([], |r| r.get(0))?;
+        let usual = (count / 5).max(8);
+        let rare = |w: &Wanted| words.all.get(&w.word).is_none_or(|w| w.0 <= usual);
+        if all.iter().any(rare) && !all.iter().all(rare) {
+            all.retain(rare);
+            notes = matching(db, &all, " AND ")?;
+        }
+    }
+    let loose = notes.is_empty();
+    if loose {
         let unknown = all.iter().any(|w| !words.all.contains_key(&w.word));
         for w in all
             .iter_mut()
@@ -438,19 +648,22 @@ pub fn search(db: &Connection, words: &mut Words, query: &str) -> R<Found> {
         {
             w.others.extend(words.similar(&w.word, w.prefix));
         }
+        // What no note has, nor anything like it, says nothing about the others.
+        all.retain(|w| words.all.contains_key(&w.word) || !w.others.is_empty());
+        if all.is_empty() {
+            return Ok(Got::default());
+        }
         notes = matching(db, &all, " AND ")?;
         if notes.is_empty() && all.len() > 1 {
             notes = matching(db, &all, " OR ")?;
         }
     }
-    let mut seen = HashSet::new();
-    notes.retain(|n| seen.insert(*n));
-    let mut hits = vec![];
-    for note in notes.into_iter().take(HITS) {
-        hits.extend(hit(db, words, &all, note)?);
-    }
-    let loose = loose && !hits.is_empty();
-    Ok(Found { hits, via, loose })
+    Ok(Got {
+        notes,
+        all,
+        via,
+        loose,
+    })
 }
 
 type Led = (String, Vec<String>, Vec<i64>);
@@ -486,8 +699,14 @@ fn row_of(db: &Connection, id: &str) -> R<Option<i64>> {
     Ok(query.query_row([key], |r| r.get(0)).optional()?)
 }
 
-/// The place in a note that says most of what was asked for.
-fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Option<Hit>> {
+/// The place in a note that says most of what was asked for. None: nothing in it would show why it was found.
+fn hit(
+    db: &Connection,
+    words: &mut Words,
+    all: &[Wanted],
+    when: Option<&When>,
+    note: i64,
+) -> R<Option<Hit>> {
     let row: Option<(String, String, Vec<u8>)> = db
         .prepare_cached("SELECT path,info,content FROM note WHERE id=? AND gone=0")?
         .query_row([note], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -508,8 +727,8 @@ fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Optio
     let mut best = Place {
         score: 0,
         text: match info.gist.is_empty() {
-            true => info.start,
-            false => info.gist,
+            true => info.start.clone(),
+            false => info.gist.clone(),
         },
         at: None,
         question: None,
@@ -561,15 +780,40 @@ fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Optio
                 let units: Vec<u16> = text.encode_utf16().skip(a).take(b - a).collect();
                 String::from_utf16_lossy(&units)
             };
+            let quote = at.map_or(quote, own);
             best = Place {
                 score,
-                text: at.map_or(quote, own),
+                text: format!("{said}. {quote}"),
                 at,
                 question: None,
             };
         }
     }
-    let (text, marks) = shown(db, words, all, &format::plain(&best.text))?;
+    let mut text = format::plain(&best.text);
+    if best.score == 0 && self::score(db, words, all, &info.title)? == 0 {
+        // Not in what is read. Then in the lines before it, as `because`, or in the folder's name.
+        let read = |name: &str| !matches!(name, "near" | "date" | "from" | "to" | "title");
+        let lines = info.meta.iter().filter(|m| read(m.0));
+        let lines = lines.flat_map(|(_, m)| match m {
+            Meta::One(one) => std::slice::from_ref(one),
+            Meta::Many(many) => many,
+        });
+        let folder = led(&info.folder, &text);
+        for why in lines.chain([&folder]) {
+            if self::score(db, words, all, why)? > 0 {
+                text = format::plain(why);
+                break;
+            }
+        }
+    }
+    let day = when.filter(|w| w.has(&info.date));
+    if let Some(day) = day.and_then(|_| when::said(&info.date)) {
+        text = led(&day, &text);
+    }
+    let (text, marks) = shown(db, words, all, &text)?;
+    if marks.is_empty() && day.is_none() && self::score(db, words, all, &info.title)? == 0 {
+        return Ok(None);
+    }
     Ok(Some(Hit {
         note: id,
         question: best.question,
@@ -577,6 +821,13 @@ fn hit(db: &Connection, words: &mut Words, all: &[Wanted], note: i64) -> R<Optio
         marks,
         at: best.at,
     }))
+}
+
+fn led(by: &str, text: &str) -> String {
+    match text.is_empty() {
+        true => by.to_string(),
+        false => format!("{by}: {text}"),
+    }
 }
 
 /// How many of the words asked for a text has.
@@ -718,8 +969,7 @@ pub fn gather(db: &Connection, words: &mut Words, about: &[String]) -> R<Vec<Gat
     let ids: HashMap<&str, i64> = notes.iter().map(|(row, n)| (n.id.as_str(), *row)).collect();
     let mut out = vec![];
     for about in about {
-        let all: Vec<Wanted> = words
-            .tokens(db, format::cut(about, 500))?
+        let all: Vec<Wanted> = told(words.tokens(db, format::cut(about, 500))?)
             .into_iter()
             .take(8)
             .map(|word| Wanted {
@@ -732,11 +982,7 @@ pub fn gather(db: &Connection, words: &mut Words, about: &[String]) -> R<Vec<Gat
             out.push(Gathered::default());
             continue;
         }
-        let query = all
-            .iter()
-            .map(Wanted::query)
-            .collect::<Vec<_>>()
-            .join(" AND ");
+        let query = Wanted::together(&all, " AND ");
         let titled = rows_of(db, &format!("title : ({query})"), -1)?;
         let core: Vec<i64> = titled
             .into_iter()
@@ -757,7 +1003,9 @@ pub fn gather(db: &Connection, words: &mut Words, about: &[String]) -> R<Vec<Gat
         let mut rest: Vec<&Note> = rest.iter().filter_map(|n| notes.get(n)).collect();
         rest.sort_by(|a, b| {
             let order = |n: &Note| (n.kind != Kind::Note, Reverse(n.date.clone()));
-            order(a).cmp(&order(b)).then(a.id.cmp(&b.id))
+            order(a)
+                .cmp(&order(b))
+                .then_with(|| names::order(&a.id, &b.id))
         });
         let has = |own: &[String]| all.iter().all(|w| own.iter().any(|t| w.is(t)));
         out.push(Gathered {

@@ -16,8 +16,10 @@ mod save;
 mod search;
 mod store;
 mod types;
+mod underway;
 mod wait;
 mod watch;
+mod when;
 mod whose;
 
 use commands::App;
@@ -237,6 +239,8 @@ fn main() {
             commands::pick_folder,
             commands::inspect_folder,
             commands::open_folder,
+            commands::make_folder,
+            commands::show_folder,
             commands::read,
             commands::pictures,
             commands::save_picture,

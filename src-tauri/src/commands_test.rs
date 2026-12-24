@@ -179,6 +179,23 @@ fn what_was_made_ready_is_used_only_while_it_is_true() {
 }
 
 #[test]
+fn only_our_own_places_are_shown_and_a_made_folder_may_be_opened() {
+    let bench = Bench::new("places");
+    let (page, _) = Page::new(App::new(bench.data(), false));
+    let none = page.app.place(Which::Notes).unwrap_err();
+    assert_eq!(none.code, Code::Folder);
+    let made = page.app.make_folder(&bench.root()).unwrap();
+    page.app.is_chosen(Path::new(&made.path)).unwrap();
+    page.app.open(Path::new(&made.path)).unwrap();
+    let notes = page.app.place(Which::Notes).unwrap();
+    assert_eq!(folder::shown(&notes), made.path);
+    let plugins = page.app.place(Which::Plugins).unwrap();
+    assert!(plugins.is_dir() && plugins.starts_with(&notes));
+    let which = |s: &str| serde_json::from_value::<Which>(json!(s)).is_ok();
+    assert!(which("notes") && which("plugins") && !which("C:\\") && !which(".."));
+}
+
+#[test]
 fn events_come_before_the_answer_and_in_order() {
     let bench = Bench::new("events");
     for i in 0..30 {
@@ -478,7 +495,7 @@ fn a_file_that_never_opens_stops_only_its_own_note() {
     let again = write("a", a, "typed in a, and more")();
     assert_eq!(again.unwrap_err().code, Code::Busy);
     assert!(start.elapsed() < Duration::from_secs(2), "waits again");
-    let kept = edit::unsaved(&folder.reader().db).unwrap();
+    let kept = underway::unsaved(&folder.reader().db).unwrap();
     let kept: Vec<_> = kept.iter().map(|u| &*u.text).collect();
     assert_eq!(kept, ["typed in a, and more"]);
 
@@ -493,7 +510,7 @@ fn a_file_that_never_opens_stops_only_its_own_note() {
     assert_eq!(bench.read("b.md").unwrap(), "typed in b");
     let core = folder.core().unwrap();
     assert_eq!(core.authors(core.note("a")), ["user", "found"]);
-    assert_eq!(edit::unsaved(&core.db).unwrap().len(), 0);
+    assert_eq!(underway::unsaved(&core.db).unwrap().len(), 0);
 }
 
 #[cfg(windows)]
@@ -530,7 +547,7 @@ fn a_text_that_has_to_wait_for_its_turn_is_kept_at_once() {
     bench.write("a.md", "a");
     let page = Page::open(&bench);
     let folder = page.app.folder().unwrap().unwrap();
-    let kept = || edit::unsaved(&folder.reader().db).unwrap();
+    let kept = || underway::unsaved(&folder.reader().db).unwrap();
     let core = folder.core().unwrap();
     let base = core.head_of("a");
     thread::scope(|s| {
@@ -593,7 +610,7 @@ fn a_note_waits_no_longer_for_six_that_never_open_than_for_one() {
     for (saved, _) in saves {
         assert_eq!(saved.unwrap_err().code, Code::Busy);
     }
-    assert_eq!(edit::unsaved(&folder.reader().db).unwrap().len(), 6);
+    assert_eq!(underway::unsaved(&folder.reader().db).unwrap().len(), 6);
 }
 
 /// Ends as when the window is closed, just after something was typed and while something else hangs. Only for the test
@@ -626,6 +643,6 @@ fn what_was_typed_just_before_the_end_is_kept() {
         .unwrap();
     assert!(done.status.success(), "{done:?}");
     let core = bench.ready();
-    let kept = edit::unsaved(&core.db).unwrap();
+    let kept = underway::unsaved(&core.db).unwrap();
     assert_eq!((kept.len(), &*kept[0].text), (1, "typed"));
 }

@@ -719,12 +719,12 @@ fn the_newest_of_several_texts_is_saved_at_the_start() {
     let mut core = bench.ready();
     core.hold("a.md", Some(b"a"), b"first", false).unwrap();
     // The page was loaded again in between.
-    core.told.clear();
+    core.page.sent.clear();
     core.hold("a.md", Some(b"a"), b"second", false).unwrap();
     drop(core);
     let core = bench.ready();
     assert_eq!(bench.read("a.md").unwrap(), "second");
-    let kept = crate::edit::unsaved(&core.db).unwrap();
+    let kept = crate::underway::unsaved(&core.db).unwrap();
     assert_eq!((kept.len(), &*kept[0].text), (1, "first"));
 }
 
@@ -885,7 +885,7 @@ fn an_id_from_somebody_who_shares_the_folder_stays() {
 }
 
 fn waiting(core: &Core) -> Vec<String> {
-    let all = crate::edit::unsaved(&core.db).unwrap();
+    let all = crate::underway::unsaved(&core.db).unwrap();
     all.into_iter().map(|u| u.text).collect()
 }
 
@@ -1099,7 +1099,7 @@ fn texts_kept_as_files_come_back_when_there_is_no_database_at_all() {
         }
         let mut core = bench.ready();
         core.write_down_kept().unwrap();
-        let kept = crate::edit::unsaved(&core.db).unwrap();
+        let kept = crate::underway::unsaved(&core.db).unwrap();
         assert_eq!(kept.len(), 1, "{how}");
         assert_eq!(kept[0].text, "typed");
         assert_eq!(fs::read_dir(core.dir.join("kept")).unwrap().count(), 1);

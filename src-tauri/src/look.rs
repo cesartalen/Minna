@@ -301,13 +301,7 @@ impl Core {
             doing.note = note;
             return self.record_doing(doing, mark);
         }
-        let mine: Option<i64> = {
-            let mut query = self
-                .db
-                .prepare_cached("SELECT id FROM unsaved WHERE path=? AND content=? AND stuck=0")?;
-            let mut rows = query.query(rusqlite::params![to.path, to.content])?;
-            rows.next()?.map(|r| r.get(0)).transpose()?
-        };
+        let mine = self.on_its_way(&to.path, &to.content)?;
         let author = if mine.is_some() { Author::User } else { author };
         self.record(Put::new(note, 0, to, author), mark)?;
         if let Some(row) = mine {

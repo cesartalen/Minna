@@ -1,10 +1,10 @@
 //! What the page can call, one command for each call in `src/core.ts`, and the events it hears.
 
 use crate::{
-    changes, edit, files, folder, format, plugins, search,
+    changes, edit, files, folder, format, names, plugins, search,
     store::{self, Core},
     types::*,
-    wait,
+    underway, wait,
     watch::{Folder, Reader, Wake, lock},
 };
 use serde::{Deserialize, Serialize};
@@ -156,6 +156,25 @@ impl App {
         Err(fail(Code::Folder, "nobody has chosen this folder"))
     }
 
+    fn make_folder(&self, documents: &Path) -> R<Made> {
+        let made = folder::make(documents)?;
+        lock(&self.picked).push(made.path.clone().into());
+        Ok(made)
+    }
+
+    /// The notes, or the plugins among them.
+    fn place(&self, which: Which) -> R<PathBuf> {
+        let Some(folder) = self.folder()? else {
+            return Err(fail(Code::Folder, "no folder is chosen"));
+        };
+        if matches!(which, Which::Notes) {
+            return Ok(folder.root.clone());
+        }
+        let plugins = names::inside(&folder.root, ".minna/plugins")?;
+        fs::create_dir_all(&plugins)?;
+        Ok(plugins)
+    }
+
     pub fn open(&self, path: &Path) -> R<()> {
         if !folder::refused(path).is_empty() {
             return Err(fail(
@@ -246,7 +265,7 @@ impl App {
             status: folder.status(),
             notes,
             parts,
-            unsaved: edit::unsaved(&reader.db)?,
+            unsaved: underway::unsaved(&reader.db)?,
             repaired,
             ..empty
         })
@@ -429,6 +448,42 @@ pub fn open_folder(app: Now, path: PathBuf, events: Channel<Event>) -> R<Start> 
     app.is_chosen(&path)?;
     app.open(&path)?;
     app.start(events)
+}
+
+/// Tests say where with `MINNA_DOCUMENTS`, and those that only say where the data is get no folder.
+#[tauri::command(async)]
+pub fn make_folder(app: Now, window: WebviewWindow) -> R<Made> {
+    use tauri::Manager;
+    let documents = match std::env::var_os("MINNA_DOCUMENTS") {
+        Some(there) => there.into(),
+        None if is_test() => return Err(fail(Code::Folder, "a test makes no folder")),
+        // The system knows: it may have been moved, or be in OneDrive.
+        None => window
+            .path()
+            .document_dir()
+            .map_err(|e| fail(Code::Folder, e.to_string()))?,
+    };
+    app.make_folder(&documents)
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Which {
+    Notes,
+    Plugins,
+}
+
+#[tauri::command(async)]
+pub fn show_folder(app: Now, which: Which) -> R<()> {
+    let place = app.place(which)?;
+    match is_test() {
+        true => Ok(()),
+        false => folder::show(&place),
+    }
+}
+
+fn is_test() -> bool {
+    std::env::var_os("MINNA_DATA").is_some()
 }
 
 #[tauri::command(async)]

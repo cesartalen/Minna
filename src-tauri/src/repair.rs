@@ -436,14 +436,14 @@ mod tests {
         let mut core = bench.ready();
         let write = |core: &mut Core, text: &str| {
             assert!(!core.write("a", -1, text).unwrap().ok);
-            core.told.clear();
+            core.page.sent.clear();
             core.write_down_kept().unwrap();
         };
         write(&mut core, "typed");
         write(&mut core, "and more å");
-        let first = crate::edit::unsaved(&core.db).unwrap()[0].key.clone();
+        let first = crate::underway::unsaved(&core.db).unwrap()[0].key.clone();
         write(&mut core, "said no to");
-        let last = crate::edit::unsaved(&core.db).unwrap()[2].key.clone();
+        let last = crate::underway::unsaved(&core.db).unwrap()[2].key.clone();
         core.forget(&last).unwrap();
         core.write_down_kept().unwrap();
         assert_eq!(first, "1");
@@ -452,7 +452,7 @@ mod tests {
         fs::write(dir.join("minna.db"), "no database ".repeat(1000)).unwrap();
         let mut core = bench.ready();
         let kept = |core: &Core| -> Vec<String> {
-            crate::edit::unsaved(&core.db)
+            crate::underway::unsaved(&core.db)
                 .unwrap()
                 .into_iter()
                 .map(|u| u.text)

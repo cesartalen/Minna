@@ -231,7 +231,8 @@ export interface Hit {
   note: NoteId;
   /** Set when the best place is a question, so a phrase can be shown as itself. */
   question: string | null;
-  /** The sentence that matched, at most 300 letters, and the words in it to mark. */
+  /** The sentence that matched, at most 300 letters, and the words in it to mark. When the words are not in the sentence, what
+   *  they are in comes first: "Coffee: how it works. Adenosine builds up", or "2 July 2026: Took the ferry" for a time. */
   text: string;
   marks: Range[];
   at: Range | null;
@@ -321,6 +322,11 @@ export interface Core {
   showFolder(which: "notes" | "plugins"): Promise<void>;
   /** Leaves the old folder, if any, and gives what `start` gives. Creates `.minna` and, if missing, AGENTS.md. Errors: folder, running, newer. */
   openFolder(path: string): Promise<Start>;
+  /** Makes "Minna" among the person's documents and opens nothing: go on with `openFolder(path)`. `made` is false when it was
+   *  there and has something in it, so ask first. Errors: folder (there is no place for documents), readonly, inside. */
+  makeFolder(): Promise<{ path: string; made: boolean }>;
+  /** In the system's file manager. The folder for plugins is made if it is missing. Errors: folder. */
+  showFolder(which: "notes" | "plugins"): Promise<void>;
 
   /** Texts in the order asked for; null: missing or with a problem. At most 1,000 ids, else "big". A note not read yet is read now. */
   read(ids: NoteId[]): Promise<(Text | null)[]>;
@@ -450,6 +456,8 @@ const tauri: Core = {
   makeFolder: () => call("make_folder"),
   showFolder: (which) => call("show_folder", { which }),
   openFolder: (path) => begin("open_folder", { path }),
+  makeFolder: () => call("make_folder"),
+  showFolder: (which) => call("show_folder", { which }),
   read: (ids) => call("read", { ids }),
   pictures: (of) => call("pictures", { of }),
   // The bytes go as they are, since a list of numbers would take seconds.
