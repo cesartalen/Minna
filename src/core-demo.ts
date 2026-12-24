@@ -109,7 +109,7 @@ function written(note: Note, text: string): Note {
   const all = body(text);
   const heading = /^# +(.+)/m.exec(all);
   const title = heading?.[1] ?? all.split("\n")[0]!;
-  const start = all.replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const start = (heading ? all : all.slice(Math.min(title.length, 200))).replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
   const date = /^date: (.+)$/m.exec(text)?.[1] ?? note.date;
   return placed({ ...note, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !heading, start, date, words: all.split(/\s+/).length });
 }
