@@ -40,7 +40,8 @@
 <style>
   .brief { height: 100%; padding: 0 var(--p) calc(var(--p) * .7); display: flex; flex-direction: column; }
   .trim { flex: 1; min-height: 0; overflow: hidden; zoom: var(--g, 1); }
-  .wide { margin: -4px -12px 0; }
+  .trim :global(:focus-visible) { outline-offset: -2px; }
+  .wide { margin: 0 -12px; }
   .all { flex: none; padding-top: 8px; font-size: 14px; }
   .filled { flex: 0 1 auto; }
 </style>

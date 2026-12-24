@@ -60,6 +60,7 @@ mount(App, { target: document.getElementById("app")! });
 
 // The window stays hidden until the page has a first frame to show.
 requestAnimationFrame(() => setTimeout(() => core.painted().catch(state.trouble)));
+setTimeout(() => folder.notes.ahead(), 1000);
 setTimeout(() => core.started().catch(state.trouble), 3000);
 
 // For tests, and for looking around in the browser's console.

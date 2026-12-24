@@ -23,7 +23,20 @@ afterEach(async () => {
   assert.deepEqual(errors, []);
 });
 
-const rest = (ms = 450) => page.waitForTimeout(ms);
+/** Without a time: until the sheets lie still, since a busy computer may show no frame for half a second. */
+const rest = async (ms) => {
+  await page.waitForTimeout(ms ?? 450);
+  if (ms) return;
+  await page.evaluate(async () => {
+    const at = () => [...document.querySelectorAll("[data-leaf]")].map((e) => Object.values(e.getBoundingClientRect().toJSON()).join()).join(" ");
+    for (let was = "", same = 0; same < 4; ) {
+      await new Promise(requestAnimationFrame);
+      const now = at();
+      same = now === was ? same + 1 : 0;
+      was = now;
+    }
+  });
+};
 const sheet = (id) => page.locator(`[data-leaf="${id}"]`);
 const grip = (id) => sheet(id).locator("[data-drag^=leaf]");
 const card = () => page.locator(".card");
@@ -235,9 +248,9 @@ test("what is chosen is counted, drawn a thread to, and Only these gives its roo
   const exact = await boxes();
   await page.evaluate(() => minna.choose({ label: "x", notes: ["The house/Boiler service", "Diary/2026-10-14"], from: "house" }));
   await rest(700);
-  assert.equal(await sheet("diary").locator(".count b").innerText(), "1");
+  assert.equal(await sheet("diary").locator(".count").innerText(), "1");
   assert.equal(await sheet("house").locator(".count").count(), 0, "not where it was chosen");
-  await sheet("diary").locator(".count button").or(sheet("diary").locator(".count b")).last().click();
+  await sheet("diary").locator(".more button").or(sheet("diary").locator(".count")).last().click();
   await rest(800);
   assert.ok((await page.locator("[aria-label='The page'] > svg path").count()) > 0);
   await page.evaluate(() => { minna.app.pick = { ...minna.app.pick, only: true }; });
@@ -489,14 +502,14 @@ test("the number is how many belong to the part, at any size, and what is not dr
     await rest(700);
     for (const id of ["news", "diary", "rest"]) {
       const own = await page.evaluate((id) => minna.notes.of(id).filter((n) => minna.app.pick.notes.includes(n.id)).length, id);
-      const said = sheet(id).locator(".count b");
+      const said = sheet(id).locator(".count");
       assert.equal((await said.count()) ? Number(await said.innerText()) : 0, own, `${id} ${month}`);
     }
     if (month === "2026-07") continue;
     // The story about October is not drawn at this size, and far down when News fills the page.
     await sheet("diary").getByRole("button", { name: "October", exact: true }).click();
     await rest(700);
-    await sheet("news").locator(".count button").click();
+    await sheet("news").locator(".more button").click();
     await until(() => sheet("news").evaluate((e) => [...e.querySelectorAll("[data-lit]")].some((x) => { const r = x.getBoundingClientRect(); return r.height && r.top >= 0 && r.top < innerHeight - 40; })));
     await page.evaluate(() => minna.run("fill"));
     await rest();
@@ -668,4 +681,46 @@ test("back on a page the keyboard is on the sheet one left", async () => {
   await page.evaluate(() => minna.go("today"));
   await rest(500);
   assert.equal(await page.evaluate(() => document.activeElement.closest("[data-leaf]")?.dataset.leaf), "diary");
+});
+
+test("in a heading nothing lies on something else, whatever is searched for, however long the name and in every look", async () => {
+  await page.evaluate(() => {
+    const [long] = minna.notes.parts.filter((p) => p.id === "house");
+    minna.notes.setParts("A long name", minna.notes.parts.map((p) => (p === long ? { ...p, title: "Everything about the old house by the sea" } : p)));
+    minna.changePage("Shared", (p) => { const [a, b] = p.root.kids[1].kids; a.tabs.push(...structuredClone(b.tabs).map((t) => ({ ...t, id: "shared" }))); });
+    minna.app.pick = { label: "heating", notes: minna.notes.all.map((n) => n.id), from: "" };
+  });
+  const faults = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll("[data-leaf] header")].flatMap((head) => {
+        const all = [...head.querySelectorAll("h2, .part > span, .count, .more .link, .tool, [role=tab]")].flatMap((e) => {
+          let { left, right, top, bottom } = e.getBoundingClientRect();
+          const cut = right;
+          for (let a = e.parentElement; a !== head.parentElement; a = a.parentElement) {
+            const box = a.getBoundingClientRect();
+            if (getComputedStyle(a).overflowX === "visible" && a !== head) continue;
+            [left, right, top, bottom] = [Math.max(left, box.left), Math.min(right, box.right), Math.max(top, box.top), Math.min(bottom, box.bottom)];
+          }
+          const what = `“${e.innerText || e.ariaLabel}”`;
+          return right - left < 1 || bottom - top < 1 ? [] : [{ what, left, right, lost: cut - right }];
+        });
+        const where = `${head.closest("section").ariaLabel} ${Math.round(head.offsetWidth)}`;
+        const over = all.flatMap((a, i) => all.slice(i + 1).filter((b) => a.left < b.right - 1 && b.left < a.right - 1).map((b) => `${where}: ${a.what} and ${b.what}`));
+        return [...over, ...all.filter((a) => a.lost > 1).map((a) => `${where}: ${a.what} is cut`)];
+      }),
+    );
+  const found = new Set();
+  for (const look of [{}, { face: "book", size: 3, dense: 2, mode: "dark" }, { face: "narrow", size: 0, dense: 0 }])
+    for (const width of [1920, 1280, 1000, 780]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.evaluate((look) => minna.change("A look", (d) => Object.assign(d.look, look)), look);
+      for (const note of ["", "The house/Boiler service", "News/2026-12-22 Tidal turbine passes its first full year under water"]) {
+        await page.evaluate((note) => (note ? minna.run("open", note) : document.querySelector("[aria-label='Close this note']")?.click()), note);
+        await rest();
+        // At the top there is room for a short name beside what is searched for.
+        assert.ok(await page.locator("#page-name").evaluate((e) => e.scrollWidth <= e.clientWidth), `Today is cut at ${width}`);
+        for (const fault of await faults()) found.add(`${JSON.stringify(look)} ${width} ${fault}`);
+      }
+    }
+  assert.deepEqual([...found], []);
 });

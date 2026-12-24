@@ -13,7 +13,8 @@
   const serif = '"Text Serif", Georgia, serif';
 
   // A look is variables on the root, and everything else follows by itself. What is undefined is as in app.css.
-  $effect(() => {
+  // Before the forms fit themselves, which measure with the size of text.
+  $effect.pre(() => {
     const v = app.look;
     const look = get("look", v.id) ?? get("look", "clear");
     const dark = v.mode === "dark" || (v.mode === "auto" && night.current);

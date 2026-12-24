@@ -46,9 +46,11 @@
     return !sheet.part && form && form.title !== nameOf(sheet) ? form.title : "";
   });
 
+  /** What the heading says of what belongs to the chosen thing. */
+  let said = $state.raw<Answer>({ count: 0, more: "" });
   // The name comes first. The control beside it gets shorter, then becomes a picture.
   const title = $derived(many ? leaf.tabs.map(nameOf).join("") : alone && nameOf(sheet) === pageName(page) ? "" : nameOf(sheet));
-  const room = $derived(at.w - title.length * 8.6 - (many ? leaf.tabs.length * 18 : 0) - (filled ? 110 : 0) - 120);
+  const room = $derived(at.w - title.length * 8.6 - (many ? leaf.tabs.length * 18 : 0) - (filled ? 110 : 0) - (said.count ? 40 : 0) - 120);
   const tight = $derived(room < 40 && !beside && !filled);
 
   /** Somebody has just gone to the page that this sheet is, which is told once. */
@@ -105,7 +107,6 @@
   });
 
   let strong = $state(untrack(() => !!form?.panel?.(sheet, at.w, at.h - head())));
-  let said = $state.raw<Answer>({ count: 0, more: "" });
   let body: HTMLElement;
   let wait: ReturnType<typeof setTimeout> | undefined;
   function count() {
@@ -229,10 +230,11 @@
           </div>
         {:else if title}
           <h2 class={{ slim: at.w - title.length * 8.6 < (sheet.part ? 94 : 62) }}>{title}</h2>
-          {#if kin && at.w - title.length * 8.6 - kin.length * 7.4 > 200}<span class="part">{kin}</span>{/if}
+          {#if kin}<span class="part fits"><span>{kin}</span></span>{/if}
         {/if}
         {#if said.count}
-          <span class="count"><b aria-label="{said.count} belong to it">{said.count}</b>{#if said.more}<button class="link" onclick={more}>{said.more}</button>{/if}</span>
+          <b class="count" aria-label="{said.count} belong to it">{said.count}</b>
+          {#if said.more}<span class="more fits"><button class="link" onclick={more}>{said.more}</button></span>{/if}
         {/if}
       </div>
       <div class="tools" role="toolbar" aria-label="For {nameOf(sheet)}" bind:this={tools} {@attach arrows}>
@@ -285,7 +287,10 @@
   h2, [role="tab"] { min-width: 0; font-size: 15px; font-weight: 680; letter-spacing: -.012em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   h2 { flex: 0 1 auto; min-width: min(100%, 64px); }
   .slim { font-stretch: 75%; letter-spacing: -.02em; }
-  .part { margin-left: 8px; font-size: 13.5px; color: var(--sub); white-space: nowrap; }
+  /* Shown whole or not at all: what has no room beside the first, empty one goes to a line that is not seen. */
+  .fits { display: flex; flex-wrap: wrap; min-width: 0; height: 28px; line-height: 28px; overflow: clip; }
+  .fits::before { content: ""; height: 100%; }
+  .part { flex: 0 1000 auto; padding-left: 8px; font-size: 13.5px; color: var(--sub); white-space: nowrap; }
   .panel .part { color: var(--psub); }
   .tabs { display: flex; min-width: 0; height: 100%; margin-left: -9px; }
   [role="tab"] { padding: 0 9px; font-weight: 550; color: var(--sub); border-radius: 0; cursor: grab; }
@@ -294,10 +299,10 @@
   [aria-selected="true"] { font-weight: 680; color: var(--ink); box-shadow: inset 0 -2px var(--ink); }
   .panel [role="tab"] { color: var(--psub); }
   .panel [aria-selected="true"] { color: #fff; box-shadow: inset 0 -2px #fff; }
-  .count { display: flex; align-items: center; flex: none; }
-  .count b { min-width: 22px; height: 22px; margin-left: 8px; padding: 0 6px; border-radius: 11px; background: var(--blue); color: var(--bg); font-size: 13.5px; line-height: 22px; font-weight: 700; text-align: center; }
-  .panel .count b { background: #fff; color: var(--panel); }
-  .count .link { padding: 3px 7px; font-size: 13.5px; white-space: nowrap; }
+  .count { flex: none; min-width: 22px; height: 22px; margin-left: 8px; padding: 0 6px; border-radius: 11px; background: var(--blue); color: var(--bg); font-size: 13.5px; line-height: 22px; font-weight: 700; text-align: center; }
+  .panel .count { background: #fff; color: var(--panel); }
+  .more { flex: none; max-width: calc(100% - 100px); }
+  .more .link { padding: 0 7px; font-size: 13.5px; white-space: nowrap; }
   .panel .link { color: #fff; }
   header :global(.tool) { height: 30px; font-size: 13.5px; color: var(--sub); }
   header :global(.tool.sq) { width: 30px; }

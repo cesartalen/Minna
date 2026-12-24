@@ -429,6 +429,27 @@ test("whoever leaves at the first step towards a whole line comes back to what w
   assert.deepEqual(all.filter(([, off]) => !(off <= 1.5)), []);
 });
 
+test("a sheet one comes back to is fitted at once, and just as it was", async () => {
+  await start();
+  await page.evaluate(() => {
+    const { setProperty } = CSSStyleDeclaration.prototype;
+    window.tried = 0;
+    CSSStyleDeclaration.prototype.setProperty = function (name, ...how) {
+      if (name === "--g") window.tried++;
+      return setProperty.call(this, name, ...how);
+    };
+  });
+  const look = async () => {
+    await page.evaluate(() => (window.tried = 0));
+    await show([[300, 300], [340, 260], [640, 300]], {}, ["newspaper", "list", "year"]);
+    return page.evaluate(() => [window.tried, [...document.querySelectorAll("#all .trim, #all .trim *")].map((e) => Object.values(e.getBoundingClientRect().toJSON()).map(Math.round).join()).join(" ")]);
+  };
+  const [first, was] = await look();
+  const [again, is] = await look();
+  assert.ok(again < first / 2, `${first} sizes tried, then ${again}`);
+  assert.equal(is, was);
+});
+
 test("folders far down are fitted like the first one, at any height", async () => {
   await start();
   const heights = [420, 470, 530, 590, 650, 710, 770, 830, 900];
@@ -577,6 +598,52 @@ test("the links of a day in the year end before those of the next begin", async 
     return all.slice(1).map((r, i) => r.top - all[i].bottom);
   }));
   assert.ok(gaps.every((g) => g.length && g.every((gap) => gap >= 8)), JSON.stringify(gaps));
+});
+
+test("the year tells at most three news, each on a line of its own, under the month they came in", async () => {
+  await start();
+  await show([[1052, 740], [390, 700]], {}, ["year"], { year: undefined });
+  const told = await page.evaluate(() => [...document.querySelectorAll("#all .news")].map((e) => {
+    const all = [...e.querySelectorAll("button")].map((b) => b.getBoundingClientRect());
+    return [e.closest("[data-month]").dataset.month, e.previousElementSibling.localName, all.length, all.every((r, i) => !i || (r.left === all[0].left && r.top >= all[i - 1].bottom))];
+  }));
+  assert.deepEqual(told, [["2026-12", "h2", 3, true], ["2026-12", "h2", 3, true]]);
+});
+
+test("in a small list a title has at most two lines, and what has the focus shows all of its ring", async () => {
+  await start();
+  await show([[340, 200], [340, 260], [500, 230]], {}, ["list"], { list: undefined });
+  const all = await page.evaluate(() => [...document.querySelectorAll("#all .row")].filter((r) => r.clientHeight).map((r) => {
+    r.focus({ focusVisible: true });
+    const [box, ring, b] = [r.closest(".trim").getBoundingClientRect(), r.getBoundingClientRect(), r.querySelector("b")];
+    return [b.clientHeight / parseFloat(getComputedStyle(b).lineHeight) < 2.2, getComputedStyle(r).outlineOffset, ring.top >= box.top - 1 && ring.left >= box.left - 1 && ring.right <= box.right + 1 && ring.bottom <= box.bottom + 1].join();
+  }));
+  assert.ok(all.length > 3, `${all.length} rows`);
+  assert.deepEqual([...new Set(all)], ["true,-2px,true"]);
+});
+
+test("a new size of text is there before the forms are fitted to it", async () => {
+  await start();
+  for (const height of [760, 844]) {
+    await page.setViewportSize({ width: 390, height });
+    for (const size of [1, 3, 2, 0, 3]) {
+      await page.evaluate((size) => minna.change("A look", (draft) => (draft.look.size = size)), size);
+      await page.waitForTimeout(400);
+      const cut = await page.evaluate(() => [...document.querySelectorAll("[data-leaf] .trim")].flatMap((box) => [...box.querySelectorAll("h2, h3, p")].filter((e) => e.offsetHeight && e.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom + 3).map((e) => e.textContent)));
+      assert.deepEqual(cut, [], `size ${size}, ${height} high`);
+    }
+  }
+});
+
+test("larger text begins where the heading of its sheet does", async () => {
+  await start();
+  await page.evaluate(() => minna.change("A look", (draft) => (draft.look.size = 3)));
+  await page.waitForTimeout(600);
+  const off = await page.evaluate(() => [...document.querySelectorAll("[data-leaf]")].flatMap((sheet) => {
+    const [head, text] = [sheet.querySelector("h2"), sheet.querySelector(".row b, .form h2 button, .when")];
+    return head && text ? [Math.round(text.getBoundingClientRect().left - head.getBoundingClientRect().left)] : [];
+  }));
+  assert.ok(off.length > 2 && off.every((o) => Math.abs(o) <= 1), JSON.stringify(off));
 });
 
 test("in the year no line is cut under the months, nor in the names below them", async () => {
