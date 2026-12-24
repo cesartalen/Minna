@@ -163,7 +163,7 @@ async function round(seed, { page, cdp, errors }) {
       log.push(key);
       await press(key);
       await look();
-      if (was.drawn && empty) return unchanged(was); // only the drawn line itself goes
+      if ((was.drawn || was.fromDrawn) && empty) return unchanged(was); // only the drawn line itself goes
       if (!empty) return expect(was, [head + tail]), caret(was, [head], false, 0);
       const back = key.endsWith("Backspace");
       const side = back ? head : tail;
