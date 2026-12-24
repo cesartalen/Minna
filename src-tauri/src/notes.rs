@@ -1028,8 +1028,8 @@ impl Core {
         let [new, old, about] = ["new", "old", "path"].map(|kind| self.tmp(p.row, kind));
         let (path, base, content) = (p.path.clone(), p.base.clone(), p.content.clone());
         #[cfg(test)]
-        let (mut test, root) = (self.test.clone(), self.root.clone());
-        let mut step = move |_step: u8, _path: &str| {
+        let (test, root) = (self.test.clone(), self.root.clone());
+        let step = move |_step: u8, _path: &str| {
             #[cfg(test)]
             test.step(_step, &root, _path)
                 .map_err(|_| io::Error::other("stopped"))?;

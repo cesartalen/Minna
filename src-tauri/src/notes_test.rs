@@ -20,7 +20,7 @@ pub struct Test {
 }
 
 impl Test {
-    pub fn step(&mut self, step: u8, root: &Path, path: &str) -> R<()> {
+    pub fn step(&self, step: u8, root: &Path, path: &str) -> R<()> {
         if self.slow_at == step {
             drop(self.gate.lock());
         }
