@@ -1,0 +1,367 @@
+import { core, type CoreError, type ErrorCode, type NoteId } from "../core.ts";
+import { notes } from "../notes.svelte.ts";
+import { run } from "../registry.svelte.ts";
+import { app, atEnd, go, remember, say, uid } from "../state.svelte.ts";
+import type { Json } from "../types.ts";
+import type { Editor } from "./editor.ts";
+import { merge, pairs, parse, source, type Clash } from "./md.ts";
+
+/**
+ * Keeps what somebody writes. The text is saved to the folder when they pause, and until that is done every letter is
+ * also kept on this device, so neither a full disk, a folder that is away nor a closed window loses anything.
+ */
+const PAUSE = 900; // ms after the last letter
+const LONGEST = 5000; // ms between saves while somebody never pauses
+const TITLE = 4000; // ms: a file is named after its first line, so a new one waits for that to be finished
+const PATIENCE = 30_000; // ms: the longest wait before trying again
+
+/** An editor that shows the text. */
+type Field = Pick<Editor, "text" | "saved" | "outside">;
+interface Kept { id: NoteId | null; base: string; text: string; folder: string }
+
+const store = globalThis.localStorage as Storage | undefined; // not in Node
+const place = () => `minna writing ${notes.folder} `;
+const open = new Map<NoteId, Writing>();
+const isBlank = (text: string) => !text.replace(/^---\n[^]*?\n---\n/, "").replace(/^#+ */, "").trim();
+const folderOf = (id: NoteId) => id.slice(0, Math.max(0, id.lastIndexOf("/")));
+
+/** One note while it is open, however many sheets show it. */
+export class Writing {
+  /** null: the note is not in the folder yet. */
+  id = $state.raw<NoteId | null>(null);
+  /** As it is on the screen. undefined while it is fetched. */
+  text = $state.raw<string>();
+  /** Why it could not be saved just now. It is tried again until it can. */
+  trouble = $state.raw<ErrorCode | "">("");
+  /** Paragraphs that were changed here and somewhere else. Shown until the person has chosen. */
+  clashes = $state.raw<Clash[]>([]);
+  /** Removed from the folder, with nothing here that was not saved. */
+  gone = $state.raw(false);
+  fields = new Set<Field>();
+
+  /** The text both sides had last, and its head in the core. */
+  #base = "";
+  #head = 0;
+  #folder: string;
+  #key: string;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #since: number | undefined;
+  #tries = 0;
+  /** Tells whether it must be done again at once. */
+  #saving: Promise<boolean> | undefined;
+  /** It has become another note than the one that was opened, which the person should know. */
+  #moved = false;
+
+  constructor(id: NoteId | null, { base = "", text, folder = "inbox" }: Partial<Kept> = {}, key = uid()) {
+    this.#folder = folder;
+    this.#key = key;
+    this.id = id;
+    if (text !== undefined) [this.#base, this.text] = [base, text];
+    if (!id) return;
+    open.set(id, this);
+    this.clashes = (app.remembered[`clash ${id}`] as unknown as Clash[] | undefined) ?? [];
+    void this.#look();
+  }
+
+  get folder() {
+    return this.id ? folderOf(this.id) : this.#folder;
+  }
+  get dirty() {
+    return this.text !== undefined && this.text !== this.#base && (!!this.id || !isBlank(this.text));
+  }
+
+  enter(field: Field) {
+    this.fields.add(field);
+  }
+  async leave(field: Field) {
+    this.fields.delete(field);
+    await this.save();
+    if (!this.fields.size && !this.dirty && this.id && open.get(this.id) === this) open.delete(this.id);
+  }
+
+  /** Something was typed in `from`. */
+  typed(from: Field) {
+    const text = from.text();
+    from.saved();
+    if (text === this.text) return;
+    if (this.clashes.length) this.#follow(text);
+    this.text = text;
+    for (const field of this.fields) if (field !== from) field.outside(text);
+    this.#keep();
+    this.#soon();
+  }
+  /** Puts another text in place of this one, such as the other version of a paragraph. */
+  put(text: string) {
+    this.text = text;
+    for (const field of this.fields) field.outside(text);
+    this.#keep();
+    return this.save();
+  }
+
+  /** Saves what is here now. Resolves when that is done, or cannot be done yet. */
+  async save() {
+    for (let i = 0; i < 5 && this.dirty; i++) {
+      const older = this.#saving; // may be about less text than there is now
+      const again = await (this.#saving ??= this.#write().finally(() => (this.#saving = undefined)));
+      if (this.trouble || (!older && !again)) return;
+    }
+  }
+  /** It is somebody else's file, or cannot be written: what is here becomes a note of its own. */
+  asNew(folder = "inbox") {
+    if (this.id) {
+      open.delete(this.id);
+      this.#clashed([]);
+    }
+    this.id = null;
+    this.trouble = "";
+    this.#folder = folder;
+    this.#moved = true;
+    [this.#base, this.#head] = ["", 0];
+    this.#keep();
+    return this.save();
+  }
+
+  // ---------------------------------------------------------------- between here and the folder
+
+  /** Kept on this device until the folder has it. */
+  #keep() {
+    const key = place() + this.#key;
+    try {
+      if (this.dirty) store?.setItem(key, JSON.stringify({ id: this.id, base: this.#base, text: this.text!, folder: this.#folder } satisfies Kept));
+      else store?.removeItem(key);
+    } catch {
+      // Too much for the browser's store. The folder has it in a moment.
+    }
+  }
+  #soon(wait = PAUSE) {
+    clearTimeout(this.#timer);
+    if (!this.dirty) return;
+    this.#since ??= Date.now();
+    if (this.trouble) wait = Math.min(PATIENCE, 1000 * 2 ** this.#tries);
+    else if (this.id || /\n/.test(this.text!)) wait = Math.min(wait, Math.max(0, this.#since + LONGEST - Date.now()));
+    else wait = TITLE;
+    this.#timer = setTimeout(() => void this.save(), wait);
+  }
+  async #write(): Promise<boolean> {
+    clearTimeout(this.#timer);
+    this.#since = undefined;
+    const text = this.text!;
+    const fresh = !this.id;
+    let again = false;
+    try {
+      const saved = this.id ? await notes.save(notes.get(this.id)?.id ?? this.id, text, this.#head) : await notes.create(text, this.#folder);
+      this.trouble = "";
+      this.#tries = 0;
+      if (saved.ok) {
+        [this.#base, this.#head] = [text, saved.head];
+        if (fresh) this.#named(saved.id);
+      } else if (saved.text === null) return this.#removed();
+      else {
+        this.#take(saved.text, saved.head);
+        again = true;
+      }
+    } catch (e) {
+      const { code = "inside" } = (e ?? {}) as Partial<CoreError>;
+      if (code === "missing" && this.id) return this.#removed();
+      if (code === "inside") console.error(e);
+      this.trouble = code;
+      this.#tries++;
+    }
+    this.#keep();
+    this.#soon();
+    // A new note has been given a date, and others may have written while we did.
+    if (!this.trouble && this.id && (fresh || (notes.get(this.id)?.head ?? 0) > this.#head)) await this.#look(fresh);
+    return again;
+  }
+  #named(id: NoteId) {
+    this.id = id;
+    open.set(id, this);
+    if (drafts.now === this) remember("draft", id);
+    if (this.#moved) say("What you wrote is kept as a new note.", { title: "Open", run: () => run("open", id) });
+    this.#moved = false;
+  }
+  /** Gone from the folder in the middle of writing, so it is written there again. */
+  #removed() {
+    void this.asNew(folderOf(this.id!));
+    return true;
+  }
+
+  /** Reads what the folder has now. */
+  async #look(always = false) {
+    try {
+      const [now] = await core.read([this.id!]);
+      if (now && (always || this.text === undefined || now.head > this.#head)) this.#take(now.text, now.head);
+      else if (!now) this.lost();
+      this.#keep();
+      this.#soon(0);
+    } catch (e) {
+      // Not even read. The next event, or the folder coming back, tries again.
+      this.trouble = ((e ?? {}) as Partial<CoreError>).code ?? "inside";
+    }
+  }
+  #take(theirs: string, head: number) {
+    this.#head = head;
+    this.trouble = "";
+    if (this.text === undefined) {
+      this.#base = this.text = theirs;
+      return;
+    }
+    if (theirs === this.#base) return;
+    const { text, clashes } = merge(this.#base, this.text, theirs);
+    this.#base = theirs;
+    this.clash(clashes);
+    if (text === this.text) return;
+    this.text = text;
+    for (const field of this.fields) field.outside(text);
+  }
+
+  // ---------------------------------------------------------------- the same paragraph changed twice
+
+  clash(more: Clash[]) {
+    if (more.length) this.#clashed([...this.clashes, ...more]);
+  }
+  #clashed(all: Clash[]) {
+    this.clashes = all;
+    if (this.id) remember(`clash ${this.id}`, all.length ? (all as unknown as Json) : null);
+  }
+  /** The person goes on writing in the paragraph that waits for an answer. */
+  #follow(text: string) {
+    const [was, now] = [this.text!, text].map((t) => parse(t).blocks.map(source)) as [string[], string[]];
+    const after = new Map(pairs(was, now).map(([i, j]) => [was[i]!, now[j]!]));
+    const all = this.clashes.map((c) => ({ ...c, mine: after.get(c.mine) ?? c.mine }));
+    if (all.some((c, i) => c.mine !== this.clashes[i]!.mine)) this.#clashed(all);
+  }
+  settle(clash: Clash, choice: "mine" | "theirs" | "both") {
+    this.#clashed(this.clashes.filter((c) => c !== clash));
+    const { mine, theirs } = clash;
+    if (choice === "mine") return;
+    const file = parse(this.text!);
+    const i = mine ? file.blocks.findIndex((b) => source(b) === mine) : -1;
+    const text = this.text!;
+    if (i < 0) return void this.put(`${text.trimEnd()}\n\n${theirs}\n`); // mine is not there any more, so nothing can be replaced
+    const at = file.front.length + file.blocks.slice(0, i).reduce((n, b) => n + source(b).length + b.sep.length, 0);
+    const some = choice === "both" ? `${mine}\n\n${theirs}` : theirs;
+    void this.put(text.slice(0, at) + some + text.slice(at + mine.length));
+  }
+
+  // ---------------------------------------------------------------- what the core tells
+
+  moved(to: NoteId) {
+    open.delete(this.id!);
+    open.set(to, this);
+    this.id = to;
+  }
+  lost() {
+    if (this.dirty) return void this.save();
+    if (this.id) open.delete(this.id);
+    this.gone = true;
+  }
+  changed(head: number) {
+    if (!this.#saving && head !== this.#head) void this.#look();
+  }
+  /** The folder is back. */
+  again() {
+    if (this.text === undefined) void this.#look();
+    else if (this.trouble) void this.save();
+  }
+}
+
+core.on("changed", (c) => {
+  for (const { from, to } of c.renamed) open.get(from)?.moved(to);
+  for (const id of c.removed) open.get(id)?.lost();
+  for (const n of c.notes) open.get(n.id)?.changed(n.head);
+});
+core.on("status", ({ phase }) => phase !== "away" && all().forEach((w) => w.again()));
+const all = () => [...open.values(), ...(drafts.now && !drafts.now.id ? [drafts.now] : [])];
+globalThis.addEventListener?.("pagehide", () => open.forEach((w) => void w.save()));
+atEnd(() => Promise.all(all().map((w) => w.save())));
+
+export const writing = (id: NoteId) => open.get(id) ?? new Writing(id);
+
+// ------------------------------------------------------------------ the note that is being begun
+
+class Drafts {
+  /** What the writing page shows. */
+  now = $state.raw<Writing | null>(null);
+
+  /** The one that was being written, or a new one. */
+  current(): Writing {
+    if (this.now && !this.now.gone) return this.now;
+    const id = notes.get(String(app.remembered.draft ?? ""))?.id;
+    return (this.now = id ? writing(id) : new Writing(null, { text: "" }));
+  }
+  /** A new one, with the first line if there is one. */
+  async begin(line = "", folder?: string) {
+    const before = this.now;
+    const text = line ? `# ${line}` : "";
+    this.now = new Writing(null, { base: text, text, folder });
+    remember("draft", null);
+    if (before) await tidy(before);
+  }
+  /** Saved. Gives the note, unless nothing was written. */
+  async done() {
+    const w = this.now;
+    this.now = null;
+    remember("draft", null);
+    if (w) await tidy(w);
+    return w && !w.gone && w.id ? w : null;
+  }
+}
+export const drafts = new Drafts();
+export const kept = (w: Writing) =>
+  say(
+    w.folder === "inbox" ? "Kept in your inbox." : `Kept in ${w.folder}.`,
+    ...(app.page.startsWith("form:") ? [] : [{ title: "Put it here", run: () => run("put", `note:${w.id}`) }]),
+    { title: "Open", run: () => run("open", w.id) },
+  );
+/** One thought, kept as it is. */
+export async function jot(text: string) {
+  const w = new Writing(null, { text: "" });
+  await w.put(text);
+  if (w.id) kept(w);
+  else say("Kept on this device, and saved to your folder as soon as it can be.");
+}
+/** A note that was begun and then emptied again is no note. */
+async function tidy(w: Writing) {
+  await w.save();
+  if (!w.id || w.trouble || !isBlank(w.text ?? "x")) return;
+  await notes.remove(w.id);
+  w.gone = true;
+}
+
+const found = new Map<string, Promise<Writing>>();
+/** What was taken up of a `Writing` that was made with this key, for whoever wants to go on with it. */
+export const recovered = (key: string) => found.get(key);
+
+/** Takes up what was typed but not saved when Minna was last closed. */
+export function recover() {
+  const keys = Object.keys(store ?? {}).filter((key) => key.startsWith(place()));
+  return Promise.all(
+    keys.map((key) => {
+      const own = key.slice(place().length);
+      const one = take(key, own);
+      found.set(own, one);
+      return one;
+    }),
+  );
+}
+async function take(key: string, own: string): Promise<Writing> {
+  const kept = JSON.parse(store!.getItem(key)!) as Kept;
+  if (kept.id) return new Writing(kept.id, kept, own);
+  const w = new Writing(null, kept, own);
+  if (!app.remembered.draft) drafts.now = w;
+  // The window may have closed just after the note was made.
+  const some = notes.all.filter((n) => n.folder === kept.folder && kept.text.includes(n.title));
+  const twin = (await core.read(some.map((n) => n.id))).find((t) => t?.text.endsWith(kept.text));
+  if (!twin) {
+    await w.save();
+    return w;
+  }
+  store!.removeItem(key);
+  const now = writing(twin.id);
+  if (drafts.now === w) {
+    drafts.now = now;
+    remember("draft", twin.id);
+  }
+  return now;
+}

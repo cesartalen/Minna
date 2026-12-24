@@ -5,6 +5,7 @@ const COMMANDS: &[&str] = &[
     "start",
     "started",
     "painted",
+    "closed",
     "colours",
     "pick_folder",
     "inspect_folder",

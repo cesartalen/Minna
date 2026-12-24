@@ -305,6 +305,8 @@ export interface Core {
   started(): Promise<void>;
   /** Shows the window. */
   painted(): Promise<void>;
+  /** The answer to the window event `closing`: all is saved. Without it the window, hidden by then, goes after five seconds. */
+  closed(): Promise<void>;
   /** The title bar, and the window's colour at the next start. "#rrggbb". */
   colours(paper: string, ink: string): Promise<void>;
 
@@ -319,6 +321,8 @@ export interface Core {
   read(ids: NoteId[]): Promise<(Text | null)[]>;
   /** Pictures as data: addresses, in the order asked for, null if missing or over 10 MB. Only png, jpg, gif, webp, avif and svg in the folder. */
   pictures(of: { note: NoteId; link: string }[]): Promise<(string | null)[]>;
+  /** Keeps a png, jpg, gif or webp of at most 10 MB in `pictures/` beside the note. Gives the link to write in the text. Errors: big, name (another kind), missing. */
+  savePicture(note: NoteId, bytes: Uint8Array): Promise<string>;
   /** All of them. About 1 MB for 5,000 questions: ask once, and again when `stale.questions`. */
   questions(): Promise<Question[]>;
   index(): Promise<{ list: Term[]; bad: number[] }>;
@@ -392,14 +396,14 @@ function whole<T>(value: T): T;
 function whole(value: unknown): unknown {
   if (typeof value === "string") return value.toWellFormed();
   if (Array.isArray(value)) return value.map(whole);
-  if (value === null || typeof value !== "object" || value instanceof Channel) return value;
+  if (value === null || typeof value !== "object" || value instanceof Channel || value instanceof Uint8Array) return value;
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, whole(v)]));
 }
 
 /** What fails before it reaches our own code answers with a plain text. */
-async function call<T>(command: string, args = {}): Promise<T> {
+async function call<T>(command: string, args = {}, headers?: Record<string, string>): Promise<T> {
   try {
-    return await invoke<T>(command, whole(args));
+    return await invoke<T>(command, whole(args), headers && { headers });
   } catch (e) {
     throw typeof e === "object" && e && "code" in e ? e : ({ code: "inside", message: String(e) } satisfies CoreError);
   }
@@ -434,12 +438,15 @@ const tauri: Core = {
   start: () => begin("start"),
   started: () => call("started"),
   painted: () => call("painted"),
+  closed: () => call("closed"),
   colours: (paper, ink) => call("colours", { paper, ink }),
   pickFolder: () => call("pick_folder"),
   inspectFolder: (path) => call("inspect_folder", { path }),
   openFolder: (path) => begin("open_folder", { path }),
   read: (ids) => call("read", { ids }),
   pictures: (of) => call("pictures", { of }),
+  // The bytes go as they are, since a list of numbers would take seconds.
+  savePicture: (note, bytes) => call("save_picture", bytes, { note: encodeURIComponent(note) }),
   questions: () => call("questions"),
   index: () => call("index"),
   gather: (about) => call("gather", { about }),

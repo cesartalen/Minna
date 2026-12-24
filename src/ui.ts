@@ -4,6 +4,7 @@ import type { Day, Range } from "./core.ts";
 export const icons = {
   close: "m4 4 8 8M12 4l-8 8",
   left: "M10 3 5 8l5 5",
+  right: "m6 3 5 5-5 5",
   up: "m4 10 4-4 4 4",
   down: "m4 6 4 4 4-4",
   dots: "M3 8h.01M8 8h.01M13 8h.01",
@@ -14,6 +15,14 @@ export const icons = {
   redo: "m10 3 3 3-3 3M12.5 6H7a4 4 0 0 0 0 8h2",
   pen: "m3 13 .8-3L11 2.8 13.2 5 6 12.2z",
   find: "M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0M10.5 10.5l3 3",
+  lines: "M2.5 4h11M2.5 8h11M2.5 12h11",
+  copy: "M2.5 5.5h8v8h-8zM5.5 5.5v-3h8v8h-3",
+  same: "M2.5 3.5h11v9h-11zM8 3.5v9",
+  tidy: "M2.5 3h11v10h-11zM8 3v10M8 8h5.5",
+  free: "M2.5 3h6v5h-6zM7 10h6.5v3H7z",
+  quiz: "M5.5 6a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5M8 12.5h.01",
+  night: "M12.5 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6 6.5z",
+  note: "M4 2.5h8v11H4zM6 6h4M6 9h4",
   column: "M2 3h12v10H2zM6.5 3v10",
   beside: "M2.5 5.5h8v8h-8zM6.5 2.5h7v7",
   newspaper: "M2.5 3.5h11M2.5 6.5h5v6h-5zM10 6.5h3.5M10 9.5h3.5M10 12.5h3.5",
@@ -26,9 +35,14 @@ export const icons = {
 const two = (n: number) => String(n).padStart(2, "0");
 /** The person's own day, not the one in London. */
 export const today = (now = new Date()): Day => `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+// Making a format takes far longer than using it, and a year has hundreds of days.
+const formats = new Map<string, Intl.DateTimeFormat>();
 /** "22 December", or with other options: `date(day, { month: "long" })`. */
-export const date = (day: Day, options: Intl.DateTimeFormatOptions = { day: "numeric", month: "long" }) =>
-  new Date(`${day}T12:00`).toLocaleDateString("en-GB", options); // noon, so that no time zone moves the day
+export const date = (day: Day, options: Intl.DateTimeFormatOptions = { day: "numeric", month: "long" }) => {
+  const key = JSON.stringify(options);
+  if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat("en-GB", options));
+  return formats.get(key)!.format(new Date(`${day}T12:00`)); // noon, so that no time zone moves the day
+};
 
 /** Splits a text into marked and unmarked runs: `{#each marked(hit.text, hit.marks) as run}`. */
 export function marked(text: string, marks: Range[]) {

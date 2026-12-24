@@ -6,12 +6,16 @@ interface Step { say: string; page?: string; was?: Arrangement; changes?: string
 
 export const look: Arrangement["look"] = { id: "clear", mode: "auto", hue: 262, ink: false, face: "plain", read: "book", paint: false, size: 1, dense: 1 };
 
+/** How much larger than usual text is, by `look.size`. The same as --tz, for those that must know which size fits. */
+export const zoom = () => [0.94, 1, 1.08, 1.17][app.look.size]!;
+
 export const uid = () => Math.random().toString(36).slice(2, 10);
 export const leaf = (...tabs: Sheet[]): Leaf => ({ t: "leaf", id: uid(), on: 0, tabs });
 
-function first(parts: Part[]): Arrangement {
+/** How everything looks on the first day. */
+export function first(parts: Part[]): Arrangement {
   const column = (some: Part[]): Node[] => {
-    const kids = some.map((p) => leaf({ id: uid(), part: p.id }));
+    const kids = some.map((p) => ({ ...leaf({ id: `first ${p.id}`, part: p.id }), id: `first ${p.id}` })); // the same each time it is made
     return kids.length > 1 ? [{ t: "col", size: kids.map(() => 1 / kids.length), kids }] : kids;
   };
   const kids = [...column(parts.slice(0, 2)), ...column(parts.slice(2, 5))];
@@ -22,6 +26,8 @@ function first(parts: Part[]): Arrangement {
 // Always whole new objects, never proxies: undo keeps the old one, and plugins get plain data.
 class State {
   arrangement = $state.raw(first([]));
+  /** Derived, so that moving a sheet does not count as a change of look. */
+  look = $derived(this.arrangement.look);
   remembered = $state.raw<Record<string, Json>>({});
   steps = $state.raw<Step[]>([]);
   undone = $state.raw<Step[]>([]);
@@ -29,9 +35,14 @@ class State {
   message = $state.raw<Message | null>(null);
   /** The id of the piece shown in the dialog. */
   dialog = $state.raw<string | null>(null);
-  get page() {
-    return String(this.remembered.page ?? "today");
-  }
+  /** Why Minna could not start with the chosen folder. The window then shows this and nothing else. */
+  halted = $state.raw<{ code?: string; text: string } | null>(null);
+  /** Derived, so that remembering something else does not count as a change of page. */
+  page = $derived(String(this.remembered.page ?? "today"));
+  /** What `go` gave the open page's own sheet. */
+  given = $derived(this.remembered.given ?? null);
+  /** The page a person has just gone to, or opened Minna at, until its own sheet has been told. */
+  opened = $state.raw("");
 }
 /** Everything the window shows, apart from what is in the folder. Not called `state`, which Svelte would mix up with `$state`. */
 export const app = new State();
@@ -46,29 +57,72 @@ function newest(steps: Step[]) {
 }
 
 let kept: Record<string, unknown> = {};
+/** Nothing is written before it has been read, or the first day would be written over everything the person has made. */
+let ready = false;
+/** The last time failed, and that has been said. */
+let failing = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
-function keep() {
+/** Writes what is new at once. Wait for it before another folder is opened. */
+export async function keep() {
   clearTimeout(timer);
   timer = undefined;
+  if (!ready) return;
   const { arrangement, remembered, steps, undone } = app;
   const now = { arrangement, remembered, steps, undone };
-  for (const [key, value] of Object.entries(now)) {
-    if (kept[key] === value) continue;
-    const json = Array.isArray(value) ? newest(value) : value;
-    core.setSetting("app", key, json as unknown as Json).catch(trouble);
-  }
+  const fresh = Object.entries(now).filter(([key, value]) => kept[key] !== value);
   kept = now;
+  await Promise.all(
+    fresh.map(([key, value]) =>
+      core.setSetting("app", key, (Array.isArray(value) ? newest(value) : value) as unknown as Json).catch((e) => {
+        delete kept[key];
+        if (!failing) trouble(e);
+      }),
+    ),
+  );
+  failing = fresh.some(([key]) => !(key in kept));
+  if (failing) timer ??= setTimeout(keep, 5000);
+}
+/** What has to be done before the window closes or another folder is opened. */
+const last = new Set<() => Promise<unknown>>();
+export const atEnd = (run: () => Promise<unknown>) => void last.add(run);
+export async function end() {
+  await Promise.allSettled([...last].map((run) => run()));
+  await keep();
+}
+/** `run` opens another folder. From then on nothing is written, since how things lie belongs to the one before. */
+export async function leaving(run: () => Promise<unknown>) {
+  await end();
+  const was = ready;
+  ready = false;
+  try {
+    await run();
+  } catch (e) {
+    ready = was;
+    throw e;
+  }
 }
 /** Many changes in a row, such as scrolling, are written once. */
 const keepSoon = () => (timer ??= setTimeout(keep, 200));
+
+/** Until somebody has arranged something, the first day's page is made anew when other parts are found, and is not kept. */
+let untouched: Arrangement | undefined;
+export function follow(parts: Part[]) {
+  if (app.arrangement !== untouched) return;
+  kept.arrangement = app.arrangement = untouched = first(parts);
+}
 
 export async function open(parts: Part[]) {
   const saved = (await core.settings("app")) as unknown as Partial<Saved>;
   const start = first(parts);
   app.arrangement = { ...start, ...saved.arrangement, look: { ...look, ...saved.arrangement?.look } };
+  if (!saved.arrangement) untouched = app.arrangement;
   app.remembered = saved.remembered ?? {};
   app.steps = saved.steps ?? [];
   app.undone = saved.undone ?? [];
+  app.opened = app.page;
+  const { arrangement, remembered, steps, undone } = app;
+  kept = { arrangement, remembered, steps, undone };
+  ready = true;
   addEventListener("pagehide", () => timer && keep());
 }
 type Saved = { arrangement: Arrangement; remembered: Record<string, Json>; steps: Step[]; undone: Step[] };
@@ -89,44 +143,102 @@ export function step(step: Step) {
   keepSoon();
 }
 
-/** The one way to change the arrangement. `say` names the undo step. */
+/** The draft, with everything that has not changed as the very same object, so that only what has changed is drawn again. */
+export function sharing<T>(was: T, draft: T): T {
+  type Part = Record<string, unknown>;
+  const isPart = (x: unknown): x is Part => typeof x === "object" && x !== null;
+  const named = new Map<string, Part>();
+  const name = (x: Part) => `${x.t} ${x.id}`; // a leaf and its sheet may have the same id
+  const read = (x: unknown): void => {
+    if (!isPart(x)) return;
+    if (x.id && !named.has(name(x))) named.set(name(x), x);
+    Object.values(x).forEach(read);
+  };
+  read(was);
+  const keep = (old: unknown, now: unknown): unknown => {
+    if (!isPart(now)) return now;
+    // What has a name is found again wherever it has been moved.
+    const before = now.id ? named.get(name(now)) : old;
+    const keys = Object.keys(now);
+    let same = isPart(before) && Array.isArray(before) === Array.isArray(now) && Object.keys(before).length === keys.length;
+    for (const k of keys) {
+      now[k] = keep((before as Part | undefined)?.[k], now[k]);
+      same &&= now[k] === (before as Part)[k];
+    }
+    return same ? before : now;
+  };
+  return keep(was, draft) as T;
+}
+
+/** The one way to change the arrangement. `say` names the undo step. Empty: not worth one, such as which of two sheets shows. */
 export function change(say: string, edit: (draft: Arrangement) => void) {
   const was = app.arrangement;
   const draft = structuredClone(was);
   edit(draft);
   if (JSON.stringify(draft) === JSON.stringify(was)) return;
-  app.arrangement = draft;
-  step({ say, page: app.page, was });
+  app.arrangement = sharing(was, draft);
+  if (say) step({ say, page: app.page, was });
+  else keepSoon();
 }
 
+/** Makes one undo step of all that `run` does, such as a new part and the page it is put on. */
+export async function together(say: string, run: () => Promise<void>) {
+  const { page, arrangement } = app;
+  const before = app.steps.at(-1);
+  try {
+    await run();
+  } finally {
+    const from = app.steps.lastIndexOf(before!) + 1;
+    const made = app.steps.slice(from);
+    if (made.length > 1) {
+      const changes = made.flatMap((s) => s.changes ?? []);
+      app.steps = [...app.steps.slice(0, from), { say, page, was: arrangement, ...(changes.length && { changes }) }];
+      keepSoon();
+    }
+  }
+}
+
+const WHY = {
+  busy: "is used by another program. Try again in a moment.",
+  touched: "has been changed since, so it was left as it is.",
+  taken: "was left as it is, since another note has its name now.",
+};
 async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   const s = app[from].at(-1);
   if (!s) return;
-  app[from] = app[from].slice(0, -1);
   app.message = null;
-  const back: Step = { say: s.say };
-  if (s.was) {
-    Object.assign(back, { was: app.arrangement, page: app.page });
-    app.arrangement = s.was;
-    if (s.page) go(s.page);
-  }
+  const back: Step = { say: s.say, page: app.page };
+  let busy: string[] = [];
+  // The files first: if they cannot be changed now, nothing else is either, and the step is still there to try again.
   if (s.changes) {
     try {
       const { done, refused } = await core.undo(s.changes);
+      if (refused.length) say(refused.map((r) => `“${r.note.split("/").pop()}” ${WHY[r.why]}`).join(" "));
+      busy = refused.flatMap((r) => (r.why === "busy" ? r.change : []));
+      if (busy.length && !done.length) return;
       if (done.length) back.changes = done.map((d) => d.by);
-      if (refused.length) say(`${refused.map((r) => `“${r.note.split("/").pop()}”`).join(", ")} has been changed since, so it was left as it is.`);
     } catch (e) {
-      app[from] = [...app[from], s];
       return trouble(e);
     }
   }
-  if (back.was || back.changes) app[to] = [...app[to], back];
+  // What was busy is a step of its own, to try again.
+  app[from] = app[from].flatMap((x) => (x !== s ? x : busy.length ? { say: s.say, page: s.page, changes: busy } : []));
+  if (s.was) {
+    back.was = app.arrangement;
+    app.arrangement = s.was;
+  }
+  if (s.page && s.page !== app.page) go(s.page);
+  if (back.was || back.changes) {
+    app[to] = [...app[to], back];
+    if (!app.message) say(`${to === "undone" ? "Undone" : "Done again"}: ${s.say}`);
+  }
   keepSoon();
 }
 // One at a time: undoing in files takes a moment, and the next may build on it.
 let turn: Promise<void> = Promise.resolve();
 export const undo = () => (turn = turn.then(() => hop("steps", "undone")));
 export const redo = () => (turn = turn.then(() => hop("undone", "steps")));
+atEnd(() => turn);
 
 // ------------------------------------------------------------------ pages
 
@@ -138,7 +250,12 @@ function made(id: string): Page {
 }
 const find = (a: Arrangement, id: string) => a.pages.find((p) => p.id === id) ?? (/^(part|form):/.test(id) ? made(id) : (a.pages[0] ?? made("form:list")));
 
-export const openPage = () => find(app.arrangement, app.page);
+export function openPage(): Page {
+  const page = find(app.arrangement, app.page);
+  const data = app.given;
+  const give = (n: Node): Node => (n.t === "leaf" ? { ...n, tabs: n.tabs.map((s) => (s.id === page.id ? { ...s, data } : s)) } : { ...n, kids: n.kids.map(give) });
+  return data === null || !page.root ? page : { ...page, root: give(page.root) };
+}
 /** `change` for the open page. */
 export const changePage = (say: string, edit: (page: Page) => void) =>
   change(say, (draft) => {
@@ -147,10 +264,22 @@ export const changePage = (say: string, edit: (page: Page) => void) =>
     edit(page);
   });
 
-export function go(page: string) {
-  if (page === app.page) return;
+/** `data` is for the sheet that a page such as "form:quiz" is made of. null goes back to the page before, with its data. */
+export function go(to: string | null, data: Json = null) {
+  type Visit = { page: string; data: Json };
+  const kept = app.remembered.trail as unknown;
+  const trail = (Array.isArray(kept) ? (kept as Visit[]) : []).filter((v) => v?.page && find(app.arrangement, v.page).id === v.page);
+  const here = { page: app.page, data: app.given };
+  const back = to === null;
+  if (to === null) ({ page: to, data } = trail.at(-1) ?? { page: "today", data: null });
+  app.opened = to;
+  if (JSON.stringify(data) !== JSON.stringify(here.data)) remember("given", data);
+  if (to === here.page) return;
   app.pick = null;
-  remember("page", page);
+  // Whoever returns to a page has walked back, so that nobody goes round in circles.
+  const at = trail.findLastIndex((v) => v.page === to);
+  remember("trail", (back || at >= 0 ? trail.slice(0, Math.max(0, at)) : [...trail, here].slice(-9)) as unknown as Json);
+  remember("page", to);
 }
 
 /** Choosing the same thing again lets go of it. */
@@ -161,10 +290,10 @@ export const choose = (pick: Pick | null) => {
 // ------------------------------------------------------------------ messages
 
 let away: ReturnType<typeof setTimeout> | undefined;
-export function say(text: string, action?: Message["action"]) {
+export function say(text: string, ...actions: Message["actions"]) {
   clearTimeout(away);
-  app.message = { text, action };
-  away = setTimeout(() => (app.message = null), action ? 8000 : 5000);
+  app.message = { text, actions };
+  away = setTimeout(() => (app.message = null), actions.length ? 8000 : 5000);
 }
 
 const SAID: Partial<Record<CoreError["code"], string>> = {
@@ -177,9 +306,12 @@ const SAID: Partial<Record<CoreError["code"], string>> = {
   taken: "Another note already has that name.",
   name: "That name cannot be used for a file.",
 };
-/** For what failed with nobody else to tell. */
-export function trouble(e: unknown) {
+function told(e: unknown) {
   console.error(e);
   const { code, message } = (e ?? {}) as Partial<CoreError>;
-  say((code && SAID[code]) ?? `Something went wrong: ${message ?? e}`);
+  return { code, text: (code && SAID[code]) ?? `Something went wrong: ${message ?? e}` };
 }
+/** For what failed with nobody else to tell. */
+export const trouble = (e: unknown) => say(told(e).text);
+/** For what failed so early that there is nothing to show. */
+export const halt = (e: unknown) => void (app.halted = told(e));

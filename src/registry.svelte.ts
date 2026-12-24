@@ -25,7 +25,10 @@ export const list = <K extends Kind>(kind: K): Entries[K][] =>
 export const run = (command: string, arg?: unknown) => get("command", command)?.run(arg);
 
 /** Where more than one has added the same thing: { "piece:shell": ["minna", "atlas"] }. */
-export const rivals = () => Object.fromEntries(Object.entries(stacks).flatMap(([key, stack]) => (stack.length > 1 ? [[key, stack.map((x) => x.by)]] : [])));
+export const rivals = () => Object.fromEntries(Object.entries(stacks).map(([key, stack]) => [key, [...new Set(stack.map((x) => x.by))]] as const).filter(([, by]) => by.length > 1));
+
+/** What the thing is called by whoever had it first, so that it is called the same whoever has it now. */
+export const titleOf = (key: string): string | undefined => stacks[key]?.find((x) => x.entry.title)?.entry.title;
 
 /** Takes out an entry that failed, so the one under it is shown instead. Tells whose it was. */
 export function drop(entry: unknown) {
@@ -39,10 +42,14 @@ export const view = <P extends object>(id: string, title: string, C: Component<a
   id,
   title,
   mount(target, first) {
-    let now = $state.raw<P>(first);
-    const props = Object.defineProperties({}, Object.fromEntries(Object.keys(first).map((k) => [k, { enumerable: true, get: () => now[k as keyof P] }])));
+    const props = {} as P;
+    // Each is a signal of its own, so that a new width does not work out again what depends on the sheet.
+    for (const k in first) {
+      let now = $state.raw(first[k]);
+      Object.defineProperty(props, k, { enumerable: true, get: () => now, set: (next) => void (now = next) });
+    }
     const component = mount(C, { target, props });
-    return { update: (next) => void (now = next), stop: () => void unmount(component) };
+    return { update: (next) => void Object.assign(props, next), stop: () => void unmount(component) };
   },
 });
 

@@ -1,0 +1,104 @@
+<script lang="ts">
+  import Icon from "../Icon.svelte";
+  import { core, type Look } from "../core.ts";
+  import { notes } from "../notes.svelte.ts";
+  import { app, leaving, trouble } from "../state.svelte.ts";
+  import Name from "./Name.svelte";
+  import { count } from "./wishes.ts";
+
+  /** Choosing the notes folder: the `whole` window at the first start and when the folder could not be opened, a few lines in Settings. */
+  let { whole = false }: { whole?: boolean } = $props();
+  let look = $state.raw<Look | null>(null);
+  let opening = $state(false);
+
+  const REFUSED = {
+    drive: "That is a whole drive. Choose a folder in it, or make a new one there.",
+    home: "That is your home folder, with everything you have in it. Choose a folder in it, or make a new one there.",
+    readonly: "Nothing can be written in that folder. Choose another one.",
+    missing: "That folder is not there any more. Choose another one.",
+  };
+  const found = $derived(look && `${count(look.notes, "note")}${look.more ? " or more" : ""}`);
+
+  async function pick() {
+    try {
+      const path = await core.pickFolder();
+      if (path) look = await core.inspectFolder(path);
+    } catch (e) {
+      trouble(e);
+    }
+  }
+  async function use(path: string) {
+    opening = true;
+    try {
+      await leaving(() => core.openFolder(path));
+      location.reload();
+    } catch (e) {
+      opening = false;
+      trouble(e);
+    }
+  }
+</script>
+
+{#snippet choice(first: string)}
+  {#if look?.refused}
+    <p role="alert">{REFUSED[look.refused]}</p>
+  {:else if look}
+    <div class="found" role="status">
+      <p class="path">{look.path}</p>
+      <p><b>{look.notes ? `${found} found.` : "It is empty, ready for your first note."}</b>
+        {look.notes ? "They stay exactly as they are. Minna only adds a folder called .minna beside them, for its own things." : ""}
+        {look.cloud ? "The folder is kept in the cloud, so notes that are not on this computer yet are fetched when you open them." : ""}</p>
+    </div>
+  {/if}
+  <div class="row2">
+    {#if look && !look.refused}
+      <button class="btn" disabled={opening} onclick={() => use(look!.path)}>{opening ? "Opening…" : "Use this folder"}</button>
+      <button class="btn alt" disabled={opening} onclick={pick}>Choose another</button>
+    {:else}
+      <button class={["btn", { alt: !whole || app.halted }]} onclick={pick}>{look ? "Choose another" : first}</button>
+    {/if}
+  </div>
+{/snippet}
+
+{#if !whole}
+  <p class="path">{notes.folder}</p>
+  {@render choice("Use another folder")}
+{:else if app.halted}
+  <section>
+    <Name />
+    <h1>Your notes could not be opened</h1>
+    <p class="why" role="alert">{app.halted.text}
+      {#if app.halted.code === "folder"}Perhaps a drive is not connected. Minna opens your notes by itself as soon as they are back.{/if}</p>
+    {#if notes.folder}<p class="path">{notes.folder}</p>{/if}
+    <p>Nothing has been changed, neither your notes nor how they lie.</p>
+    <div class="row2"><button class="btn" onclick={() => location.reload()}>Try again</button></div>
+    {@render choice("Use another folder")}
+  </section>
+{:else}
+  <section>
+    <Name />
+    <h1>Where should your notes live?</h1>
+    <p>Every note is an ordinary text file in a folder of yours. Choose one you have, with or without notes in it, or make a new one in the window that opens.</p>
+    {@render choice("Choose a folder")}
+    <ul>
+      <li><Icon of="note" />The files are yours. Any other program can read them.</li>
+      <li><Icon of="undo" />Everything can be undone, also what an agent does.</li>
+      <li><Icon of="column" />Nothing is sent anywhere.</li>
+    </ul>
+  </section>
+{/if}
+
+<style>
+  section { width: min(560px, 100%); margin: auto; padding: 48px 24px; }
+  h1 { margin: 40px 0 14px; font: 900 54px/54px Head, "Arial Narrow", sans-serif; text-wrap: balance; }
+  section > p { margin-bottom: 14px; font-size: 18px; line-height: 28px; }
+  p { font-size: 16px; line-height: 25px; }
+  .path { font-weight: 600; overflow-wrap: anywhere; }
+  .found { margin-top: 14px; padding: 14px 16px; border-radius: 6px; background: var(--soft); }
+  [role="alert"]:not(.why) { margin-top: 14px; padding: 12px 16px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); }
+  .row2 { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  section .found { margin-top: 26px; }
+  section .row2 { margin-top: 26px; }
+  ul { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 8px; color: var(--sub); }
+  li { display: flex; align-items: center; gap: 12px; }
+</style>

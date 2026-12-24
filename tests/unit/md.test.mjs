@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { load } from "./load.mjs";
+
+const { parse, stringify, runs, inline, merge, reshape, source } = await load("write/md.ts");
+const odd = readFileSync("tests/odd.txt", "utf8").replace(/\r\n/g, "\n");
+
+/** How many texts in it cannot be written back exactly, and are shown as their source. */
+function lossy(src) {
+  const d = parse(src);
+  assert.equal(stringify(d), src);
+  const texts = d.blocks.flatMap((b) => (b.type === "hr" ? [] : b.rows ? b.rows.flatMap((r) => r.cells.map((c) => [c.text, "cell"])) : [[b.text, b.type]]));
+  return texts.filter(([t, kind]) => inline(runs(t, kind, d.eol), kind, d.eol) !== t).length;
+}
+
+test("odd files are split and joined without a changed byte", () => {
+  const mixed = odd.replace(/\n/g, (_, i) => (i % 3 ? "\n" : "\r\n"));
+  for (const src of [odd, odd.replace(/\n/g, "\r\n"), `\uFEFF${odd}`, mixed]) assert.equal(lossy(src), 0);
+  const small = ["", "\n", "\n\n", "a", "a\n", "---\nx: 1\n---", "---\nx: 1\n---\n", "---\n", "# ", "#", "```", "```\n", "```\n```", "```\na", "- ", "-", "|", "|a|\n|-|", "> ", "\t", "a\n---", "a\n===\n", "* * *\n", "***bold***", "a **b", "[[x]]\n\n\n\n"];
+  small.forEach(lossy);
+});
+
+test("20,000 random mixtures come back as they were", () => {
+  let seed = 7;
+  const random = (k) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >>> 8) % k;
+  const bits = ["\n", "\n\n", "\r\n", "- ", "* ", "1. ", "  ", "    ", "\t", "# ", "> ", "|", "---", "```", "**", "*", "_", "__", "~~", "`", "[[a]]", "[x](y)", "\\", "&amp;", "å", "word", " ", "::", "<b>", "===", "[ ] ", "![a](b)"];
+  for (let k = 0; k < 20000; k++) {
+    let s = "";
+    for (let j = random(24); j >= 0; j--) s += bits[random(bits.length)];
+    assert.equal(stringify(parse(s)), s, JSON.stringify(s));
+  }
+});
+
+test("hostile text does not hang", () => {
+  const nasty = { star: "*a ", strong: "**a ", tick: "`a ", ticks: "`x` **y ", bracket: "[a", wiki: "[[a", link: "[a](b", under: "_a ", mix: "**a *b _c `", escape: "\\*\\", nested: "*a **b " };
+  for (const [name, bit] of Object.entries(nasty)) {
+    const s = bit.repeat(3000);
+    const from = performance.now();
+    runs(s, "p");
+    inline([{ t: s }], "p");
+    parse(`|${s}\\\n|--|\n|${s}\\`);
+    const took = performance.now() - from;
+    assert.ok(took < 4000, `${name}: ${took.toFixed()} ms`);
+  }
+});
+
+const text = (...p) => `${p.join("\n\n")}\n`;
+test("both sides' paragraphs are kept", () => {
+  assert.deepEqual(merge(text("a", "b", "c"), text("a", "B", "c"), text("a", "b", "c", "d")), { text: text("a", "B", "c", "d"), clashes: [] });
+  assert.deepEqual(merge(text("a", "b", "c"), text("a", "b", "x", "c"), text("z", "a", "b", "c")), { text: text("z", "a", "b", "x", "c"), clashes: [] });
+  assert.equal(merge("---\na: 1\n---\nx\n", "---\na: 1\n---\nx y\n", "---\na: 2\n---\nx\n").text, "---\na: 2\n---\nx y\n");
+  assert.deepEqual(merge("a", "a", "b"), { text: "b", clashes: [] });
+});
+test("the same paragraph changed twice: mine stays, theirs is told, and what was beside it is taken in", () => {
+  const { text: out, clashes } = merge(text("a", "b", "c"), text("a", "mine", "c"), text("A", "theirs", "C"));
+  assert.equal(out, text("A", "mine", "C"));
+  assert.deepEqual(clashes, [{ mine: "mine", theirs: "theirs" }]);
+  assert.deepEqual(merge(text("a", "b"), text("a", "mine"), text("a")).clashes, [{ mine: "mine", theirs: "" }]);
+});
+test("nothing that either side wrote is lost, in 3,000 random merges", () => {
+  let seed = 3;
+  const random = (k) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >>> 8) % k;
+  for (let k = 0; k < 3000; k++) {
+    let n = 0;
+    const edit = (who, p) => p.flatMap((x) => [[x], [x], [x], [`${who}${n++}`], [], [x, `${who}${n++}`]][random(6)]);
+    const base = Array.from({ length: 1 + random(7) }, (_, i) => `p${i}`);
+    const [mine, theirs] = [edit("m", base), edit("t", base)];
+    const r = merge(text(...base), text(...mine), text(...theirs));
+    const all = r.text + r.clashes.map((c) => c.theirs).join("\n");
+    for (const p of [...mine, ...theirs]) if (/^[mt]/.test(p)) assert.ok(all.split(/\n+/).includes(p), `${p} of ${JSON.stringify({ base, mine, theirs, r })}`);
+  }
+});
+
+test("rows and columns of a table", () => {
+  const table = parse("a | b\n:--|--:\n1 | 2").blocks[0];
+  const next = (...args) => source(reshape(table, ...args));
+  assert.equal(next("row", 1, true), "a | b\n:--|--:\n|  |  |\n1 | 2");
+  assert.equal(next("row", 1, false), "a | b\n:--|--:");
+  assert.equal(next("column", 1, true), "| a |  | b |\n| :-- | --- | --: |\n| 1 |  | 2 |");
+  assert.equal(next("column", 0, false), "| b |\n| --: |\n| 2 |");
+  assert.equal(reshape(table, "row", 0, false), null);
+  const piped = parse("| a | b |\n|---|---|\n| 1 | 2 |").blocks[0];
+  assert.equal(source(reshape(piped, "row", 2, true)), "| a | b |\n|---|---|\n| 1 | 2 |\n|  |  |");
+});

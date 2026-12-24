@@ -1,14 +1,15 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
-import { app, step, trouble } from "./state.svelte.ts";
+import { app, keep, step, trouble } from "./state.svelte.ts";
 
 /**
  * What is fetched when somebody first reads it. `get` gives undefined until it is here, and then all that read it run again.
  * Everything asked for in the same moment is fetched together. After `stale` the old value stays until the new one comes.
  */
 class Fetched<T> {
-  #have = $state.raw<Record<string, T>>({});
+  #have = $state.raw(new Map<string, T>());
   #asked = new Map<string, symbol>();
   #wanted: string[] = [];
+  #wait = 1000;
   #fetch: (keys: string[]) => Promise<T[]>;
   constructor(fetch: (keys: string[]) => Promise<T[]>) {
     this.#fetch = fetch;
@@ -18,15 +19,15 @@ class Fetched<T> {
       this.#asked.set(key, Symbol());
       if (this.#wanted.push(key) === 1) queueMicrotask(() => this.#ask());
     }
-    return this.#have[key];
+    return this.#have.get(key);
   }
   put(key: string, value: T) {
     this.#asked.set(key, Symbol());
-    this.#have = { ...this.#have, [key]: value };
+    this.#have = new Map(this.#have).set(key, value);
   }
   stale(keys: string[] = [...this.#asked.keys()]) {
     for (const key of keys) this.#asked.delete(key);
-    this.#have = { ...this.#have };
+    this.#have = new Map(this.#have);
   }
   async #ask() {
     const wanted = this.#wanted;
@@ -37,10 +38,14 @@ class Fetched<T> {
       try {
         const got = await this.#fetch(keys);
         // An answer that something newer has overtaken is dropped.
-        const fresh = keys.flatMap((key, j) => (asked[j] && this.#asked.get(key) === asked[j] ? [[key, got[j]!] as const] : []));
-        this.#have = { ...this.#have, ...Object.fromEntries(fresh) };
+        const have = new Map(this.#have);
+        keys.forEach((key, j) => asked[j] && this.#asked.get(key) === asked[j] && have.set(key, got[j]!));
+        this.#have = have;
+        this.#wait = 1000;
       } catch (e) {
-        trouble(e);
+        if (this.#wait === 1000) trouble(e); // said once, until it works again
+        // Asked again, more and more seldom, by whatever still shows it.
+        setTimeout(() => this.stale(keys.filter((key, j) => asked[j] && this.#asked.get(key) === asked[j])), (this.#wait *= 2) / 2);
       }
     }
   }
@@ -55,7 +60,7 @@ const outside = one(async () => (await core.changes(0, "outside")).list);
 
 /** Saves of one sitting are one change in the core, and so one undo step. No id: nothing was new. */
 function changed(say: string, id: string) {
-  if (id && !app.steps.at(-1)?.changes?.includes(id)) step({ say, changes: [id] });
+  if (id && !app.steps.at(-1)?.changes?.includes(id)) step({ say, page: app.page, changes: [id] });
 }
 
 /** The head after our own last save, and the save that runs now. */
@@ -74,6 +79,13 @@ class Notes {
     for (const n of this.all) for (const id of n.near) into.set(id, [...(into.get(id) ?? []), n.id]);
     return into;
   });
+  // Asked for many times in each frame while something is moved, so what a part has is worked out once.
+  #within = $derived.by(() => {
+    const within = new Map<Part, Note[]>(this.parts.map((p) => [p, []]));
+    for (const n of this.all) within.get(this.partOf(n)!)?.push(n);
+    return within;
+  });
+  #about = $derived.by(() => (void this.all, new WeakMap<Gathered, Note[]>()));
   /** null: none chosen yet. */
   folder = $state.raw<string | null>(null);
   status = $state.raw<Start["status"]>({ phase: "names", done: 0, total: 0 });
@@ -86,6 +98,10 @@ class Notes {
   }
   get index(): Term[] {
     return terms.get("") ?? [];
+  }
+  /** False while the index is fetched the first time. */
+  get indexed() {
+    return terms.get("") !== undefined;
   }
   /** Also finds a note by an earlier id. */
   get = (id: NoteId): Note | undefined => this.#byId.get(id) ?? this.#earlier.get(id);
@@ -107,9 +123,11 @@ class Notes {
   of = (id: string): Note[] => {
     const part = this.part(id);
     if (!part) return [];
-    if (!part.about) return this.all.filter((n) => this.partOf(n) === part);
+    if (!part.about) return this.#within.get(part) ?? [];
     const about = gathered.get(part.about);
-    return about ? [...about.core, ...about.rest].flatMap((id) => this.get(id) ?? []) : [];
+    if (!about) return [];
+    if (!this.#about.has(about)) this.#about.set(about, [...about.core, ...about.rest].flatMap((id) => this.get(id) ?? []));
+    return this.#about.get(about)!;
   };
   /** The notes it leads to, and those that lead to it. */
   links = (id: NoteId): Note[] => {
@@ -118,11 +136,12 @@ class Notes {
   };
 
   /** `base` is the head of the text it was made from: by default the one `text` gave last. A conflict writes nothing. */
-  save = (id: NoteId, text: string, base = texts.get(id)?.head): Promise<Saved> => {
+  save = (id: NoteId, text: string, base?: number): Promise<Saved> => {
     const mine = written.get(id);
+    const seen = texts.get(id)?.head;
     const next = saving.then(async () => {
-      // Our own save that was still on its way is no conflict.
-      if (written.get(id) !== mine) base = written.get(id);
+      // Our own save that was still on its way is no conflict, unless somebody says exactly what they had seen.
+      base ??= written.get(id) !== mine ? written.get(id) : seen;
       base ??= (await core.read([id]))[0]?.head ?? 0;
       const saved = await core.write(id, base, text);
       if (saved.ok) {
@@ -183,13 +202,19 @@ class Notes {
 export const notes = new Notes();
 
 class Questions {
+  #told = $state.raw<Record<string, Record<string, number>>>({});
   /** From 0 to 1, by the question's id. Told by whoever asks the questions. */
-  known = $state.raw<Record<string, number>>({});
+  known = $derived<Record<string, number>>(Object.assign({}, ...Object.values(this.#told)));
+  get ready() {
+    return asked.get("") !== undefined;
+  }
   get all(): Question[] {
     return asked.get("") ?? [];
   }
-  know = (known: Record<string, number>) => {
-    this.known = { ...this.known, ...known };
+  /** null: whoever told it is gone, and so is what it knew. */
+  know = (known: Record<string, number> | null, by = "minna") => {
+    const { [by]: before, ...others } = this.#told;
+    this.#told = known ? { ...others, [by]: { ...before, ...known } } : others;
   };
 }
 export const questions = new Questions();
@@ -201,7 +226,7 @@ export const changes = {
   },
   undo: async (ids: string[]) => {
     const undone = await core.undo(ids);
-    if (undone.done.length) step({ say: undone.done.length > 1 ? "Undoing several changes" : "Undoing a change", changes: undone.done.map((d) => d.by) });
+    if (undone.done.length) step({ say: undone.done.length > 1 ? "Undoing several changes" : "Undoing a change", page: app.page, changes: undone.done.map((d) => d.by) });
     return undone;
   },
 };
@@ -209,6 +234,8 @@ export const changes = {
 /** Fills `notes` and follows the folder from then on. */
 export async function open(plugins: () => void) {
   let seq = -1;
+  let back = false;
+  let status: Start["status"] | undefined;
   const early: Changed[] = [];
   const apply = (c: Changed) => {
     if (c.seq <= seq) return;
@@ -217,10 +244,17 @@ export async function open(plugins: () => void) {
     if (c.stale.plugins) plugins();
   };
   core.on("changed", (c) => (seq < 0 ? early.push(c) : apply(c)));
-  core.on("status", (s) => (notes.status = s));
+  core.on("status", (s) => {
+    back = s.phase !== "away";
+    if (back && app.halted?.code === "folder") location.reload(); // nothing of it was read
+    else if (back && notes.status.phase === "away") void keep();
+    notes.status = status = s;
+  });
   core.on("trouble", trouble);
   const start = await core.start();
+  if (back && start.status.phase === "away") location.reload(); // it came back while that was on its way
   notes.open(start);
+  notes.status = status ?? start.status; // what was told while the answer was on its way is newer
   seq = start.seq;
   early.forEach(apply);
   return start;

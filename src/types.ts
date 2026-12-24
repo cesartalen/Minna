@@ -30,24 +30,61 @@ export interface Arrangement {
   look: LookValues & { id: string };
   /** Which plugin's entry a person has chosen, where several add the same one: { "piece:shell": "atlas" }. */
   use: Record<string, string>;
-  /** What plugins keep and want to be undoable, by their id. */
+  /** What plugins keep and want to be undoable, by their id. A plugin has nothing here, undefined, until it has put it there with `change`:
+   *    minna.change("Six glasses a day", (draft) => { draft.plugins.water = { goal: 6 }; });
+   *    const { goal } = minna.state.arrangement.plugins.water ?? { goal: 8 }; */
   plugins: Record<string, Json>;
   column: boolean;
 }
 /** What is chosen, and the notes that belong to it. `from` is the sheet it was chosen in. */
 export interface Pick { label: string; notes: NoteId[]; word?: string; from?: string; only?: boolean }
-export interface Message { text: string; action?: { title: string; run(): void } }
+/** At most two buttons. */
+export interface Message { text: string; actions: { title: string; run(): void }[] }
 
 // ------------------------------------------------------------------ what a plugin, and the app itself, can add
 
+/**
+ * What a plugin's views can count on in the page, apart from the app's code. Everything else may change.
+ *   classes      .btn   .btn.alt   .link   .tool
+ *   colours      --bg --ink --sub --line --hover   --blue --soft --pen --del   --panel --psub (on it)
+ *   letters      --face (sheets)   --read (notes)   and  --p, the room at the sides
+ *   data-note    the note an element stands for. It can be pulled, and gets data-lit when it belongs to what is chosen
+ *   data-drag    anything else that can be pulled onto a page: "part:italian", "find:words", "form:quiz"
+ *   data-panel   on a form's outermost element: the whole sheet is a strong colour with white text
+ *
+ * A form also has a page of its own, "form:<id>". The sheet on it has the page's id, and what `go` was given is in its `sheet.data`:
+ *   export function start(minna) {
+ *     minna.add("form", {
+ *       id: "hello",
+ *       mount(el, { sheet, opened }) {
+ *         const input = el.appendChild(document.createElement("input"));
+ *         input.value = sheet.data?.name ?? "";
+ *         if (opened) input.focus();
+ *       },
+ *     });
+ *     minna.add("command", { id: "hello", title: "Say hello", run: () => minna.go("form:hello", { name: "Ada" }) });
+ *   }
+ */
 export interface Handle<P> { update?(props: P): void; stop?(): void }
 export interface View<P> { id: string; title?: string; mount(el: HTMLElement, props: P): Handle<P> | void }
 export interface Entries {
   // Each piece has props of its own, so their type is left open.
   piece: View<any>;
   layout: View<{ page: Page }>;
-  form: View<{ sheet: Sheet; w: number; h: number }> & { fits?(notes: Note[]): boolean; least?: [w: number, h: number] };
-  /** `key`: "Ctrl z", "Alt Shift ArrowLeft", "/". */
+  /** `opened`: a person has just gone to the page this sheet fills, or opened Minna there. True in the first props, or in an
+   *  `update` when it was open already. Take the focus then, and not otherwise. It is told once: an `update` without it follows at once,
+   *  as one does whenever the sheet or its size changes. So `update` must keep what somebody has written or begun. */
+  form: View<{ sheet: Sheet; w: number; h: number; opened?: boolean }> & {
+    fits?(notes: Note[]): boolean;
+    /** The smallest comfortable size, heading included. */
+    least?: [w: number, h: number];
+    /** What it shows at which size, smallest first, by the `w` and `h` it is given: [["Headline", 0, 0], ["Front page", 480, 458]].
+     *  The page tells it while a border is pulled, and lets no sheet fall to a smaller one when a note opens beside it. */
+    sizes?: [title: string, w: number, h: number][];
+    /** Whether it will have `data-panel`, asked before it is drawn, so that the sheet has its colour from the first frame. */
+    panel?(sheet: Sheet, w: number, h: number): boolean;
+  };
+  /** `key`: "Ctrl z", "Alt Shift ArrowLeft", "/ or Ctrl f". */
   command: { id: string; title: string; key?: string; run(arg?: unknown): void };
   look: { id: string; title: string; vars?: Record<string, string>; dark?: Record<string, string>; values?: Partial<LookValues> };
 }
@@ -68,7 +105,7 @@ export interface State {
 export interface Minna {
   readonly api: 1;
   readonly id: string;
-  /** Aborted when the plugin stops. */
+  /** Aborted when the plugin has stopped. From then on it can still read, and everything else below does nothing and gives a promise that fails. */
   readonly signal: AbortSignal;
   /** The address of a file in the plugin's own folder. */
   url(file: string): string;
@@ -78,19 +115,24 @@ export interface Minna {
   list<K extends Kind>(kind: K): Entries[K][];
   show(kind: ViewKind, id: string, el: HTMLElement, props?: object): Required<Handle<any>>;
   run(command: string, arg?: unknown): void;
-  /** Runs again whenever any state read inside `read` changes. */
+  /** Runs again whenever any state read inside `read` changes. The app's state, that is: signals of a plugin's own are not followed. */
   watch<T>(read: () => T, run: (value: T) => void): () => void;
   readonly state: State;
-  /** One undo step. */
+  /** One undo step. A plugin has three places to keep things:
+   *    change     what a person has decided and may want to undo, such as a goal: in `draft.plugins[id]`
+   *    remember   where they were, such as what is open or half written. The latest is all there is
+   *    log        what has happened and is never changed, such as every answer. Counted together when needed */
   change(say: string, edit: (draft: Arrangement) => void): void;
   undo(): void;
   redo(): void;
-  go(page: string): void;
+  /** `data` is given to the sheet that a page such as "form:quiz" is made of. null goes back to the page before, with its data.
+   *  Going to a page that one has come through is walking back to it too: null then leads to the page before that one. */
+  go(page: string | null, data?: Json): void;
   choose(pick: Pick | null): void;
   /** Kept on this device, without undo. Begin the key with the plugin's id. null takes it away. */
   remember(key: string, value: Json): void;
   /** A message at the foot of the window. */
-  say(text: string, action?: Message["action"]): void;
+  say(text: string, ...actions: Message["actions"]): void;
   readonly notes: {
     /** Newest first. */
     readonly all: Note[];
@@ -101,6 +143,8 @@ export interface Minna {
     text(id: NoteId): string | undefined;
     /** The notes of a part. */
     of(part: string): Note[];
+    /** The part a note lies in. */
+    partOf(note: Note): Part | undefined;
     /** The notes it leads to, and those that lead to it. */
     links(id: NoteId): Note[];
     readonly index: Term[];
@@ -110,9 +154,12 @@ export interface Minna {
     remove(id: NoteId): Promise<void>;
   };
   readonly questions: {
+    /** False while they are fetched the first time, so that "none" is not said too early. */
+    readonly ready: boolean;
     readonly all: Question[];
     /** How well each is known, from 0 to 1, by the question's id. */
     readonly known: Record<string, number>;
+    /** Adds to what this plugin has told. It is gone when the plugin stops. */
     know(known: Record<string, number>): void;
   };
   readonly changes: {
@@ -120,7 +167,11 @@ export interface Minna {
     readonly all: Change[];
     undo(ids: string[]): Promise<Undone>;
   };
-  readonly log: { append(data: Json): Promise<void>; read(): Promise<LogEntry[]> };
+  readonly log: {
+    /** Gives the entry as it was stored, with its id and time. */
+    append(data: Json): Promise<LogEntry>;
+    read(): Promise<LogEntry[]>;
+  };
   /** Everything the app itself can call. */
   readonly core: Core;
 }

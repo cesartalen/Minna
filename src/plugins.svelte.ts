@@ -7,7 +7,7 @@ import { app, change, choose, go, redo, remember, say, trouble, undo } from "./s
 import type { LogEntry, Minna, Plugin } from "./types.ts";
 
 // Those that ship with the app are part of its code.
-const bundled = import.meta.glob<Plugin>("./plugins/*/main.ts");
+const bundled = import.meta.glob<Plugin>("./plugins/*/main.ts", { eager: true });
 
 class Plugins {
   /** All there are, as the core knows them. */
@@ -46,7 +46,7 @@ const css = (href: string) =>
 async function load(p: PluginInfo) {
   if (p.api !== 1) throw new Error(`it is made for another version of Minna (${p.api})`);
   const inside = bundled[`./plugins/${p.id}/main.ts`];
-  if (inside) return { code: await inside() };
+  if (inside) return { code: inside };
   const [code, link] = await Promise.all([import(/* @vite-ignore */ `${p.url}main.js`) as Promise<Plugin>, p.css ? css(`${p.url}main.css`) : undefined]);
   return { code, link };
 }
@@ -66,6 +66,25 @@ async function start(some: PluginInfo[]) {
   flushSync();
 }
 
+/** What only reads. */
+const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read"]);
+/** The one place that decides what a plugin can still do when it has stopped: read. All other functions fail, also those that are added later. */
+function guarded<T extends object>(what: T, signal: AbortSignal, deep = true): T {
+  return new Proxy(what, {
+    get(from, key) {
+      const value: unknown = Reflect.get(from, key);
+      if (deep && value && typeof value === "object" && value !== app && value !== signal) return guarded(value, signal, false);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        if (!signal.aborted || READS.has(key)) return value.apply(from, args);
+        const failed = Promise.reject(signal.reason);
+        failed.catch(() => {}); // nobody needs to wait for it
+        return failed;
+      };
+    },
+  });
+}
+
 function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
   stop(id);
   const abort = new AbortController();
@@ -78,8 +97,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     return once;
   };
   let bye: (() => void) | void;
-
-  const minna: Minna = {
+  const minna = guarded<Minna>({
     api: 1,
     id,
     signal: abort.signal,
@@ -103,10 +121,15 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     remember,
     say,
     notes,
-    questions,
+    questions: {
+      get ready() { return questions.ready; },
+      get all() { return questions.all; },
+      get known() { return questions.known; },
+      know: (known) => questions.know(known, id),
+    },
     changes,
     log: {
-      append: async (data) => void (await core.logAppend(id, [data])),
+      append: async (data) => (await core.logAppend(id, [data]))[0]!,
       async read() {
         const all: LogEntry[] = [];
         for (;;) {
@@ -117,14 +140,15 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       },
     },
     core,
-  };
+  }, abort.signal);
+  // Newest first. The page changes over to what was under its entries before the plugin's own clean-up runs.
+  const clear = () => [...ends].reverse().forEach((end) => end());
 
   stops.set(id, () => {
     stops.delete(id);
     plugins.running = plugins.running.filter((x) => x !== id);
     try {
-      // Newest first. The page changes over to what was under its entries before the plugin's own clean-up runs.
-      for (const end of [...ends].reverse()) end();
+      clear();
       flushSync();
       registry.settle();
       bye?.();
@@ -133,6 +157,8 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       say("A plugin did not stop cleanly.", { title: "Reload", run: () => location.reload() });
     }
     abort.abort();
+    clear(); // and what its clean-up added
+    questions.know(null, id);
     link?.remove();
   });
   plugins.running = [...plugins.running, id];

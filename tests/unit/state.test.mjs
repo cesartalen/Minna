@@ -80,6 +80,23 @@ test("undo of a removal, a new name and parts", async () => {
   assert.equal(notes.parts[0].title, "News");
 });
 
+test("a new part and the page it is put on are one step", async () => {
+  const steps = app.steps.length;
+  const parts = notes.parts.length;
+  await state.together("Making it", async () => {
+    await notes.setParts("a part", [...notes.parts, { ...notes.parts[0], id: "new", title: "New" }]);
+    change("a page", (draft) => void draft.pages.push({ id: "new", name: "New", layout: "tidy", root: null }));
+  });
+  assert.equal(app.steps.length, steps + 1);
+  const all = () => [notes.parts.length - parts, app.arrangement.pages.some((p) => p.id === "new")];
+  assert.deepEqual(all(), [1, true]);
+  await undo();
+  assert.deepEqual(all(), [0, false]);
+  await redo();
+  assert.deepEqual(all(), [1, true]);
+  await undo();
+});
+
 test("a change made elsewhere is a conflict, not lost", async () => {
   notes.text(boiler);
   await settled();
@@ -95,4 +112,61 @@ test("what belongs, and what leads where", () => {
   assert.equal(notes.partOf(notes.get("The kitchen/When to salt")).id, "rest");
   assert.ok(notes.links("How things work/Why there are two tides").some((n) => n.id === "Diary/2026-07-02"));
   assert.deepEqual(notes.landmarks.map((n) => n.title), ["Kitchen renovation", "A week in Lisbon", "Started learning Italian"]);
+});
+
+test("back to the page before, however one came here, and what a page is about goes with it", () => {
+  const sheet = () => state.openPage().root.tabs[0];
+  go("today");
+  go("part:diary");
+  go("form:quiz", { part: "italian" });
+  assert.deepEqual([sheet().data, app.opened], [{ part: "italian" }, "form:quiz"]);
+  go("form:quiz");
+  assert.equal(sheet().data, undefined, "asked for again, about nothing");
+  go("form:quiz", { part: "italian" });
+  go("part:news");
+  go(null);
+  assert.deepEqual([app.page, sheet().data], ["form:quiz", { part: "italian" }], "and back again with it");
+  for (const trail of [["today"], "x", 3, [null, { page: "gone" }]]) {
+    state.remember("trail", trail);
+    go(null);
+    assert.equal(app.page, "today");
+    go("part:diary");
+    go("form:quiz", { part: "italian" });
+  }
+  go("form:write");
+  for (const page of ["form:quiz", "part:diary", "today", "today"]) {
+    go(null);
+    assert.equal(app.page, page);
+  }
+  for (let i = 0; i < 40; i++) go(i % 2 ? "today" : `part:${i}`);
+  assert.ok((app.remembered.trail ?? []).length < 10);
+});
+
+test("what a plugin has told about questions goes when it goes", () => {
+  const { questions } = folder;
+  questions.know({ a: 0.5, b: 1 }, "one");
+  questions.know({ b: 0.2, c: 0 }, "two");
+  questions.know({ a: 0.7 }, "one");
+  questions.know(null, "one");
+  assert.deepEqual(questions.known, { b: 0.2, c: 0 });
+  questions.know(null, "two");
+});
+
+test("undo says what was undone, unless something could not be", async () => {
+  change("Another hue", (draft) => void (draft.look.hue = 77));
+  app.message = null;
+  await undo();
+  assert.equal(app.message.text, "Undone: Another hue");
+  await redo();
+  assert.equal(app.message.text, "Done again: Another hue");
+  await undo();
+});
+
+test("the notes of a part are those its folders hold, also a new one", async () => {
+  const house = notes.of("house");
+  assert.ok(house.length > 1);
+  assert.deepEqual(house, notes.all.filter((n) => notes.partOf(n)?.id === "house"));
+  const { id } = await notes.create("# A new hinge", "The house");
+  assert.ok(notes.of("house").some((n) => n.id === id));
+  await undo();
 });

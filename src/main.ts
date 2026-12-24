@@ -16,6 +16,8 @@ addEventListener(
   },
   true,
 );
+// Pressing the cross hides the window. It goes when this has answered.
+addEventListener("closing", () => void state.end().finally(core.closed));
 const asked = new URLSearchParams(location.search).has("safe");
 
 const { add } = registry;
@@ -30,16 +32,29 @@ add("command", {
   },
 });
 // Every area adds its own, so nobody has to edit a shared list.
-for (const area of Object.values(import.meta.glob<Entry[]>("./*/index.ts", { eager: true, import: "default" })))
-  for (const [kind, entry] of area) add(kind, entry);
+// `start` runs when the notes and the arrangement are here, before the first frame.
+const areas = Object.values(import.meta.glob<{ default: Entry[]; start?(): void }>("./*/index.ts", { eager: true }));
+for (const area of areas) for (const [kind, entry] of area.default) add(kind, entry);
 
-try {
-  const start = await folder.open(() => void plugins.refresh().catch(state.trouble));
-  await state.open(start.parts.list);
-  await plugins.open(asked || !!start.safe);
-  if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
-} catch (e) {
-  state.trouble(e);
+const start = await folder
+  .open(() => void plugins.refresh().catch(state.trouble))
+  .then(async (start) => {
+    if (start.status.phase === "away") throw { code: "folder", message: "" };
+    if (start.folder) await state.open(start.parts.list);
+    return start;
+  })
+  .catch(state.halt);
+if (start) {
+  try {
+    for (const area of areas) area.start?.();
+    registry.watch(() => folder.notes.parts, state.follow);
+    await plugins.open(asked || !!start.safe);
+    if (start.repaired)
+      state.say(`Minna's own memory was damaged, so ${start.repaired === "backup" ? "yesterday's copy of it is used" : "undo and your answers begin again"}. Your notes are untouched.`);
+    if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
+  } catch (e) {
+    state.trouble(e);
+  }
 }
 mount(App, { target: document.getElementById("app")! });
 
@@ -48,4 +63,4 @@ requestAnimationFrame(() => setTimeout(() => core.painted().catch(state.trouble)
 setTimeout(() => core.started().catch(state.trouble), 3000);
 
 // For tests, and for looking around in the browser's console.
-if (import.meta.env.MODE !== "production") Object.assign(window, { minna: { ...folder, ...plugins, ...registry, ...state } });
+if (import.meta.env.MODE !== "production") Object.assign(window, { minna: { core, ...folder, ...plugins, ...registry, ...state } });

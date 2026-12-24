@@ -1,47 +1,17 @@
 // The core in the real release window: every kind of call from the page, and the budgets with 5,000 notes.
 // The page's own code is not used, only the calls, so a change in the interface does not matter here.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
-import { chromium } from "playwright-core";
-
-const exe = resolve(process.env.APP ?? "src-tauri/target/release/minna.exe");
-const place = resolve("src-tauri/target/window-test");
-const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const freePort = () =>
-  new Promise((ok) => {
-    const server = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      server.close(() => ok(port));
-    });
-  });
-const put = (path, text) => {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
-};
-const fresh = (name) => join(place, `${name}-${Date.now()}`);
-
-/** The page may only open a folder that the person has chosen, now or an earlier time. */
-const choose = (data, folder) => put(join(data, "app.json"), JSON.stringify({ folder }));
+import { choose, fresh, launch, many, place, put, run, sleep, words } from "./window.mjs";
 
 async function open(data, args = []) {
-  mkdirSync(data, { recursive: true });
-  const port = await freePort();
-  const began = Date.now();
-  const app = spawn(exe, args, {
-    env: { ...process.env, MINNA_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
-  });
-  const ended = new Promise((ok) => app.once("exit", ok));
-  let browser;
-  for (let i = 0; !browser && i < 300; i++) browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => sleep(50));
-  const page = browser?.contexts()[0].pages()[0];
-  // Asked again and again: waiting inside the page ends with the empty one that is there first.
+  const { page, began, ended, kill } = await launch(data, args);
+  // The page itself has asked for `start` by then, or it would take the events from us when it does.
   let there = false;
-  for (let i = 0; page && !there && i < 300; i++) there = await page.evaluate(() => !!window.__TAURI_INTERNALS__).catch(() => false) || (await sleep(25), false);
-  if (!there) app.kill();
+  for (let i = 0; !there && i < 300; i++) there = await page.evaluate(() => !!document.querySelector("#app > *")).catch(() => false) || (await sleep(25), false);
+  if (!there) await kill();
   assert.ok(there, "the window answers");
   await page.evaluate(() => {
     const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
@@ -70,12 +40,7 @@ async function open(data, args = []) {
   const until = (like) => page.evaluate((l) => window.test.until(l), like);
   /** The folder may have been read before anybody listened. */
   const ready = (start) => start.status.phase === "ready" || until("e.event === 'status' && e.value.phase === 'ready'");
-  const close = async () => {
-    await browser.close().catch(() => {});
-    app.kill();
-    await ended;
-  };
-  return { page, call, begin, until, ready, close, began, ended };
+  return { page, call, begin, until, ready, close: kill, began, ended };
 }
 
 test("notes, others, undo, pictures, plugins and a second start", { timeout: 120_000 }, async (t) => {
@@ -160,8 +125,8 @@ test("notes, others, undo, pictures, plugins and a second start", { timeout: 120
     assert.equal(await call("colours", { paper: "#102030", ink: "#ffffff" }), null);
 
     // A second start shows the first one and ends.
-    const second = spawn(exe, { env: { ...process.env, MINNA_DATA: data } });
-    const code = await Promise.race([new Promise((ok) => second.once("exit", ok)), sleep(10_000).then(() => "still running")]);
+    const second = await run([], { MINNA_DATA: data });
+    const code = await Promise.race([second.ended, sleep(10_000).then(() => "still running")]);
     if (code === "still running") second.kill();
     assert.equal(code, 0);
   } finally {
@@ -177,21 +142,6 @@ test("notes, others, undo, pictures, plugins and a second start", { timeout: 120
     await again.close();
   }
 });
-
-const words = "water light house bread morning river paper stone garden winter letter window kitchen summer voice table".split(" ");
-/** Made once and kept, as a person's notes are: files that nobody has read before are slow for another reason. */
-function many() {
-  const root = join(place, "5000-notes");
-  if (existsSync(join(root, "done.txt"))) return root;
-  let seed = 7;
-  const below = (n) => (seed = (seed * 48271) % 2147483647) % n;
-  for (let i = 0; i < 5000; i++) {
-    const text = Array.from({ length: 40 + below(700) }, (_, w) => words[below(16)] + (w % 9 ? "" : i % 97) + (w % 14 ? "" : ".\n\n")).join(" ");
-    put(join(root, `folder ${i % 12}/note ${i}.md`), `---\ngist: about ${words[i % 16]} ${i}\n---\n# Note ${i} ${words[below(16)]}\n\n${text}\n\nQ: what is ${i}?\nA: a number\n`);
-  }
-  writeFileSync(join(root, "done.txt"), "");
-  return root;
-}
 
 test("5,000 notes within the budgets", { timeout: 600_000 }, async (t) => {
   const root = many();
