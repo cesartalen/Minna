@@ -46,7 +46,7 @@
   <div class="looks" role="group" aria-label="Looks" {@attach arrows}>
     {#each list("look") as l (l.id)}
       {const v = $derived(with_(l))}
-      <button aria-pressed={chosen(l)} style:background={paint(l, "--bg") ?? (dark(l) ? "#15191f" : "#fff")} style:color={paint(l, "--ink") ?? (dark(l) ? "#edf0f4" : "#0c1117")} onclick={() => run("look", l.id)}>
+      <button aria-pressed={chosen(l)} style:background={paint(l, "--bg") ?? `oklch(${dark(l) ? 0.213 : v.paint ? 0.94 : 1} ${v.ink ? 0 : dark(l) ? 0.01 : v.paint ? 0.04 : 0} ${v.hue})`} style:color={paint(l, "--ink") ?? (dark(l) ? "#edf0f4" : "#0c1117")} onclick={() => run("look", l.id)}>
         <i style:background={paint(l, "--panel") ?? `oklch(${dark(l) ? 0.44 : 0.41} ${v.ink ? 0 : dark(l) ? 0.125 : 0.165} ${v.hue})`}></i><b class={v.face}>{l.title}</b>
       </button>
     {/each}
@@ -57,7 +57,7 @@
   {@render check("A colour for every part", now.paint, () => set("paint", !now.paint, "A colour for every part"))}
   {@render few("Light", "mode", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]])}
   {@render few("Letters", "face", [["plain", "Plain"], ["book", "Book"], ["narrow", "Narrow"]])}
-  {@render few("Letters in notes", "read", [["book", "Book"], ["plain", "Same as the rest"]])}
+  {@render few("Letters in notes", "read", [["book", "Book"], ["plain", "Like the rest"]])}
   {@render few("Size of text", "size", [[0, "Small"], [1, "Normal"], [2, "Large"], [3, "Larger"]])}
   {@render few("Room around things", "dense", [[0, "Close"], [1, "Normal"], [2, "Airy"]])}
   {#if !shell.phone}<div class="last">{@render check("Show the left column", app.arrangement.column, () => run("column"))}</div>{/if}
@@ -69,11 +69,11 @@
   h2 { font-size: 19px; font-weight: 720; letter-spacing: -.03em; }
   h3 { margin: 20px 0 8px; font-size: 14px; font-weight: 600; }
   .looks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .looks button { position: relative; height: 58px; padding: 0 14px; display: flex; align-items: center; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
-  .looks b { font-size: 21px; line-height: 28px; font-weight: 700; letter-spacing: -.035em; }
+  .looks button { position: relative; height: 58px; padding: 0 12px; display: flex; align-items: center; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+  .looks b { font-size: 20px; line-height: 28px; font-weight: 700; letter-spacing: -.035em; }
   .looks .book { font-family: "Text Serif", Georgia, serif; font-weight: 600; }
   .looks .narrow { font-stretch: 78%; font-weight: 750; }
-  .looks i { position: absolute; inset: 0 0 0 auto; width: 26px; }
+  .looks i { position: absolute; inset: 0 0 0 auto; width: 22px; }
   .looks button::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
   .looks button:hover::after { box-shadow: inset 0 0 0 2px var(--sub); }
   .looks [aria-pressed="true"]::after { box-shadow: inset 0 0 0 3px var(--blue) !important; }

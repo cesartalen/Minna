@@ -669,45 +669,73 @@ test("Settings and Help close with a cross, and the keys are a second step", asy
   }
 });
 
-test("a message lies over the field for writing, or where it covers least, and its Undo can be pressed", async () => {
-  await start();
-  for (const [width, size, pick] of [[1440, 1, false], [1440, 3, false], [1024, 1, false], [768, 1, false], [1440, 1, true], [1024, 1, true]]) {
-    await page.setViewportSize({ width, height: 800 });
-    await page.evaluate(([size, pick]) => {
+test("a message lies at the foot of the window, above the phone's bar, and its Undo can be pressed", async () => {
+  for (const [options, size] of [[{}, 1], [{ viewport: { width: 768, height: 800 } }, 3], [PHONE, 3]]) {
+    await start(options);
+    await page.evaluate((size) => {
       minna.change("", (d) => { d.look.size = size; });
-      minna.app.pick = pick ? { label: "Boiler", word: "boiler", notes: minna.notes.all.slice(0, 5).map((n) => n.id) } : null;
       minna.say("Boiler service is in The house now.", { title: "Undo", run: () => { window.undone = true; } });
-    }, [size, pick]);
+    }, size);
     await page.waitForTimeout(300);
-    const at = await page.evaluate(() => Object.fromEntries([".message", ".place", ".jot", ".title", ".picked .keep"].map((q) => [q, document.querySelector(q)?.getBoundingClientRect().toJSON()])));
-    const [message, place, jot, title, keep] = Object.values(at);
-    const where = `${width}, ${size}, ${pick}: ${JSON.stringify(at)}`;
-    assert.ok(message.bottom <= place.top && message.left >= place.left, where);
-    if (pick) assert.ok(message.right <= keep.left, where);
-    else assert.ok(Math.abs(message.right - jot.right) < 2, where);
-    if (!pick && width === 1440) assert.ok(message.left >= title.right, where);
+    const [message, foot, width] = await page.evaluate(() => [document.querySelector(".message").getBoundingClientRect().toJSON(), document.querySelector("nav[aria-label=Pages]")?.getBoundingClientRect().top ?? innerHeight, innerWidth]);
+    assert.ok(message.bottom < foot && message.bottom > foot - 40, JSON.stringify([message, foot]));
+    assert.ok(Math.abs(message.left + message.right - width) < 3, JSON.stringify(message));
+    if (size === 1) assert.ok(message.height < 44);
     await page.locator(".message").getByRole("button", { name: "Undo" }).click();
-    assert.ok(await page.evaluate(() => { const was = window.undone; window.undone = false; return was; }));
+    assert.ok(await page.evaluate(() => window.undone));
+    if (options !== PHONE) await context.close();
   }
 });
 
-test("a message leaves the field for writing free while it is in use, and pressing it does not move it", async () => {
+test("a second quick note can be written while a message shows, and pressing it does not move the field", async () => {
   await start();
   const field = page.getByPlaceholder("Write anything");
-  for (const width of [1440, 768]) {
-    await page.setViewportSize({ width, height: 800 });
-    await field.click();
-    for (const words of ["", "Figs"]) {
-      await field.fill(words);
-      await page.evaluate(() => { window.undone = false; minna.say("Kept in your inbox.", { title: "Undo", run: () => { window.undone = true; } }); });
-      const [message, bar] = [await page.locator(".message").boundingBox(), await page.locator("main > .slot > .bar").boundingBox()];
-      assert.ok(message.y >= bar.y + bar.height, `${width}, "${words}": ${JSON.stringify([message, bar])}`);
-      await page.locator(".message").getByRole("button", { name: "Undo" }).click();
-      assert.ok(await page.evaluate(() => window.undone));
-      assert.ok(await field.evaluate((e) => e === document.activeElement));
-    }
-    await field.fill("");
+  await field.click();
+  for (const words of ["", "Figs"]) {
+    await field.fill(words);
+    await page.evaluate(() => { window.undone = false; minna.say("Kept in your inbox.", { title: "Undo", run: () => { window.undone = true; } }); });
+    await page.locator(".message").getByRole("button", { name: "Undo" }).click();
+    assert.ok(await page.evaluate(() => window.undone));
+    assert.ok(await field.evaluate((e) => e === document.activeElement));
   }
+});
+
+test("the name of a page is whole in every window, with any size of text", async () => {
+  await start();
+  for (const size of [1, 3])
+    for (const width of [768, 900, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.evaluate((size) => minna.change("", (d) => { d.look.size = size; }), size);
+      for (const id of ["today", "part:house"]) {
+        await page.evaluate((id) => minna.go(id), id);
+        await page.waitForTimeout(300);
+        assert.ok(await page.locator("#page-name").evaluate((e) => e.scrollWidth <= e.clientWidth), `${id} at ${width}, size ${size}`);
+        const [pencil, bar] = [await button("A whole page to write on").boundingBox(), await page.locator("main > .slot > .bar").boundingBox()];
+        assert.ok(Math.abs(pencil.y + pencil.height / 2 - bar.y - bar.height / 2) < 3, JSON.stringify([pencil, bar]));
+      }
+    }
+});
+
+test("on a phone the bar and the pages below follow the size of text", async () => {
+  await start(PHONE);
+  const sizes = () => page.evaluate(() => ["main > .slot > .bar", "nav[aria-label=Pages]"].map((q) => document.querySelector(q).getBoundingClientRect().height));
+  const before = await sizes();
+  await page.evaluate(() => minna.change("", (d) => { d.look.size = 3; }));
+  await page.waitForTimeout(200);
+  for (const [i, now] of (await sizes()).entries()) assert.ok(now > before[i] * 1.12, `${i}: ${before[i]} and ${now}`);
+});
+
+test("the card of a look has the colours of the look, and names have room", async () => {
+  await start();
+  await button("Make it yours").click();
+  const paper = (q) => page.locator(q).first().evaluate((e) => { const c = new OffscreenCanvas(1, 1).getContext("2d"); c.fillStyle = getComputedStyle(e).backgroundColor; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].join(); });
+  for (const name of ["Clear", "Evening", "Night", "Garden"]) {
+    await button(name).click();
+    await page.waitForTimeout(300);
+    assert.equal(await paper(`.looks button:has-text("${name}")`), await paper(name === "Garden" ? ".tint" : "main"), name);
+  }
+  assert.ok(await button("Evening").evaluate((e) => e.querySelector("i").getBoundingClientRect().left - e.querySelector("b").getBoundingClientRect().right >= 8));
+  assert.ok(await page.getByRole("radio", { name: "Like the rest" }).evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return e.clientWidth - r.getBoundingClientRect().width >= 12; }));
 });
 
 test("nothing is new before something outside Minna has changed", async () => {
@@ -726,8 +754,11 @@ test("nothing is new before something outside Minna has changed", async () => {
   await sign.waitFor();
 });
 
-test("the field for writing has room for its words in a narrow window", async () => {
+test("the field for writing has room for its words, or is only its pencil", async () => {
   await start({ viewport: { width: 768, height: 800 } });
+  assert.equal(await page.getByPlaceholder("Write anything").isVisible(), false);
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.getByPlaceholder("Write anything").waitFor();
   assert.ok(await page.locator(".jot :is(input, textarea)").first().evaluate((e) => {
     const c = new OffscreenCanvas(1, 1).getContext("2d");
     const s = getComputedStyle(e);
@@ -751,7 +782,7 @@ test("the ring around a row lies inside it, and the greys have the hue of the lo
   assert.ok(r > b);
 });
 
-test("the first day: a folder is made, one that is there is asked about, and an empty one says what a part is", async () => {
+test("the first day: a folder is made, one that is there is asked about, and an empty one is a friendly beginning", async () => {
   await start({}, "?first");
   await page.evaluate(() => { minna.core.makeFolder = async () => ({ path: "Documents/Minna", made: false }); });
   await button("Make a folder for me").click();
@@ -760,7 +791,17 @@ test("the first day: a folder is made, one that is there is asked about, and an 
   await button("Make a folder for me").click();
   await page.getByRole("navigation", { name: "Pages and parts" }).waitFor();
   await page.evaluate(() => { const none = { questions: false, index: false, changes: false, plugins: false }; minna.notes.apply({ seq: 9e9, by: "outside", renamed: [], files: [], notes: [], removed: minna.notes.all.map((n) => n.id), parts: null, stale: none }); });
-  await page.getByText("A part is one subject").waitFor();
+  await page.getByText("One line is enough.").waitFor();
+  for (const id of ["form:quiz", "form:night"]) {
+    await page.evaluate((id) => minna.go(id), id);
+    await page.getByText("One line is enough.").waitFor({ state: "detached" });
+    assert.equal(await page.getByText("AGENTS.md").count(), 0);
+  }
+  await page.evaluate(() => minna.go("today"));
+  await button("Use a folder I have").click();
+  await button("Use this folder").waitFor();
+  await page.reload();
+  await button("Write the first note").waitFor({ state: "detached" });
   await page.evaluate(() => { window.shown = []; minna.core.showFolder = async (which) => void window.shown.push(which); minna.run("settings"); });
   await button("Open the folder").click();
   await button("Open the plugin folder").click();
