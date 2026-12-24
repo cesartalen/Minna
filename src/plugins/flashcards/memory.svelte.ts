@@ -1,5 +1,5 @@
 import type { LogEntry, Minna } from "../../types.ts";
-import { known, replay, type Card, type Said } from "./session.ts";
+import { due, known, replay, type Card, type Said } from "./session.ts";
 
 /** What has been answered so far, shared by all quizzes that are open. */
 export class Memory {
@@ -9,6 +9,8 @@ export class Memory {
   lost = $state.raw(false);
   /** What is asked depends on the day only, so this follows the days and the answers. */
   now = $state.raw(Date.now());
+  /** How many that have been answered before are asked again today. */
+  waits = $derived.by(() => (this.cards ? due(this.#minna.questions.all, this.cards, this.now).length : 0));
   #log: LogEntry[] = [];
   #minna: Minna;
 

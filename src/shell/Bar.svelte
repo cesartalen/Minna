@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
-  import { opened } from "../page/open.svelte.ts";
+  import { opened, stage } from "../page/open.svelte.ts";
   import { pageName } from "../page/sheets.ts";
   import { list, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
@@ -42,6 +42,7 @@
     <div class="title"><input id="page-name" bind:this={title} value={name} aria-label="Name of this page" title="Click to rename" spellcheck="false" autocomplete="off" onblur={done} {onkeydown} /></div>
   {:else}<h1>{name}</h1>{/if}
   {#if page.id === "today"}<span class="date">{date(today(), { weekday: "long", day: "numeric", month: "long" })}</span>{/if}
+  {#if !shell.phone}<span class="sheet" {@attach (el) => { stage.bar = el; return () => (stage.bar = null); }}></span>{/if}
   {#if app.pick}<Picked pick={app.pick} />{:else}<div class="jot"><Slot kind="piece" id="jot" /></div>{/if}
   {#if shell.phone}
     <button class="tool sq" aria-label="Find" onclick={() => run("find")}><Icon of="find" /></button>
@@ -85,6 +86,9 @@
   h1, .title { flex: 0 1 auto; min-width: 40px; font: 900 33px/38px Head, "Arial Narrow", sans-serif; white-space: nowrap; }
   h1 { padding-right: 8px; overflow: hidden; text-overflow: ellipsis; }
   .title { padding-right: 10px; }
+  .sheet { flex: none; display: flex; }
+  /* What is searched for needs the room more. */
+  @container bar (max-width: 960px) { .picked .sheet { display: none; } }
   .title input { height: 40px; min-width: 40px; max-width: min(300px, 100% + 8px); margin-left: -8px; padding: 0 8px; field-sizing: content; letter-spacing: 0; text-overflow: ellipsis; }
   .title input:hover { background: var(--hover); }
   .title input:focus { outline: 2px solid var(--blue); }

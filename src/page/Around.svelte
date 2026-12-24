@@ -21,18 +21,11 @@
   <div class="under" inert={!!filled || (!!open.beside && side === w)}>{@render children()}</div>
   {#if w}
     {#if filled}{#key filled.id}<Sheet leaf={filled} at={{ x: 0, y: 0, w, h, z: 4 }} />{/key}{/if}
-    {#if open.beside}
-      <div class="beside">{#key open.beside.id}<Sheet leaf={open.beside} at={{ x: w - side, y: 0, w: side, h, z: 5 }} beside />{/key}</div>
-    {/if}
+    {#each open.beside ? [open.beside] : [] as leaf (leaf.id)}<Sheet {leaf} at={{ x: w - side, y: 0, w: side, h, z: 5 }} beside />{/each}
   {/if}
 </div>
 
 <style>
   .around { position: relative; min-width: 0; min-height: 0; overflow: clip; }
   .under { height: 100%; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-  .beside { position: absolute; left: 0; top: 0; z-index: 5; }
-  @media (prefers-reduced-motion: no-preference) {
-    .beside { animation: beside .3s var(--ease); }
-    @keyframes beside { from { translate: 70px; opacity: 0; } }
-  }
 </style>

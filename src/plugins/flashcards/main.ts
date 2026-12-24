@@ -14,6 +14,7 @@ export function start(minna: Minna) {
     title: "Five questions",
     least: [320, 330],
     panel: () => true,
+    waits: () => memory.waits,
     sizes: [["One question", 0, 0], ["Five questions", 280, 280]],
     fits(notes) {
       if (!minna.questions.ready) return true;

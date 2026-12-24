@@ -6,6 +6,8 @@ import { leaves } from "../page/tree.ts";
 
 /** What is being written straight on the wall, by its sheet's id. It is still there after a look at another page. */
 export const here = new Map<string, Writing>();
+/** The step that made room for it. */
+export const WRITING = "Writing on the wall";
 /** The one begun last since Minna was opened. It takes the focus, and what is only found again does not. */
 let begun = "";
 export const isNew = (id: string) => begun === id;

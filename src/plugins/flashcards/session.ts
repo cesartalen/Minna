@@ -35,15 +35,18 @@ export function replay(log: LogEntry[]) {
  *  At once if it was answered while the clock was ahead, or it would rest until then. */
 const back = (card: Card, now: number) => new Date(Math.min(card.at, now)).setHours(card.at > now ? 0 : 24 * card.days, 0, 0, 0);
 
+/** Those that have been answered before and are asked again now. */
+export const due = (questions: Question[], cards: Record<string, Card>, now: number) => questions.filter((q) => cards[q.id] && back(cards[q.id]!, now) <= now);
+
 /** At most five: those that have waited longest, then new ones, from as many notes as possible. */
 export function deck(questions: Question[], cards: Record<string, Card>, now: number): Question[] {
   // A note's own question is only the way in to it, when somebody has written real ones there.
   const written = new Set(questions.flatMap((q) => (q.kind === "note" ? [] : q.note)));
   const some = questions.filter((q) => cards[q.id] || q.kind !== "note" || !written.has(q.note));
-  const due = some.filter((q) => cards[q.id] && back(cards[q.id]!, now) <= now).sort((a, b) => back(cards[a.id]!, now) - back(cards[b.id]!, now));
+  const old = due(questions, cards, now).sort((a, b) => back(cards[a.id]!, now) - back(cards[b.id]!, now));
   const seen: Record<string, number> = {};
   const fresh = some.filter((q) => !cards[q.id]).map((q) => ({ q, nth: (seen[q.note] = (seen[q.note] ?? 0) + 1) }));
-  return [...due, ...fresh.sort((a, b) => a.nth - b.nth).map((f) => f.q)].slice(0, FIVE);
+  return [...old, ...fresh.sort((a, b) => a.nth - b.nth).map((f) => f.q)].slice(0, FIVE);
 }
 
 /** How many rest, and in how many days the first of them is asked again. null: none does. */

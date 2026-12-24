@@ -608,7 +608,7 @@ test("the wall shows its headings at once, then what is in sight, and the rest a
       const all = [...document.querySelectorAll(".stage [data-leaf]")].map((e) => {
         const b = e.getBoundingClientRect();
         // How far outside. What is close to the edge may come with the first.
-        return [Math.max(b.x - s.right, b.y - s.bottom), !!e.querySelector(".body *")];
+        return [Math.max(b.x - s.right, b.y - s.bottom), !!e.querySelector(".body:last-child *")]; // not the picture from before
       });
       return [all.length, all.filter(([out, filled]) => out < 0 && !filled).length, all.filter(([out, filled]) => out > 170 && filled).length];
     };
@@ -641,4 +641,46 @@ test("a note says its name once when there is little room", async () => {
   }));
   assert.ok(twice.length > 2);
   assert.ok(twice.every((n) => n === 1), twice.join());
+});
+
+test("a part keeps its name, also where its form names what is in it", async () => {
+  await layout("tidy");
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.evaluate(() => minna.changePage("", (p) => void (p.data = {})));
+  await layout("free");
+  await page.locator("[data-leaf=diary] .named").first().waitFor({ state: "attached" });
+  await rest();
+  assert.ok(await page.locator("[data-leaf=diary] header h2").evaluate((e) => e.checkVisibility({ visibilityProperty: true })));
+});
+
+test("what is written from afar keeps something else in sight, and undo takes it all away", async () => {
+  await zoom([700, 400], 100, 3);
+  await rest();
+  const { x, y } = await page.getByRole("group", { name: "The wall" }).boundingBox();
+  const steps = () => page.evaluate(() => minna.app.steps.length);
+  const before = await steps();
+  await page.mouse.dblclick(x + 40, y + 60);
+  await page.waitForFunction(() => document.activeElement.isContentEditable);
+  await rest();
+  assert.ok(await page.evaluate(() => {
+    const w = document.querySelector(".layer").parentElement.getBoundingClientRect();
+    return [...document.querySelectorAll("[data-leaf]")].filter((e) => {
+      const b = e.getBoundingClientRect();
+      return Math.min(b.right, w.right) - Math.max(b.left, w.left) > 60 && Math.min(b.bottom, w.bottom) - Math.max(b.top, w.top) > 60;
+    }).length > 1;
+  }));
+  await page.keyboard.type("A thought");
+  await page.waitForTimeout(1500); // saved while it is written
+  await page.keyboard.type(" more");
+  await page.keyboard.press("Escape");
+  await rest();
+  assert.equal(await page.locator("[data-leaf]").count(), 6);
+  assert.equal(await steps(), before + 1);
+  await page.evaluate(() => minna.undo());
+  await rest();
+  assert.equal(await page.locator("[data-leaf]").count(), 5);
+  await page.evaluate(() => minna.redo());
+  await rest();
+  assert.equal(await page.locator("[data-leaf]").count(), 6);
+  await page.getByText("A thought more").first().waitFor();
 });

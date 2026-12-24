@@ -200,7 +200,7 @@ test("a note lies beside the page, a chain of them goes back, and closing restor
   await page.evaluate(() => minna.run("open", "The house/Boiler service"));
   await rest();
   assert.deepEqual(await boxes(), exact, "the page has not moved");
-  const heading = page.locator("section.beside header h2");
+  const heading = page.locator("section.beside h1");
   assert.equal(await heading.innerText(), "Boiler service");
   await page.evaluate(() => minna.run("open", "The house/Paint colours"));
   await rest();
@@ -723,4 +723,89 @@ test("in a heading nothing lies on something else, whatever is searched for, how
       }
     }
   assert.deepEqual([...found], []);
+});
+
+/** What `look` says in every frame after `act`, for `ms`. */
+const frames = (act, look, ms = 400) =>
+  page.evaluate(`(async () => {
+    const all = [];
+    (${act})();
+    for (const from = performance.now(); performance.now() < from + ${ms}; ) {
+      await new Promise(requestAnimationFrame);
+      all.push((${look})());
+    }
+    return all;
+  })()`);
+
+test("two pages are never seen through each other, and a note comes in as solid as it is", async () => {
+  const old = await frames(() => minna.go("part:news"), () => !!document.querySelector("[data-leaf=rest]"));
+  assert.ok(old.length && !old.slice(1).includes(true), "the old page goes at once");
+  await page.evaluate(() => minna.go("today"));
+  await rest();
+  const seen = await frames(() => minna.run("open", minna.notes.of("house")[0].id), () => {
+    const e = document.querySelector("section.beside");
+    return e && [+getComputedStyle(e).opacity, Math.round(e.getBoundingClientRect().left), +getComputedStyle(e.parentElement).opacity];
+  });
+  const there = seen.filter(Boolean);
+  assert.ok(there.length > 3 && there.every(([a, , b]) => a === 1 && b === 1), JSON.stringify(there));
+  assert.ok(there[0][1] > there.at(-1)[1], "from the side");
+});
+
+test("between Tidy and Free every sheet glides from where it was, with what is in it", async () => {
+  const look = () => [...document.querySelectorAll("[data-leaf]")].map((e) => [e.dataset.leaf, Math.round(e.getBoundingClientRect().top), Math.round(e.getBoundingClientRect().left), e.innerText.length > 40 || !!e.querySelector("svg, img, canvas")]);
+  for (const to of ["free", "tidy"]) {
+    const before = await page.evaluate(look);
+    const all = await frames(to === "free" ? () => minna.run("layout", "free") : () => minna.run("layout", "tidy"), look, 600);
+    assert.ok(all.every((f) => f.length === 5 && f.every(([, , , full]) => full)), "never empty");
+    const [, y, x] = before.find(([id]) => id === "rest");
+    const [, y1, x1] = all[0].find(([id]) => id === "rest");
+    const [, y2, x2] = all.at(-1).find(([id]) => id === "rest");
+    const far = Math.hypot(x2 - x, y2 - y);
+    assert.ok(far > 5 && Math.hypot(x1 - x, y1 - y) < far, `${to}: ${[x, y, x1, y1, x2, y2]}`);
+    assert.equal(await page.locator(".paper > .body + .body").count(), 0, "the picture is gone");
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const still = await frames(() => minna.run("layout", "free"), look);
+  assert.ok(still.every((f) => f.every(([, , , full]) => full)), "never empty");
+  assert.equal(new Set(still.map((f) => f.map(([id, y, x]) => [id, y, x]).join())).size, 1, "and at once");
+});
+
+test("a note says its name once, and in the heading when its title has scrolled away", async () => {
+  await page.evaluate(() => minna.run("open", minna.notes.all.find((n) => n.title === "Boiler service").id));
+  await rest();
+  const name = page.locator("section.beside header h2");
+  assert.equal(await name.count(), 0);
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await rest();
+  await page.locator("section.beside .scroll").evaluate((e) => e.scrollTo(0, 300));
+  await name.waitFor();
+  assert.equal(await name.innerText(), "Boiler service");
+  await page.locator("section.beside .scroll").evaluate((e) => e.scrollTo(0, 0));
+  await name.waitFor({ state: "detached" });
+});
+
+test("a page of one sheet has its form and menu in the bar, and no empty band", async () => {
+  const over = () => page.evaluate(() => document.querySelector("[data-leaf] .paper > .body").getBoundingClientRect().top - document.querySelector(".bar").getBoundingClientRect().bottom);
+  for (const id of ["part:news", "part:italian"]) {
+    await page.evaluate((id) => minna.go(id), id);
+    await rest();
+    assert.ok((await over()) < 20, `${id}: ${await over()}`);
+    assert.equal(await page.locator(".bar .tools").count(), 1);
+  }
+  await page.locator(".bar .tools button").first().click();
+  await page.locator("[popover]:popover-open").first().waitFor();
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => minna.run("layout", "free"));
+  await rest();
+  assert.equal(await page.locator(".bar .tools").count(), 0);
+  await page.evaluate(() => minna.go("today"));
+  await rest();
+  assert.equal(await page.locator(".bar .tools").count(), 0);
+  assert.equal(await page.locator("[data-leaf] header .tools").count(), 5);
+});
+
+test("the ring round what has the focus is whole inside a sheet", async () => {
+  await page.keyboard.press("Tab");
+  await page.locator("[data-leaf=rest] [data-note]").first().focus();
+  assert.equal(await page.evaluate(() => parseFloat(getComputedStyle(document.activeElement).outlineOffset) < 0), true);
 });

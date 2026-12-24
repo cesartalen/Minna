@@ -5,6 +5,7 @@
 
 <script lang="ts">
   import { tick, untrack, type Snippet } from "svelte";
+  import { cubicOut } from "svelte/easing";
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
   import Slot from "../Slot.svelte";
@@ -16,6 +17,7 @@
   import { answer, bring, goBack, lits, whereIs, type Answer, type Went } from "./answers.ts";
   import { drag } from "./drag.svelte.ts";
   import Forms from "./Forms.svelte";
+  import { glide, was } from "./glide.ts";
   import { back, calm, close, closeNote, fill, keepNote, opened, show, stage } from "./open.svelte.ts";
   import { belonging, formOf, head, hueOf, itself, nameOf, pageName } from "./sheets.ts";
   import SheetMenu from "./SheetMenu.svelte";
@@ -39,17 +41,25 @@
   const many = $derived(leaf.tabs.length > 1);
   const alone = $derived(!beside && page.root?.t === "leaf");
   const before = $derived(beside ? open.trail?.at(-1) : undefined);
-  /** What sort of thing it is, quieter after its name. */
-  const kin = $derived.by(() => {
-    const note = notes.get(sheet.note ?? "");
-    if (note && form?.id === "note") return notes.partOf(note)?.title ?? "Not placed yet";
-    return !sheet.part && form && form.title !== nameOf(sheet) ? form.title : "";
-  });
-
   /** What the heading says of what belongs to the chosen thing. */
   let said = $state.raw<Answer>({ count: 0, more: "" });
   // The name comes first. The control beside it gets shorter, then becomes a picture.
   const title = $derived(many ? leaf.tabs.map(nameOf).join("") : alone && nameOf(sheet) === pageName(page) ? "" : nameOf(sheet));
+  /** The bar says its name and has its tools, and what is left of the heading is a margin to hold it by. */
+  const bare = $derived(alone && !title && !filled && page.layout === "tidy" && !!stage.bar);
+  const top = $derived(bare ? 14 : head());
+  $effect(() => {
+    if (!bare) return;
+    const { parentElement } = tools;
+    stage.bar!.append(tools);
+    return () => parentElement!.append(tools);
+  });
+  /** A note says its name itself, until that has scrolled away. */
+  let quiet = $state(untrack(() => form?.id === "note"));
+  const listen = () => {
+    const name = form?.id === "note" && body.querySelector("h1, .small > b");
+    quiet = !!name && name.getBoundingClientRect().bottom > body.getBoundingClientRect().top;
+  };
   const room = $derived(at.w - title.length * 8.6 - (many ? leaf.tabs.length * 18 : 0) - (filled ? 110 : 0) - (said.count ? 40 : 0) - 120);
   const tight = $derived(room < 40 && !beside && !filled);
 
@@ -61,7 +71,27 @@
   /** The page shows at once with its headings, and the sheets are filled in while they fade in. */
   let drawn = $state(false);
   const fillIn = () => soon(make);
-  const make = () => (drawn = true);
+  const make = () => {
+    drawn = true;
+    void tick().then(clear);
+  };
+  /** Where it lay in the layout before this one, and a picture of what was in it, until the form has found its sizes. */
+  const old = untrack(() => was.get(leaf.id));
+  function clear() {
+    if (body?.querySelector(".wait")) return void requestAnimationFrame(clear);
+    if (old) {
+      old.body?.remove();
+      old.body = undefined;
+    } else if (!calm.current) body?.animate({ opacity: [0, 1] }, 120);
+  }
+  function come(el: HTMLElement) {
+    if (!old?.body) return;
+    was.delete(leaf.id);
+    body.before(old.body);
+    old.body.inert = true;
+    old.body.style.cssText += "position:absolute;top:var(--head)";
+    untrack(() => glide(el, old.at, at));
+  }
   // What is in sight comes first, and what is not is ready before anybody gets there.
   $effect(() => {
     if (drawn) return;
@@ -77,12 +107,14 @@
     }, 400);
     return () => clearTimeout(timer);
   });
-  /** Whoever comes back before it has faded away finds it as new, not as it was left. */
-  let visit = $state(0);
   let left = false;
-
-  /** Unlike Svelte's own `fade` it does not ask for the opacity now, which would lay out the whole page once more. */
-  const fade = (_: Element, duration: number) => ({ duration: calm.current ? 0 : duration, css: (t: number) => `opacity: ${t}` });
+  const home = app.page;
+  /** Pages change at once, and never show through each other. A note comes in from the side, as solid as it is. */
+  const pass = (_: Element, coming: boolean) => ({
+    duration: calm.current || (coming ? !beside : app.page !== home) ? 0 : 240,
+    easing: cubicOut,
+    css: (t: number) => (beside ? `translate: ${100 - 100 * t}%` : `opacity: ${t}`),
+  });
 
   let menu = $state(false);
   let pictures = $state(false);
@@ -91,11 +123,11 @@
 
   // What is in the sheet follows its frame within a few milliseconds a frame, see `soon`. When only the heading is left
   // the form keeps its last size, so that nothing has to be set again when it comes back.
-  const room_ = () => ({ w: at.w, h: at.h - head() });
+  const room_ = () => ({ w: at.w, h: at.h - top });
   let inner = $state.raw(untrack(room_));
   const follow = (late: boolean) => {
     // Its turn may come while the sheet fades away.
-    if (left || unseen || at.h <= head() + 1) return;
+    if (left || unseen || at.h <= top + 1) return;
     inner = room_();
     // Set anew after it has only been scaled, it comes forward instead of jumping.
     if (late && !calm.current) body?.animate({ opacity: [0.5, 1] }, { duration: 220, easing: "ease-out" });
@@ -106,7 +138,7 @@
     untrack(() => (w !== inner.w || h !== inner.h) && soon(follow));
   });
 
-  let strong = $state(untrack(() => !!form?.panel?.(sheet, at.w, at.h - head())));
+  let strong = $state(untrack(() => !!form?.panel?.(sheet, at.w, at.h - top)));
   let body: HTMLElement;
   let wait: ReturnType<typeof setTimeout> | undefined;
   function count() {
@@ -126,7 +158,10 @@
       const { pick } = app;
       const chosen = new Set(pick && !itself(sheet, pick) ? pick.notes : []);
       for (const e of el.querySelectorAll<HTMLElement>("[data-note], [data-lit]")) e.toggleAttribute("data-lit", chosen.has(e.dataset.note!));
-      if (drawn) strong = !!el.querySelector("[data-panel]");
+      if (drawn) {
+        strong = !!el.querySelector("[data-panel]");
+        listen();
+      }
       if (el.querySelector("[data-lit]")) stage.answering.add(id);
       else stage.answering.delete(id);
       count();
@@ -147,7 +182,11 @@
     $effect(mark);
     const observer = new MutationObserver(mark);
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ["data-note", "data-panel"] });
-    el.addEventListener("scroll", count, { capture: true, passive: true });
+    const scrolls = () => {
+      listen();
+      count();
+    };
+    el.addEventListener("scroll", scrolls, { capture: true, passive: true });
     return () => {
       stage.answering.delete(id);
       observer.disconnect();
@@ -192,17 +231,13 @@
   style:transform="translate({at.x}px, {at.y}px)"
   style:width="{at.w}px"
   style:height="{at.h}px"
+  style:--head={bare ? "14px" : null}
   style:z-index={at.z}
   onoutrostart={() => (left = true)}
-  onintrostart={() => {
-    if (left) {
-      visit++;
-      if (sheet.id === app.page) app.opened = sheet.id; // it was told to the one that has gone
-    }
-    left = false;
-  }}
-  in:fade={300}
-  out:fade={160}
+  onintrostart={() => (left = false)}
+  in:pass={true}
+  out:pass={false}
+  {@attach come}
 >
   <div class={["paper", { panel: strong, own: strong && hueOf(sheet) !== null, tint: !strong && hueOf(sheet) !== null }]} style:--h={hueOf(sheet)}>
     <header>
@@ -228,11 +263,10 @@
               <button role="tab" aria-selected={tab === sheet} data-drag="sheet:{tab.id}" onclick={() => show(leaf, i)}>{nameOf(tab)}</button>
             {/each}
           </div>
-        {:else if title}
+        {:else if title && !(quiet && !unseen)}
           <h2 class={{ slim: at.w - title.length * 8.6 < (sheet.part ? 94 : 62) }}>{title}</h2>
-          {#if kin}<span class="part fits"><span>{kin}</span></span>{/if}
         {/if}
-        {#if said.count}
+        {#if said.count && !bare}
           <b class="count" aria-label="{said.count} belong to it">{said.count}</b>
           {#if said.more}<span class="more fits"><button class="link" onclick={more}>{said.more}</button></span>{/if}
         {/if}
@@ -242,11 +276,11 @@
           <button class="tool keep" onclick={keepNote}>Keep it here</button>
           <button class="tool sq" aria-label={open.wide ? "Beside the page" : "Fill the page"} title={open.wide ? "Beside the page (F)" : "Fill the page (F)"} onclick={() => fill(leaf.id)}><Icon of="fill" /></button>
           <button class="tool sq" aria-label="Close this note" title="Close (Escape)" onclick={closeNote}><Icon of="close" /></button>
-        {:else if drawn}
+        {:else if drawn || old}
           {#if !tight && !filled && !(alone && page.layout === "tidy")}
             <button class="tool sq hov" aria-label="Fill the page" title="Fill the page (F)" onclick={() => fill(leaf.id)}><Icon of="fill" /></button>
           {/if}
-          {#if !tight && !filled && !(alone && page.id.includes(":"))}
+          {#if !tight && !filled && !bare && !(alone && page.id.includes(":"))}
             <button class="tool sq hov" aria-label="Take away" title="Take away (Delete)" onclick={() => close(leaf)}><Icon of="close" /></button>
           {/if}
           {#if sheet.part && form && room > -26}
@@ -262,8 +296,8 @@
         {/if}
       </div>
     </header>
-    <div class="body" bind:this={body} hidden={at.h <= head() + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} {@attach marks}>
-      {#if drawn}{#key `${sheet.id} ${visit}`}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
+    <div class="body" bind:this={body} hidden={at.h <= top + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} {@attach marks}>
+      {#if drawn}{#key sheet.id}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
     </div>
   </div>
   {@render children?.()}
@@ -290,8 +324,6 @@
   /* Shown whole or not at all: what has no room beside the first, empty one goes to a line that is not seen. */
   .fits { display: flex; flex-wrap: wrap; min-width: 0; height: 28px; line-height: 28px; overflow: clip; }
   .fits::before { content: ""; height: 100%; }
-  .part { flex: 0 1000 auto; padding-left: 8px; font-size: 13.5px; color: var(--sub); white-space: nowrap; }
-  .panel .part { color: var(--psub); }
   .tabs { display: flex; min-width: 0; height: 100%; margin-left: -9px; }
   [role="tab"] { padding: 0 9px; font-weight: 550; color: var(--sub); border-radius: 0; cursor: grab; }
   [role="tab"]:hover { color: var(--ink); }
@@ -319,6 +351,8 @@
   :global(:not(.still)) > section .body { scale: none !important; }
   /* As a layer of its own it is stretched, not drawn anew in each frame, which takes ten times as long. */
   :global(.still) > section .body { will-change: scale; }
+  /* Inside, since a sheet cuts off what is outside it. */
+  .body :global([data-note]:focus-visible) { outline-offset: -2px; }
   .body { contain: strict; transform-origin: 0 0; font-family: var(--face); font-stretch: var(--wide); }
 
   @media (max-width: 760px) {
