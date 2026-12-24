@@ -56,6 +56,8 @@ const ACTIONS = {
   plugin: () => { const { id, ...form } = minna.get("form", "list"); (window.undo ??= []).push(minna.add("form", { id, ...form }, "mine")); },
   off: () => window.undo?.pop()?.(),
   editor: () => (window.undo ??= []).push(minna.add("piece", { ...minna.get("piece", "bar") }, "mine")),
+  undo: () => minna.undo(),
+  redo: () => minna.redo(),
   said: () => minna.say("Something was done.", { title: "Undo", run() {} }),
 };
 
@@ -115,10 +117,18 @@ async function round(seed) {
       const name = some(process.env.ONLY?.split(",") ?? Object.keys(ACTIONS));
       const wait = some([0, 0, 40, 300, 900]);
       log.push(`${name} ${wait}`);
+      const back = /^(un|re)do$/.test(name);
+      if (back && where === "begun") continue; // the note itself would go
       const act = ACTIONS[name];
       await (act.length ? act(page) : page.evaluate(`(${act})()`));
       await page.waitForTimeout(wait);
       log[log.length - 1] += await page.evaluate(() => `   ${document.activeElement.className || document.activeElement.tagName} | ${[...document.querySelectorAll("[data-leaf]")].map((l) => `${l.dataset.leaf.slice(0, 9)}${l.querySelector(".hand") ? " writes" : l.querySelector(".ed") ? " reads" : ""}${l.closest("[inert]") ? " inert" : ""}`).join(", ")}`);
+      if (back) {
+        // The last words may be what was undone.
+        await page.waitForTimeout(500);
+        const texts = await page.evaluate(() => [...document.querySelectorAll(".hand")].map((e) => e.textContent));
+        words.splice(0, words.length, ...words.filter((w) => texts.some((t) => t.includes(w))));
+      }
       await type();
       await page.waitForTimeout(60);
       // While the sheet is made anew the letters wait.

@@ -18,11 +18,11 @@ use std::{
     path::Path,
 };
 
-/// A run of outside changes, and a sitting of saves, end after 10 minutes of quiet.
+/// A run of outside changes ends after 10 minutes of quiet.
 const QUIET: i64 = 10 * 60 * 1000;
 
-/// Nor does a sitting go on for longer than an hour, or take away more bytes than this: then what was there is a version.
-const SITTING: i64 = 60 * 60 * 1000;
+/// One change holds at most what was written in 10 minutes, and takes away fewer bytes than this.
+const SITTING: i64 = 10 * 60 * 1000;
 const CUT: i64 = 200;
 
 /// What a note is, or was, at one version.
@@ -76,6 +76,8 @@ pub struct Put<'a> {
     pub part_of: Option<i64>,
     /// The change this one undoes.
     pub undoes: Option<i64>,
+    /// The change it may go on with, so that both are one.
+    pub on: Option<i64>,
 }
 
 impl Put<'_> {
@@ -88,6 +90,7 @@ impl Put<'_> {
             author,
             part_of: None,
             undoes: None,
+            on: None,
         }
     }
 }
@@ -264,7 +267,7 @@ impl Core {
         Ok(version)
     }
 
-    /// One sitting is one version: a save soon after another replaces that one's row, as long as little text goes away.
+    /// One sitting is one version: a save that goes on with the last one replaces its row, as long as little text goes away.
     /// The new row has a new id, so a page with the old head meets a conflict, and keeps the `change`.
     fn join_sitting(
         &self,
@@ -273,26 +276,23 @@ impl Core {
         before: Option<&State>,
         at: i64,
     ) -> R<Option<i64>> {
-        let plain = put.author == Author::User
-            && put.part_of.is_none()
-            && put.undoes.is_none()
-            && !put.to.gone;
-        let Some(before) = before.filter(|b| !b.gone && plain && *b.path == put.to.path) else {
+        let Some(on) = put.on else { return Ok(None) };
+        let Some(before) = before.filter(|b| !b.gone && *b.path == put.to.path) else {
             return Ok(None);
         };
         let cut = patch(&before.content, &put.to.content).2.len() as i64;
-        // Not after a rename, and not when the change has several parts.
+        // Only the note's last change, and so none that has been undone. Not after a rename, and not when it has several parts.
         type Last = (i64, i64, i64, Vec<u8>);
         let last: Option<Last> = self
             .db
             .prepare_cached(
                 "SELECT id,pre,suf,mid FROM version v
-                 WHERE id=(SELECT max(id) FROM version WHERE note=?1) AND author='user' AND (old_gone OR old_path=?2)
-                 AND at<=?3 AND at>?3-?4 AND began>?3-?5 AND cut<?6-?7
+                 WHERE id=(SELECT max(id) FROM version WHERE note=?1) AND change=?7 AND author='user'
+                 AND (old_gone OR old_path=?2) AND at<=?3 AND began>?3-?4 AND cut<?5-?6
                  AND NOT EXISTS (SELECT 1 FROM version o WHERE o.change=v.change AND o.id<>v.id)",
             )?
             .query_row(
-                params![note, before.path, at, QUIET, SITTING, CUT, cut],
+                params![note, before.path, at, SITTING, CUT, cut, on],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;

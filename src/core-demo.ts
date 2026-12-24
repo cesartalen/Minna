@@ -119,6 +119,8 @@ const pasted: Record<string, string> = {};
 const world = begin();
 let seq = 1;
 let count = Math.max(...world.changes.map((c) => Number(c.id)));
+/** When the writing in a change began. */
+const began: Record<string, number> = {};
 
 const fail = (code: ErrorCode, message: string): never => {
   throw { code, message } satisfies CoreError;
@@ -144,15 +146,13 @@ function emit(more: Partial<Events["changed"]>, stale: Partial<Events["changed"]
   return seq;
 }
 
-/** Puts `after` where `before` was, and lists it as a change. */
-function make(before: Side, after: Side, more: Partial<Change> = {}) {
+/** Puts `after` where `before` was, and lists it as a change. `on`: as in `write`. */
+function make(before: Side, after: Side, more: Partial<Change> = {}, on?: string) {
   const now = (after ?? before)!.note;
   const kind = !before ? "new" : !after ? "removed" : before.note.id !== after.note.id ? "moved" : "edited";
   put(after, (before ?? after)!.note.id);
-  const last = world.changes[0];
-  const sitting = last?.by === "app" && last.note === now.id && last.kind !== "removed" && Date.now() - last.at < 600_000;
-  const undo = "undone" in more || world.changes.some((c) => c.undone === last?.id);
-  if (last && sitting && kind === "edited" && !undo) {
+  const last = world.changes.find((c) => c.note === now.id);
+  if (last && last.id === on && Date.now() - began[on]! < 600_000) {
     Object.assign(last, { at: Date.now(), title: now.title });
     world.sides[last.id]![1] = after;
     return last;
@@ -163,6 +163,7 @@ function make(before: Side, after: Side, more: Partial<Change> = {}) {
   };
   world.changes.unshift(change);
   world.sides[change.id] = [before, after];
+  if (/new|edited/.test(kind) && !("undone" in more)) began[change.id] = change.at;
   return change;
 }
 function tell(before: Side, after: Side) {
@@ -357,7 +358,7 @@ export const demo: Core = {
     return some.filter((s) => s.score > 2).sort((a, b) => b.score - a.score).slice(0, count).map((s) => s.id);
   },
 
-  async write(id, base, text) {
+  async write(id, base, text, on) {
     if (id.startsWith(".minna/")) {
       const now = world.files[id];
       if ((now?.head ?? 0) !== base) return { ok: false, id, head: now?.head ?? 0, text: now?.text ?? null };
@@ -369,7 +370,7 @@ export const demo: Core = {
     if (note.head !== base) return { ok: false, id, head: note.head, text: before!.text };
     if (before!.text === text) return { ok: true, id, head: base, change: "", seq };
     const after = { note: { ...written(note, text), head: base + 1 }, text };
-    const change = make(before, after).id;
+    const change = make(before, after, {}, on).id;
     return { ok: true, id, head: base + 1, change, seq: tell(before, after) };
   },
   async create(folder, text) {

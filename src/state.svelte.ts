@@ -85,8 +85,10 @@ export async function keep() {
 /** What has to be done before the window closes or another folder is opened. */
 const last = new Set<() => Promise<unknown>>();
 export const atEnd = (run: () => Promise<unknown>) => void last.add(run);
+const settled = () => Promise.allSettled([...last].map((run) => run()));
 export async function end() {
-  await Promise.allSettled([...last].map((run) => run()));
+  await settled();
+  await hops;
   await keep();
 }
 /** `run` opens another folder. From then on nothing is written, since how things lie belongs to the one before. */
@@ -246,11 +248,18 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   }
   keepSoon();
 }
-// One at a time: undoing in files takes a moment, and the next may build on it.
-let turn: Promise<void> = Promise.resolve();
-export const undo = () => (turn = turn.then(() => hop("steps", "undone")));
-export const redo = () => (turn = turn.then(() => hop("undone", "steps")));
-atEnd(() => turn);
+let turn: Promise<unknown> = Promise.resolve();
+/** What changes files is done one at a time, so that the steps lie in the order of the core's changes. */
+export function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const next = turn.then(run);
+  turn = next.catch(() => {});
+  return next;
+}
+let hops: Promise<void> = Promise.resolve();
+/** What was just typed is a step first. */
+const travel = (from: "steps" | "undone", to: "steps" | "undone") => (hops = hops.then(settled).then(() => inTurn(() => hop(from, to))));
+export const undo = () => travel("steps", "undone");
+export const redo = () => travel("undone", "steps");
 
 // ------------------------------------------------------------------ pages
 
