@@ -12,7 +12,8 @@ async function hold(path) {
   const held = spawn("powershell", how, { stdio: ["pipe", "pipe", "inherit"] });
   const ended = new Promise((ok) => held.once("exit", ok));
   assert.equal((await createInterface(held.stdout)[Symbol.asyncIterator]().next()).value, "held");
-  return () => (held.stdin.end("\n"), ended);
+  let free = false;
+  return () => (free || held.stdin.end("\n"), (free = true), ended);
 }
 const call = (page, command, args) =>
   page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a).catch((e) => ({ error: e })), [command, args]);
@@ -66,6 +67,57 @@ test("closing while a file never opens ends the program, and the next start has 
     assert.ok(texts.some((x) => x?.includes("# Typed last")), JSON.stringify(texts));
     const milk = now.notes.find((n) => n.id === "Milk");
     assert.ok((await call(app.page, "write", { id: "Milk", base: milk.head, text: "# Milk\n\nTwo.\n" })).ok);
+    await app.close();
+  } finally {
+    await release();
+    await app.kill();
+  }
+});
+
+test("writing in a file that never opens: the page goes on, says so, and saves it when it can", { timeout: 300_000 }, async (t) => {
+  const [data, notes] = [fresh("held-data"), fresh("held-notes")];
+  const tea = join(notes, "Tea.md");
+  put(tea, "# Tea\n\nGreen.\n");
+  put(join(notes, "Milk.md"), "# Milk\n\nWhite.\n");
+  choose(data, notes);
+  const app = await launch(data);
+  const { page } = app;
+  page.setDefaultTimeout(30_000);
+  await ready(page);
+  const reads = (name) => readFileSync(join(notes, name), "utf8");
+  async function write(name, words) {
+    await page.keyboard.press("/");
+    await page.keyboard.type(name);
+    await page.locator("#found .row").first().click();
+    const beside = page.locator("section.beside");
+    await beside.locator(".ed", { hasText: name }).waitFor();
+    await beside.getByRole("button", { name: "Edit" }).click();
+    await beside.locator(".ed p").first().click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type(words);
+  }
+  const release = await hold(tea);
+  try {
+    await write("Tea", " Black.");
+    const at = Date.now();
+    const says = page.getByText("Another program is using the file.").first();
+    const said = says.waitFor().then(() => t.diagnostic(`said after ${Date.now() - at} ms`));
+    // Typing goes on while the first save hangs.
+    await page.keyboard.type(" Hot.");
+    t.diagnostic(`typed on after ${Date.now() - at} ms`);
+    await said;
+    await page.getByText("What you wrote is kept on this device, and saved as soon as it can be.").first().waitFor();
+    for (let i = 0; i < 3; i++) await page.keyboard.press("Escape");
+    const other = Date.now();
+    await write("Milk", " Warm.");
+    while (!reads("Milk.md").includes("White. Warm.") && Date.now() - other < 30_000) await new Promise((ok) => setTimeout(ok, 50));
+    t.diagnostic(`another note was found, written and saved in ${Date.now() - other} ms`);
+    assert.equal(reads("Milk.md"), "# Milk\n\nWhite. Warm.\n");
+    await release();
+    const free = Date.now();
+    while (!reads("Tea.md").includes("Hot.") && Date.now() - free < 60_000) await new Promise((ok) => setTimeout(ok, 100));
+    t.diagnostic(`saved ${Date.now() - free} ms after the file was free`);
+    assert.equal(reads("Tea.md"), "# Tea\n\nGreen. Black. Hot.\n");
     await app.close();
   } finally {
     await release();
