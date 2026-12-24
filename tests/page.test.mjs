@@ -704,6 +704,8 @@ test("in a heading nothing lies on something else, whatever is searched for, how
       for (const note of ["", "The house/Boiler service", "News/2026-12-22 Tidal turbine passes its first full year under water"]) {
         await page.evaluate((note) => (note ? minna.run("open", note) : document.querySelector("[aria-label='Close this note']")?.click()), note);
         await rest();
+        // At the top there is room for a short name beside what is searched for.
+        assert.ok(await page.locator("#page-name").evaluate((e) => e.scrollWidth <= e.clientWidth), `Today is cut at ${width}`);
         for (const fault of await faults()) found.add(`${JSON.stringify(look)} ${width} ${fault}`);
       }
     }

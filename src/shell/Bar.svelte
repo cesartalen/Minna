@@ -84,8 +84,8 @@
   .bar { container: bar / inline-size; position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; height: 60px; padding: 0 14px 0 var(--p); border-bottom: 1px solid var(--line); }
   h1, .title { flex: 0 1 auto; min-width: 40px; font: 900 33px/38px Head, "Arial Narrow", sans-serif; white-space: nowrap; }
   h1 { padding-right: 8px; overflow: hidden; text-overflow: ellipsis; }
-  .title { padding-right: 10px; }
-  .title input { height: 40px; min-width: 40px; max-width: min(300px, 100%); margin-left: -8px; padding: 0 8px; field-sizing: content; letter-spacing: 0; text-overflow: ellipsis; }
+  .title { display: flex; padding-right: 10px; }
+  .title input { height: 40px; min-width: 40px; max-width: 300px; margin-left: -8px; padding: 0 8px; field-sizing: content; letter-spacing: 0; text-overflow: ellipsis; }
   .title input:hover { background: var(--hover); }
   .title input:focus { outline: 2px solid var(--blue); }
   .date { margin-right: 12px; font-size: 16px; color: var(--sub); white-space: nowrap; }
