@@ -243,7 +243,7 @@
   out:pass={false}
   {@attach come}
 >
-  <div class={["paper", { titled: quiet && !unseen, flush: bare && flush, panel: strong, own: strong && hueOf(sheet) !== null, tint: !strong && hueOf(sheet) !== null }]} style:--h={hueOf(sheet)}>
+  <div class={["paper", { unnamed: quiet && !unseen, flush: bare && flush, panel: strong, own: strong && hueOf(sheet) !== null, tint: !strong && hueOf(sheet) !== null }]} style:--h={hueOf(sheet)}>
     <header>
       {#if before}
         <button class="tool sq before" aria-label="Back to {notes.get(before)?.title}" title="Back to {notes.get(before)?.title}" onclick={back}><Icon of="left" /></button>
@@ -320,8 +320,8 @@
   .grip { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; padding-left: var(--p); cursor: grab; touch-action: none; user-select: none; }
   .grip:focus-visible { outline-offset: -2px; }
   /* An empty heading has its ring round the name in the note. */
-  .titled .grip:focus-visible { outline: 0; }
-  .titled:has(.grip:focus-visible) :global(:is(h1, .small > b)) { outline: 2px solid var(--blue); outline-offset: 4px; }
+  .unnamed .grip:focus-visible { outline: 0; }
+  .unnamed:has(.grip:focus-visible) :global(:is(h1, .small > b)) { outline: 2px solid var(--blue); outline-offset: 4px; }
   .flush > header { position: relative; z-index: 1; margin-bottom: -14px; }
   .flush .grip:focus-visible { outline-color: #fff; }
   .tool + .grip { padding-left: 6px; }
