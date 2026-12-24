@@ -1,28 +1,36 @@
+<script module lang="ts">
+  /** The notes that are shown. One sheet may be made anew, or another go on with its note, while somebody writes. */
+  const views = new Set<{ id(): NoteId | undefined; editing(): boolean; hold(yes: boolean): void }>();
+</script>
+
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { notes, questions } from "../notes.svelte.ts";
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
-  import { undoing } from "../page/open.svelte.ts";
+  import { opened, undoing } from "../page/open.svelte.ts";
+  import { leaves, shown } from "../page/tree.ts";
   import { get, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
-  import { app, change, remember, say, trouble, zoom } from "../state.svelte.ts";
+  import { app, change, openPage, remember, say, trouble, zoom } from "../state.svelte.ts";
   import type { Json, Note, NoteId, Part, Sheet } from "../types.ts";
   import { date } from "../ui.ts";
   import { said } from "./said.ts";
-  import { writing } from "./writing.svelte.ts";
+  import { between, waits, writing } from "./writing.svelte.ts";
 
   /** A note, to read, and in the same place to write in. What does not fit in a small sheet is one click away. */
-  let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
+  let { sheet, w, h, onmoved }: { sheet: Sheet; w: number; h: number; onmoved?(to: NoteId): void } = $props();
+  let shows = $state.raw(untrack(() => sheet.note));
   let editing = $state(false);
   let last: Note | undefined;
   /** While somebody writes in a note it stays here, even if it is taken away: the next letters are words and no commands. */
-  const note = $derived((last = notes.get(sheet.note ?? "") ?? (editing ? last : undefined)));
+  const note = $derived((last = notes.get(shows ?? "") ?? (editing ? last : undefined)));
   const news = $derived(note?.kind === "news");
 
   let button = $state<HTMLElement>();
   let scroll = $state<HTMLElement>();
   async function done() {
+    if (note) writing(note.id).caret = undefined;
     editing = false;
     await tick();
     button?.focus({ preventScroll: true });
@@ -49,10 +57,10 @@
   const beside = (n: Note) => (n.kind !== "note" ? date(n.date) : notes.partOf(n) !== notes.partOf(note!) ? notes.partOf(n)?.title : "");
   const asked = $derived(get("command", "quiz") && note ? questions.all.filter((q) => q.note === note.id).length : 0);
 
-  let followed: NoteId | undefined;
   /** What was written here is kept as a new note, and this sheet goes on with that one. */
   function follow(to: NoteId) {
-    followed = to;
+    shows = to;
+    onmoved?.(to);
     const mine = <T,>(x: T): T => JSON.parse(JSON.stringify(x, (_, v) => (v?.id === sheet.id && v.form === "note" ? { ...v, note: to } : v)));
     if (app.remembered.open) remember("open", mine(app.remembered.open as Json));
     change("", (all) => void Object.assign(all, mine(all)));
@@ -86,16 +94,48 @@
   let room = $state(0);
   const lines = $derived(Math.max(1, Math.floor(room / 26)));
 
-  // Another note is read from the top. The same one, saved or with a new name, goes on where it was: the next letters are words.
-  const shows = $derived(sheet.note);
-  let was = untrack(() => shows);
-  $effect(() => {
-    const same = shows === was || shows === followed || untrack(() => !!notes.get(was ?? "") && notes.get(was ?? "") === notes.get(shows ?? ""));
-    was = shows;
-    if (same) return;
-    editing = false;
-    scroll?.scrollTo(0, 0);
+  // Another note is read from the top, but not while the hand is in this one: the next letters are words in it.
+  $effect.pre(() => {
+    const next = sheet.note;
+    void editing;
+    untrack(() => {
+      const at = document.activeElement;
+      if (next === shows || (editing && (at === document.body || scroll?.contains(at)))) return;
+      const same = notes.get(shows ?? "") && notes.get(shows ?? "") === notes.get(next ?? "");
+      shows = next;
+      if (same) return;
+      editing = false;
+      scroll?.scrollTo(0, 0);
+    });
   });
+  // Whoever writes goes on in the sheet that comes instead of this one. If none does, it lies open beside the page.
+  $effect(() =>
+    untrack(() => {
+      const id = () => last?.id;
+      const me = { id, editing: () => editing, hold: (yes: boolean) => void (editing = yes) };
+      const { page } = app;
+      const was = [...views].find((v) => v.editing() && v.id() === id());
+      const mine = id();
+      if (mine && (was || waits(mine))) {
+        between(mine);
+        was?.hold(false);
+        editing = true;
+      }
+      views.add(me);
+      return () => {
+        views.delete(me);
+        const { beside } = opened();
+        // Closed, or on another page: that was meant.
+        const there = [...leaves(openPage().root), ...(beside ? [beside] : [])].some((l) => `${sheet.id}:`.startsWith(`${shown(l).id}:`));
+        const now = id();
+        if (!editing || !now || app.page !== page || !there) return;
+        const next = [...views].findLast((v) => v.id() === now);
+        if (next) return next.hold(true);
+        between(now);
+        setTimeout(() => app.page === page && waits(now) && run("open", now), 1000);
+      };
+    }),
+  );
 </script>
 
 {#snippet under(headed: boolean)}

@@ -45,7 +45,12 @@ export interface Editor {
   redo(): void;
   /** Off: the same page, only to read. Boxes can still be ticked. */
   edit(on: boolean): void;
-  focusEnd(): void;
+  /** The hand goes to the text: to a place it had before, or to the end. */
+  focus(at?: Caret): void;
+  /** As if these keys had been pressed. A new line is Enter. */
+  type(keys: string): void;
+  /** Where the caret was last, also when the text is not on the page any more. */
+  caret(): Caret;
   about(): About | null;
   mark(kind: Mark): void;
   link(to: string): void;
@@ -58,10 +63,10 @@ export interface Editor {
 }
 
 /** A place in the text: block, cell, letter. */
-interface Place { b: number; c: number; o: number }
+export interface Place { b: number; c: number; o: number }
 interface Selected { a: Place; f: Place; from: Place; to: Place; empty: boolean; /** A picture alone in its paragraph. */ picture?: boolean }
 type Points = [Node, number, Node, number];
-type Caret = [anchor: Place, focus: Place] | null;
+export type Caret = [anchor: Place, focus: Place] | null;
 interface Step { i: number; old: Block[]; put: Block[]; before: Caret; after: Caret; typing: boolean }
 
 const TITLE = 64; // letters; a longer first line is text
@@ -358,10 +363,12 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     select(s.a, s.f, false);
     return true;
   }
+  let seen: Caret = null;
   /** The caret is where a person, or the editor, has put it. */
   function saw() {
     held = points();
     const s = held && selection();
+    if (s) seen = [s.a, s.f];
     const now = s && s.picture ? els[s.f.b]!.querySelector(".picture") : null;
     if (now !== chosen) {
       chosen?.classList.remove("chosen");
@@ -1325,10 +1332,17 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     undo: () => travel(true),
     redo: () => travel(false),
     edit,
-    focusEnd() {
+    focus(at) {
       root.focus({ preventScroll: true });
-      select(endOf(blocks.length - 1));
+      const end = endOf(blocks.length - 1);
+      select(...(at ?? [end, end]));
     },
+    type: (keys) =>
+      keys.split("\n").forEach((t, i) => {
+        if (i) enter();
+        if (t) insert([{ t }], selection(), true);
+      }),
+    caret: () => caret() ?? seen,
     about() {
       const s = root.isContentEditable ? selection() : null;
       if (!s) return null;

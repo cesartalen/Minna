@@ -90,7 +90,7 @@
       </div>
     </Scroll>
     {#if reads && read}
-      <div class="read"><Slot kind="form" id="note" props={{ sheet: beside, w: w - half - 1, h }} /></div>
+      <div class="read"><Slot kind="form" id="note" props={{ sheet: beside, w: w - half - 1, h, onmoved: (to: string) => remember(key, to) }} /></div>
     {/if}
   </div>
 {/if}

@@ -1,3 +1,15 @@
+<script module lang="ts">
+  /** The text somebody wrote in last. */
+  let hand: HTMLElement | undefined;
+  /** What the page gave the focus to by itself, such as the next heading when a sheet was closed. Nobody chose to go there. */
+  let given: EventTarget | null = null;
+  let moves = false;
+  let pressed: Node | null = null;
+  addEventListener("pointerdown", (e) => ((moves = false), (pressed = e.target as Node)), true);
+  addEventListener("keydown", (e) => ((moves = /^(Tab|Arrow)/.test(e.key)), (pressed = null)), true);
+  addEventListener("focusin", ({ target }) => (given = moves || (target as Node).contains(pressed) ? null : target));
+</script>
+
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
   import type { Change, ErrorCode, NoteId, Piece } from "../core.ts";
@@ -10,7 +22,7 @@
   import { differing, latest, said, when } from "./said.ts";
   import Tools from "./Tools.svelte";
   import Words from "./Words.svelte";
-  import { writing, type Writing } from "./writing.svelte.ts";
+  import { arrived, writing, type Writing } from "./writing.svelte.ts";
 
   /**
    * The text of a note, as it is read and as it is written: only the caret tells them apart. It saves by itself.
@@ -143,6 +155,13 @@
 
   // ---------------------------------------------------------------- the text
 
+  /** Goes on where the hand was, in this sheet or another. */
+  function resume(ed: Editor, at = w?.caret?.()) {
+    ed.focus(at);
+    const keys = w && arrived(w);
+    if (keys) ed.type(keys);
+  }
+
   const changed = () => {
     look();
     colourSoon();
@@ -188,10 +207,15 @@
       w.enter(field);
       [page, ed] = [root, editor];
       look();
-      if (draft && app.page === "form:write") {
-        editor.focusEnd();
+      const at = w.caret?.();
+      root.addEventListener("focus", () => {
+        hand = root;
+        w.caret = editor.caret;
+      });
+      if (draft ? at || app.page === "form:write" : editing) {
+        resume(editor);
         // A page that was just on its way out takes no focus before the next frame.
-        if (document.activeElement !== root) requestAnimationFrame(() => editor.focusEnd());
+        if (document.activeElement !== root) requestAnimationFrame(() => root.isConnected && editor.focus(editor.caret()));
       }
       return () => {
         clear();
@@ -211,21 +235,26 @@
   $effect(() => {
     if (editing && !was && ed && page) {
       const s = getSelection();
-      if (s?.rangeCount && page.contains(s.anchorNode)) page.focus({ preventScroll: true });
-      else if (page.getBoundingClientRect().height < innerHeight) ed.focusEnd();
+      if (w?.caret) resume(ed);
+      else if (s?.rangeCount && page.contains(s.anchorNode)) page.focus({ preventScroll: true });
+      else if (page.getBoundingClientRect().height < innerHeight) ed.focus();
       else page.focus({ preventScroll: true });
     }
     was = editing;
   });
 
-  /** Letters typed when nothing else takes them belong here, and are no commands. */
+  /** Letters typed when nothing else takes them belong here, and are no commands. So does every key when what had the hand is gone. */
   function stray(e: KeyboardEvent) {
-    if (!ed || !page || !editing || !(draft || onleave) || e.defaultPrevented || e.key.length > 1 || e.key === " " || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!ed || !page || !editing || !(draft || onleave) || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (hand !== page && hand?.isConnected && hand.isContentEditable) return;
     const at = document.activeElement as HTMLElement;
-    if (at.isContentEditable || at.matches("input, textarea, select") || at.closest("[popover], dialog") || app.dialog || !page.checkVisibility()) return;
+    const lost = at.matches("body, .place");
+    if (!lost && at !== given && e.eventPhase === 1) return;
+    if (!(lost ? /^(.|Enter|Backspace|Delete|Arrow.*|Home|End)$/u : at === given ? /^(.|Enter|Backspace)$/u : /^\S$/u).test(e.key)) return;
+    if (at.isContentEditable || at.matches("input, textarea, select") || at.closest("[popover], dialog") || app.dialog || page.closest("[inert]") || !page.checkVisibility()) return;
     e.stopPropagation();
     if (page.contains(getSelection()?.anchorNode ?? null)) page.focus({ preventScroll: true });
-    else ed.focusEnd();
+    else ed.focus(ed.caret());
   }
 
   const HELD: Partial<Record<ErrorCode, string>> = {
@@ -237,7 +266,7 @@
   };
 </script>
 
-<svelte:document onkeydown={stray} />
+<svelte:document onkeydown={stray} onkeydowncapture={stray} />
 
 {#snippet body(w: Writing)}
   <div class={["text", { titled: draft }]}>

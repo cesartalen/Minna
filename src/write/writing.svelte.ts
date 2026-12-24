@@ -43,6 +43,8 @@ export class Writing {
   /** A note even without a word, for what is to lie beside it. */
   wanted = false;
   fields = new Set<Field>();
+  /** Where the hand is in the text, for another sheet that goes on with it. None when the person is done. */
+  caret?: Editor["caret"];
 
   /** The text both sides had last, and its head in the core. */
   #base = "";
@@ -90,7 +92,10 @@ export class Writing {
     if (field.arriving()) await this.rest();
     this.fields.delete(field);
     await this.save();
-    if (!this.fields.size && !this.dirty && this.id && open.get(this.id) === this) open.delete(this.id);
+    this.close();
+  }
+  close() {
+    if (!this.fields.size && !this.dirty && this.id && gap?.w !== this && open.get(this.id) === this) open.delete(this.id);
   }
 
   /** Something was typed in `from`. */
@@ -306,6 +311,39 @@ core.on("status", ({ phase }) => phase !== "away" && all().forEach((w) => w.agai
 const all = () => [...open.values(), ...(drafts.now && !drafts.now.id ? [drafts.now] : [])];
 globalThis.addEventListener?.("pagehide", () => open.forEach((w) => void w.save()));
 atEnd(() => Promise.all(all().map((w) => w.rest())));
+
+// ------------------------------------------------------------------ between two sheets
+
+/** What somebody writes in while the sheet for it is made anew, and what was typed since. */
+let gap: { w: Writing; page: string; keys: string } | undefined;
+/** Letters are kept until a sheet goes on with them. */
+export function between(id: NoteId) {
+  const w = open.get(id);
+  if (!w || gap?.w === w) return;
+  const now = (gap = { w, page: app.page, keys: "" });
+  setTimeout(() => {
+    if (gap === now) gap = undefined;
+    w.close();
+  }, 4000);
+}
+/** The hand is in the text again. Gives what was typed before that. */
+export function arrived(w: Writing) {
+  if (gap?.w !== w) return "";
+  const { keys } = gap;
+  gap = undefined;
+  return keys;
+}
+export const waits = (id: NoteId) => gap?.w === open.get(id) && !!gap;
+globalThis.addEventListener?.(
+  "keydown",
+  (e) => {
+    if (gap?.page !== app.page || e.ctrlKey || e.metaKey || e.altKey || !/^(.|Enter)$/u.test(e.key) || (e.target as Element).closest("input, textarea, select, [contenteditable], [popover], dialog")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    gap!.keys += e.key.length > 1 ? "\n" : e.key;
+  },
+  true,
+);
 
 export const writing = (id: NoteId) => open.get(id) ?? new Writing(id);
 
