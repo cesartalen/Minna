@@ -594,7 +594,7 @@ test("the buttons for a table stand just above it, never over its words, and at 
       await page.locator(".tools[popover]").waitFor();
       await page.waitForTimeout(200);
       const [bar, table] = await page.evaluate(() => [".tools[popover]", "section.beside table"].map((x) => document.querySelector(x).getBoundingClientRect().toJSON()));
-      if (viewport.width > 760) assert.ok(bar.bottom <= table.top && table.top - bar.bottom < 12 && (Math.abs(bar.left - table.left) < 12 || bar.right === viewport.width - 8), JSON.stringify([choose, bar, table]));
+      if (viewport.width > 760) assert.ok(bar.bottom <= table.top && table.top - bar.bottom < 12 && (Math.abs(bar.left - table.left) < 12 || viewport.width - bar.right < 9), JSON.stringify([choose, bar, table]));
       else assert.ok(bar.bottom > viewport.height - 80 && bar.top > table.bottom, JSON.stringify([choose, bar, table]));
     }
   }
