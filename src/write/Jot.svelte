@@ -1,15 +1,22 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
+  import { notes } from "../notes.svelte.ts";
+  import { leaves } from "../page/tree.ts";
   import { run } from "../registry.svelte.ts";
-  import { app, remember } from "../state.svelte.ts";
+  import { app, openPage, remember } from "../state.svelte.ts";
   import { jot } from "./writing.svelte.ts";
 
-  /** A field for one thought. Enter keeps it as a note. */
+  /** A field for one thought. Enter keeps it as a note, in the page's part if there is just one and it has a folder. */
   let text = $state(String(app.remembered.jot ?? ""));
   let field: HTMLInputElement;
+  const part = $derived.by(() => {
+    const [one, more] = leaves(openPage().root).flatMap((l) => l.tabs);
+    const part = more ? undefined : notes.part(one?.part ?? "");
+    return part?.folders[0] && !part.folders.includes("*") ? part : undefined;
+  });
   function keep() {
     if (!text.trim()) return;
-    void jot(text.trim());
+    void jot(text.trim(), part);
     set("");
     field.focus(); // for the next one
   }
@@ -25,14 +32,14 @@
 </script>
 
 <div>
-  <input bind:this={field} bind:value={() => text, set} {onkeydown} placeholder="Write anything" aria-label="Write a quick note, then press Enter" autocomplete="off" />
+  <input bind:this={field} bind:value={() => text, set} {onkeydown} placeholder={part ? `Write in ${part.title}` : "Write anything"} aria-label="Write a quick note, then press Enter" autocomplete="off" />
   {#if text.trim()}<button class="keep" onclick={keep}>Keep</button>
   {:else}<button class="tool sq" title="A whole page to write on (N)" aria-label="A whole page to write on" onclick={() => run("write")}><Icon of="pen" /></button>{/if}
 </div>
 
 <style>
   div { position: relative; align-self: center; }
-  input { width: 100%; height: 36px; padding: 0 62px 0 14px; background: var(--col); }
+  input { width: 100%; height: 36px; padding: 0 62px 0 14px; background: var(--col); text-overflow: ellipsis; }
   input::placeholder { color: var(--sub); opacity: 1; }
   input:focus { outline: 2px solid var(--blue); outline-offset: -1px; background: var(--bg); }
   button { position: absolute; right: 2px; top: 2px; }
