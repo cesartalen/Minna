@@ -1,4 +1,4 @@
-import { layout, type Rect } from "../page/tree.ts";
+import { clamp, layout, type Rect } from "../page/tree.ts";
 import type { Node } from "../types.ts";
 
 /** Where things lie on the wall. Everything here is pure, and in the wall's own measure: pixels at 100%. */
@@ -22,7 +22,6 @@ export const TAB = 44;
 export const LEAST: Size = [180, 120];
 const ZOOM: Size = [0.15, 2];
 
-const clamp = (v: number, from: number, to: number) => Math.max(from, Math.min(to, v));
 const middle = (r: Rect) => [r.x + r.w / 2, r.y + r.h / 2] as const;
 const inside = (r: Rect, [x, y]: readonly [number, number]) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h;
 export const apart = (a: Rect, b: Rect, gap: number) => a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y;

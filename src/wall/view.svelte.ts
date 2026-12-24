@@ -1,12 +1,12 @@
 import { app, remember } from "../state.svelte.ts";
 import type { Json } from "../types.ts";
+import { calm } from "../page/open.svelte.ts";
 import * as wall from "./wall.ts";
 import type { Rect } from "../page/tree.ts";
 import type { View } from "./wall.ts";
 
 export const STEPS = [0.15, 0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2];
 const KEY = "wall";
-const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** What the window shows of a wall: rolling, zooming, gliding, and where one was last. Lengths of the window are in pixels, all others in the wall's own measure. */
 export class Looking {
@@ -50,7 +50,7 @@ export class Looking {
   }
   go(to: View) {
     if (to.x === this.now.x && to.y === this.now.y && to.zoom === this.now.zoom) return;
-    this.glides = !calm();
+    this.glides = !calm.current;
     this.now = to;
     this.soon(this.glides ? 300 : 0);
   }

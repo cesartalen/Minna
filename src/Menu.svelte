@@ -1,10 +1,13 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { arrows } from "./arrows.ts";
+  import Icon from "./Icon.svelte";
+  import type { icons } from "./ui.ts";
 
   /**
    * A button and what opens from it: beside it, or from below on a phone. It closes on Escape, a click elsewhere, or `close`.
-   * Whatever takes text in it has focus at once, otherwise its first button. Its lines are buttons with the class `mi`.
+   * Whatever takes text in it has focus at once, otherwise its first button. Its lines are buttons with the class `mi`;
+   * `line` makes one that closes the menu and then runs.
    * `kind` is more classes for the button, such as `sq`. `wide` is for pictures rather than lines.
    */
   let {
@@ -14,7 +17,7 @@
     open = $bindable(false),
     button,
     children,
-  }: { title: string; kind?: string; wide?: boolean; open?: boolean; button: Snippet; children: Snippet<[close: () => void]> } = $props();
+  }: { title: string; kind?: string; wide?: boolean; open?: boolean; button: Snippet; children: Snippet<[close: () => void, line: Snippet<[icon: keyof typeof icons, text: string, run: () => void, more?: string, disabled?: boolean]>]> } = $props();
 
   let opener: HTMLButtonElement;
   let was = false; // a press on the button closes the menu before the click comes
@@ -51,9 +54,12 @@
 </script>
 
 <button bind:this={opener} class="tool {kind}" {title} aria-label={title} aria-haspopup="dialog" aria-expanded={open} onpointerdown={() => (was = open)} onclick={() => { open = !open && !was; was = false; }}>{@render button()}</button>
+{#snippet mi(icon: keyof typeof icons, text: string, run: () => void, more = "", disabled = false)}
+  <button class={["mi", { del: icon === "close" }]} {disabled} onclick={() => { close(); run(); }}><Icon of={icon} /><span>{text}</span>{#if more}<small>{more}</small>{/if}</button>
+{/snippet}
 {#if open}
   <div class={["menu", { wide }]} popover="auto" role="dialog" aria-label={title} tabindex="-1" {onkeydown} ontoggle={(e) => e.newState === "closed" && close()} {@attach show} {@attach arrows}>
-    {@render children(close)}
+    {@render children(close, mi)}
   </div>
 {/if}
 

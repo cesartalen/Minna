@@ -4,7 +4,7 @@
   import { get, run } from "../registry.svelte.ts";
   import { app, choose, remember } from "../state.svelte.ts";
   import type { Question, Sheet } from "../types.ts";
-  import { date, today } from "../ui.ts";
+  import { monthName } from "../ui.ts";
   import { folderOf, ids, notesOf, open } from "./about.ts";
   import Empty from "./Empty.svelte";
   import { level, now, shrink } from "./fit.ts";
@@ -75,7 +75,7 @@
     const n = notes.get(q.note);
     if (!n) return "";
     if (folders) return folderOf(n);
-    return date(n.date, n.date.slice(0, 4) === today().slice(0, 4) ? { month: "long" } : { month: "long", year: "numeric" });
+    return monthName(n.date);
   }
   /** They keep their order, so that nothing moves away from the reader when the first phrase of one is taken out. */
   const order: string[] = [];

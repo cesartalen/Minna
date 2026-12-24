@@ -1,9 +1,8 @@
 import type { Attachment } from "svelte/attachments";
+import { calm } from "../page/open.svelte.ts";
 import { enlarged, find, overflows, reveal, settle } from "./fit.ts";
 
 /** What scrolls: it is filled when there is little of it, rests at whole lines, and can be told where to go. */
-
-const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** When everything fits and there is still room, things say more, and a short text is set larger. */
 export const fill =
@@ -63,7 +62,7 @@ export function evenTop(box: HTMLElement) {
   if (whole(edge)) return false;
   const left = (box.scrollHeight - box.clientHeight - box.scrollTop) * enlarged(box);
   const [to] = lines.flatMap(([top, bottom]) => [top - 4, bottom + 2]).filter((y) => y - edge <= left && whole(y)).sort((a, b) => Math.abs(a - edge) - Math.abs(b - edge));
-  if (to) box.scrollBy({ top: (to - edge) / enlarged(box), behavior: calm() ? "instant" : "smooth" });
+  if (to) box.scrollBy({ top: (to - edge) / enlarged(box), behavior: calm.current ? "instant" : "smooth" });
   return !!to;
 }
 /** Where to end so that no line is cut. */
@@ -103,7 +102,7 @@ export const below = (box: HTMLElement, e: Element) => (e.getBoundingClientRect(
 export function jump(to: HTMLElement, room = 0) {
   const box = to.closest<HTMLElement>(".scroll")!;
   const away = () => below(box, to) - room;
-  const near = Math.abs(away()) < 3 * box.clientHeight && !calm();
+  const near = Math.abs(away()) < 3 * box.clientHeight && !calm.current;
   const again = () => Math.abs(away()) > 2 && box.scrollBy({ top: away(), behavior: "instant" });
   box.addEventListener("scrollend", () => (again(), setTimeout(again, 80)), { once: true });
   box.scrollBy({ top: away(), behavior: near ? "smooth" : "instant" });

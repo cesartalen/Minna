@@ -62,21 +62,21 @@
   </Menu>
   <Menu title="More for this page" kind="sq">
     {#snippet button()}<Icon of="dots" />{/snippet}
-    {#snippet children(close)}
+    {#snippet children(_, line)}
       {#if shell.phone}
-        <button class="mi" disabled={!app.steps.length} onclick={() => { close(); run("undo"); }}><Icon of="undo" /><span>Undo</span><small>{app.steps.at(-1)?.say}</small></button>
-        <button class="mi" disabled={!app.undone.length} onclick={() => { close(); run("redo"); }}><Icon of="redo" /><span>Redo</span><small>{app.undone.at(-1)?.say}</small></button>
+        {@render line("undo", "Undo", () => run("undo"), app.steps.at(-1)?.say, !app.steps.length)}
+        {@render line("redo", "Redo", () => run("redo"), app.undone.at(-1)?.say, !app.undone.length)}
         <hr />
       {:else}
         <Slot kind="piece" id="layouts" />
         {#if layouts.some((l) => l.id === "free")}
-          <button class="mi" onclick={() => { close(); run("layout", free ? "tidy" : "free"); }}><Icon of={free ? "tidy" : "free"} /><span>{free ? "Tidy: everything fits" : "Free: put things anywhere"}</span></button>
+          {@render line(free ? "tidy" : "free", free ? "Tidy: everything fits" : "Free: put things anywhere", () => run("layout", free ? "tidy" : "free"))}
           <hr />
         {/if}
       {/if}
-      <button class="mi" onclick={() => { close(); duplicate(page); }}><Icon of={own ? "copy" : "plus"} /><span>{own ? "Make a copy of this page" : "Keep this as a page"}</span></button>
-      {#if named}<button class="mi" onclick={() => { close(); requestAnimationFrame(() => title?.select()); }}><Icon of="pen" /><span>Rename</span></button>{/if}
-      {#if own && pages().length > 1}<hr /><button class="mi del" onclick={() => { close(); remove(page); }}><Icon of="close" /><span>Remove this page</span></button>{/if}
+      {@render line(own ? "copy" : "plus", own ? "Make a copy of this page" : "Keep this as a page", () => duplicate(page))}
+      {#if named}{@render line("pen", "Rename", () => requestAnimationFrame(() => title?.select()))}{/if}
+      {#if own && pages().length > 1}<hr />{@render line("close", "Remove this page", () => remove(page))}{/if}
     {/snippet}
   </Menu>
 </div>

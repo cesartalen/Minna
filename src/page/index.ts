@@ -2,11 +2,10 @@ import { view } from "../registry.svelte.ts";
 import { changePage } from "../state.svelte.ts";
 import type { Entry } from "../types.ts";
 import Layouts from "./Layouts.svelte";
-import { back, closeNote, even, fill, keepNote, look, openNote, put, size, step, type Put } from "./open.svelte.ts";
+import { back, closeNote, even, fill, here, keepNote, look, openNote, put, size, step, type Put } from "./open.svelte.ts";
 import Tidy from "./Tidy.svelte";
 import { layouts, leaves, type Side } from "./tree.ts";
 
-const here = () => document.activeElement?.closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
 const id = (arg: unknown) => (typeof arg === "string" ? arg : undefined);
 const ways: [Side, key: string, where: string, change: string][] = [
   ["left", "ArrowLeft", "to the left", "narrower"],

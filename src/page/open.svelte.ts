@@ -135,7 +135,7 @@ export const undoing = { title: "Undo", run: () => run("undo") };
 // ------------------------------------------------------------------ one sheet
 
 /** The leaf the keyboard is in, for commands that come without one. */
-const here = () => document.activeElement?.closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
+export const here = () => document.activeElement?.closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
 
 export function fill(id = here()) {
   const open = opened();

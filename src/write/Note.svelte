@@ -3,6 +3,7 @@
   import { notes, questions } from "../notes.svelte.ts";
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
+  import { undoing } from "../page/open.svelte.ts";
   import { get, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
   import { app, change, remember, say, trouble, zoom } from "../state.svelte.ts";
@@ -62,7 +63,7 @@
     try {
       await writing(id).save();
       await notes.rename(id, `${folder(part)}/${id.split("/").pop()}`);
-      say(`“${title}” is in ${part.title} now.`, { title: "Undo", run: () => run("undo") });
+      say(`“${title}” is in ${part.title} now.`, undoing);
     } catch (e) {
       trouble(e);
     }
@@ -75,7 +76,7 @@
       // What was just typed is part of what an undo brings back.
       await writing(id).save();
       await notes.remove(id);
-      say(`“${title}” is removed.`, { title: "Undo", run: () => run("undo") });
+      say(`“${title}” is removed.`, undoing);
     } catch (e) {
       trouble(e);
     }

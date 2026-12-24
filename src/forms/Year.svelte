@@ -5,7 +5,7 @@
   import { run } from "../registry.svelte.ts";
   import { app, openPage, zoom } from "../state.svelte.ts";
   import type { Note, Sheet } from "../types.ts";
-  import { date, today } from "../ui.ts";
+  import { date, monthName, today } from "../ui.ts";
   import { chooseDays, chooseNote, ids, lift, notesOf, open, picked, placed } from "./about.ts";
   import Brief from "./Brief.svelte";
   import Empty from "./Empty.svelte";
@@ -51,7 +51,7 @@
     const section = find(m);
     if (section) jump(section, HEAD);
     const alone = openPage().root?.t === "leaf";
-    if (!section || !alone || app.pick) chooseDays(monthName(m), `${m}-01`, `${m}-31`, sheet);
+    if (!section || !alone || app.pick) chooseDays(monthName(`${m}-01`), `${m}-01`, `${m}-31`, sheet);
   }
   function onyear(y: string) {
     asked = y;
@@ -59,7 +59,6 @@
     if (section) jump(section, HEAD);
   }
   const thisYear = (day: string) => day.slice(0, 4) === today().slice(0, 4);
-  const monthName = (m: string) => date(`${m}-01`, thisYear(m) ? { month: "long" } : { month: "long", year: "numeric" });
 
   /** The landmark a day lies in, and whether it is the first such day on the way down. Asked for the days drawn, not for all. */
   const around = (n: Note, last = today()) => notes.landmarks.findLast((l) => l !== n && n.date >= l.span!.from && n.date <= (l.span!.to ?? last));
