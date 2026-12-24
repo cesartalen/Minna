@@ -936,6 +936,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         root.blur();
         return did(on.onleave?.());
       }
+      // The browser may stop at another line, when the first begins with a break.
+      if (ctrl && /^(home|end)$/.test(key)) {
+        const to = key === "home" ? { b: 0, c: 0, o: 0 } : endOf(blocks.length - 1);
+        return did(select(e.shiftKey ? s.a : to, to));
+      }
       if (key === "tab" && b.type === "table") return did(tab(e.shiftKey ? -1 : 1));
       if (key === "tab" && blocks.slice(s.from.b, s.to.b + 1).some((x) => x.type === "li")) {
         // One step in from the item above, or the file would say something else.

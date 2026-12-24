@@ -90,7 +90,8 @@ export async function state() {
   const [from, to] = [offset(s.anchorNode, s.anchorOffset), offset(s.focusNode, s.focusOffset)];
   // A picture that stands alone is chosen, and it is seen.
   let [first, last] = from && to && (from[0] - to[0] || from[1] - to[1]) > 0 ? [to, from] : [from, to];
-  const drawn = !!s.focusNode && !linesOf(root).some((l) => l.contains(s.focusNode));
+  const next = s.focusNode?.childNodes[s.focusOffset] ?? s.focusNode;
+  const drawn = next?.nodeName === "HR";
   // After a picture that stands alone the next line begins.
   if (first && last && first[0] < last[0] && first[1] && all[first[0]] === "\ufffc" && !linesOf(root)[first[0]]!.closest("table, pre")) first = [first[0] + 1, 0];
   // To the beginning of the next line is no more than the picture.

@@ -971,6 +971,13 @@ check("a composed word that is given up leaves the caret where it began", async 
   await type("Z");
   await same(`Z${P}it\n`);
 });
+check("Ctrl Home goes to the very beginning, also when it is a line break and a paragraph is chosen", async () => {
+  await mount(`\nBdi${P}x\n\n#  ${P}ng\n`);
+  await page.evaluate(() => getSelection().setBaseAndExtent(document.querySelector(".ed h1").firstChild, 0, document.querySelector(".ed h1 .picture"), 0));
+  await key("Control+Home");
+  await page.waitForTimeout(40);
+  assert.deepEqual(await page.evaluate(() => { const s = getSelection(); return [document.querySelector(".ed p").contains(s.focusNode), s.focusOffset, s.isCollapsed]; }), [true, 0, true]);
+});
 check("up from a table that begins the note: what is composed goes in a cell", async () => {
   await mount("| a | b |\n|---|---|\n| c | d |\n");
   await caret("a|");

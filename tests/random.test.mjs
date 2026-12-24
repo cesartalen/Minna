@@ -167,7 +167,8 @@ async function round(seed, { page, cdp, errors }) {
       const side = back ? head : tail;
       if (!side) {
         // What joins a heading has its breaks as spaces.
-        const same = /H\d/.test(was.kinds.join()) ? (l) => none(letters(l)) : letters;
+        // A line with only spaces is nothing in the file, and goes when one leaves it so.
+        const same = was.lines.some((l) => l && !none(l)) || /H\d/.test(was.kinds.join()) ? (l) => none(letters(l)) : letters;
         caret(was, [head]);
         return same(now.lines) === same(was.lines) || wrong(`letters are gone or new, it was ${JSON.stringify(was.lines)} and is ${JSON.stringify(now.lines)}`);
       }
