@@ -165,12 +165,14 @@ export const trim =
 
 /** Things say more, one by one, for as long as it fits. */
 export function reveal(box: HTMLElement, extra: HTMLElement[]) {
-  if (overflows(box)) return;
-  for (const e of extra) {
-    if (!e.parentElement!.offsetHeight) continue;
-    e.hidden = false;
-    if (overflows(box)) e.hidden = true;
-  }
+  if (!overflows(box))
+    for (const e of extra) {
+      if (!e.parentElement!.offsetHeight) continue;
+      e.hidden = false;
+      if (overflows(box)) e.hidden = true;
+    }
+  // For the style. A rule with :has() and [hidden] is worked out again at every step of a fitting, which made a search five times slower.
+  for (const e of extra) e.parentElement!.toggleAttribute("data-says", !e.hidden);
 }
 
 /** Rows share what is left below them. */

@@ -2,7 +2,7 @@ import { core, type CoreError, type ErrorCode, type NoteId } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { run } from "../registry.svelte.ts";
 import { app, atEnd, remember, say, uid } from "../state.svelte.ts";
-import type { Json } from "../types.ts";
+import type { Json, Part } from "../types.ts";
 import type { Editor } from "./editor.ts";
 import { parse, source, type Block } from "./md.ts";
 import { merge, pairs, type Clash } from "./versions.ts";
@@ -377,19 +377,20 @@ class Drafts {
   }
 }
 export const drafts = new Drafts();
-export const kept = (w: Writing) =>
+/** `part`: the page's own part, where the note already shows. */
+export const kept = (w: Writing, part?: Part) =>
   !w.id
     ? say("Kept on this device, and saved to your folder as soon as it can be.")
     : say(
-        w.folder === "inbox" ? "Kept in your inbox." : `Kept in ${w.folder}.`,
-        ...(app.page.startsWith("form:") ? [] : [{ title: "Put it here", run: () => run("put", `note:${w.id}`) }]),
+        w.folder === "inbox" ? "Kept in your inbox." : `Kept in ${part?.title ?? w.folder}.`,
+        ...(part ? [{ title: "Undo", run: () => run("undo") }] : app.page.startsWith("form:") ? [] : [{ title: "Put it here", run: () => run("put", `note:${w.id}`) }]),
         { title: "Open", run: () => run("open", w.id) },
       );
 /** One thought, kept as it is. */
-export async function jot(text: string) {
-  const w = new Writing(null, { text: "" });
+export async function jot(text: string, part?: Part) {
+  const w = new Writing(null, { text: "", folder: part?.folders[0] });
   await w.put(text);
-  kept(w);
+  kept(w, part);
 }
 /** A note that was begun and then emptied again is no note. */
 async function tidy(w: Writing) {

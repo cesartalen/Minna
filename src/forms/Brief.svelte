@@ -9,7 +9,7 @@
   /** Only what fits, whole: see `trim` for how the contents are marked. If nothing does, `poster` is shown instead. */
   interface Props {
     sheet: Sheet; w: number; h: number; poster: string; press?: boolean;
-    /** What the contents are made of. */
+    /** What the contents are made of, each thing by itself: as long as all are the same, nothing is fitted anew. */
     of: unknown[]; ready?: boolean; scales?: number[]; air?: number;
     /** Rows reach a little into the margin. */
     wide?: boolean;
@@ -20,7 +20,11 @@
     below?: Snippet;
   }
   let { sheet, w, h, poster, press, of, ready = true, scales, air, wide = false, count, what = "", above, children, below }: Props = $props();
-  const deps = $derived(now(w, h, ready, ...of));
+  let was: unknown[] = [];
+  const deps = $derived.by(() => {
+    const next = now(w, h, ready, ...of);
+    return next.length === was.length && next.every((d, i) => d === was[i]) ? was : (was = next);
+  });
   let tight = $state.raw<unknown[]>();
 </script>
 

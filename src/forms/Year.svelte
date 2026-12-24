@@ -98,7 +98,7 @@
 {:else if size === "poster"}
   <Poster {sheet} {w} {h} text="{date(lifted[0]!.date, { day: 'numeric', month: 'short' })} {lifted[0]!.title}" />
 {:else if size === "brief"}
-  <Brief {sheet} {w} {h} of={[some, words, year]} poster="{date(some[0]!.date, { day: 'numeric', month: 'short' })} {some[0]!.title}" above={w / zoom() < 225 ? undefined : strip}>
+  <Brief {sheet} {w} {h} of={[...some, words, year]} poster="{date(some[0]!.date, { day: 'numeric', month: 'short' })} {some[0]!.title}" above={w / zoom() < 225 ? undefined : strip}>
     {#if words}
       <div class="words" data-opt data-yield>
         {#each { length: 12 }, i}
