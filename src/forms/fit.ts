@@ -33,6 +33,8 @@ letters.finally(() => (here = true));
 
 /** What a fitting depends on: the size, the look, and whatever else is in the sheet. */
 export const now = (w: number, h: number, ...more: unknown[]) => [w, h, app.look, ...more];
+/** How a text was fitted the last time, by all that it depends on, so that a page one comes back to is not measured anew. */
+const fitted = new Map<string, { scale: number; bare: boolean }>();
 const last = new WeakMap<Element, { at: number; deps: unknown[] }>();
 
 /**
@@ -123,11 +125,20 @@ export const trim =
       if (foot) foot.hidden = false;
       if (above) delete above.dataset.bare;
       for (const e of find(box, "[style*=overflow-wrap]")) e.style.overflowWrap = "";
-      largest();
-      if (above && yields?.hidden) {
-        above.dataset.bare = "";
-        largest();
-        if (yields.hidden) delete above.dataset.bare;
+      const key = [deps[0], deps[1], JSON.stringify(app.look), box.firstElementChild?.className, box.parentElement!.textContent].join("\n");
+      const known = fitted.get(key);
+      let scale = known?.scale;
+      if (known?.bare && above) above.dataset.bare = "";
+      if (scale) put(scale, cut(scale));
+      else {
+        scale = largest();
+        if (above && yields?.hidden) {
+          above.dataset.bare = "";
+          scale = largest();
+          if (yields.hidden) delete above.dataset.bare;
+        }
+        if (fitted.size > 300) fitted.clear();
+        if (here) fitted.set(key, { scale, bare: above?.dataset.bare === "" });
       }
       if (all.length && !seen().length) return here ? none() : undefined;
       if (foot) foot.hidden = seen().length >= Number(foot.dataset.count);
@@ -137,12 +148,18 @@ export const trim =
     function largest() {
       let [best, most, tried] = [1, cut(1), 1];
       for (const scale of scales) {
-        if (scale > 1.06 && best < scale - 0.17) break;
+        if (scale < 1 && most === all.length) continue;
+        // Larger letters never show more: when smaller ones did, or a step was lost, the rest would be too.
+        if (scale > 1 && best < Math.max(1, scale - 0.17)) break;
         const count = cut((tried = scale));
         if (count > most || (count === most && scale > 1)) [best, most] = [scale, count];
       }
       if (tried !== best) cut(best);
-      if (most < 1) for (const e of all) e.hidden = true;
+      return put(best, most);
+    }
+    function put(scale: number, count: number) {
+      if (count < 1) for (const e of all) e.hidden = true;
+      return scale;
     }
   };
 

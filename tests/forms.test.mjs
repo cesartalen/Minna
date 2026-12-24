@@ -429,6 +429,27 @@ test("whoever leaves at the first step towards a whole line comes back to what w
   assert.deepEqual(all.filter(([, off]) => !(off <= 1.5)), []);
 });
 
+test("a sheet one comes back to is fitted at once, and just as it was", async () => {
+  await start();
+  await page.evaluate(() => {
+    const { setProperty } = CSSStyleDeclaration.prototype;
+    window.tried = 0;
+    CSSStyleDeclaration.prototype.setProperty = function (name, ...how) {
+      if (name === "--g") window.tried++;
+      return setProperty.call(this, name, ...how);
+    };
+  });
+  const look = async () => {
+    await page.evaluate(() => (window.tried = 0));
+    await show([[300, 300], [340, 260], [640, 300]], {}, ["newspaper", "list", "year"]);
+    return page.evaluate(() => [window.tried, [...document.querySelectorAll("#all .trim, #all .trim *")].map((e) => Object.values(e.getBoundingClientRect().toJSON()).map(Math.round).join()).join(" ")]);
+  };
+  const [first, was] = await look();
+  const [again, is] = await look();
+  assert.ok(again < first / 2, `${first} sizes tried, then ${again}`);
+  assert.equal(is, was);
+});
+
 test("folders far down are fitted like the first one, at any height", async () => {
   await start();
   const heights = [420, 470, 530, 590, 650, 710, 770, 830, 900];
