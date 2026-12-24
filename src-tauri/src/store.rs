@@ -264,7 +264,16 @@ fn from_1(db: &Connection) -> R<()> {
 }
 
 /// Opens a folder and its database. Looks at nothing else in the folder: `recover`, then `look`, come after.
+/// Error `folder` if it is not there, also when it goes in the middle of this: then it is waited for.
 pub fn open(data: &Path, path: &Path) -> R<Core> {
+    open_now(data, path).map_err(|e| match e.code {
+        Code::Missing => fail(Code::Folder, e.message),
+        _ if !files::is_there(path) => fail(Code::Folder, e.message),
+        _ => e,
+    })
+}
+
+fn open_now(data: &Path, path: &Path) -> R<Core> {
     let away = |e: std::io::Error| fail(Code::Folder, format!("{}: {e}", path.display()));
     let root = fs::canonicalize(path).map_err(away)?;
     if !root.is_dir() {
@@ -559,6 +568,42 @@ mod tests {
         let gone = bench.base.join("no such");
         assert_eq!(open(&bench.data(), &gone).err().unwrap().code, Code::Folder);
         assert!(!gone.exists());
+    }
+
+    #[test]
+    fn a_folder_that_goes_while_it_is_opened_is_away() {
+        let bench = Bench::new("goes");
+        for i in 0..20 {
+            bench.write(&format!("{i}.md"), "x");
+        }
+        bench.open();
+        let (root, away) = (bench.root(), bench.base.join("away"));
+        let over = std::sync::atomic::AtomicBool::new(false);
+        let (mut opened, mut refused) = (0, 0);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !over.load(std::sync::atomic::Ordering::SeqCst) {
+                    if fs::rename(&root, &away).is_ok() {
+                        std::thread::sleep(Duration::from_millis(3));
+                        while fs::rename(&away, &root).is_err() {}
+                    }
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            });
+            let wrong = (0..300).find_map(|_| match open(&bench.data(), &root) {
+                Ok(_) => {
+                    opened += 1;
+                    None
+                }
+                Err(e) => {
+                    refused += 1;
+                    (e.code != Code::Folder).then_some(e)
+                }
+            });
+            over.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(wrong, None);
+        });
+        println!("opened {opened}, away {refused}");
     }
 
     #[test]

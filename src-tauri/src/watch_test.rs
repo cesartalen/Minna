@@ -32,6 +32,25 @@ fn a_change_is_seen_before_the_first_frame() {
     assert!(start.elapsed() < FIRST_FRAME, "{:?}", start.elapsed());
 }
 
+#[test]
+fn a_quick_look_leaves_a_copy_too() {
+    let bench = Bench::new("quick");
+    for i in 0..300 {
+        bench.write(&format!("{i}.md"), "one");
+    }
+    // Closed in the first reading, and then before the first frame.
+    let (page, _) = Page::not_shown(App::new(bench.data(), false));
+    page.app.open(&bench.root()).unwrap();
+    let copy = folder(&page).dir.join("minna-backup.db");
+    page.app.stop();
+    assert!(copy.exists());
+    fs::remove_file(&copy).unwrap();
+    let (page, _) = Page::not_shown(App::new(bench.data(), false));
+    let start = Instant::now();
+    page.app.stop();
+    assert!(copy.exists() && start.elapsed() < FIRST_FRAME);
+}
+
 /// Only for the test below, which starts it.
 #[test]
 fn a_process_that_writes() {

@@ -267,6 +267,7 @@ struct Watching {
     copied: Option<Instant>,
     /// Looks more that the first reading has taken for files that were being written.
     waited: u8,
+    closed: bool,
     /// Looks put off because a note could not get its file back, see `Core::put_back`.
     held: u8,
 }
@@ -284,6 +285,7 @@ impl Watching {
             told: Instant::now(),
             copied: None,
             waited: 0,
+            closed: false,
             held: 0,
         }
     }
@@ -330,7 +332,11 @@ impl Watching {
                     Duration::from_secs(5)
                 }
             };
-            if self.wait(wait) {
+            if self.closed || self.wait(wait) {
+                // Closed before the page was up. Who only has a quick look each day must have a copy too.
+                if self.copied.is_none() {
+                    copy(&self.folder.dir, &self.folder.events);
+                }
                 return;
             }
         }
@@ -460,24 +466,17 @@ impl Watching {
             self.copied = Some(Instant::now());
             // Without the folder itself, which must be free to close.
             let (dir, events) = (self.folder.dir.clone(), self.folder.events.clone());
-            thread::spawn(move || {
-                if let Err(e) = repair::daily(&dir) {
-                    if repair::is_damage(&e) {
-                        repair::mark(&dir);
-                    }
-                    events.trouble(e);
-                }
-            });
+            thread::spawn(move || copy(&dir, &events));
         }
     }
 
     fn closing(&mut self) -> bool {
-        while let Ok(wake) = self.woken.try_recv() {
-            if self.take(wake) == Taken::Close {
-                return true;
-            }
+        while !self.closed
+            && let Ok(wake) = self.woken.try_recv()
+        {
+            self.closed = self.take(wake) == Taken::Close;
         }
-        false
+        self.closed
     }
 
     /// Until something happens and then is quiet for a moment, or the time is out. True: close.
@@ -536,6 +535,16 @@ impl Watching {
             result = Taken::Look;
         }
         result
+    }
+}
+
+/// If it is cut off by the end of the program, the copy from before is still there.
+fn copy(dir: &Path, events: &Events) {
+    if let Err(e) = repair::daily(dir) {
+        if repair::is_damage(&e) {
+            repair::mark(dir);
+        }
+        events.trouble(e);
     }
 }
 
