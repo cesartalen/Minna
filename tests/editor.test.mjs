@@ -998,6 +998,28 @@ check("if the browser has moved the caret by itself, the editor's place counts",
   await same("First.\n\nLast\n\nY\n");
 });
 
+check("the last word before a picture is deleted, and the caret stays before the picture", async () => {
+  for (const [start, end] of [["", ""], ["- ", "\n- four"], ["1. ", "\n2. four"], ["> ", ""], ["- a\n- ", ""]])
+    for (const line of ["two\n", ""])
+      for (const [word, k, at] of [["linesrhello", "Control+Backspace", "linesrhello|"], ["x", "Backspace", "x|"], ["x", "Delete", "|x"], ["word", "Control+Delete", "|word"], ["x word", "Control+Delete", "x |word"]]) {
+        const indent = line && start ? (start === "> " ? "> " : " ".repeat(start.split("\n").at(-1).length)) : "";
+        const note = (w) => `${start}${line}${indent}${w}![](a.png)${end}\n`;
+        await mount(note(word));
+        await caret(at);
+        await key(k);
+        if (word === "x word") {
+          await type("q");
+          await same(note("x q"));
+          continue;
+        }
+        const picture = await page.evaluate(() => !!document.querySelector(".chosen"));
+        assert.equal(picture, !line, `${k} in ${JSON.stringify(note(word))}`);
+        if (!line) continue; // it stands alone now, and is chosen
+        await type("q");
+        await same(note("q"), `${k} in ${JSON.stringify(note(word))}`);
+      }
+});
+
 /** Any two places, and a key. Gives what can be seen. */
 const wild = async (random, keys) => {
   await page.evaluate(([a, b, c, one]) => {

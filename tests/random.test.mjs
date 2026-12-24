@@ -173,7 +173,7 @@ async function round(seed, { page, cdp, errors }) {
         caret(was, [head]);
         return same(now.lines) === same(was.lines) || wrong(`letters are gone or new, it was ${JSON.stringify(was.lines)} and is ${JSON.stringify(now.lines)}`);
       }
-      const most = /[\n\ufffc]/.test(back ? side.at(-1) : side[0]) ? 1 : key.startsWith("Control") ? side.length : back ? lastGrapheme(side) : firstGrapheme(side);
+      const most = /[\n\ufffc]/.test(back ? side.at(-1) : side[0]) ? 1 : key.startsWith("Control") ? side.split("\ufffc").at(back ? -1 : 0).length : back ? lastGrapheme(side) : firstGrapheme(side);
       expect(was, Array.from({ length: most }, (_, k) => (back ? head.slice(0, head.length - k - 1) + tail : head + tail.slice(k + 1))));
       caret(was, back ? Array.from({ length: most }, (_, k) => head.slice(0, head.length - k - 1)) : [head], false, 0);
     },

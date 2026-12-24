@@ -840,11 +840,16 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       };
       const letter = line[s.f.o - Number(back)]!;
       if (s.empty && /[\n\ufffc]/.test(letter)) return only(letter);
+      // With a letter before it in the same line. Otherwise the browser may leave the caret on the other side of a picture.
       const inOne = range && range.startContainer === range.endContainer && range.startContainer.nodeType === 3 && !marks.has(range.startContainer.parentNode!);
-      if (s.empty && inOne && range.endOffset - range.startOffset < range.startContainer.nodeValue!.length) return native();
+      if (s.empty && inOne && range.startOffset && range.startContainer.nodeValue![range.startOffset - 1] !== "\n") return native();
       e.preventDefault();
       if (!s.empty) return remove(s);
-      if (from && to && order(from, to) && from.b === to.b && from.c === to.c) return remove({ from, to });
+      if (from && to && order(from, to) && from.b === to.b && from.c === to.c) {
+        // A word is not the picture beside it.
+        const some = line.slice(from.o, to.o).split(PICTURE);
+        return only(some.at(back ? -1 : 0)!);
+      }
       // The browser finds nothing to take away beside a letter that cannot be seen.
       const signs = [...new Intl.Segmenter().segment(back ? line.slice(0, s.f.o) : line.slice(s.f.o))];
       return only(signs.at(back ? -1 : 0)!.segment);
