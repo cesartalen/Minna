@@ -44,6 +44,8 @@ test("finds by sentences and times, and says why, as the core does", async () =>
   assert.deepEqual(hits.slice(0, 2).map((h) => h.note), ["Diary/2026-07-05", "Diary/2026-07-02"]);
   assert.match(hits[1].text, /^2 July 2026: Took the ferry/);
   assert.equal((await notes("14 october"))[0], "Diary/2026-10-14");
+  const [note] = (await demo.start()).notes.filter((n) => n.kind === "note" && !("date" in n.meta) && !/^\d{4}-/.test(n.id.split("/").pop()));
+  assert.equal((await notes(note.date.slice(0, 7).replace(/(.*)-(.*)/, (_, y, m) => `${new Date(`${y}-${m}-01`).toLocaleDateString("en", { month: "long" })} ${y}`))).includes(note.id), true, "by the day it shows");
   for (const q of ["boiler", "tides", "river", "coffee"]) for (const h of (await demo.search(q)).hits) assert.doesNotMatch(h.text, /\]\(|\[\[|\*\*/);
 });
 

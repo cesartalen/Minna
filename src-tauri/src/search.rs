@@ -128,9 +128,8 @@ pub struct Words {
     letters: HashMap<char, Option<char>>,
     names: Names,
     index: Vec<Entry>,
-    /// The kind and date of those notes that say when they are from. Without a date of its own a note only has the day its
-    /// file came here, and a whole folder may have come on one day.
-    dates: HashMap<i64, (Kind, String)>,
+    /// When notes are from, and if they say so themselves. Without a date of its own a note has the day of its file.
+    dates: HashMap<i64, (Order, String)>,
     /// What the index says about each note, and the words it quotes there.
     said: HashMap<String, Vec<(String, String)>>,
 }
@@ -225,10 +224,17 @@ impl Words {
         while let Some(row) = rows.next()? {
             let path: String = row.get(1)?;
             let info: Note = serde_json::from_str(row.get_ref(2)?.as_str().unwrap_or("{}"))?;
-            let own = info.meta.contains_key("date") || format::day(names::leaf(&path)).is_some();
-            if own && !names::own(&path) {
-                self.dates.insert(row.get(0)?, (info.kind, info.date));
+            if names::own(&path) {
+                continue;
             }
+            let own = info.meta.contains_key("date") || format::day(names::leaf(&path)).is_some();
+            let order = match info.kind {
+                _ if !own => Order::File,
+                Kind::Day => Order::Day,
+                Kind::Note => Order::Note,
+                Kind::News => Order::News,
+            };
+            self.dates.insert(row.get(0)?, (order, info.date));
         }
         Ok(())
     }
@@ -558,13 +564,17 @@ fn by_date(
     let keep = telling(tokens);
     let rest = (0..tokens.len()).filter(|i| keep[*i] && !asked.at.contains(i));
     let rest: Vec<String> = rest.map(|i| tokens[i].clone()).collect();
-    let mut dated = dated(words, &asked.when);
+    let dated = dated(words, asked);
+    let of = |some: &[Order]| -> Vec<i64> {
+        let of = dated.iter().filter(|n| some.contains(&n.0));
+        of.map(|n| n.1).collect()
+    };
+    let files: HashSet<i64> = of(&[Order::File]).into_iter().collect();
     let mut got = Got::default();
     if rest.is_empty() {
         let text = rows_of(db, &phrase, HITS as i64)?;
-        let others = dated.split_off(dated.partition_point(|n| n.1 == Kind::Day));
-        let days = dated.into_iter().map(|n| n.0);
-        let others = others.into_iter().map(|n| n.0);
+        let days = of(&[Order::Day]).into_iter();
+        let others = of(&[Order::Note, Order::News, Order::File]).into_iter();
         got.notes = match asked.sure {
             true => days.chain(text).chain(others).collect(),
             false => text.into_iter().chain(days).chain(others).collect(),
@@ -574,9 +584,10 @@ fn by_date(
     }
     got.all = Wanted::list(rest, open && !last);
     let query = Wanted::together(&got.all, " AND ");
-    let then: HashSet<i64> = dated.iter().map(|n| n.0).collect();
+    let then: HashSet<i64> = dated.iter().map(|n| n.1).collect();
     got.notes = rows_of(db, &query, -1)?;
     got.notes.retain(|n| then.contains(n));
+    got.notes.sort_by_key(|n| files.contains(n));
     if !got.notes.is_empty() {
         got.notes.extend(rows_of(
             db,
@@ -588,21 +599,33 @@ fn by_date(
     Ok(Some(got).filter(|g| !g.notes.is_empty()))
 }
 
-/// Notes from then, by kind (the diary, other notes, news) and the newest first.
-fn dated(words: &Words, when: &When) -> Vec<(i64, Kind)> {
-    let then = words.dates.iter().filter(|(_, d)| when.has(&d.1));
+/// How the notes of a time stand: the diary, other notes, news, and last those that only have the day of their file.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Order {
+    Day,
+    Note,
+    News,
+    File,
+}
+
+/// More files than this from one day were copied then, and nobody who asks for "today" means them.
+const COPIED: usize = 10;
+
+/// Notes from then, in order and the newest first.
+fn dated(words: &Words, asked: &Asked) -> Vec<(Order, i64)> {
+    let then = words.dates.iter().filter(|(_, d)| asked.when.has(&d.1));
     let mut out: Vec<_> = then
-        .map(|(row, (kind, date))| {
-            let first = match kind {
-                Kind::Day => 0,
-                Kind::Note => 1,
-                Kind::News => 2,
-            };
-            (first, Reverse(date), *row, *kind)
-        })
+        .map(|(row, (order, date))| (*order, Reverse(date), *row))
         .collect();
-    out.sort_by_key(|n| (n.0, n.1, n.2));
-    out.into_iter().map(|n| (n.2, n.3)).collect()
+    out.sort_unstable();
+    if asked.near {
+        let mut files: HashMap<&str, usize> = HashMap::new();
+        for n in out.iter().filter(|n| n.0 == Order::File) {
+            *files.entry(n.1.0).or_default() += 1;
+        }
+        out.retain(|n| n.0 != Order::File || files[n.1.0.as_str()] <= COPIED);
+    }
+    out.into_iter().map(|n| (n.0, n.2)).collect()
 }
 
 fn by_words(db: &Connection, words: &mut Words, tokens: Vec<String>, open: bool) -> R<Got> {

@@ -227,7 +227,8 @@ function search(query: string, loose = false): Found {
   const want = wanted(query);
   if (!want.length) return { hits: [], via: null, loose: false };
   const when = time(query);
-  const dated = (n: Note) => !!when?.(n.date) && (n.kind === "day" || "date" in n.meta || /^\d{4}-/.test(n.id.split("/").pop()!));
+  const dated = (n: Note) => !!when?.(n.date);
+  const own = (n: Note) => n.kind === "day" || "date" in n.meta || /^\d{4}-/.test(n.id.split("/").pop()!);
   const all = (s: string) => want.every((x) => words(s).some((w) => like(w, x, loose)));
   const score = new Map<NoteId, number>();
   const add = (id: NoteId, n: number) => score.set(id, (score.get(id) ?? 0) + n);
@@ -236,7 +237,7 @@ function search(query: string, loose = false): Found {
     if (all(n.title)) add(n.id, 10);
     if (all(`${n.question} ${n.gist}`)) add(n.id, 5);
     if (all(`${n.title} ${n.question} ${n.gist} ${text}`)) add(n.id, 3);
-    if (dated(n)) add(n.id, n.kind === "day" ? 40 + +n.date.replaceAll("-", "") / 1e8 : 2);
+    if (dated(n)) add(n.id, n.kind === "day" ? 40 + +n.date.replaceAll("-", "") / 1e8 : own(n) ? 2 : 0.1);
   }
   const refs = (t: Term, n: number) => t.refs.forEach((r) => noteOf(r.note) && add(r.note, n));
   let via: Found["via"] = null;
