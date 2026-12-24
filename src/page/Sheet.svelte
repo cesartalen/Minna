@@ -11,14 +11,14 @@
   import Slot from "../Slot.svelte";
   import { arrows } from "../arrows.ts";
   import { notes } from "../notes.svelte.ts";
-  import { app, openPage } from "../state.svelte.ts";
+  import { app, openPage, zoom } from "../state.svelte.ts";
   import type { Leaf, Pick } from "../types.ts";
   import { icons } from "../ui.ts";
   import { answer, bring, goBack, lits, whereIs, type Answer, type Went } from "./answers.ts";
   import { drag } from "./drag.svelte.ts";
   import Forms from "./Forms.svelte";
   import { glide, was } from "./glide.ts";
-  import { answers, back, calm, close, closeNote, fill, keepNote, opened, show, stage } from "./open.svelte.ts";
+  import { answers, back, calm, close, closeNote, fill, keepNote, narrow, opened, show, stage } from "./open.svelte.ts";
   import { belonging, formOf, head, hueOf, itself, nameOf, pageName } from "./sheets.ts";
   import SheetMenu from "./SheetMenu.svelte";
   import { soon } from "./soon.ts";
@@ -45,13 +45,13 @@
   let said = $state.raw<Answer>({ count: 0, more: "" });
   // The name comes first. The control beside it gets shorter, then becomes a picture.
   const title = $derived(many ? leaf.tabs.map(nameOf).join("") : alone && nameOf(sheet) === pageName(page) ? "" : nameOf(sheet));
-  /** The bar says its name and has its tools, and what is left of the heading is a margin to hold it by. */
-  const bare = $derived(alone && !title && !filled && page.layout === "tidy" && !!stage.bar);
+  /** The bar says its name and has its tools, on a phone also those above. What is left of the heading is a margin to hold it by. */
+  const bare = $derived(!!stage.bar && (narrow.current ? !many && !said.count && (!alone || !title) : alone && !title && !filled && page.layout === "tidy"));
   /** What it shows begins with a coloured area from edge to edge, which then reaches the bar. */
   let flush = $state(false);
   const top = $derived(bare ? (flush ? 0 : 14) : head());
   $effect(() => {
-    if (!bare) return;
+    if (!bare || narrow.current) return;
     const { parentElement } = tools;
     stage.bar!.append(tools);
     return () => parentElement!.append(tools);
@@ -62,7 +62,8 @@
     const name = form?.id === "note" && body.querySelector("h1, .small > b");
     quiet = !!name && name.getBoundingClientRect().bottom > body.getBoundingClientRect().top;
   };
-  const room = $derived(at.w - title.length * 8.6 - (many ? leaf.tabs.length * 18 : 0) - (filled ? 110 : 0) - (said.count ? 40 : 0) - 120);
+  const wide = $derived(at.w / zoom());
+  const room = $derived(wide - title.length * 8.6 - (many ? leaf.tabs.length * 18 : 0) - (filled ? 110 : 0) - (said.count && 40 + said.more.length * 8) - 120);
   const tight = $derived(room < 40 && !beside && !filled);
 
   /** Somebody has just gone to the page that this sheet is, which is told once. */
@@ -75,16 +76,18 @@
   const fillIn = () => soon(make);
   const make = () => {
     drawn = true;
+    body?.style.setProperty("opacity", "0"); // until all of it is there
     void tick().then(clear);
   };
   /** Where it lay in the layout before this one, and a picture of what was in it, until the form has found its sizes. */
   const old = untrack(() => was.get(leaf.id));
   function clear() {
     if (body?.querySelector(".wait")) return void requestAnimationFrame(clear);
+    body?.style.removeProperty("opacity");
     if (old) {
       old.body?.remove();
       old.body = undefined;
-    } else if (!calm.current) body?.animate({ opacity: [0, 1] }, 120);
+    } else if (!calm.current && !beside) body?.animate({ opacity: [0, 1] }, 120);
   }
   function come(el: HTMLElement) {
     if (!old?.body) return;
@@ -97,6 +100,7 @@
   // What is in sight comes first, and what is not is ready before anybody gets there.
   $effect(() => {
     if (drawn) return;
+    if (beside || sheet.form === "here") return make(); // what is typed now belongs in it
     if (!unseen) {
       const me = {};
       first.add(me);
@@ -111,9 +115,9 @@
   });
   let left = false;
   const home = app.page;
-  /** Pages change at once, and never show through each other. A note comes in from the side, as solid as it is. */
+  /** Pages change at once, and never show through each other. A note goes out to the side, as solid as it is. */
   const pass = (_: Element, coming: boolean) => ({
-    duration: calm.current || (coming ? !beside : app.page !== home) ? 0 : 240,
+    duration: calm.current || coming || app.page !== home ? 0 : 240,
     easing: cubicOut,
     css: (t: number) => (beside ? `translate: ${100 - 100 * t}%` : `opacity: ${t}`),
   });
@@ -137,7 +141,7 @@
   $effect(() => {
     const { w, h } = room_();
     if (unseen) return;
-    untrack(() => (w !== inner.w || h !== inner.h) && soon(follow));
+    untrack(() => (w !== inner.w || h !== inner.h) && (stage.atOnce ? follow(false) : soon(follow)));
   });
 
   let strong = $state(untrack(() => !!form?.panel?.(sheet, at.w, at.h - top)));
@@ -146,7 +150,7 @@
   function count() {
     clearTimeout(wait);
     const { pick } = app;
-    if (!pick || pick.from === sheet.id || itself(sheet, pick)) said = { count: 0, more: "" };
+    if (!pick || sheet.note || pick.from === sheet.id || itself(sheet, pick)) said = { count: 0, more: "" };
     // Measuring waits until everything has found its place.
     else wait = setTimeout(() => (said = answer(body, belonging(sheet, pick))), 120);
   }
@@ -184,8 +188,9 @@
     };
     for (const what of ["wheel", "touchmove", "pointerdown", "keydown"]) el.addEventListener(what, reads, { passive: true });
     $effect(mark);
-    const observer = new MutationObserver(mark);
-    observer.observe(el, { childList: true, subtree: true, attributeFilter: ["data-note", "data-panel"] });
+    // What a form hides since it has no room is only counted again.
+    const observer = new MutationObserver((all) => (all.some((e) => e.attributeName !== "hidden") ? mark() : count()));
+    observer.observe(el, { childList: true, subtree: true, attributeFilter: ["data-note", "data-panel", "hidden"] });
     const scrolls = () => {
       listen();
       count();
@@ -220,7 +225,7 @@
     if (e.target !== grip || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (e.key === "Delete" || e.key === "Backspace") {
       if (!e.repeat) close(leaf); // held down it would take away the next one too
-    } else if ((e.key === "Enter" || e.key === " ") && !beside) menu = true;
+    } else if ((e.key === "Enter" || e.key === " ") && !beside && !tools.hidden) menu = true;
     else if (e.key === "ArrowRight") (grip.querySelector<HTMLElement>(STOP) ?? tools.querySelector<HTMLElement>(STOP))?.focus();
     else return;
     e.preventDefault();
@@ -267,15 +272,15 @@
               <button role="tab" aria-selected={tab === sheet} data-drag="sheet:{tab.id}" onclick={() => show(leaf, i)}>{nameOf(tab)}</button>
             {/each}
           </div>
-        {:else if title && !(quiet && !unseen)}
-          <h2 class={{ slim: at.w - title.length * 8.6 < (sheet.part ? 94 : 62) }}>{title}</h2>
+        {:else if title && !bare && !(quiet && !unseen)}
+          <h2 class={{ slim: wide - title.length * 8.6 < (sheet.part ? 94 : 62) }}>{title}</h2>
         {/if}
         {#if said.count && !bare}
           <b class="count" aria-label="{said.count} belong to it">{said.count}</b>
           {#if said.more}<span class="more fits"><button class="link" onclick={more}>{said.more}</button></span>{/if}
         {/if}
       </div>
-      <div class="tools" role="toolbar" aria-label="For {nameOf(sheet)}" bind:this={tools} {@attach arrows}>
+      <div class="tools" role="toolbar" aria-label="For {nameOf(sheet)}" hidden={narrow.current && !!stage.bar} bind:this={tools} {@attach arrows}>
         {#if beside}
           <button class="tool keep" onclick={keepNote}>Keep it here</button>
           <button class="tool sq" aria-label={open.wide ? "Beside the page" : "Fill the page"} title={open.wide ? "Beside the page (F)" : "Fill the page (F)"} onclick={() => fill(leaf.id)}><Icon of="fill" /></button>
@@ -313,11 +318,13 @@
   .panel { background: var(--panel); color: #fff; }
   .lifted { opacity: .3; }
   .beside { box-shadow: -1px 0 0 var(--line), -22px 0 44px -30px #0a142850; }
+  .beside > .paper { animation: slide .24s ease-out; }
+  @keyframes slide { from { translate: 64px; } }
   .flash::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 3px var(--blue); pointer-events: none; opacity: 0; animation: flash 1s ease-out; }
   @keyframes flash { 0%, 40% { opacity: 1; } to { opacity: 0; } }
 
-  header { height: var(--head); display: flex; align-items: center; padding: 0 6px 0 0; }
-  .grip { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; padding-left: var(--p); cursor: grab; touch-action: none; user-select: none; }
+  header { --ui: 1; zoom: var(--tz); height: calc(var(--head) / var(--tz)); display: flex; align-items: center; padding: 0 6px 0 0; }
+  .grip { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; padding-left: calc(var(--p) / var(--tz)); cursor: grab; touch-action: none; user-select: none; }
   .grip:focus-visible { outline-offset: -2px; }
   /* An empty heading has its ring round the name in the note. */
   .unnamed .grip:focus-visible { outline: 0; }

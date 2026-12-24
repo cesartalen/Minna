@@ -3,6 +3,7 @@
   import { get, run } from "../registry.svelte.ts";
   import { app, change as changeAll, changePage, go, leaf, openPage, say, uid } from "../state.svelte.ts";
   import type { Leaf, Page } from "../types.ts";
+  import Forms from "./Forms.svelte";
   import Map from "./Map.svelte";
   import { icons } from "../ui.ts";
   import { change, close as takeAway, fill, flash, narrow, stage, step, stepped } from "./open.svelte.ts";
@@ -10,8 +11,8 @@
   import * as tree from "./tree.ts";
   import type { Side } from "./tree.ts";
 
-  let { leaf: l, close, forms }: { leaf: Leaf; close: () => void; forms: () => void } = $props();
-  let choosing = $state<"page" | "with" | null>(null);
+  let { leaf: l, close, forms }: { leaf: Leaf; close: () => void; forms?: () => void } = $props();
+  let choosing = $state<"page" | "with" | "form" | null>(null);
   const sheet = $derived(tree.shown(l));
   const page = $derived(openPage());
   const all = $derived(tree.leaves(page.root));
@@ -23,7 +24,7 @@
     ["top", "Move up", "Put something above"],
     ["bottom", "Move down", "Put something below"],
   ];
-  const arrows = { left: "M12 8H4M7 4.5 3.5 8 7 11.5", right: "M4 8h8M9 4.5 12.5 8 9 11.5", top: "M8 12V4M4.5 7 8 3.5 11.5 7", bottom: "M8 4v8M4.5 9 8 12.5 11.5 9" };
+  const arrows = { left: "left", right: "right", top: "up", bottom: "down" } as const;
   const small = (side: Side) => tree.insert({ t: "leaf", id: "here", on: 0, tabs: [sheet] }, null, side, { t: "leaf", id: "new", on: 0, tabs: [sheet] });
 
   const then = (work: () => void) => () => {
@@ -72,6 +73,8 @@
     <button class="mi" onclick={move(p)}><Map root={p.root} /><span>{p.name}</span></button>
   {/each}
   {@render line(icons.plus, "A new page", move())}
+{:else if choosing === "form"}
+  <Forms {sheet} {close} />
 {:else if choosing === "with"}
   <h2>Share a place with</h2>
   {#each all.filter((x) => x.id !== l.id) as x (x.id)}<button class="mi" onclick={share(x.id)}><span>{nameOf(tree.shown(x))}</span></button>{/each}
@@ -82,7 +85,7 @@
     <h2>Move</h2>
     <div class="pad">
       {#each ways as [side, title] (side)}
-        <button aria-label={title} {title} disabled={!stepped(l.id, side)} onclick={() => step(l.id, side)}><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d={arrows[side]} /></svg></button>
+        <button aria-label={title} {title} disabled={!stepped(l.id, side)} onclick={() => step(l.id, side)}><Icon of={arrows[side]} /></button>
       {/each}
     </div>
   {/if}
@@ -101,7 +104,7 @@
     </div>
   {/if}
   <hr />
-  {#if sheet.part}{@render line("M2.5 3h4.5v4.5H2.5zM9 3h4.5v4.5H9zM2.5 9.5H7V13H2.5zM9 9.5h4.5V13H9z", "Show in another form", then(forms))}{/if}
+  {#if sheet.part}{@render line(icons.tidy, "Show in another form", forms ? then(forms) : () => (choosing = "form"))}{/if}
   {#if narrow.current}
     {#if at > 0}{@render line(icons.left, "Move earlier", turn(-1))}{/if}
     {#if at < all.length - 1}{@render line(icons.right, "Move later", turn(1))}{/if}
@@ -109,11 +112,11 @@
     {@render line(icons.fill, "Fill the page", then(() => fill(l.id)), "F")}
   {/if}
   {#if all.length > 1}{@render line("M2.5 5h11v8h-11zM2.5 5V3h5v2", "Share a place with…", () => (choosing = "with"))}{/if}
-  {#if l.tabs.length > 1}{@render line("M2.5 3.5h4v9h-4zM9.5 3.5h4v9h-4z", "Give it its own place", apart)}{/if}
+  {#if l.tabs.length > 1}{@render line(icons.same, "Give it its own place", apart)}{/if}
   {@render line(icons.beside, "Make a copy beside", copy)}
   {@render line("M3 8h8M8 4.5 11.5 8 8 11.5M14 3v10", "Move to a page…", () => (choosing = "page"))}
   <hr />
-  <button class="mi del" onclick={then(() => takeAway(l))}><Icon of="close" /><span>Take away</span><small>Del</small></button>
+  <button class="mi del" onclick={then(() => takeAway(l))}><Icon of="close" /><span>Take away {nameOf(sheet)}</span><small>Del</small></button>
 {/if}
 
 <style>

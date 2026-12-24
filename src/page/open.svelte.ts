@@ -1,4 +1,4 @@
-import { tick, untrack } from "svelte";
+import { type Snippet, tick, untrack } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import type { Json, NoteId } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
@@ -32,6 +32,8 @@ export function opened(): Open {
   return open.fill && !tree.find(root, open.fill) ? { ...open, fill: undefined } : open;
 }
 export function set(open: Partial<Open>) {
+  stage.atOnce = true;
+  void tick().then(() => (stage.atOnce = false));
   const next = { ...opened(), ...open };
   remember("open", next.beside ? (next as unknown as Json) : next.fill ? { page: next.page, fill: next.fill } : null);
 }
@@ -43,8 +45,12 @@ class Stage {
   flash = $state.raw<string | null>(null);
   /** The sheets with something in them that belongs to what is chosen, by leaf id. Told by the sheets themselves. */
   answering = $state.raw<string[]>([]);
-  /** The place in the bar for the form and the menu of a page that is one sheet, if the bar has one. */
+  /** The place in the bar for the form and the menu of a page that is one sheet. A bar that has it also shows the `choices`. */
   bar = $state.raw<HTMLElement | null>(null);
+  /** On a phone: what can be done with the sheet in view, for the menu in the bar. */
+  choices = $state.raw<Snippet<[close: () => void]> | null>(null);
+  /** A note opens or closes, and every sheet is set anew in the same frame. */
+  atOnce = false;
 }
 export const stage = new Stage();
 export function answers(id: string, does: boolean) {
