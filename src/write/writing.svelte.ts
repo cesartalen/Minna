@@ -47,6 +47,10 @@ export class Writing {
   /** The text both sides had last, and its head in the core. */
   #base = "";
   #head = 0;
+  /** The change of this sitting. What is written next may go on with it. */
+  #change = "";
+  /** Something was done while reading, such as a tick in a box: a step of its own. */
+  #apart = false;
   #folder: string;
   #key: string;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -89,14 +93,21 @@ export class Writing {
   async leave(field: Field) {
     if (field.arriving()) await this.rest();
     this.fields.delete(field);
-    await this.save();
+    await this.done();
     if (!this.fields.size && !this.dirty && this.id && open.get(this.id) === this) open.delete(this.id);
+  }
+
+  /** The person has stopped writing here, so what comes next is another step. */
+  async done() {
+    await this.save();
+    this.#change = "";
   }
 
   /** Something was typed in `from`. */
   typed(from: Field) {
     const text = from.text();
     if (text !== this.text) {
+      this.#apart ||= !from.editing();
       this.#show(text, from);
       this.#keep();
       this.#soon();
@@ -173,11 +184,14 @@ export class Writing {
     // It may have been renamed while it was on its way.
     const missing = () => (this.id === id ? this.#removed() : true);
     try {
-      const saved = id ? await notes.save(id, text, this.#head) : await notes.create(text, this.#folder);
+      const apart = this.#apart;
+      const saved = id ? await notes.save(id, text, this.#head, apart ? "" : this.#change) : await notes.create(text, this.#folder);
       this.trouble = "";
       this.#tries = 0;
       if (saved.ok) {
         [this.#base, this.#head] = [text, saved.head];
+        this.#change = apart ? "" : saved.change || this.#change;
+        if (this.text === text) this.#apart = false;
         if (fresh) this.#named(saved.id);
       } else if (saved.text === null) return missing();
       else again = this.#take(saved.text, saved.head);
@@ -351,11 +365,12 @@ export const kept = (w: Writing) =>
 export async function jot(text: string) {
   const w = new Writing(null, { text: "" });
   await w.put(text);
+  await w.done();
   kept(w);
 }
 /** A note that was begun and then emptied again is no note. */
 async function tidy(w: Writing) {
-  await w.save();
+  await w.done();
   if (!w.id || w.trouble || !isBlank(w.text ?? "x") || [...w.fields].some((f) => f.arriving())) return;
   await notes.remove(w.id);
   w.gone = true;

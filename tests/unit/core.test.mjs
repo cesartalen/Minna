@@ -10,11 +10,11 @@ const { core } = await load("core.ts");
 
 test("half an emoji does not stop a text from being saved", async () => {
   const half = "😀".slice(0, 1);
-  await core.write("a", 1, `one ${half} 😀`);
+  await core.write("a", 1, `one ${half} 😀`, "7");
   await core.setSetting("app", "draft", { texts: [half, 1, null] });
   await core.search(half);
   assert.deepEqual(sent, [
-    ["write", { id: "a", base: 1, text: "one \ufffd 😀" }],
+    ["write", { id: "a", base: 1, text: "one \ufffd 😀", on: "7" }],
     ["set_setting", { owner: "app", key: "draft", value: { texts: ["\ufffd", 1, null] } }],
     ["search", { query: "\ufffd" }],
   ]);

@@ -285,6 +285,7 @@ fn removing() {
         author: Author::Undo,
         part_of: None,
         undoes: Some(1),
+        on: None,
     };
     assert!(matches!(core.put(put).unwrap(), Outcome::Done(_)));
     assert_eq!(bench.read("a.md").unwrap(), "theirs");

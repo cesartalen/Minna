@@ -38,6 +38,7 @@ struct Pending {
     author: Author,
     part_of: Option<i64>,
     undoes: Option<i64>,
+    on: Option<i64>,
 }
 
 impl Pending {
@@ -101,6 +102,7 @@ impl Core {
             author: put.author,
             part_of: put.part_of,
             undoes: put.undoes,
+            on: put.on,
         });
         // With an old file set aside, the row is what recovers it.
         if result.as_ref().is_err_and(|e| e.code != Code::Inside)
@@ -233,6 +235,7 @@ impl Core {
                 author: p.author,
                 part_of: p.part_of,
                 undoes: p.undoes,
+                on: p.on,
             };
             let version = c.record(put, mark)?;
             match p.ours() {
@@ -287,6 +290,7 @@ impl Core {
                     author: Author::User,
                     part_of: None,
                     undoes: None,
+                    on: None,
                 });
             }
         }

@@ -55,7 +55,7 @@ test("tells before it answers, and refuses a stale base", async () => {
   assert.equal(seen.at(-1), saved.seq);
   const late = await demo.write(boiler, head, "lost?");
   assert.deepEqual([late.ok, late.text], [false, `${text}\nMore.\n`]);
-  const again = await demo.write(boiler, saved.head, `${text}\nMore again.\n`);
+  const again = await demo.write(boiler, saved.head, `${text}\nMore again.\n`, saved.change);
   assert.equal(again.change, saved.change, "one sitting is one change");
   const undone = await demo.undo([saved.change]);
   assert.equal((await one(boiler)).text, text);

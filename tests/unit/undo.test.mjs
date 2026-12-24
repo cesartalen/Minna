@@ -1,0 +1,156 @@
+// Undo and redo of what is written and done in notes, through the page's own code: the texts are the same both ways.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { load } from "./load.mjs";
+
+globalThis.addEventListener ??= () => {};
+const { core } = await load("core.ts");
+const state = await load("state.svelte.ts");
+const { app, undo, redo } = state;
+const folder = await load("notes.svelte.ts");
+const { notes } = folder;
+const { writing, jot } = await load("write/writing.svelte.ts");
+await folder.open(() => {});
+
+const until = async (test) => {
+  for (let i = 0; i < 2000 && !test(); i++) await new Promise((ok) => setTimeout(ok, 1));
+  assert.ok(test());
+};
+const THEIRS = "Diary/2026-12-20";
+/** The whole folder, without the note that others change. */
+const all = async () => Object.fromEntries((await core.read(notes.all.map((n) => n.id).filter((id) => id !== THEIRS).sort())).map((t) => [t.id, t.text]));
+/** A note with an editor that has no page. */
+async function edit(id) {
+  const w = writing(id);
+  await until(() => w.text !== undefined);
+  let text = w.text;
+  const f = { text: () => text, composing: () => false, arriving: () => undefined, editing: () => true, outside: (t) => void (text = t) };
+  w.enter(f);
+  return { w, id: () => w.id, more: (some) => ((text += some), w.typed(f)), done: () => w.leave(f) };
+}
+async function write(id, some) {
+  const e = await edit(id);
+  e.more(some);
+  await e.done();
+}
+const text = async (id) => (await core.read([id]))[0].text;
+const boiler = "The house/Boiler service";
+
+test("redo ends where undo began, when a note was written in again", async () => {
+  const was = await text(boiler);
+  await write(boiler, "ONE");
+  await jot("A quick note");
+  await write(boiler, "TWO");
+  await undo();
+  assert.equal(await text(boiler), `${was}ONE`, "only what was written after the quick note");
+  await write(boiler, "THREE");
+  for (let i = 0; i < 3; i++) await undo();
+  assert.equal(await text(boiler), was);
+  for (let i = 0; i < 3; i++) await redo();
+  assert.equal(await text(boiler), `${was}ONETHREE`);
+  for (let i = 0; i < 3; i++) await undo();
+});
+
+test("undo takes what was just typed first, and presses in a row are taken in turn", async () => {
+  const was = await text(boiler);
+  await write(boiler, "one");
+  const e = await edit(boiler);
+  e.more(" two");
+  await Promise.all([undo(), undo(), redo()]);
+  assert.equal(await text(boiler), `${was}one`);
+  await redo();
+  assert.equal(await text(boiler), `${was}one two`);
+  await e.done();
+  await Promise.all([undo(), undo()]);
+});
+
+test("a tick made while reading is a step of its own", async () => {
+  const was = await text(boiler);
+  const w = writing(boiler);
+  await until(() => w.text !== undefined);
+  let now = w.text;
+  const f = { text: () => now, composing: () => false, arriving: () => undefined, editing: () => false, outside: (t) => void (now = t) };
+  w.enter(f);
+  for (const tick of ["1", "2"]) {
+    now += tick;
+    w.typed(f);
+    await w.save();
+  }
+  await undo();
+  assert.equal(await text(boiler), `${was}1`);
+  await undo();
+  await w.leave(f);
+});
+
+for (let seed = 1; seed <= 12; seed++)
+  test(`any order of things is undone and done again through the same texts, ${seed}`, async () => {
+    let x = seed * 7919;
+    const below = (n) => (x = (x * 48271) % 2147483647) % n;
+    while (app.steps.length) await undo();
+    app.undone = [];
+    // What the folder was after each step.
+    const states = [await all()];
+    let at = 0;
+    /** The note that is open, and whether nothing else has been done since it was last written in. */
+    let open;
+    let goes = false;
+    const did = async (joins = false) => {
+      if (joins) states[at] = await all();
+      else states.splice(++at, Infinity, await all());
+      assert.equal(app.steps.length, at, "a step for each");
+    };
+    const close = async () => {
+      await open?.done();
+      open = undefined;
+      goes = false;
+    };
+    for (let i = 0; i < 60 && at < 90; i++) {
+      const some = notes.all.filter((n) => n.id !== THEIRS && n.id !== open?.id()).slice(0, 5);
+      const { id } = some[below(some.length)];
+      switch (below(9)) {
+        case 0: case 1: case 2: case 3:
+          if (!open) open = await edit(id);
+          open.more(` ${i}`);
+          await open.w.save();
+          await did(goes);
+          goes = true;
+          break;
+        case 4:
+          await close();
+          break;
+        case 5:
+          await jot(`Quick ${seed} ${i}`);
+          await did();
+          goes = false;
+          break;
+        case 6:
+          if (below(3)) await notes.rename(id, `x/${seed} ${i}`);
+          else await notes.remove(id);
+          await did();
+          goes = false;
+          break;
+        case 7: {
+          const [{ head, text }] = await core.read([THEIRS]);
+          await core.write(THEIRS, head, `${text}Theirs.`);
+          break;
+        }
+        default: {
+          const back = below(2);
+          for (let n = below(7); n && (back ? at : app.undone.length); n--) {
+            await (back ? undo : redo)();
+            at += back ? -1 : 1;
+            assert.deepEqual(await all(), states[at], `${i}, step ${at}`);
+            goes = false;
+          }
+          if (open && !notes.get(open.id())) await close();
+        }
+      }
+    }
+    await close();
+    const end = await all();
+    const n = at;
+    for (let i = 0; i < n; i++) await undo();
+    assert.deepEqual(await all(), states[0]);
+    for (let i = 0; i < n; i++) await redo();
+    assert.deepEqual(await all(), end, "nothing that was written is out of reach");
+  });
