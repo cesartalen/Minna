@@ -1088,6 +1088,7 @@ check("rows, columns and boxes from other places are pasted with their words apa
     [{ "text/plain": "line one\r\n" }, "staline one\nrt\n"],
     [{ "text/plain": " one ", "text/html": "<span> one </span>" }, "sta one rt\n"],
     [{ "text/plain": "\none\n\ntwo\n" }, "sta\none\n\ntwo\nrt\n"],
+    [{ "text/plain": "\n- one\n- two\n" }, "sta\n\n- one\n- two\n\nrt\n"],
   ]) {
     await mount("start\n");
     await caret("sta|rt");

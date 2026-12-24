@@ -1128,21 +1128,20 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
 
     const [b, ...rest] = without(s);
     const rs = read(b);
-    let [head, tail] = [cut(rs, 0, s.from.o), cut(rs, s.from.o)];
+    const [head, tail] = [cut(rs, 0, s.from.o), cut(rs, s.from.o)];
     // A break or a space at the edge of what was copied keeps its words apart from those here.
     const t = html ? " " : "\n";
     const edge = (space: string, near = t) => (own || near === t || !space || space.includes("\n") === !!html ? [] : [{ t }]);
     const [first, end] = [edge(/^\s*/.exec(text)![0], letters(head).at(-1)), edge(/\s*$/.exec(text)![0], letters(tail)[0])];
     if (some.length === 1 && some[0]!.type === "p") return void insert([...first, ...read(some[0]!), ...end], s);
-    [head, tail] = [[...head, ...first], [...end, ...tail]];
     if (size(head)) {
-      if (some[0]!.type === "p") some[0] = put(b, 0, [...head, ...read(some[0]!)]);
+      if (some[0]!.type === "p") some[0] = put(b, 0, [...head, ...first, ...read(some[0]!)]);
       else some.unshift(put(b, 0, head));
     }
     const last = some.at(-1)!;
     const c = Math.max(0, cells(last).length - 1);
     const at = { b: s.from.b + some.length - 1, c, o: size(read(last, c)) };
-    if (last.type === "p") some[some.length - 1] = put(last, 0, [...read(last), ...tail]);
+    if (last.type === "p") some[some.length - 1] = put(last, 0, [...read(last), ...end, ...tail]);
     else if (size(tail)) some.push(paragraph(tail));
     some[some.length - 1] = { ...some.at(-1)!, sep: b.sep };
     change(s.from.b, s.to.b - s.from.b + 1, [...some, ...rest], at);
