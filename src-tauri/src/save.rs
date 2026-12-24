@@ -5,7 +5,7 @@ use crate::{
     files::{self, is_there},
     names::{self, key},
     notes::{Author, Mark, Outcome, Put, State, UNSURE, read},
-    repair, store,
+    repair,
     store::Core,
     types::{Code, R},
     wait::{self, Work},
@@ -28,7 +28,7 @@ enum Whose {
     AsPath,
 }
 
-/// One text on its way to the disk: a row in `unsaved`.
+/// One text on its way to the disk: a row in `unsaved` if somebody has typed it, and otherwise in `doing`.
 struct Pending {
     row: i64,
     path: String,
@@ -36,6 +36,23 @@ struct Pending {
     content: Vec<u8>,
     whose: Whose,
     author: Author,
+    part_of: Option<i64>,
+    undoes: Option<i64>,
+}
+
+impl Pending {
+    /// An undo, or the references of a rename.
+    fn ours(&self) -> bool {
+        self.part_of.is_some() || self.undoes.is_some()
+    }
+}
+
+/// A row in `doing`, see there.
+pub(crate) struct Doing {
+    row: i64,
+    pub note: Option<i64>,
+    path: String,
+    content: Option<Vec<u8>>,
     part_of: Option<i64>,
     undoes: Option<i64>,
 }
@@ -68,6 +85,9 @@ struct Left {
 /// Longer than a save can take. Only asked about what another computer has left.
 const SAVING: Duration = Duration::from_secs(10);
 
+/// Is this row still needed?
+const WAITS: &str = "SELECT 1 FROM unsaved WHERE id=?1 UNION ALL SELECT 1 FROM doing WHERE id=?1";
+
 impl Core {
     /// Tests stop here, or let another program act.
     #[cfg(test)]
@@ -80,11 +100,9 @@ impl Core {
     }
 
     pub(crate) fn save(&mut self, path: String, base: Option<Vec<u8>>, put: Put) -> R<Outcome> {
-        // A rename's references or an undo, not what the page sent: that may be kept for the same note, and stays.
-        let ours = put.part_of.is_some() || put.undoes.is_some();
-        let row = match ours {
-            true => self.keep(&path, base.as_deref(), &put.to.content, false)?,
-            false => self.hold(&path, base.as_deref(), &put.to.content, false)?,
+        let row = match put.part_of.or(put.undoes) {
+            Some(_) => self.begin(&path, Some(&put.to.content), &put)?,
+            None => self.hold(&path, base.as_deref(), &put.to.content, false)?,
         };
         self.step(1, &path)?;
         let result = self.finish(Pending {
@@ -97,21 +115,82 @@ impl Core {
             part_of: put.part_of,
             undoes: put.undoes,
         });
-        let failed = match &result {
-            Ok(Outcome::Done(_)) => false,
-            Ok(_) => true,
-            // With an old file set aside, the row is what recovers it.
-            Err(e) => {
-                e.code != Code::Inside
-                    && !self.late.iter().any(|l| l.save.row == row)
-                    && !is_there(&self.tmp(row, "old"))
-            }
-        };
-        if ours && failed {
-            // Nothing the person has written, so nothing to offer them.
-            self.db.execute("DELETE FROM unsaved WHERE id=?", [row])?;
+        // With an old file set aside, the row is what recovers it.
+        if result.as_ref().is_err_and(|e| e.code != Code::Inside)
+            && !self.late.iter().any(|l| l.save.row == row)
+            && !is_there(&self.tmp(row, "old"))
+        {
+            self.end(row)?;
         }
         result
+    }
+
+    /// Before the app itself changes a file, not because of what somebody has typed. Gives the row in `doing`.
+    pub(crate) fn begin(&self, path: &str, content: Option<&[u8]>, put: &Put) -> R<i64> {
+        // The temporary files are named by the row, so none may be one in `unsaved` too.
+        self.db
+            .prepare_cached(
+                "INSERT INTO doing(id,note,path,content,part_of,undoes)
+                 SELECT iif(EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='doing'),NULL,1<<40),?,?,?,?,?",
+            )?
+            .execute(params![put.note, path, content, put.part_of, put.undoes])?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    /// It is recorded, or came to nothing.
+    pub(crate) fn end(&self, row: i64) -> R<()> {
+        self.db
+            .prepare_cached("DELETE FROM doing WHERE id=?")?
+            .execute([row])?;
+        Ok(())
+    }
+
+    /// Is the app in the middle of giving this file this text, or of removing it?
+    pub(crate) fn doing(&self, path: &str, content: Option<&[u8]>) -> R<Option<Doing>> {
+        let all = self.all_doing()?.into_iter();
+        let mut same = all.filter(|d| d.path == path && d.content.as_deref() == content);
+        Ok(same.next())
+    }
+
+    fn all_doing(&self) -> R<Vec<Doing>> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT id,note,path,content,part_of,undoes FROM doing ORDER BY id")?;
+        let all = query.query_map([], |r| {
+            Ok(Doing {
+                row: r.get(0)?,
+                note: r.get(1)?,
+                path: r.get(2)?,
+                content: r.get(3)?,
+                part_of: r.get(4)?,
+                undoes: r.get(5)?,
+            })
+        })?;
+        Ok(all.collect::<Result<_, _>>()?)
+    }
+
+    /// The disk says that it was done, but it was never recorded. Inside `within`.
+    pub(crate) fn record_doing(&mut self, doing: Doing, mark: Mark) -> R<i64> {
+        self.end(doing.row)?;
+        let to = State {
+            path: doing.path,
+            gone: doing.content.is_none(),
+            content: match (doing.content, doing.note) {
+                (Some(content), _) => content,
+                (None, Some(note)) => self.state(note)?.0.content,
+                (None, None) => vec![],
+            },
+        };
+        let author = match doing.undoes {
+            Some(_) => Author::Undo,
+            None => Author::User,
+        };
+        let put = Put {
+            part_of: doing.part_of,
+            undoes: doing.undoes,
+            ..Put::new(doing.note, 0, &to, author)
+        };
+        self.record(put, mark)
     }
 
     /// Keeps a text in the database until it is safe on the disk. The page has it too, so the next one for this note replaces it;
@@ -279,10 +358,9 @@ impl Core {
                 undoes: p.undoes,
             };
             let version = c.record(put, mark)?;
-            if p.part_of.is_some() || p.undoes.is_some() {
-                c.db.execute("DELETE FROM unsaved WHERE id=?", [p.row])?;
-            } else {
-                c.saved(&p.path, p.row, &p.content)?;
+            match p.ours() {
+                true => c.end(p.row)?,
+                false => c.saved(&p.path, p.row, &p.content)?,
             }
             Ok(version)
         })
@@ -302,11 +380,16 @@ impl Core {
         Ok(())
     }
 
-    /// Somebody else has written there. Theirs stays, and the person's text is kept to be offered.
+    /// Somebody else has written there. Theirs stays, and what the person has typed is kept to be offered.
     fn stuck(&mut self, p: &Pending) -> R<Outcome> {
-        self.db
-            .prepare_cached("UPDATE unsaved SET stuck=1 WHERE id=?")?
-            .execute([p.row])?;
+        match p.ours() {
+            true => self.end(p.row)?,
+            false => self
+                .db
+                .prepare_cached("UPDATE unsaved SET stuck=1 WHERE id=?")?
+                .execute([p.row])
+                .map(|_| ())?,
+        }
         self.look_at(&p.path)?;
         Ok(Outcome::Conflict)
     }
@@ -315,13 +398,11 @@ impl Core {
     pub fn recover(&mut self) -> R<()> {
         self.here()?;
         self.put_back()?;
-        if let Some(path) = store::get(&self.db, "core", "removing")? {
-            store::set(&self.db, "core", "removing", None)?;
-            let row = self.files.get(&key(&path)).cloned();
-            if let Some(row) = row
-                && !is_there(&names::inside(&self.root, &path)?)
-            {
-                self.within(|c| c.record_gone(&row, Author::User))?;
+        for doing in self.all_doing()? {
+            match self.recover_doing(doing) {
+                // A look sees to it, or the next start.
+                Err(e) if e.code != Code::Inside => {}
+                other => other?,
             }
         }
         for left in self.left()? {
@@ -360,19 +441,42 @@ impl Core {
         self.tidy()
     }
 
-    fn recover_one(&mut self, p: Pending) -> R<()> {
-        let to = names::inside(&self.root, &p.path)?;
-        let old = self.tmp(p.row, "old");
+    /// Nobody waits for an undo any more. What was done to the disk is recorded as what it is, and the rest is left undone.
+    fn recover_doing(&mut self, doing: Doing) -> R<()> {
+        let Some(disk) = self.disk_after(doing.row, &doing.path)? else {
+            return Ok(());
+        };
+        let known = match self.files.get(&key(&doing.path)).map(|r| r.id) {
+            Some(note) => Some(self.state(note)?.0.content),
+            None => None,
+        };
+        if disk == doing.content && disk != known {
+            self.within(|c| c.record_doing(doing, UNSURE)).map(|_| ())
+        } else {
+            self.end(doing.row)
+        }
+    }
+
+    /// What is there after a save that was cut off. None: somebody still holds the old file, see `put_back`.
+    fn disk_after(&mut self, row: i64, path: &str) -> R<Option<Option<Vec<u8>>>> {
+        let to = names::inside(&self.root, path)?;
+        let old = self.tmp(row, "old");
         let bytes = |path| R::Ok(read(path)?.map(|d| d.bytes));
         let disk = bytes(&to)?;
         if let Some(replaced) = bytes(&old)? {
             if disk.is_none() {
-                // Somebody holds it. See `put_back`.
-                return Ok(());
+                return Ok(None);
             }
-            self.take_text(&p.path, replaced)?;
+            self.take_text(path, replaced)?;
             wait::timed(&to, move |_| files::patiently(|| fs::remove_file(&old)))?;
         }
+        Ok(Some(disk))
+    }
+
+    fn recover_one(&mut self, p: Pending) -> R<()> {
+        let Some(disk) = self.disk_after(p.row, &p.path)? else {
+            return Ok(());
+        };
         if disk.as_ref() == Some(&p.content) {
             self.commit(&p, UNSURE)?;
         } else if disk == p.base {
@@ -390,7 +494,7 @@ impl Core {
     /// The saves that somebody was stopped in the middle of, except our own that were completed.
     fn left(&self) -> R<Vec<Left>> {
         let mut all = vec![];
-        let mut waits = self.db.prepare_cached("SELECT 1 FROM unsaved WHERE id=?")?;
+        let mut waits = self.db.prepare_cached(WAITS)?;
         let tmp = fs::read_dir(self.root.join(".minna").join("tmp"));
         for entry in tmp.into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -492,7 +596,7 @@ impl Core {
 
     /// Removes the temporary files of this database that no kept text needs. Everything in them is in the history by now.
     fn tidy(&self) -> R<()> {
-        let mut query = self.db.prepare("SELECT 1 FROM unsaved WHERE id=?")?;
+        let mut query = self.db.prepare(WAITS)?;
         let mine = self.tokens.last().map_or("", |t| t);
         for entry in fs::read_dir(self.root.join(".minna").join("tmp"))?.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();

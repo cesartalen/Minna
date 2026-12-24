@@ -206,16 +206,11 @@ impl Core {
                 again = true;
                 continue;
             }
-            // One that the person has removed, but that took so long that nobody waited.
-            let removed = store::get(&self.db, "core", "removing")?;
-            let author = match removed.as_ref() == Some(&row.path) {
-                true => Author::User,
-                false => self.author(),
-            };
-            if author == Author::User {
-                store::set(&self.db, "core", "removing", None)?;
+            // One that the app has removed, but that took so long that nobody waited.
+            match self.doing(&row.path, None)? {
+                Some(doing) => self.record_doing(doing, (0, 0)).map(|_| ())?,
+                None => self.record_gone(&row, self.author())?,
             }
-            self.record_gone(&row, author)?;
         }
         self.moved_and_edited()?;
         Ok(again)
@@ -301,7 +296,7 @@ impl Core {
         Ok(())
     }
 
-    /// What is on the disk, unless it is our own save whose recording never came: then it is the person's.
+    /// What is on the disk, unless it is our own save whose recording never came: then it is what that was.
     fn record_theirs(
         &mut self,
         note: Option<i64>,
@@ -309,6 +304,10 @@ impl Core {
         author: Author,
         mark: (i64, u64),
     ) -> R<i64> {
+        if let Some(mut doing) = self.doing(&to.path, Some(&to.content))? {
+            doing.note = note;
+            return self.record_doing(doing, mark);
+        }
         let mine: Option<i64> = {
             let mut query = self
                 .db

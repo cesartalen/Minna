@@ -1,7 +1,7 @@
 // A file that never opens, in the real release window: it must neither keep the program alive nor cost what was typed last.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
@@ -80,11 +80,16 @@ test("writing in a file that never opens: the page goes on, says so, and saves i
   put(tea, "# Tea\n\nGreen.\n");
   put(join(notes, "Milk.md"), "# Milk\n\nWhite.\n");
   choose(data, notes);
+  // The notes are read in a start of its own: `ready` takes over the events, and the page would not hear of them.
+  const first = await launch(data);
+  await ready(first.page);
+  await first.close();
   const app = await launch(data);
   const { page } = app;
   page.setDefaultTimeout(30_000);
-  await ready(page);
-  const reads = (name) => readFileSync(join(notes, name), "utf8");
+  await page.locator("#app > *").first().waitFor();
+  /** Between the two moves of a save there is no file for a moment. */
+  const reads = (name) => (existsSync(join(notes, name)) ? readFileSync(join(notes, name), "utf8") : "");
   async function write(name, words) {
     await page.keyboard.press("/");
     await page.keyboard.type(name);

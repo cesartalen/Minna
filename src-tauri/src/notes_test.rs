@@ -914,6 +914,19 @@ fn without_its_minna_a_folder_keeps_its_history_or_the_person_is_told() {
 
 /// Used here and on another computer, which puts back the id from before the copy was made.
 #[test]
+fn an_id_without_a_history_here_is_told() {
+    use crate::types::Repaired;
+    let bench = Bench::new("unknown-id");
+    bench.write("a.md", "a");
+    assert_eq!(bench.ready().repaired, Repaired::No, "a new folder");
+    bench.write(".minna/id", "0123456789abcdef");
+    let other = bench.base.join("other");
+    let first = store::open(&other, &bench.root()).unwrap().repaired;
+    let second = store::open(&other, &bench.root()).unwrap().repaired;
+    assert_eq!((first, second), (Repaired::Empty, Repaired::No));
+}
+
+#[test]
 fn a_folder_with_a_copys_id_goes_on_with_its_own_last_history() {
     let bench = Bench::new("newest");
     let old = lived_in(&bench);

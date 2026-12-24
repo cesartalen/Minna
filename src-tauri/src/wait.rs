@@ -13,14 +13,68 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long anybody waits for one file.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// How long anybody waits for one file. With `BRIEF` for a dozen more it stays within five.
+const PATIENCE: Duration = Duration::from_secs(3);
+/// The least that is left of it when others have waited in vain a moment ago.
+const BRIEF: Duration = Duration::from_millis(150);
 /// The same when the window has been closed and only has a few seconds left.
 const HURRY: Duration = Duration::from_secs(1);
 static LEAVING: AtomicBool = AtomicBool::new(false);
 /// Work on files that nobody waits for any more, and that has not come back. Until it has, everybody else who asks for the
 /// same file is refused at once, so nothing old can happen to it after something new.
 static LATE: Mutex<Vec<(PathBuf, Arc<AtomicU8>)>> = Mutex::new(vec![]);
+
+/// Files are waited for one after the other, so what one wait in vain has taken is taken from the next ones, until as much
+/// time has gone by. Otherwise a note would wait for every file before it that never opens. A wait cut too short does no
+/// harm: the text is kept, and is saved the next time.
+#[derive(Default)]
+struct Owed(Mutex<Option<Instant>>);
+
+impl Owed {
+    fn wait<T>(&self, told: &Receiver<T>) -> Option<T> {
+        let start = Instant::now();
+        let owed = lock(&self.0).map_or(Duration::ZERO, |until| until.duration_since(start));
+        loop {
+            let most = match is_leaving() {
+                true => HURRY,
+                false => PATIENCE,
+            };
+            let left = most.saturating_sub(owed).max(BRIEF);
+            let left = left.saturating_sub(start.elapsed());
+            let got = told.recv_timeout(left.min(Duration::from_millis(100)));
+            if got.is_ok() {
+                return got.ok();
+            }
+            if left.is_zero() {
+                let owed = PATIENCE.min(owed + start.elapsed());
+                *lock(&self.0) = Some(Instant::now() + owed);
+                return None;
+            }
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn owed(_: &Path) -> &'static Owed {
+    static OWED: Owed = Owed(Mutex::new(None));
+    &OWED
+}
+/// Tests run at the same time, each in a folder of its own under `bench`.
+#[cfg(test)]
+fn owed(path: &Path) -> &'static Owed {
+    static ALL: Mutex<Vec<(PathBuf, &Owed)>> = Mutex::new(vec![]);
+    let parts: Vec<_> = path.iter().collect();
+    let bench = parts.iter().rposition(|p| *p == "bench");
+    let folder = parts[..bench.map_or(0, |at| parts.len().min(at + 2))]
+        .iter()
+        .collect();
+    let mut all = lock(&ALL);
+    if let Some(found) = all.iter().find(|x| x.0 == folder) {
+        return found.1;
+    }
+    all.push((folder, Box::leak(Box::default())));
+    all[all.len() - 1].1
+}
 
 /// Asked just before the first change to a file. After a yes the work is done to its end, however long that takes. A no
 /// means that somebody has been told that nothing was changed.
@@ -99,11 +153,12 @@ pub fn work<T: Send + 'static>(
     if let Err(e) = on_a_thread(Box::new(job)) {
         return Work::Done(Err(e));
     }
-    let mut result = wait(&told);
+    let owed = owed(path);
+    let mut result = owed.wait(&told);
     let given_up = result.is_none() && go.become_(GIVEN_UP);
     if result.is_none() && !given_up {
         // Between two moves, most likely. It is better to know.
-        result = wait(&told);
+        result = owed.wait(&told);
     }
     let mut all = lock(&LATE);
     if let Some(result) = result.or_else(|| told.try_recv().ok()) {
@@ -127,21 +182,6 @@ pub fn timed<T: Send + 'static>(
     }
 }
 
-fn wait<T>(told: &Receiver<T>) -> Option<T> {
-    let start = Instant::now();
-    loop {
-        let most = match LEAVING.load(Ordering::Relaxed) {
-            true => HURRY,
-            false => PATIENCE,
-        };
-        let left = most.saturating_sub(start.elapsed());
-        let got = told.recv_timeout(left.min(Duration::from_millis(100)));
-        if got.is_ok() || left.is_zero() {
-            return got.ok();
-        }
-    }
-}
-
 pub fn late() -> io::Error {
     let why = "the file does not answer, since another program or the drive holds it";
     io::Error::new(io::ErrorKind::TimedOut, why)
@@ -150,6 +190,10 @@ pub fn late() -> io::Error {
 /// Is there work on this file, or on any in this folder, that has not come back?
 pub fn is_late(path: &Path) -> bool {
     lock(&LATE).iter().any(|x| x.0.starts_with(path))
+}
+
+pub fn is_leaving() -> bool {
+    LEAVING.load(Ordering::Relaxed)
 }
 
 /// The window is closed: from now on nobody waits for long.

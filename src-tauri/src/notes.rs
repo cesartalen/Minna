@@ -725,8 +725,12 @@ impl Core {
 
     fn put_away(&mut self, note: i64, live: &State, put: Put) -> R<Outcome> {
         let full = names::inside(&self.root, &live.path)?;
-        // If the program stops before it is recorded, it was still the person who did it.
-        store::set(&self.db, "core", "removing", Some(&live.path))?;
+        // If the program stops before it is recorded, it was still not somebody else who did it.
+        self.db.execute(
+            "DELETE FROM doing WHERE path=? AND content IS NULL",
+            [&live.path],
+        )?;
+        let row = self.begin(&live.path, None, &put)?;
         let content = live.content.clone();
         let result = wait::work(&full.clone(), move |go| {
             // What somebody writes just now must not go to the bin with it.
@@ -742,7 +746,7 @@ impl Core {
             return Err(wait::late().into());
         };
         if !matches!(result, Ok(true)) {
-            store::set(&self.db, "core", "removing", None)?;
+            self.end(row)?;
         }
         if !result? {
             self.look_at(&live.path)?;
@@ -759,7 +763,7 @@ impl Core {
             ..put
         };
         self.within(|c| {
-            store::set(&c.db, "core", "removing", None)?;
+            c.end(row)?;
             c.record(put, (0, 0))
         })
         .map(Outcome::Done)
