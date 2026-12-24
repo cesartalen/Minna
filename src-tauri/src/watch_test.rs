@@ -49,6 +49,24 @@ fn a_quick_look_leaves_a_copy_too() {
     let start = Instant::now();
     page.app.stop();
     assert!(copy.exists() && start.elapsed() < FIRST_FRAME);
+
+    // Closed when it has begun but takes a while.
+    fs::remove_file(&copy).unwrap();
+    let (page, _) = Page::not_shown(App::new(bench.data(), false));
+    let large = "CREATE TABLE large AS SELECT randomblob(50000000) AS x";
+    folder(&page)
+        .core()
+        .unwrap()
+        .db
+        .execute_batch(large)
+        .unwrap();
+    page.app.painted();
+    wait_for("a copy that has begun", || {
+        copy.with_extension("new").exists()
+    });
+    assert!(!copy.exists());
+    page.app.stop();
+    assert!(copy.exists());
 }
 
 /// Only for the test below, which starts it.
@@ -254,6 +272,25 @@ fn ways_that_editors_save() {
     wait_for("the folder gone", || {
         !folder.core().unwrap().files.contains_key("köket/å.md")
     });
+}
+
+#[test]
+fn a_folder_that_is_away_is_not_shown_nor_another_in_its_place() {
+    let bench = Bench::new("not-shown");
+    bench.write("a.md", "a");
+    let page = Page::open(&bench);
+    let refused = || {
+        for which in [commands::Which::Notes, commands::Which::Plugins] {
+            let error = page.app.place(which).unwrap_err();
+            assert_eq!(error.code, crate::types::Code::Folder);
+        }
+    };
+    fs::rename(bench.root(), bench.base.join("unplugged")).unwrap();
+    refused();
+    bench.write(".minna/id", store::new_id());
+    bench.write("b.md", "theirs");
+    refused();
+    assert!(!bench.root().join(".minna/plugins").exists());
 }
 
 #[test]

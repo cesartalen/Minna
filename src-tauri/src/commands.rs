@@ -163,10 +163,12 @@ impl App {
     }
 
     /// The notes, or the plugins among them.
-    fn place(&self, which: Which) -> R<PathBuf> {
+    pub(crate) fn place(&self, which: Which) -> R<PathBuf> {
         let Some(folder) = self.folder()? else {
             return Err(fail(Code::Folder, "no folder is chosen"));
         };
+        let here = folder.core()?.here();
+        here.inspect_err(|e| folder.noticed(e))?;
         if matches!(which, Which::Notes) {
             return Ok(folder.root.clone());
         }
@@ -209,7 +211,7 @@ impl App {
     }
 
     /// What waited for the first frame can begin.
-    fn painted(&self) {
+    pub(crate) fn painted(&self) {
         self.events.shown.store(true, Ordering::SeqCst);
         if let Some(folder) = &*lock(&self.now) {
             let _ = folder.wake.send(Wake::Look);

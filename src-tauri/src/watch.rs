@@ -251,6 +251,7 @@ struct Watching {
     begun: Instant,
     told: Instant,
     copied: Option<Instant>,
+    copying: Option<JoinHandle<()>>,
     /// Looks more that the first reading has taken for files that were being written.
     waited: u8,
     closed: bool,
@@ -270,6 +271,7 @@ impl Watching {
             begun: Instant::now(),
             told: Instant::now(),
             copied: None,
+            copying: None,
             waited: 0,
             closed: false,
             held: 0,
@@ -320,8 +322,10 @@ impl Watching {
             };
             if self.closed || self.wait(wait) {
                 // Closed before the page was up. Who only has a quick look each day must have a copy too.
-                if self.copied.is_none() {
-                    copy(&self.folder.dir, &self.folder.events);
+                match self.copying.take() {
+                    Some(begun) => drop(begun.join()),
+                    None if self.copied.is_none() => copy(&self.folder.dir, &self.folder.events),
+                    None => {}
                 }
                 return;
             }
@@ -452,7 +456,7 @@ impl Watching {
             self.copied = Some(Instant::now());
             // Without the folder itself, which must be free to close.
             let (dir, events) = (self.folder.dir.clone(), self.folder.events.clone());
-            thread::spawn(move || copy(&dir, &events));
+            self.copying = Some(thread::spawn(move || copy(&dir, &events)));
         }
     }
 
