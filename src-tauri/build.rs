@@ -10,6 +10,8 @@ const COMMANDS: &[&str] = &[
     "pick_folder",
     "inspect_folder",
     "open_folder",
+    "make_folder",
+    "show_folder",
     "read",
     "pictures",
     "save_picture",

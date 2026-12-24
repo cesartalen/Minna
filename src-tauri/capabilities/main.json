@@ -13,6 +13,8 @@
     "allow-pick-folder",
     "allow-inspect-folder",
     "allow-open-folder",
+    "allow-make-folder",
+    "allow-show-folder",
     "allow-read",
     "allow-pictures",
     "allow-save-picture",

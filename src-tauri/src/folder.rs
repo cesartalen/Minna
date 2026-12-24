@@ -2,9 +2,10 @@
 
 use crate::{
     files, names,
-    types::{Look, R},
+    types::{Code, Look, Made, R, fail},
 };
 use std::{
+    ffi::OsString,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -63,11 +64,22 @@ pub fn shown(path: &Path) -> String {
     }
 }
 
+/// Does it lie in one of the folders that OneDrive keeps? A new one has no files yet that could tell.
+fn synced(real: &Path, kept: [Option<OsString>; 3]) -> bool {
+    let kept = kept.into_iter().flatten().filter(|k| !k.is_empty());
+    kept.filter_map(|k| fs::canonicalize(k).ok())
+        .any(|k| real.starts_with(k))
+}
+
 /// Changes nothing, and stops counting at 20,000 notes, or 200,000 files of any kind.
 pub fn inspect(path: &Path) -> R<Look> {
     let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut look = Look {
         path: shown(&real),
+        cloud: synced(
+            &real,
+            ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].map(std::env::var_os),
+        ),
         refused: refused(path).into(),
         ..Look::default()
     };
@@ -101,6 +113,43 @@ pub fn inspect(path: &Path) -> R<Look> {
     Ok(look)
 }
 
+/// "Minna" among the person's documents. One that is there is not touched.
+pub fn make(documents: &Path) -> R<Made> {
+    if !documents.is_dir() {
+        return Err(fail(Code::Folder, "there is no folder for documents"));
+    }
+    let path = documents.join("Minna");
+    fs::create_dir_all(&path)?;
+    let path = fs::canonicalize(&path)?;
+    Ok(Made {
+        made: fs::read_dir(&path)?.next().is_none(),
+        path: shown(&path),
+    })
+}
+
+/// In the system's file manager.
+pub fn show(path: &Path) -> R<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        // In quotation marks, or a comma in the path would end it.
+        std::process::Command::new(Path::new(&system).join("explorer.exe"))
+            .raw_arg(format!("\"{}\"", shown(path)))
+            .spawn()?;
+    }
+    #[cfg(not(windows))]
+    {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(program).arg(path).spawn()?;
+    }
+    Ok(())
+}
+
 /// Called with the folder's real path when a folder is opened, before the database. `.minna` and `.minna/id` exist by then.
 /// Writes `.minna/AGENTS.md`, and `AGENTS.md` at the top if there is none.
 pub fn welcome(root: &Path) -> R<()> {
@@ -120,6 +169,30 @@ pub fn welcome(root: &Path) -> R<()> {
 mod tests {
     use super::*;
     use crate::{format, notes::tests::Bench, types::Kind};
+
+    #[test]
+    fn a_folder_is_made_but_never_over_another() {
+        let bench = Bench::new("make");
+        let documents = bench.root().join("Doc, uments");
+        assert_eq!(make(&documents).unwrap_err().code, Code::Folder);
+        fs::create_dir_all(&documents).unwrap();
+        let one = make(&documents).unwrap();
+        assert!(one.made && Path::new(&one.path).is_dir() && one.path.ends_with("Minna"));
+        assert!(make(&documents).unwrap().made, "still empty");
+        bench.write("Doc, uments/Minna/a.md", "mine");
+        let two = make(&documents).unwrap();
+        assert_eq!((two.path, two.made), (one.path, false));
+        assert_eq!(bench.read("Doc, uments/Minna/a.md").unwrap(), "mine");
+        let real = fs::canonicalize(&documents).unwrap();
+        assert!(synced(
+            &real.join("Minna"),
+            [None, Some("".into()), Some(documents.into())]
+        ));
+        assert!(!synced(
+            &real,
+            [Some(real.join("Minna").into()), None, None]
+        ));
+    }
 
     #[test]
     fn looking_changes_nothing() {

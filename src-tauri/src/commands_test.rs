@@ -179,6 +179,23 @@ fn what_was_made_ready_is_used_only_while_it_is_true() {
 }
 
 #[test]
+fn only_our_own_places_are_shown_and_a_made_folder_may_be_opened() {
+    let bench = Bench::new("places");
+    let (page, _) = Page::new(App::new(bench.data(), false));
+    let none = page.app.place(Which::Notes).unwrap_err();
+    assert_eq!(none.code, Code::Folder);
+    let made = page.app.make_folder(&bench.root()).unwrap();
+    page.app.is_chosen(Path::new(&made.path)).unwrap();
+    page.app.open(Path::new(&made.path)).unwrap();
+    let notes = page.app.place(Which::Notes).unwrap();
+    assert_eq!(folder::shown(&notes), made.path);
+    let plugins = page.app.place(Which::Plugins).unwrap();
+    assert!(plugins.is_dir() && plugins.starts_with(&notes));
+    let which = |s: &str| serde_json::from_value::<Which>(json!(s)).is_ok();
+    assert!(which("notes") && which("plugins") && !which("C:\\") && !which(".."));
+}
+
+#[test]
 fn events_come_before_the_answer_and_in_order() {
     let bench = Bench::new("events");
     for i in 0..30 {

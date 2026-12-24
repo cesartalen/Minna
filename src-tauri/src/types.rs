@@ -128,6 +128,13 @@ pub enum Problem {
     Binary,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Made {
+    pub path: String,
+    /// False: it was there and has something in it.
+    pub made: bool,
+}
+
 /// In the database (`note.info`) `near` is as written and `id`, `was` and `head` are empty: they are filled in on the way out.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Note {

@@ -546,6 +546,15 @@ pub fn plain(l: &str) -> String {
     {
         return String::new();
     }
+    let row = s.strip_prefix('|').and_then(|s| s.strip_suffix('|'));
+    let cells = row.map(|row| {
+        let cells = row.split('|').map(str::trim);
+        cells
+            .filter(|c| !c.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
+    let s = cells.as_deref().unwrap_or(s);
     let mut text = String::with_capacity(s.len());
     let mut from = 0;
     for k in marked(s) {
@@ -1218,9 +1227,12 @@ pub fn sentences(t: &str) -> Vec<(&str, Range)> {
             }
         }
         let mut from = 0;
+        let mut links = marked(l.text).into_iter().peekable();
         let ends = l.text.match_indices(['.', '?', '!']).map(|(i, _)| i + 1);
         for to in ends.chain([l.text.len()]) {
-            let whole = to == l.text.len() || l.text[to..].starts_with(' ');
+            while links.next_if(|k| k.end <= to).is_some() {}
+            let inside = links.peek().is_some_and(|k| k.start < to);
+            let whole = to == l.text.len() || l.text[to..].starts_with(' ') && !inside;
             if whole && !l.text[from..to].trim().is_empty() {
                 let at = units.range(l.start + from, l.start + to);
                 out.push((&l.text[from..to], at));

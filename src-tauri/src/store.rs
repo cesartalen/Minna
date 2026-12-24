@@ -377,7 +377,7 @@ pub fn parts<'a>(db: &Connection, notes: impl Iterator<Item = &'a str>) -> R<Par
         .map(|n| n.split_once('/').map_or("", |n| n.0))
         .collect();
     let mut top: Vec<String> = top.into_iter().map(String::from).collect();
-    top.sort_by_key(|n| n.to_lowercase());
+    top.sort_by(|a, b| names::order(a, b));
     let text = file
         .as_ref()
         .and_then(|f| crate::encoding::decode(&f.1))

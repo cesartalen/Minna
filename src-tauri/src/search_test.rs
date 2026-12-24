@@ -350,6 +350,170 @@ fn new_words_are_found_at_once() {
     assert_eq!(live, 45);
 }
 
+#[test]
+fn sentences_find_what_their_word_finds() {
+    let (_b, core, mut words) = sample_core();
+    let mut find = |q: &str| search(&core.db, &mut words, q).unwrap();
+    let boiler = find("boiler");
+    for query in [
+        "what did I write about the boiler",
+        "What did I write about the boiler?",
+        "find boiler",
+        "about the boiler",
+        "show me notes about the boiler",
+        "everything about my boiler",
+        "the boiler",
+    ] {
+        assert_eq!(find(query).hits, boiler.hits, "{query}");
+    }
+    // Small words are all there is, or are said with others in another language.
+    assert!(!find("what").hits.is_empty());
+    let mut other = find("vad skrev jag om boiler").hits;
+    other.sort_by(|a, b| a.note.cmp(&b.note));
+    let mut same = boiler.hits.clone();
+    same.sort_by(|a, b| a.note.cmp(&b.note));
+    assert_eq!(other, same);
+    assert_eq!(
+        told(["vitamin".into(), "d".into()].into()),
+        ["vitamin", "d"]
+    );
+    let gathered = |words: &mut Words, about: &str| {
+        gather(&core.db, words, &[about.to_string()])
+            .unwrap()
+            .remove(0)
+    };
+    let mut words = Words::default();
+    assert_eq!(
+        gathered(&mut words, "about the boiler"),
+        gathered(&mut words, "boiler")
+    );
+}
+
+#[test]
+fn a_note_comes_before_news_that_says_as_much() {
+    let bench = Bench::new("weigh");
+    let same = "# The harbour\n\nThe harbour is closed.\n";
+    for i in 0..3 {
+        bench.write(
+            &format!("A{i}.md"),
+            format!("---\nsource: The Post\n---\n{same}"),
+        );
+        bench.write(&format!("B{i}.md"), same);
+    }
+    let core = bench.ready();
+    let found = search(&core.db, &mut Words::default(), "harbour").unwrap();
+    assert_eq!(ids(&found), ["B0", "B1", "B2", "A0", "A1", "A2"]);
+}
+
+#[test]
+fn times_find_their_notes() {
+    let (_b, core, mut words) = sample_core();
+    let mut find = |q: &str| search_on(&core.db, &mut words, q, "2026-12-24").unwrap();
+    let july = find("july");
+    assert_eq!(
+        ids(&july),
+        [
+            "Diary/2026-07-05",
+            "Diary/2026-07-02",
+            "News/2026-12-22 Tidal turbine passes its first full year under water",
+            "How things work/Why there are two tides",
+            "People and places/A week in Lisbon",
+        ]
+    );
+    assert!(july.hits[1].text.starts_with("2 July 2026: Took the ferry"));
+    assert_eq!(marked(&july.hits[1]), ["July"]);
+    for (query, first) in [
+        ("december", "Diary/2026-12-20"),
+        ("last week", "Diary/2026-12-20"),
+        ("what did I write last week", "Diary/2026-12-20"),
+        ("14 october", "Diary/2026-10-14"),
+        ("2026-10-14", "Diary/2026-10-14"),
+        ("notes from july", "Diary/2026-07-05"),
+        ("boiler in october", "The house/Boiler service"),
+        ("boiler last week", "The house/Boiler service"),
+        ("sardines in july", "Diary/2026-07-02"),
+        ("2026", "Diary/2026-12-20"),
+        ("may", "Diary/2026-05-15"),
+        ("steak in 2026", "Diary/2026-08-21"),
+    ] {
+        let found = find(query);
+        assert_eq!(
+            ids(&found).first(),
+            Some(&first),
+            "{query}: {:?}",
+            ids(&found)
+        );
+        assert_eq!(found.loose, query == "boiler last week", "{query}");
+    }
+    assert!(!ids(&find("2025")).iter().any(|n| n.starts_with("Diary")));
+    // Notes without a date of their own came here today, but that is not when they are from.
+    assert_eq!(find("today").hits, []);
+}
+
+/// Every answer shows why it is one, in words without Markdown.
+#[test]
+fn every_answer_says_why() {
+    let (b, mut core, mut words) = sample_core();
+    b.write(
+        "raw.md",
+        "# Raw\n\n![The quay. At dawn](x.svg) and [a quay. Again](y.md)\n\n| quay | **4** |\n|---|---|\n",
+    );
+    core.look_now().unwrap();
+    let mut all: Vec<String> = index(&core.db)
+        .unwrap()
+        .list
+        .into_iter()
+        .map(|t| t.term)
+        .collect();
+    let texts = sample::now().into_values().flat_map(|t| {
+        let found: Vec<String> = t.split_whitespace().step_by(7).map(String::from).collect();
+        found
+    });
+    all.extend(texts.take(400));
+    all.extend(["quay", "italian", "july", "lingua weekly"].map(String::from));
+    for query in all {
+        let found = search(&core.db, &mut words, &query).unwrap();
+        for hit in &found.hits {
+            let title = words.names.resolve(&hit.note).is_some() && {
+                let info: String = core
+                    .db
+                    .query_row(
+                        "SELECT json_extract(info,'$.title') FROM note WHERE key=?",
+                        [names::key(&names::path(&hit.note))],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                !info.is_empty()
+            };
+            assert!(!hit.marks.is_empty() || title, "{query}: {hit:?}");
+            for raw in ["](", "![", "**", "[[", " | ", "```", "## "] {
+                assert!(!hit.text.contains(raw), "{query}: {hit:?}");
+            }
+        }
+    }
+    let why = |words: &mut Words, query: &str, note: &str| {
+        let found = search(&core.db, words, query).unwrap();
+        found
+            .hits
+            .into_iter()
+            .find(|h| h.note == note)
+            .unwrap()
+            .text
+    };
+    assert_eq!(
+        why(&mut words, "coffee", "Sleep and health/How caffeine works"),
+        "Coffee: how it works. Adenosine builds up during the day and makes you sleepy."
+    );
+    assert_eq!(
+        why(&mut words, "quay", "raw"),
+        "The quay. At dawn and a quay. Again"
+    );
+    assert!(
+        !ids(&search(&core.db, &mut words, "boiler").unwrap())
+            .contains(&"People and places/Books people recommended")
+    );
+}
+
 // ---------------------------------------------------------------- 5,000 notes
 
 /// Made-up words with the lengths and frequencies of a language: the n-th most common is n times rarer than the first.

@@ -310,7 +310,7 @@ impl Core {
             .filter(leads)
             .map(|r| (r.id, id(&r.path).to_string()))
             .collect();
-        others.sort_by(|a, b| a.1.cmp(&b.1));
+        others.sort_by(|a, b| names::order(&a.1, &b.1));
         for (note, name) in others {
             // The folder may go away halfway. The rest still work, through the earlier name.
             match self.follow(note, &before, &old_id, &answer.id, change) {
