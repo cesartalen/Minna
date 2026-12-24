@@ -176,6 +176,7 @@
       const field = {
         text: editor.text,
         composing: editor.composing,
+        arriving: editor.arriving,
         editing: () => editing,
         outside(text: string) {
           editor.outside(text);

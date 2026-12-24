@@ -47,7 +47,7 @@ export async function begin(text: string, titled: boolean) {
   root = document.createElement("div");
   main.replaceChildren(root);
   ed = mount(root, w.text, { titled, onchange: () => (w.typed(field), texts?.add(shown())), picture: (window as any).show, onpicture: async () => (await new Promise((go) => setTimeout(go)), "![photo](pictures/a.png)") });
-  Object.assign(field, { text: ed.text, outside: ed.outside, composing: ed.composing, editing: () => true });
+  Object.assign(field, { text: ed.text, outside: ed.outside, composing: ed.composing, arriving: ed.arriving, editing: () => true });
   w.enter(field);
   if (titled) w.typed(field);
   root.focus();

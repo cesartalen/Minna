@@ -16,7 +16,7 @@ const TITLE = 4000; // ms: a file is named after its first line, so a new one wa
 const PATIENCE = 30_000; // ms: the longest wait before trying again
 
 /** An editor that shows the text. */
-type Field = Pick<Editor, "text" | "outside" | "composing"> & { editing(): boolean };
+type Field = Pick<Editor, "text" | "outside" | "composing" | "arriving"> & { editing(): boolean };
 interface Kept { id: NoteId | null; base: string; text: string; folder: string }
 
 const store = globalThis.localStorage as Storage | undefined; // not in Node
@@ -80,6 +80,10 @@ export class Writing {
     this.fields.add(field);
   }
   async leave(field: Field) {
+    if (field.arriving()) {
+      await this.save();
+      while (field.arriving()) await field.arriving();
+    }
     this.fields.delete(field);
     await this.save();
     if (!this.fields.size && !this.dirty && this.id && open.get(this.id) === this) open.delete(this.id);
@@ -345,7 +349,7 @@ export async function jot(text: string) {
 /** A note that was begun and then emptied again is no note. */
 async function tidy(w: Writing) {
   await w.save();
-  if (!w.id || w.trouble || !isBlank(w.text ?? "x")) return;
+  if (!w.id || w.trouble || !isBlank(w.text ?? "x") || [...w.fields].some((f) => f.arriving())) return;
   await notes.remove(w.id);
   w.gone = true;
 }

@@ -1059,6 +1059,229 @@ check("a picture never takes words that were not chosen for it", async () => {
   await same("one two\n\nthree ![](a.png)\n");
 });
 
+const Q = "Notes:\n";
+check("rows, columns and boxes from other places are pasted with their words apart", async () => {
+  const vs = (lines) => `<meta charset='utf-8'><div style="color: #ccc;font-family: Consolas, 'Courier New', monospace;font-weight: normal;white-space: pre;">${lines}</div>`;
+  for (const [html, plain, want] of [
+    ["<table><tr><td>120</td></tr><tr><td>45</td></tr><tr><td>7</td></tr></table>", "120\n45\n7", "120\n45\n7"],
+    ["<table><tr><td>120</td><td>45</td><td>7</td></tr></table>", "", "120 | 45 | 7"],
+    ["<table><tr><td>Anna 120</td><td></td><td>Lund</td></tr></table>", "", "Anna 120 | Lund"],
+    // A flex box: the browser leaves its style out, and only the plain text tells.
+    ["<span>Price today</span><span>120</span>", "Price today\r\n120", "Price today 120"],
+    ["<b>Pri</b>ce<!-- --> tod<i>ay</i>.", "Price today.", "**Pri**ce tod*ay*."],
+    ['<span style="display: block">Price today</span><span style="display: block">120</span>', "", "Price today\n\n120"],
+    ['<p>Use <code style="display: inline-block">npm</code>, then <span style="margin-left: 9px">go</span></p>', "", "Use `npm`, then go"],
+    ["<table><caption>Sums</caption><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d <table><tr><td>e</td><td>f</td></tr><tr><td>g</td><td>h</td></tr></table></td></tr></table>", "", "Sums\n\n| a | b |\n| --- | --- |\n| c | d e f g h |"],
+    ["<table><tr><td><h2>Head</h2><p>One</p><p>Two</p></td></tr></table>", "", "## Head\n\nOne\n\nTwo"],
+    [vs("<div><span>if</span><span> (a) {</span></div><div><span>  b();</span></div><br><div>}</div>"), "", "```\nif (a) {\n  b();\n\n}\n```"],
+    [vs("<div>  <span>npm</span></div>"), "", "npm"],
+    ['<ul><li><input type="checkbox" checked> done</li><li><label><input type="checkbox"> to do</label></li><li>plain<ul><li><input type="checkbox" checked>in it</li></ul></li></ul>', "", "- [x] done\n- [ ] to do\n- plain\n  - [x] in it"],
+  ]) {
+    await mount(Q);
+    await caret("Notes:|");
+    await key("Enter");
+    await paste({ "text/html": html, "text/plain": plain });
+    await same(`${Q}\n${want}\n`, html);
+  }
+  for (const [data, want] of [
+    [{ "text/plain": "\nline one" }, "sta\nline onert\n"],
+    [{ "text/plain": "line one\r\n" }, "staline one\nrt\n"],
+    [{ "text/plain": " one ", "text/html": "<span> one </span>" }, "sta one rt\n"],
+    [{ "text/plain": "\none\n\ntwo\n" }, "sta\none\n\ntwo\nrt\n"],
+  ]) {
+    await mount("start\n");
+    await caret("sta|rt");
+    await paste(data);
+    await same(want);
+  }
+});
+check("made-up pages: words that are apart stay apart, and none go missing", async () => {
+  const fault = await page.evaluate(([seed, rounds]) => {
+    const css = document.head.appendChild(document.createElement("style"));
+    css.textContent = ".flex{display:flex}.column{display:flex;flex-direction:column}.grid{display:grid}.tr{display:table-row}.td{display:table-cell}";
+    let x = seed;
+    let fault = null;
+    const random = (n) => ((x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff) >>> 8) % n;
+    const some = (list) => list[random(list.length)];
+    for (let round = 0; round < rounds; round++) {
+      const words = [];
+      let glue = false;
+      const apart = (html) => ((glue = false), html);
+      const word = () => {
+        const w = `w${words.length}${some(["", "å", "x"])}${Math.random().toString(36).slice(2, 5)}`;
+        glue ? (words[words.length - 1] += w) : words.push(w);
+        glue = true;
+        return w + (random(3) ? "" : apart(some([" ", "\n  ", "&nbsp;"])));
+      };
+      const many = (one, most = 3) => Array.from({ length: 1 + random(most) }, one).join("");
+      const around = (tag, inside, more = "") => apart(`<${tag}${more}>`) + inside() + apart(`</${tag}>`);
+      const inline = (deep = 0) => many(() => {
+        const kind = random(deep > 2 ? 3 : 14);
+        if (kind < 5) return word();
+        if (kind < 8) return ((tag) => `<${tag}>${inline(deep + 1)}</${tag}>`)(some(["b", "i", "em", "span", deep === 2 ? "a" : "sup", "code", "font", "u", "small", "s", "o:p", "label"]));
+        if (kind === 8) return apart(some(["<br>", "<img>", "<input>", "<svg></svg>", "<button>no</button>"]));
+        if (kind === 9) return some(["<!-- x -->", "<script>no()</script>", '<span style="display:none">no</span>', "<wbr>"]);
+        if (kind < 12) return around(some(["span", "b", "code"]), () => inline(deep + 1), ` style="${some(["display:block", "display:inline-block", "display:inline-table", "display:table-cell", "float:right", "position:absolute", "margin-left:8px", "margin:0 1em"])}"`);
+        return around("span", () => many(() => around("span", () => inline(deep + 1))), ` class="${some(["flex", "column", "grid"])}"`);
+      }, 4);
+      const block = (deep = 0) => many(() => {
+        const kind = random(deep > 2 ? 3 : 11);
+        const inner = () => block(deep + 1);
+        if (kind < 3) return around(some(["p", "h2", "h5", "address", "summary"]), inline);
+        if (kind === 3) return around(some(["div", "section", "blockquote", "center", "fieldset", "form", "figure"]), inner);
+        if (kind === 4) return around(some(["ul", "ol"]), () => many(() => around("li", () => inline() + (random(3) ? "" : inner()))));
+        if (kind === 5) return around("dl", () => many(() => around("dt", inline) + around("dd", inline)));
+        if (kind === 6) return around("div", () => many(() => around("div", () => many(() => around("div", inline, ' class="td"'))), 'class="tr"'));
+        if (kind === 7) return around("div", () => many(() => around(some(["span", "b", "div"]), inline)), ` class="${some(["flex", "column", "grid"])}"`);
+        if (kind === 8) return around("div", () => inline());
+        const wide = 1 + random(3);
+        return around("table", () => (random(4) ? "" : around("caption", inline)) + many(() => around("tr", () => Array.from({ length: wide }, () => around(some(["td", "th"]), () => (random(4) ? (random(5) ? inline() : "") : inner()))).join(""))));
+      });
+      const html = random(4) ? block() : inline();
+      const root = document.querySelector("#app");
+      root.innerHTML = html;
+      const all = Editor.fromHtml(html, root.innerText);
+      const got = Editor.stringify({ front: "", blocks: all, end: "", eol: "\n" });
+      // Letters only: the marks may stand in the middle of a word.
+      const said = got.replace(/\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, "$1").replace(/[*_`~\\]/g, "").split(/[^\p{L}\p{N}]+/u).filter((w) => /^w\d/.test(w));
+      if (JSON.stringify(said) !== JSON.stringify(words)) {
+        const i = words.findIndex((w, i) => w !== said[i]);
+        // The shortest one tells most.
+        if (!fault || html.length < fault.html.length) fault = { round, want: words.slice(i, i + 3), got: said.slice(i, i + 3), html, said: got };
+      }
+    }
+    css.remove();
+    return fault;
+  }, [Number(process.env.SEED ?? 1), Number(process.env.ROUNDS ?? 1500)]);
+  assert.equal(fault, null);
+});
+const numbers = () => page.evaluate(() => [...document.querySelectorAll(".ed li")].map((li) => (li.parentNode.tagName === "OL" ? getComputedStyle(li, "::before").content && li.dataset.n : "•")).join(" "));
+check("a numbered list shows its numbers after undo, a paste and a change from outside", async () => {
+  const three = "1. mix\n2. rest\n3. bake";
+  const around = `Bread:\n\n${three}\n\nEat.\n`;
+  await mount(around);
+  await caret("|Bread", "Eat.|");
+  await key("Delete", "Control+z");
+  assert.equal(await numbers(), "1 2 3");
+  for (const data of [{ "text/plain": around }, { "text/html": "<p>Bread:</p><ol><li>mix</li><li>rest</li><li>bake</li></ol><p>Eat.</p>" }]) {
+    await mount("x\n");
+    await caret("x|");
+    await key("Enter");
+    await paste(data);
+    assert.equal(await numbers(), "1 2 3");
+  }
+  await mount("x\n");
+  await page.evaluate((t) => E.outside(t), `x\n\n${around}\n- a\n\n4. four\n5. five\n`);
+  assert.equal(await numbers(), "1 2 3 • 4 5");
+});
+check("letters typed over a choice that ends on a picture take its place", async () => {
+  for (const [note, from] of [
+    ["![](a.png)\n\nBelow it\n", "Below| it"], ["Above ![](a.png) it\n\nBelow it\n", "Below| it"], ["Before\n\n![](a.png)\n", "Bef|ore"],
+  ]) {
+    for (const back of [false, true]) {
+      await mount(note);
+      await caret(from);
+      await page.evaluate((back) => {
+        const s = getSelection();
+        const box = document.querySelector(".ed .picture");
+        const [n, o] = [s.anchorNode, s.anchorOffset];
+        back ? s.setBaseAndExtent(box, 0, n, o) : s.setBaseAndExtent(n, o, box, 0);
+      }, back);
+      await page.waitForTimeout(30);
+      await type("Zq");
+      const now = await text();
+      assert.match(now, /Zq/, `${note} ${back} gave ${now}`);
+      await key("Control+z");
+      await same(note);
+    }
+  }
+});
+check("a picture that is slow to save comes where it was pasted, whatever happens meanwhile", async () => {
+  const start = (text, wait = 250) => page.evaluate(([text, wait]) => {
+    const root = document.createElement("div");
+    document.querySelector("#app").replaceChildren(root);
+    window.n = 0;
+    window.E = Editor.mount(root, text, { picture: show, onpicture: () => new Promise((go) => setTimeout(go, wait, `![](${++n}.png)`)) });
+    root.focus();
+  }, [text, wait]);
+  const give = (count = 1) => page.evaluate((count) => {
+    const data = new DataTransfer();
+    for (let i = 0; i < count; i++) data.items.add(new File(["x"], "a.png", { type: "image/png" }));
+    document.querySelector(".ed").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, count);
+  const here = () => page.waitForFunction(() => !E.arriving());
+  // One writes on, in the same place and in others.
+  await start("one two\n\nthree\n");
+  await caret("one| two");
+  await give();
+  await type("abc");
+  await caret("three|");
+  await key("Enter");
+  await type("four");
+  await here();
+  await type("X");
+  await same("one![](1.png)abc two\n\nthree\n\nfourX\n");
+  // Somebody else writes above, and what was before it is undone.
+  await start("one\n\ntwo\n");
+  await caret("two|");
+  await give();
+  await page.evaluate(() => E.outside("New.\n\none\n\ntwo\n"));
+  await caret("|one");
+  await key("Backspace");
+  await here();
+  await same("New.one\n\ntwo![](1.png)\n");
+  // Several, and in an empty paragraph.
+  await start("one\n");
+  await caret("one|");
+  await key("Enter");
+  await give(2);
+  await here();
+  await type("X");
+  await same("one\n\n![](1.png)\n\n![](2.png)\n\nX\n");
+  // Two pastes at the same place, one after the other.
+  await start("one\n");
+  await caret("one|");
+  await give();
+  await page.waitForTimeout(60);
+  await give();
+  await here();
+  await same("one![](1.png)![](2.png)\n");
+  // The page is gone.
+  await start("one two\n");
+  await caret("one| two");
+  await give();
+  await page.evaluate(() => document.querySelector(".ed").remove());
+  await here();
+  await same("one![](1.png) two\n");
+});
+check("cut beside a picture and put back at once, all is as it was", async () => {
+  for (const [note, from, to] of [["Under ![](a.png)\n", "|Under ", "Under |"], ["![](a.png) after\n", "| after", " after|"], ["- Under![](a.png)\n- x\n", "|Under", "Under|"]]) {
+    await mount(note);
+    await caret(from, to);
+    await key("Control+x");
+    assert.match(await text(), /^(- )?!\[\]\(a.png\)\n/);
+    await key("Control+v");
+    await page.waitForTimeout(60);
+    await same(note);
+  }
+  // But not once the picture has been clicked.
+  await mount("Under![](a.png)\n");
+  await caret("|Under", "Under|");
+  await key("Control+x");
+  await page.locator(".ed .picture").click();
+  await key("Control+v");
+  await page.waitForTimeout(60);
+  await same("![](a.png)\n\nUnder\n");
+});
+check("the first item becomes a paragraph, and the rest is still a list to other programs", async () => {
+  await mount("1. one\n2. two\n3. three\n");
+  await caret("|one");
+  await key("Backspace");
+  await same("one\n\n2. two\n3. three\n");
+  await key("Control+z");
+  await same("1. one\n2. two\n3. three\n");
+});
+
 /** Any two places, and a key. Gives what can be seen. */
 const wild = async (random, keys) => {
   await page.evaluate(([a, b, c, one]) => {
