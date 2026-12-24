@@ -5,7 +5,7 @@
   import { drag } from "./drag.svelte.ts";
   import { calm, narrow } from "./open.svelte.ts";
   import { bend, routes } from "./thread.ts";
-  import { leaves, type Rect } from "./tree.ts";
+  import { clamp, leaves, type Rect } from "./tree.ts";
 
   /**
    * From what is chosen to one match in each of the other sheets: along the seams between them or, with `loose`, straight
@@ -17,7 +17,6 @@
   let lines = $state.raw<Line[]>([]);
   let svg: SVGSVGElement;
 
-  const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
   /** What was pressed to choose it. */
   let source: Element | null = null;
 

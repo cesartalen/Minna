@@ -63,16 +63,16 @@
     </button>
     <Menu title="More for {name}" kind="sq">
       {#snippet button()}<Icon of="dots" />{/snippet}
-      {#snippet children(close)}
-        {#if part && !here}<button class="mi" onclick={() => { close(); put(id); }}><Icon of="plus" /><span>Put on {pageName(openPage())}</span></button>{/if}
-        <button class="mi" onclick={() => { close(); naming = true; }}><Icon of="pen" /><span>Rename</span></button>
-        {#if at}<button class="mi" onclick={() => { close(); move(id, at - 1); }}><Icon of="up" /><span>Move up</span></button>{/if}
-        {#if at < of - 1}<button class="mi" onclick={() => { close(); move(id, at + 2); }}><Icon of="down" /><span>Move down</span></button>{/if}
-        {#if page}<button class="mi" onclick={() => { close(); duplicate(page); }}><Icon of="copy" /><span>Make a copy</span></button>{/if}
+      {#snippet children(_, line)}
+        {#if part && !here}{@render line("plus", `Put on ${pageName(openPage())}`, () => put(id))}{/if}
+        {@render line("pen", "Rename", () => (naming = true))}
+        {#if at}{@render line("up", "Move up", () => move(id, at - 1))}{/if}
+        {#if at < of - 1}{@render line("down", "Move down", () => move(id, at + 2))}{/if}
+        {#if page}{@render line("copy", "Make a copy", () => duplicate(page))}{/if}
         {#if page && pages().length > 1}
-          <hr /><button class="mi del" onclick={() => { close(); remove(page); }}><Icon of="close" /><span>Remove this page</span></button>
+          <hr />{@render line("close", "Remove this page", () => remove(page))}
         {:else if part?.about}
-          <hr /><button class="mi del" onclick={() => { close(); remove(part); }}><Icon of="close" /><span>Remove this part</span></button>
+          <hr />{@render line("close", "Remove this part", () => remove(part))}
         {/if}
       {/snippet}
     </Menu>

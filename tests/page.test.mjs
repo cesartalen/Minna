@@ -116,6 +116,25 @@ test("Escape puts it back, and a click is still a click", async () => {
   await page.locator("section.beside").waitFor();
 });
 
+test("a button works at once after something was dropped", async () => {
+  await hold(grip("news"), "rest", [0.1, 0.5]);
+  const clicks = await page.evaluate(() => {
+    const free = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Free");
+    const send = (el, type) => el.dispatchEvent(new PointerEvent(type, { pointerId: 1, isPrimary: true, bubbles: true, cancelable: true }));
+    let clicks = 0;
+    free.addEventListener("click", () => clicks++);
+    send(document.body, "pointerup");
+    // The sheet was moved in the page meanwhile, so the browser makes no click of the drag.
+    send(free, "pointerdown");
+    send(free, "pointerup");
+    send(free, "click");
+    return clicks;
+  });
+  assert.equal(clicks, 1);
+  await page.mouse.up();
+  await rest();
+});
+
 test("a page dropped on a page is copied, and the original stays", async () => {
   await hold(page.locator("[data-drag='page:lisbon']").first(), "news", [0.95, 0.5]);
   assert.equal(await card().innerText(), "Back to Lisbon\na copy of its sheet, to the right of News");

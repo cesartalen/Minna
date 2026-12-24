@@ -43,7 +43,7 @@
 
   // ---------------------------------------------------------------- where everything lies
 
-  const empty = (l: Leaf, pick: Pick) => !stage.answering.has(l.id) && !itself(tree.shown(l), pick) && belonging(tree.shown(l), pick)?.length === 0;
+  const empty = (l: Leaf, pick: Pick) => !stage.answering.includes(l.id) && !itself(tree.shown(l), pick) && belonging(tree.shown(l), pick)?.length === 0;
   /** With "Only these": the sheets without any of them, unless that is all. */
   const shut = $derived.by(() => {
     const { pick } = app;

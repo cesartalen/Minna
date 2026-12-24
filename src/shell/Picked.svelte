@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import { notes } from "../notes.svelte.ts";
+  import { calm } from "../page/open.svelte.ts";
   import { leaves } from "../page/tree.ts";
   import { app, choose, openPage, say } from "../state.svelte.ts";
   import type { Pick } from "../types.ts";
@@ -38,9 +39,8 @@
     const all = [...document.querySelectorAll<HTMLElement>("main [data-lit]")].filter((e) => e.offsetParent && (!own || !e.closest(`[data-leaf="${own}"]`)));
     const el = all[++at % (all.length || 1)];
     if (!el) return say("The rest of it is not on this page.");
-    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: calm ? "auto" : "smooth" });
-    if (!calm) el.animate([{}, { boxShadow: "0 0 0 6px var(--pen)", offset: 0.3 }, {}], 700);
+    el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: calm.current ? "auto" : "smooth" });
+    if (!calm.current) el.animate([{}, { boxShadow: "0 0 0 6px var(--pen)", offset: 0.3 }, {}], 700);
   }
 </script>
 

@@ -14,7 +14,7 @@
   import Newspaper from "./Newspaper.svelte";
   import Poster from "./Poster.svelte";
   import Scroll from "./Scroll.svelte";
-  import { group, more, pieces, place, said, soft } from "./words.ts";
+  import { group, more, pieces, said, soft } from "./words.ts";
 
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
   const size = $derived(level("list", w, h));
@@ -75,7 +75,7 @@
           {#each pieces(list, 50) as some, i}
             <Later of={ids(some)} height={some.length * 62} now={(!g && !i) || some.includes(first!)}>
               {#each some as n, j (n.id)}
-                <div role="listitem" {...place(n.id, list, i * 50 + j)}><button class="row" data-note={n.id} aria-current={(reads && n === read) || undefined} onclick={() => show(n)}>{@render inside(n)}</button></div>
+                <div role="listitem" data-place={n.id} aria-setsize={list.length} aria-posinset={i * 50 + j + 1}><button class="row" data-note={n.id} aria-current={(reads && n === read) || undefined} onclick={() => show(n)}>{@render inside(n)}</button></div>
               {/each}
             </Later>
           {/each}

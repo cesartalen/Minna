@@ -5,7 +5,7 @@
   import { zoom } from "../state.svelte.ts";
   import type { Note, Sheet } from "../types.ts";
   import { date, today } from "../ui.ts";
-  import { ids, lift, notesOf, picked, placed, to } from "./about.ts";
+  import { ids, lift, notesOf, open, picked, placed } from "./about.ts";
   import Brief from "./Brief.svelte";
   import Empty from "./Empty.svelte";
   import { letters, level } from "./fit.ts";
@@ -75,14 +75,14 @@
   const back = $derived(paper ? (daysBetween(day, earlier[0]?.date ?? day) < 7 ? "Earlier this week" : "Earlier") : part?.about ? "More about this" : "Further back");
 </script>
 
-{#snippet title(n: Note, many = 60, most = 1)}<button class={reach(n.title)} dir="auto" {...to(n)} style:--tight={tight(n.title, many, most)}>{soft(n.title, long)}</button>{/snippet}
+{#snippet title(n: Note, many = 60, most = 1)}<button class={reach(n.title)} dir="auto" data-note={n.id} onclick={open} style:--tight={tight(n.title, many, most)}>{soft(n.title, long)}</button>{/snippet}
 {#snippet by(n: Note)}
   {#if n.kind === "news"}
     {const own = $derived(notes.links(n.id).find((x) => x.kind !== "news"))}
-    {[n.source, `${Math.max(1, Math.round(n.words / 200))} min`].filter(Boolean).join(", ")}. {n.because} {#if own}<button class="link" dir="auto" {...to(own)}>{own.title}</button>{/if}
+    {[n.source, `${Math.max(1, Math.round(n.words / 200))} min`].filter(Boolean).join(", ")}. {n.because} {#if own}<button class="link" dir="auto" data-note={own.id} onclick={open}>{own.title}</button>{/if}
   {:else}
     {const story = $derived(notes.links(n.id).find((x) => x.kind === "news"))}
-    {placed(n) ? `Written ${date(n.date)}.` : "Not placed yet."} {#if story}In the news: <button class="link" dir="auto" {...to(story)}>{story.title}</button>{/if}
+    {placed(n) ? `Written ${date(n.date)}.` : "Not placed yet."} {#if story}In the news: <button class="link" dir="auto" data-note={story.id} onclick={open}>{story.title}</button>{/if}
   {/if}
 {/snippet}
 {#snippet small(n: Note, saysMore = false)}
@@ -140,7 +140,7 @@
           {#if top.picture}<div class="pic"><Picture note={top} words /></div>{/if}
           <div data-place={top.id} class={["body", { columns: w / zoom() >= 760 && start.some.join("").length > 260 }]}>
             {#each start.some as p}<p dir="auto">{p}</p>{/each}
-            {#if !start.all}<button class="link" {...to(top)}>Read all of it</button>{/if}
+            {#if !start.all}<button class="link" data-note={top.id} onclick={open}>Read all of it</button>{/if}
           </div>
           {#if sides && under.length}<div class="under">{#each under as n (n.id)}{@render small(n)}{/each}</div>{/if}
         </div>

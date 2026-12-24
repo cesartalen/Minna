@@ -9,7 +9,7 @@ export type Least = (leaf: Leaf) => [w: number, h: number];
 
 type Branch = Exclude<Node, Leaf>;
 const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
-const clamp = (v: number, from: number, to: number) => Math.max(from, Math.min(to, v));
+export const clamp = (v: number, from: number, to: number) => Math.max(from, Math.min(to, v));
 const level = (side: Side) => side === "left" || side === "right";
 
 export const shown = (leaf: Leaf): Sheet => leaf.tabs[Math.min(leaf.on, leaf.tabs.length - 1)]!;

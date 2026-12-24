@@ -14,8 +14,8 @@ export const picked = (note: Note) => !!app.pick?.notes.includes(note.id);
 /** What belongs to the chosen thing comes first where there is no room for all. */
 export const lift = (list: Note[]) => (app.pick ? [...list.filter(picked), ...list.filter((n) => !picked(n))] : list);
 
-/** For a button about a note: `<button {...to(note)}>`. */
-export const to = (note: Note) => ({ "data-note": note.id, onclick: () => run("open", note.id) });
+/** For a button about a note: `<button data-note={note.id} onclick={open}>`. */
+export const open = (e: MouseEvent) => run("open", (e.currentTarget as HTMLElement).dataset.note);
 export const ids = (list: { id: string }[]) => list.map((x) => x.id);
 export const placed = (note: Note) => note.folder !== "inbox";
 export const folderOf = (note: Note) => (placed(note) ? note.folder.split("/").pop() || "Notes" : "Not placed yet");

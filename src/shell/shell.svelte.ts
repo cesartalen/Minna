@@ -1,8 +1,7 @@
 import { tick } from "svelte";
-import { MediaQuery } from "svelte/reactivity";
 import { core } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
-import { flash, stage, undoing } from "../page/open.svelte.ts";
+import { flash, narrow, stage, undoing } from "../page/open.svelte.ts";
 import { fits, least, pageName } from "../page/sheets.ts";
 import { bestSpot, copy, drop, leaves, neat, type Side } from "../page/tree.ts";
 import { get, list, run } from "../registry.svelte.ts";
@@ -27,9 +26,8 @@ class Shell {
   words = $state("");
   /** The menu "Add", and beside what it adds. */
   adding = $state.raw<{ beside?: string; side?: Side } | null>(null);
-  #phone = new MediaQuery("max-width: 760px");
   get phone() {
-    return this.#phone.current;
+    return narrow.current;
   }
 }
 export const shell = new Shell();

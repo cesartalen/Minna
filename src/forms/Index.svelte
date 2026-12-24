@@ -13,7 +13,7 @@
   import Poster from "./Poster.svelte";
   import { jump } from "./scroll.ts";
   import Scroll from "./Scroll.svelte";
-  import { alphabetical, pieces, place, said, soft } from "./words.ts";
+  import { alphabetical, pieces, said, soft } from "./words.ts";
 
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
   const size = $derived(level("index", w, h));
@@ -88,7 +88,7 @@
             <div role="list" aria-label={c}>{#each pieces(words, 60) as some, i}<Later of={some.map(key)} height={some.length * 24} now={(!i && early.has(c)) || some.includes(first!)}>
               <div class={{ columns: words.length > 1 }}>
                 {#each some as e, j (key(e))}
-                  <div class="entry" dir="auto" role="listitem" {...place(key(e), words, i * 60 + j)}>
+                  <div class="entry" dir="auto" role="listitem" data-place={key(e)} aria-setsize={words.length} aria-posinset={i * 60 + j + 1}>
                     <button class="term" data-drag="find:{e.term}" onclick={() => word(e)}>{soft(e.term, 10)}</button>
                     {#each e.refs as r}<button data-note={r.note} onclick={() => run("open", r.note)}>{r.label}</button>{/each}
                     {#if e.see.length}<div class="quiet">see {#each e.see as s}<button class="see" onclick={() => run("find", s)}>{s}</button>{/each}</div>{/if}

@@ -94,8 +94,8 @@ test("writing in a file that never opens: the page goes on, says so, and saves i
     await page.keyboard.press("/");
     await page.keyboard.type(name);
     await page.locator("#found .row").first().click();
-    const beside = page.locator("section.beside");
-    await beside.locator(".ed", { hasText: name }).waitFor();
+    // The note before it may still be on its way out.
+    const beside = page.locator("section.beside").filter({ has: page.locator(".ed", { hasText: name }) });
     await beside.getByRole("button", { name: "Edit" }).click();
     await beside.locator(".ed p").first().click();
     await page.keyboard.press("Control+End");
