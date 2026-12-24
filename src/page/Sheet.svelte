@@ -18,7 +18,7 @@
   import { drag } from "./drag.svelte.ts";
   import Forms from "./Forms.svelte";
   import { glide, was } from "./glide.ts";
-  import { back, calm, close, closeNote, fill, keepNote, opened, show, stage } from "./open.svelte.ts";
+  import { answers, back, calm, close, closeNote, fill, keepNote, opened, show, stage } from "./open.svelte.ts";
   import { belonging, formOf, head, hueOf, itself, nameOf, pageName } from "./sheets.ts";
   import SheetMenu from "./SheetMenu.svelte";
   import { soon } from "./soon.ts";
@@ -162,8 +162,7 @@
         strong = !!el.querySelector("[data-panel]");
         listen();
       }
-      if (el.querySelector("[data-lit]")) stage.answering.add(id);
-      else stage.answering.delete(id);
+      answers(id, !!el.querySelector("[data-lit]"));
       count();
       if (pick && pick !== was && pick.from !== sheet.id) {
         const all = lits(el);
@@ -188,7 +187,7 @@
     };
     el.addEventListener("scroll", scrolls, { capture: true, passive: true });
     return () => {
-      stage.answering.delete(id);
+      answers(id, false);
       observer.disconnect();
       clearTimeout(wait);
     };

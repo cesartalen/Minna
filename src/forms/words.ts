@@ -88,9 +88,6 @@ export function group<T>(list: T[], by: (x: T) => string): [name: string, list: 
 }
 export const pieces = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
 
-/** Which thing of a list this is. For a screen reader, since not all are drawn, and with a key of its own in the form for `Scroll`. */
-export const place = (key: string, list: unknown[], i: number) => ({ "data-place": key, "aria-setsize": list.length, "aria-posinset": i + 1 });
-
 /** How far into its year a day is, in percent. */
 export const into = (day: Day) => {
   const [y, m, d] = day.split("-").map(Number) as [number, number, number];

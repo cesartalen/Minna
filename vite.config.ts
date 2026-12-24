@@ -30,7 +30,7 @@ const files: string[] = [];
 const cssHash = ({ filename }: { filename: string }) => `s-${(files.includes(filename) ? files.indexOf(filename) : files.push(filename) - 1).toString(36)}`;
 
 export default defineConfig({
-  plugins: [svelte({ compilerOptions: { cssHash } }), layer, plugins],
+  plugins: [svelte({ compilerOptions: { cssHash, runes: true } }), layer, plugins],
   clearScreen: false,
   server: {
     port: 5199,

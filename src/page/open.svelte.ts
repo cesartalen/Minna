@@ -1,5 +1,5 @@
-import { tick } from "svelte";
-import { MediaQuery, SvelteSet } from "svelte/reactivity";
+import { tick, untrack } from "svelte";
+import { MediaQuery } from "svelte/reactivity";
 import type { Json, NoteId } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { run } from "../registry.svelte.ts";
@@ -42,11 +42,15 @@ class Stage {
   /** The leaf that has just been put down or asked for, which flashes. */
   flash = $state.raw<string | null>(null);
   /** The sheets with something in them that belongs to what is chosen, by leaf id. Told by the sheets themselves. */
-  answering = new SvelteSet<string>();
+  answering = $state.raw<string[]>([]);
   /** The place in the bar for the form and the menu of a page that is one sheet, if the bar has one. */
   bar = $state.raw<HTMLElement | null>(null);
 }
 export const stage = new Stage();
+export function answers(id: string, does: boolean) {
+  const others = untrack(() => stage.answering).filter((x) => x !== id);
+  if (does !== untrack(() => stage.answering).includes(id)) stage.answering = does ? [...others, id] : others;
+}
 
 /** A phone, where one sheet shows at a time. */
 export const narrow = new MediaQuery("max-width: 760px");

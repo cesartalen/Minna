@@ -6,7 +6,7 @@
   import { app, openPage, zoom } from "../state.svelte.ts";
   import type { Note, Sheet } from "../types.ts";
   import { date, today } from "../ui.ts";
-  import { chooseDays, chooseNote, ids, lift, notesOf, picked, placed, to } from "./about.ts";
+  import { chooseDays, chooseNote, ids, lift, notesOf, open, picked, placed } from "./about.ts";
   import Brief from "./Brief.svelte";
   import Empty from "./Empty.svelte";
   import { level } from "./fit.ts";
@@ -92,7 +92,7 @@
 {#snippet strip()}<Strip {sheet} {w} {days} {year} {years} now={size === "full" ? at : undefined} {onmonth} {onyear} />{/snippet}
 
 <!-- The comma stays with its name. -->
-{#snippet named(n: Note, comma: boolean)}<span class="named"><button class="link" dir="auto" {...to(n)}>{n.title}</button>{comma ? "," : ""}</span>{" "}{/snippet}
+{#snippet named(n: Note, comma: boolean)}<span class="named"><button class="link" dir="auto" data-note={n.id} onclick={open}>{n.title}</button>{comma ? "," : ""}</span>{" "}{/snippet}
 
 {#if !days.length}
   <Empty {sheet} {w} {h} />
@@ -103,13 +103,13 @@
     {#if words}
       <div class="words" data-opt data-yield>
         {#each { length: 12 }, i}
-          <div>{#each (months.find(([m]) => m === `${year}-${String(i + 1).padStart(2, "0")}`)?.[1] ?? []).slice(0, 2).reverse() as n (n.id)}<button dir="auto" {...to(n)}>{soft(n.title, narrow)}</button>{/each}</div>
+          <div>{#each (months.find(([m]) => m === `${year}-${String(i + 1).padStart(2, "0")}`)?.[1] ?? []).slice(0, 2).reverse() as n (n.id)}<button dir="auto" data-note={n.id} onclick={open}>{soft(n.title, narrow)}</button>{/each}</div>
         {/each}
       </div>
     {/if}
     <div class="days">
       {#each some as n (n.id)}
-        <button class="short" data-opt data-row {...to(n)}>
+        <button class="short" data-opt data-row data-note={n.id} onclick={open}>
           <time datetime={n.date}><b>{Number(n.date.slice(8))}</b> {date(n.date, { month: "short" }).slice(0, 3)}</time>
           <span><strong dir="auto">{soft(n.title, long)}</strong>{#if said(n)}<small dir="auto">{said(n)}</small>{/if}{#if more(n)}<small dir="auto" data-more>{more(n)}</small>{/if}</span>
         </button>
@@ -126,7 +126,7 @@
             <Later of={ids(some)} height={some.length * 130 + (p ? 0 : 130)} now={i + p < 2 || some.includes(first!)}>
               {#if !p}<h2>{date(`${m}-01`, { month: "long" })}{#if !thisYear(m)}{" "}<small>{m.slice(0, 4)}</small>{/if}</h2>
                 {const told = $derived(news.filter((n) => month(n.date) === m).slice(0, 3))}
-                {#if told.length}<p class="also news">In the news {#each told as n (n.id)}<button class="link" dir="auto" {...to(n)}>{n.title}</button>{/each}</p>{/if}
+                {#if told.length}<p class="also news">In the news {#each told as n (n.id)}<button class="link" dir="auto" data-note={n.id} onclick={open}>{n.title}</button>{/each}</p>{/if}
               {/if}
               {#each some as n, j (n.id)}
                 {const k = $derived(inside(n))}
@@ -143,7 +143,7 @@
                   </div>
                   {#if refs.length}
                     <div class="refs">
-                      {#each refs as x (x.id)}<button data-whole {...to(x)}><b dir="auto">{x.title}</b>{#if notes.partOf(x) && !notes.partOf(x)!.folders.includes("*")}{" "}<span>{notes.partOf(x)!.title}</span>{/if}</button>{/each}
+                      {#each refs as x (x.id)}<button data-whole data-note={x.id} onclick={open}><b dir="auto">{x.title}</b>{#if notes.partOf(x) && !notes.partOf(x)!.folders.includes("*")}{" "}<span>{notes.partOf(x)!.title}</span>{/if}</button>{/each}
                     </div>
                   {/if}
                 </div>

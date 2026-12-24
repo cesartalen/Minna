@@ -5,14 +5,14 @@
   import { app, choose, remember } from "../state.svelte.ts";
   import type { Question, Sheet } from "../types.ts";
   import { date, today } from "../ui.ts";
-  import { folderOf, ids, notesOf, to } from "./about.ts";
+  import { folderOf, ids, notesOf, open } from "./about.ts";
   import Empty from "./Empty.svelte";
   import { level, now, shrink } from "./fit.ts";
   import Form from "./Form.svelte";
   import Later from "./Later.svelte";
   import Poster from "./Poster.svelte";
   import Scroll from "./Scroll.svelte";
-  import { group, pieces, place, reach, said, soft, talks, tight } from "./words.ts";
+  import { group, pieces, reach, said, soft, talks, tight } from "./words.ts";
 
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
   const size = $derived(level("phrasebook", w, h));
@@ -126,7 +126,7 @@
       <section>
         <h3 dir="auto">{i ? "" : soft(name)}</h3>
         <div>
-          <div role="list" aria-label={name}>{#each some as q, j (q.id)}<div role="listitem" {...place(q.id, list, i * 40 + j)}>{@render line(q)}</div>{/each}</div>
+          <div role="list" aria-label={name}>{#each some as q, j (q.id)}<div role="listitem" data-place={q.id} aria-setsize={list.length} aria-posinset={i * 40 + j + 1}>{@render line(q)}</div>{/each}</div>
           {#if speech && conversations[name] && (i + 1) * 40 >= list.length}
             <ul class="talk" aria-label="{name}, a conversation">{#each conversations[name] as t}<li data-whole dir="auto" class={{ me: t.me }} {lang}>{t.text}</li>{/each}</ul>
           {/if}
@@ -168,7 +168,7 @@
         {/if}
         {#if readings.length}
           <div class="bar"><h2>Your notes</h2></div>
-          <div class="notes">{#each readings.slice(0, 60) as n (n.id)}<button data-place={n.id} {...to(n)}><b dir="auto">{soft(n.title)}</b> <span dir="auto">{said(n)}</span></button>{/each}</div>
+          <div class="notes">{#each readings.slice(0, 60) as n (n.id)}<button data-place={n.id} data-note={n.id} onclick={open}><b dir="auto">{soft(n.title)}</b> <span dir="auto">{said(n)}</span></button>{/each}</div>
         {/if}
       </div>
     </div>

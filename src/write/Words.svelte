@@ -5,7 +5,7 @@
   let { text, only = [], old = false }: { text: string; only?: Range[]; old?: boolean } = $props();
 </script>
 
-<p>{#each marked(text, only) as run}{#if run.on}<svelte:element this={old ? "del" : "ins"}>{run.text}</svelte:element>{:else}{run.text}{/if}{/each}</p>
+<p>{#each marked(text, only) as run}{#if run.on}{#if old}<del>{run.text}</del>{:else}<ins>{run.text}</ins>{/if}{:else}{run.text}{/if}{/each}</p>
 
 <style>
   p { white-space: pre-line; overflow-wrap: anywhere; text-wrap: pretty; }
