@@ -11,7 +11,7 @@
   import { bestSpot, drop, leaves, shown, type Rect } from "../page/tree.ts";
   import { app, changePage, leaf, remember, say, uid } from "../state.svelte.ts";
   import type { Json, Leaf, Page } from "../types.ts";
-  import { begin } from "./here.ts";
+  import { begin, WRITING } from "./here.ts";
   import * as wall from "./wall.ts";
   import { Looking, STEPS } from "./view.svelte.ts";
   import type { Area, Free, Guide, Sides } from "./wall.ts";
@@ -363,15 +363,17 @@
     const l = leaf(sheet);
     begin(sheet.id);
     const at = { x: Math.round(x), y: Math.round(y), w: NOTE[0], h: NOTE[1] };
-    changePage("Writing on the wall", (p) => {
+    changePage(WRITING, (p) => {
       p.root = bestSpot(p.root, l, [W, H], undefined, least);
       const next = wall.put(base, { [l.id]: at }, into);
       (p.data ??= {}).free = (into ? wall.parted(next, into, base.areas.find((a) => a.id === into)) : next) as unknown as Json;
     });
     if (!app.remembered[WROTE]) remember(WROTE, true);
-    // Close enough to read what one writes.
-    if (view.zoom < 0.8) look.set(wall.zoomed(view, 1, [(x - view.x) * view.zoom, (y - view.y) * view.zoom]));
-    look.show(at);
+    // Close enough to read what one writes, and no closer, so that what it lies beside stays in sight.
+    if (view.zoom >= 0.75) return look.show(at);
+    const near = wall.beside(at, Object.entries(base.at).flatMap(([id, r]) => (id === l.id ? [] : r)));
+    look.set(wall.zoomed(view, 0.75, [(x - view.x) * view.zoom, (y - view.y) * view.zoom]));
+    look.showAll(near);
   }
   /** Nothing lies where the line is said. */
   const clear = $derived.by(() => {
@@ -647,8 +649,6 @@
             <span class="whole" title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
               {#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={n.lines}>{name(l.id)}</b>{/if}<i></i>
             </span>
-          {:else if drawn < 0.75 && formOf(shown(l))?.id === "note"}
-            <i class="named" hidden></i>
           {/if}
         </Sheet>
       {/if}
@@ -708,8 +708,6 @@
   .whole b { flex: none; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: inherit; }
   /* What is written there, too far away to read. */
   .whole i { flex: 1; min-height: 0; margin-right: 14%; opacity: .16; background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 7px); mask: linear-gradient(90deg, #000 72%, transparent 72%) 0 0 / 100% 21px, linear-gradient(#000 0 14px, transparent 14px) 0 0 / 100% 21px; }
-  /* A note says its name itself, and once is enough where there is little room. */
-  .layer > :global([data-leaf]:has(.named) .paper > header h2) { visibility: hidden; }
   .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; content-visibility: hidden; }
   .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
   .side { position: absolute; touch-action: none; }

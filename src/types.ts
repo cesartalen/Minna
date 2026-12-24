@@ -83,6 +83,8 @@ export interface Entries {
     sizes?: [title: string, w: number, h: number][];
     /** Whether it will have `data-panel`, asked before it is drawn, so that the sheet has its colour from the first frame. */
     panel?(sheet: Sheet, w: number, h: number): boolean;
+    /** For any form where something waits for the person: how much, told beside its name in the column. It is asked often, so it must be cheap. */
+    waits?(): number;
   };
   /** `key`: "Ctrl z", "Alt Shift ArrowLeft", "/ or Ctrl f". */
   command: { id: string; title: string; key?: string; run(arg?: unknown): void };

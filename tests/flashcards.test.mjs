@@ -391,3 +391,29 @@ test("a plugin that has stopped can read, and nothing else that it was given wor
   assert.ok(said.count > 40, String(said.count));
   assert.deepEqual([said.same, said.late], [true, false]);
 });
+
+test("the guess is on the line where the question ends, and in a very large window they stay together", async () => {
+  for (const [width, height] of [[1280, 800], [2560, 1440]]) {
+    await page.setViewportSize({ width, height });
+    await quiz();
+    await guess().waitFor();
+    await page.waitForTimeout(300);
+    const [q, g, all] = [await page.locator(".quiz h1").boundingBox(), await guess().boundingBox(), await page.locator(".quiz").boundingBox()];
+    assert.ok(Math.abs(q.y + q.height - g.y - g.height) < 12, JSON.stringify([q, g]));
+    assert.ok(g.x + g.width - q.x <= 1500);
+    assert.ok(Math.abs(q.x - all.x - (all.x + all.width - g.x - g.width)) < 12, "in the middle");
+  }
+});
+
+test("how a question is made is said also when there are some", async () => {
+  await quiz();
+  await guess().waitFor();
+  for (let i = 0; i < 5; i++) {
+    await page.waitForTimeout(300);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    await page.keyboard.press("2");
+  }
+  await page.getByText("That is it for now").waitFor();
+  assert.ok(await page.getByText("the tide :: la marea").isVisible());
+});

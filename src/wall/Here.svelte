@@ -3,10 +3,10 @@
   import Slot from "../Slot.svelte";
   import { focus } from "../page/open.svelte.ts";
   import { leaves, without } from "../page/tree.ts";
-  import { changePage, openPage, remember, uid } from "../state.svelte.ts";
+  import { app, changePage, openPage, remember, uid } from "../state.svelte.ts";
   import type { Sheet } from "../types.ts";
   import { drafts, recovered, type Writing } from "../write/writing.svelte.ts";
-  import { here, isNew, take } from "./here.ts";
+  import { here, isNew, take, WRITING } from "./here.ts";
 
   /** A note begun on the wall. When the person is done the sheet is that note, and an empty one is gone. */
   let { sheet }: { sheet: Sheet } = $props();
@@ -26,6 +26,10 @@
     if (!leaf || (draft && !draft.id && draft.dirty)) return void (ending = false);
     here.delete(id);
     const note = draft?.id ?? saved;
+    // The place and the note in it are one step.
+    const i = app.steps.findLastIndex((s) => note && s.changes?.includes(note));
+    const put = app.steps[i - 1];
+    if (put?.say === WRITING) app.steps = app.steps.toSpliced(i - 1, 2, { ...put, changes: app.steps[i]!.changes });
     changePage("", (p) => {
       const mine = leaves(p.root).find((l) => l.id === leaf.id)!;
       if (note) mine.tabs = mine.tabs.map((s) => (s.id === id ? { id: uid(), form: "note", note } : s));

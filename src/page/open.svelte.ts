@@ -43,6 +43,8 @@ class Stage {
   flash = $state.raw<string | null>(null);
   /** The sheets with something in them that belongs to what is chosen, by leaf id. Told by the sheets themselves. */
   answering = new SvelteSet<string>();
+  /** The place in the bar for the form and the menu of a page that is one sheet, if the bar has one. */
+  bar = $state.raw<HTMLElement | null>(null);
 }
 export const stage = new Stage();
 

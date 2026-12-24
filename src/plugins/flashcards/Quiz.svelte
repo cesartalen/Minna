@@ -165,7 +165,7 @@
     const box = el.parentElement!;
     const measure = () => {
       const least = answer ? 16 : 13;
-      let [low, high] = [least, answer ? Math.max(least, long(el.textContent!) ? Math.min(largest, 34) : largest) + 1 : 168];
+      let [low, high] = [least, answer ? Math.max(least, long(el.textContent!) ? Math.min(largest, 34) : largest) + 1 : beside && el.textContent!.length > 20 ? box.clientWidth / 8 : 168];
       while (high - low > 1) {
         const size = (low + high) / 2;
         el.style.fontSize = `${size}px`;
@@ -173,13 +173,18 @@
         else high = size;
       }
       el.style.fontSize = `${Math.floor(low)}px`;
-      if (!answer) largest = Math.floor(low);
+      if (!answer) {
+        largest = Math.floor(low);
+        quiz.style.setProperty("--end", `${Math.min(el.offsetHeight, box.clientHeight)}px`);
+      }
       box.style.overflow = low < least + 1 && el.offsetHeight > box.clientHeight ? "auto" : ""; // only a text too long for any size scrolls
     };
     measure();
     if (document.fonts.status !== "loaded") void document.fonts.ready.then(measure);
   };
 </script>
+
+{#snippet how()}<p class="when">For more, write one in any note, on a line of its own: <span class="example">the tide :: la marea</span></p>{/snippet}
 
 {#snippet lines()}
   <div class="line">
@@ -192,7 +197,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex -->
 <div
-  class={["quiz", { beside, small, short: h < 430 && !beside }]} data-panel tabindex="-1" bind:this={quiz} {onkeydown}
+  class={["quiz", { beside, small, short: h < 430 && !beside }]} style:--x="{Math.max(0, w - 1500) / 2}px" style:--y="{Math.max(0, h - 900) / 2}px" data-panel tabindex="-1" bind:this={quiz} {onkeydown}
   onfocusin={() => (mine = true)} onfocusout={(e) => e.relatedTarget && !quiz.contains(e.relatedTarget as Node) && (mine = false)}
 >
   {#if memory.lost}
@@ -205,6 +210,7 @@
       <div class="reply">
         {#if soon}
           <p>{soon.count === 1 ? "One question rests" : `${soon.count} questions rest`}. The next one comes back {wait(soon.days).toLowerCase()}, just before you would forget it.</p>
+          {@render how()}
         {:else}
           <p>Write one in any note, on a line of its own:</p>
           <p class="example">the tide :: la marea</p>
@@ -242,11 +248,11 @@
           </div>
         {:else}
           <form onsubmit={(e) => { e.preventDefault(); show(q.id); }}>
-            <input
+            <div class="guess"><input
               value={on?.guess ?? ""} placeholder="Write a guess, or just think" aria-label="Your guess" autocomplete="off" spellcheck="false" style:font-size="{letters}px"
               oninput={(e) => save({ ...round, on: { q: q.id, guess: e.currentTarget.value } })}
               onkeydown={(e) => digit(e) && !e.currentTarget.value && (e.repeat || performance.now() - turned < 400) && e.preventDefault()} {@attach take}
-            />
+            /></div>
             <div class="acts"><button class="btn" onclick={(e) => twice(e) && e.preventDefault()}>Show the answer</button></div>
           </form>
         {/if}
@@ -268,6 +274,7 @@
             <span>{sentence(one.back)} {wait(days)}.</span>
           </li>
         {/each}
+        <li>{@render how()}</li>
       </ul>
       <div class="acts">
         {#if sheet.id === page}<button class="btn" {@attach take} onclick={leave}>Done</button>{/if}
@@ -285,7 +292,9 @@
   .ask { padding-top: 8px; background: var(--panel); color: #fff; }
   .ask :focus-visible { outline-color: #fff; }
   .reply { background: var(--bg); color: var(--ink); }
-  .beside .reply { padding-top: 8px; }
+  /* In a very large window the question and its answer stay together in the middle. */
+  .beside .ask { padding: calc(8px + var(--y)) var(--p) calc(24px + var(--y)) calc(var(--p) + var(--x)); }
+  .beside .reply { padding: calc(8px + var(--y)) calc(var(--p) + var(--x)) calc(24px + var(--y)) var(--p); }
   .when { flex: none; font-size: 16px; color: var(--psub); }
   .reply .when { color: var(--sub); }
   .box { flex: 1; min-height: 0; }
@@ -303,7 +312,10 @@
   .dots .on { height: 12px; background: #fff; }
   .dots .now { height: 6px; background: #fff; }
   form { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  input { width: 100%; margin: auto 0; padding: 8px 0 10px; border-bottom: 3px solid var(--blue); border-radius: 0; line-height: 1.2; font-weight: 550; letter-spacing: -.03em; }
+  .guess { flex: none; padding-top: 12px; }
+  /* On the line where the question ends. */
+  .beside .guess { display: flex; align-items: end; height: calc(var(--end) + 36px); min-height: 60px; padding: 0; }
+  input { width: 100%; padding: 8px 0 10px; border-bottom: 3px solid var(--blue); border-radius: 0; line-height: 1.2; font-weight: 550; letter-spacing: -.03em; }
   input::placeholder { color: var(--sub); opacity: 1; }
   input:focus { outline: 0; border-bottom-width: 5px; padding-bottom: 8px; }
   .source { flex: none; max-height: 50%; overflow: auto; margin: 12px 0; font: 400 18px/27px var(--read); }
@@ -313,7 +325,8 @@
   .acts .btn { flex: 1 1 0; max-width: 240px; height: 52px; padding: 0 10px; font-size: 17px; text-align: center; }
   .btn.light { background: #fff; color: var(--panel); }
   .reply > p:not(.when, .example) { font-size: 18px; line-height: 27px; }
-  .reply > .example { font: 400 22px/32px var(--read); color: var(--blue); }
+  .example { font: 400 1em/1.45 var(--read); color: var(--blue); }
+  .reply > .example { font-size: 22px; }
   ul { flex: 1; min-height: 0; overflow: auto; }
   li { padding: 10px 0; border-top: 1px solid var(--line); }
   li button { font-size: 19px; line-height: 25px; font-weight: 380; letter-spacing: -.015em; }

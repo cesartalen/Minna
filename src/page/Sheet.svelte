@@ -52,6 +52,21 @@
   let said = $state.raw<Answer>({ count: 0, more: "" });
   // The name comes first. The control beside it gets shorter, then becomes a picture.
   const title = $derived(many ? leaf.tabs.map(nameOf).join("") : alone && nameOf(sheet) === pageName(page) ? "" : nameOf(sheet));
+  /** The bar says its name and has its tools, and what is left of the heading is a margin to hold it by. */
+  const bare = $derived(alone && !title && !filled && page.layout === "tidy" && !!stage.bar);
+  const top = $derived(bare ? 14 : head());
+  $effect(() => {
+    if (!bare) return;
+    const { parentElement } = tools;
+    stage.bar!.append(tools);
+    return () => parentElement!.append(tools);
+  });
+  /** A note says its name itself, until that has scrolled away. */
+  let quiet = $state(untrack(() => form?.id === "note"));
+  const listen = () => {
+    const name = form?.id === "note" && body.querySelector("h1, .small > b");
+    quiet = !!name && name.getBoundingClientRect().bottom > body.getBoundingClientRect().top;
+  };
   const room = $derived(at.w - title.length * 8.6 - (many ? leaf.tabs.length * 18 : 0) - (filled ? 110 : 0) - (said.count ? 40 : 0) - 120);
   const tight = $derived(room < 40 && !beside && !filled);
 
@@ -113,11 +128,11 @@
 
   // What is in the sheet follows its frame within a few milliseconds a frame, see `soon`. When only the heading is left
   // the form keeps its last size, so that nothing has to be set again when it comes back.
-  const room_ = () => ({ w: at.w, h: at.h - head() });
+  const room_ = () => ({ w: at.w, h: at.h - top });
   let inner = $state.raw(untrack(room_));
   const follow = (late: boolean) => {
     // Its turn may come while the sheet fades away.
-    if (left || unseen || at.h <= head() + 1) return;
+    if (left || unseen || at.h <= top + 1) return;
     inner = room_();
     // Set anew after it has only been scaled, it comes forward instead of jumping.
     if (late && !calm.current) body?.animate({ opacity: [0.5, 1] }, { duration: 220, easing: "ease-out" });
@@ -128,7 +143,7 @@
     untrack(() => (w !== inner.w || h !== inner.h) && soon(follow));
   });
 
-  let strong = $state(untrack(() => !!form?.panel?.(sheet, at.w, at.h - head())));
+  let strong = $state(untrack(() => !!form?.panel?.(sheet, at.w, at.h - top)));
   let body: HTMLElement;
   let wait: ReturnType<typeof setTimeout> | undefined;
   function count() {
@@ -148,7 +163,10 @@
       const { pick } = app;
       const chosen = new Set(pick && !itself(sheet, pick) ? pick.notes : []);
       for (const e of el.querySelectorAll<HTMLElement>("[data-note], [data-lit]")) e.toggleAttribute("data-lit", chosen.has(e.dataset.note!));
-      if (drawn) strong = !!el.querySelector("[data-panel]");
+      if (drawn) {
+        strong = !!el.querySelector("[data-panel]");
+        listen();
+      }
       if (el.querySelector("[data-lit]")) stage.answering.add(id);
       else stage.answering.delete(id);
       count();
@@ -169,7 +187,11 @@
     $effect(mark);
     const observer = new MutationObserver(mark);
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ["data-note", "data-panel"] });
-    el.addEventListener("scroll", count, { capture: true, passive: true });
+    const scrolls = () => {
+      listen();
+      count();
+    };
+    el.addEventListener("scroll", scrolls, { capture: true, passive: true });
     return () => {
       stage.answering.delete(id);
       observer.disconnect();
@@ -214,6 +236,7 @@
   style:transform="translate({at.x}px, {at.y}px)"
   style:width="{at.w}px"
   style:height="{at.h}px"
+  style:--head={bare ? "14px" : null}
   style:z-index={at.z}
   onoutrostart={() => (left = true)}
   onintrostart={() => (left = false)}
@@ -245,11 +268,11 @@
               <button role="tab" aria-selected={tab === sheet} data-drag="sheet:{tab.id}" onclick={() => show(leaf, i)}>{nameOf(tab)}</button>
             {/each}
           </div>
-        {:else if title}
+        {:else if title && !(quiet && !unseen)}
           <h2 class={{ slim: at.w - title.length * 8.6 < (sheet.part ? 94 : 62) }}>{title}</h2>
           {#if kin}<span class="part fits"><span>{kin}</span></span>{/if}
         {/if}
-        {#if said.count}
+        {#if said.count && !bare}
           <b class="count" aria-label="{said.count} belong to it">{said.count}</b>
           {#if said.more}<span class="more fits"><button class="link" onclick={more}>{said.more}</button></span>{/if}
         {/if}
@@ -263,7 +286,7 @@
           {#if !tight && !filled && !(alone && page.layout === "tidy")}
             <button class="tool sq hov" aria-label="Fill the page" title="Fill the page (F)" onclick={() => fill(leaf.id)}><Icon of="fill" /></button>
           {/if}
-          {#if !tight && !filled && !(alone && page.id.includes(":"))}
+          {#if !tight && !filled && !bare && !(alone && page.id.includes(":"))}
             <button class="tool sq hov" aria-label="Take away" title="Take away (Delete)" onclick={() => close(leaf)}><Icon of="close" /></button>
           {/if}
           {#if sheet.part && form && room > -26}
@@ -279,7 +302,7 @@
         {/if}
       </div>
     </header>
-    <div class="body" bind:this={body} hidden={at.h <= head() + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} {@attach marks}>
+    <div class="body" bind:this={body} hidden={at.h <= top + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} {@attach marks}>
       {#if drawn}{#key sheet.id}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
     </div>
   </div>
@@ -336,6 +359,8 @@
   :global(:not(.still)) > section .body { scale: none !important; }
   /* As a layer of its own it is stretched, not drawn anew in each frame, which takes ten times as long. */
   :global(.still) > section .body { will-change: scale; }
+  /* Inside, since a sheet cuts off what is outside it. */
+  .body :global([data-note]:focus-visible) { outline-offset: -2px; }
   .body { contain: strict; transform-origin: 0 0; font-family: var(--face); font-stretch: var(--wide); }
 
   @media (max-width: 760px) {
