@@ -229,6 +229,7 @@ test("a page to write on: the caret is there, the first line is the title, relat
   assert.equal(await page.evaluate(() => minna.notes.all.length), count);
   // In a part of its own.
   await page.evaluate(() => minna.run("write", "house"));
+  await page.waitForFunction(() => document.activeElement?.matches(".titled .ed"));
   await page.keyboard.type("Keys");
   await page.keyboard.press("Control+Enter");
   await say("Kept in The house.");
