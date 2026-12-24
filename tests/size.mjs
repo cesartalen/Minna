@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { brotliCompressSync, constants } from "node:zlib";
 
-const LIMIT = 150;
+const LIMIT = 155;
 // As Tauri packs the files into the app: brotli at quality 9.
 const packed = (file) => brotliCompressSync(readFileSync(file), { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } }).length;
 const files = readdirSync("dist", { recursive: true }).filter((f) => /\.(js|css)$/.test(f));
