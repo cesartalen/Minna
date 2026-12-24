@@ -1317,6 +1317,12 @@ check("a question and its answer stand on lines after each other, however they c
   await same(old.replace("One", "OneX").replace("?\r\n\r\nA: Because", "?\r\nA: BecauseX"));
   await key("Control+z", "Control+z");
   await same(old);
+  // Typed and taken away again is not written.
+  await mount("Q: a\n\nA: b\n");
+  await caret("b|");
+  await type("x");
+  await key("Backspace");
+  await same("Q: a\n\nA: b\n");
   // It is no question any more, and is one again.
   await mount("Q: a\nA: b\n");
   await caret("|A: b", "A:| b");
@@ -1338,6 +1344,20 @@ check("a question and its answer stand on lines after each other, however they c
   await key("Enter");
   await same("Q: a\nA: b\n");
   assert.equal(await page.evaluate(() => E.shown("Q: a\nA: b")?.textContent), "A: b");
+});
+
+check("the numbers go on after a paragraph that belongs to an item", async () => {
+  await mount("1. a\n1. b\n2. c\n\n   more of c\n3. d\n\nApart.\n\n7. e\n");
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".ed li")].map((li) => li.dataset.n)), ["1", "2", "3", "4", "7"]);
+});
+check("backticks in two cells of a row leave them two cells", async () => {
+  await mount("| a | b |\n|---|---|\n| y | z |\n");
+  await caret("y|");
+  await type("```");
+  await caret("z|");
+  await type("```");
+  await mount(await page.evaluate(() => E.text()));
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".ed td")].map((c) => c.textContent)), ["y```", "z```"]);
 });
 
 /** Any two places, and a key. Gives what can be seen. */

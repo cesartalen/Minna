@@ -247,14 +247,16 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   }
   /** Numbers in every list in [from, to], as every reader of Markdown shows them: the first as written, then one more each time. */
   function number(from: number, to: number) {
-    let k = Math.min(from, els.length - 1);
-    while (lists.has(els[k]!.parentNode!) && els[k]!.previousSibling) k--;
+    // A paragraph that belongs to an item has a depth too.
+    const goesOn = (k: number) => blocks[k]?.depth !== undefined && blocks[k - 1]?.depth !== undefined;
+    let k = Math.min(from, blocks.length - 1);
+    while (goesOn(k)) k--;
     let at: number[] = [];
-    for (; els[k] && (k <= to || (lists.has(els[k]!.parentNode!) && els[k]!.previousSibling)); k++) {
-      if (!els[k]!.previousSibling) at = [];
+    for (; blocks[k] && (k <= to || goesOn(k)); k++) {
+      if (!goesOn(k)) at = [];
       const { type, depth, ordered, pre } = blocks[k]!;
+      if (depth !== undefined) at.length = Math.min(at.length, depth + 1);
       if (type !== "li") continue;
-      at.length = Math.min(at.length, depth! + 1);
       if (ordered) els[k]!.dataset.n = String((at[depth!] = at[depth!] === undefined ? Number(/\d+/.exec(pre)![0]) : at[depth!]! + 1));
       else delete at[depth!];
     }
@@ -453,7 +455,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const goesOn = step.typing && last?.typing && last.i === step.i && last.put.length === 1 && step.old.length === 1 && step.put.length === 1;
     if (goesOn && (composing ? composed : now - lastTyped < PAUSE)) {
       Object.assign(last, { put: step.put, after: step.after });
-      if (last.old.length === 1 && source(last.old[0]!) === source(last.put[0]!)) past.pop(); // typed and taken away again
+      if (last.old.length === 1 && source(last.old[0]!) === source(last.put[0]!)) {
+        // Typed and taken away again.
+        past.pop();
+        blocks[step.i] = { ...blocks[step.i]!, fresh: last.old[0]!.fresh };
+      }
     } else past.push(step);
     if (past.length > 500) past.shift();
     future = [];

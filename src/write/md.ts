@@ -433,7 +433,7 @@ function guard(s: string, kind: Kind) {
 }
 /** Whether a cell is still one cell, whatever is in the next. */
 const holds = (s: string) => {
-  const { cells } = rows(`|${s}|\` \`\` ]]|`)[0]!;
+  const { cells } = rows(`|${s}|\` \`\` ${s.match(/`+/g)?.join(" ") ?? ""} ]]|`)[0]!;
   return cells.length === 2 && cells[0]!.text === s.trim();
 };
 const BREAK = { quote: /^\r?\n {0,3}> ?$/, li: /^\r?\n[ \t]*$/ };
