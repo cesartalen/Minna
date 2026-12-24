@@ -214,6 +214,7 @@
         {/each}
       </div>
     {/if}
+    <!-- Hidden when all fits: a bar that shows while the window gets smaller takes room that is not given back. -->
     <div
       class={["stage", { still: still || pulled }]}
       role="group"
@@ -221,6 +222,7 @@
       bind:this={box}
       bind:clientWidth={W}
       bind:clientHeight={H}
+      style:overflow-y={laid.h > H ? null : "hidden"}
       onscroll={() => (slide = Math.round(box!.scrollLeft / Math.max(1, W)))}
       onscrollcapture={(e) => e.target !== box && scrolled.set(e.target as Element, (e.target as Element).scrollTop)}
       {onfocusin}
@@ -240,7 +242,7 @@
 
 <style>
   .tidy { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; }
-  .stage { grid-row: 2; position: relative; overflow: hidden auto; background: var(--col); scrollbar-width: thin; }
+  .stage { grid-row: 2; position: relative; overflow: hidden auto; background: var(--col); }
 
   @media (prefers-reduced-motion: no-preference) {
     .stage:not(.still) > :global([data-leaf]) { transition: transform .32s var(--ease), width .32s var(--ease), height .32s var(--ease), opacity .2s; }
