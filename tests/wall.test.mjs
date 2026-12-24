@@ -643,10 +643,13 @@ test("a note says its name once when there is little room", async () => {
   assert.ok(twice.every((n) => n === 1), twice.join());
 });
 
-test("from afar a part keeps its name", async () => {
-  await zoom([700, 400], 100, 2);
+test("a part keeps its name, also where its form names what is in it", async () => {
+  await layout("tidy");
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.evaluate(() => minna.changePage("", (p) => void (p.data = {})));
+  await layout("free");
+  await page.locator("[data-leaf=diary] .named").first().waitFor({ state: "attached" });
   await rest();
-  assert.ok(await page.evaluate(() => minna.app.remembered.wall.today.zoom < 0.75));
   assert.ok(await page.locator("[data-leaf=diary] header h2").evaluate((e) => e.checkVisibility({ visibilityProperty: true })));
 });
 
