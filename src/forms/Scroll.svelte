@@ -67,23 +67,38 @@
     // It could not stay, since the end has come nearer.
     if (moved && Math.abs(below(box, held.e) - away) > 1) hold(box);
   }
+  /** Holds what is seen now, if it has moved. */
+  function look(box: HTMLElement) {
+    if (!box.clientHeight || Math.abs(box.scrollTop - set) <= 1) return;
+    moved = true;
+    set = -9;
+    hold(box);
+  }
+  let ahead = 0;
+  /** Its first step may be seen a frame before the first event tells of it, and one may leave right then. So every frame is looked at until the event comes. */
+  function even(box: HTMLElement) {
+    if (!evenTop(box)) return;
+    const next = () => {
+      if (!box.clientHeight) return; // it has gone
+      look(box);
+      ahead = requestAnimationFrame(next);
+    };
+    cancelAnimationFrame(ahead);
+    ahead = requestAnimationFrame(next);
+  }
   function onscroll(e: Event) {
     const box = e.currentTarget as HTMLElement;
     if (!box.clientHeight) return; // it has gone, and this comes late and says 0
     unclip(box);
+    cancelAnimationFrame(ahead);
     // In a smooth scroll this event tells where it was a frame ago. On a slow computer that is far from what is seen.
-    requestAnimationFrame(() => {
-      if (!box.clientHeight || Math.abs(box.scrollTop - set) <= 1) return;
-      moved = true;
-      set = -9;
-      hold(box);
-    });
+    requestAnimationFrame(() => look(box));
     onmove?.(box);
     clearTimeout(rest);
     rest = setTimeout(() => {
       rest = undefined;
       whole(box);
-      if (moved) evenTop(box);
+      if (moved) even(box);
       save();
     }, 100);
   }
@@ -99,7 +114,7 @@
       text.style.paddingBottom = "";
       keep(box);
       clearTimeout(still);
-      still = setTimeout(() => rest || !moved || evenTop(box), 150);
+      still = setTimeout(() => rest || !moved || even(box), 150);
     });
     observer.observe(text);
     return () => {

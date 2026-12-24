@@ -53,16 +53,18 @@ export function whole(box: HTMLElement) {
 export function unclip(box: HTMLElement) {
   for (const e of [box, ...find(box, "[data-column]")]) if (e.style.clipPath) e.style.clipPath = "";
 }
-/** Goes to the nearest place where no line is cut at the top, or by what stays there. Not while anything is fitted, since it would lead away from what one reads. */
+/** Goes to the nearest place where no line is cut at the top, or by what stays there. Not while anything is fitted, since it would lead away from what one reads. Says whether it goes anywhere. */
 export function evenTop(box: HTMLElement) {
-  if (!box.scrollTop) return;
+  if (!box.scrollTop) return false;
   const over = find(box, "[data-over]");
   const edge = over[0]?.getBoundingClientRect().bottom ?? box.getBoundingClientRect().top;
   const lines = linesIn(box, edge - 90, edge + 90, over);
   const whole = (y: number) => !lines.some(([top, bottom]) => top < y - 1 && bottom > y + 1);
-  if (whole(edge)) return;
-  const [to] = lines.flatMap(([top, bottom]) => [top - 4, bottom + 2]).filter(whole).sort((a, b) => Math.abs(a - edge) - Math.abs(b - edge));
+  if (whole(edge)) return false;
+  const left = (box.scrollHeight - box.clientHeight - box.scrollTop) * enlarged(box);
+  const [to] = lines.flatMap(([top, bottom]) => [top - 4, bottom + 2]).filter((y) => y - edge <= left && whole(y)).sort((a, b) => Math.abs(a - edge) - Math.abs(b - edge));
   if (to) box.scrollBy({ top: (to - edge) / enlarged(box), behavior: calm() ? "instant" : "smooth" });
+  return !!to;
 }
 /** Where to end so that no line is cut. */
 function lastLine(area: HTMLElement, edge: number, not: HTMLElement[]) {
