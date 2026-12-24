@@ -318,7 +318,8 @@ impl Core {
         Ok(Some(version))
     }
 
-    /// Updates everything that follows from a note's newest state: the row, memory, questions, search, and what to tell the page.
+    /// Updates everything that follows from a note's newest state: the row, names, memory, what to tell the page, questions and
+    /// search.
     fn stored(
         &mut self,
         note: i64,
@@ -331,51 +332,19 @@ impl Core {
         let fresh =
             (files::nanos(std::time::SystemTime::now()).saturating_sub(mark.0)).abs() < 50_000_000;
         let mtime = if fresh { -1 } else { mark.0 };
-        let new_id = id(&to.path).to_string();
-        let own = names::own(&to.path);
         let text = encoding::decode(&to.content).map(|d| d.0);
         let mut parsed = self.parse(note, &to.path, text.as_deref())?;
         if text.is_none() {
             parsed.note.problem = Problem::Binary;
         }
         let info = serde_json::to_string(&parsed.note)?;
-        let (new_key, live) = (key(&to.path), before.filter(|b| !b.gone));
         self.db
             .prepare_cached("UPDATE note SET path=?,key=?,gone=?,mtime=?,size=?,head=?,info=?,content=?,moved=NULL WHERE id=?")?
-            .execute(params![to.path, new_key, to.gone, mtime, mark.1 as i64, head, info, to.content, note])?;
+            .execute(params![to.path, key(&to.path), to.gone, mtime, mark.1 as i64, head, info, to.content, note])?;
 
-        let row = live.and_then(|b| self.files.remove(&key(&b.path)));
-        let mut was = match &row {
-            Some(row) => row.was.clone(),
-            None => self.earlier_of(note)?,
-        };
-        let moved = live.filter(|b| key(&b.path) != new_key);
-        if let Some(b) = moved {
-            self.page.moved(&key(&b.path), &new_key);
-        } else if live.is_none() && !to.gone {
-            self.page.sent.remove(&new_key);
-        }
-        if to.gone {
-            self.earlier.retain(|_, owner| *owner != note);
-            self.delta.removed.push(new_id.clone());
-            self.delta.touched.remove(&note);
-        } else {
-            if live.is_none() || moved.is_some() {
-                self.take_name(&new_key, note, &mut was)?;
-            }
-            if let Some(b) = moved {
-                self.keep_name(&b.path, note, &mut was)?;
-            }
-            if let Some(b) = live
-                && id(&b.path) != new_id
-            {
-                self.delta.renamed.push(Rename {
-                    from: id(&b.path).into(),
-                    to: new_id.clone(),
-                });
-            }
-            self.delta.touched.insert(note);
-            self.save_was(note, &was)?;
+        let live = before.filter(|b| !b.gone);
+        let was = self.named(note, to, live)?;
+        if !to.gone {
             let row = Row {
                 id: note,
                 path: to.path.clone(),
@@ -386,25 +355,75 @@ impl Core {
                 near: parsed.note.near.clone(),
                 problem: parsed.note.problem,
             };
-            self.files.insert(new_key.clone(), row);
+            self.files.insert(key(&to.path), row);
         }
-        if live.is_none() || to.gone || live.is_some_and(|b| b.path != to.path) {
-            self.fresh_names = true;
-            self.delta.names = true;
-        }
-        self.came_or_went |= live.is_none() || to.gone;
-
-        if own {
-            self.delta.touched.remove(&note);
-            self.delta.removed.retain(|x| *x != new_id);
-            self.delta.files.insert(new_id);
-            self.fresh_index |= new_key.starts_with(".minna/index");
+        self.tell_of(note, to, live);
+        if names::own(&to.path) {
             return Ok(());
         }
         self.keep_questions(note, if to.gone { vec![] } else { parsed.questions })?;
         match text {
             Some(text) if !to.gone => search::put(self, note, &parsed.note.title, &text),
             _ => search::drop_note(self, note),
+        }
+    }
+
+    /// Lets go of the name in `live` and takes the one in `to`. Gives the note's earlier names.
+    fn named(&mut self, note: i64, to: &State, live: Option<&State>) -> R<Vec<String>> {
+        let name = key(&to.path);
+        let row = live.and_then(|b| self.files.remove(&key(&b.path)));
+        let mut was = match row {
+            Some(row) => row.was,
+            None => self.earlier_of(note)?,
+        };
+        let moved = live.filter(|b| key(&b.path) != name);
+        if let Some(b) = moved {
+            self.page.moved(&key(&b.path), &name);
+        } else if live.is_none() && !to.gone {
+            self.page.sent.remove(&name);
+        }
+        if to.gone {
+            self.earlier.retain(|_, owner| *owner != note);
+            return Ok(was);
+        }
+        if live.is_none() || moved.is_some() {
+            self.take_name(&name, note, &mut was)?;
+        }
+        if let Some(b) = moved {
+            self.keep_name(&b.path, note, &mut was)?;
+        }
+        self.save_was(note, &was)?;
+        Ok(was)
+    }
+
+    /// What the page is to hear of it, and what is left to do when the transaction or the look ends.
+    fn tell_of(&mut self, note: i64, to: &State, live: Option<&State>) {
+        let new_id = id(&to.path).to_string();
+        let came_or_went = live.is_none() || to.gone;
+        if came_or_went || live.is_some_and(|b| b.path != to.path) {
+            self.fresh_names = true;
+            self.delta.names = true;
+        }
+        self.came_or_went |= came_or_went;
+        if !to.gone
+            && let Some(b) = live
+            && id(&b.path) != new_id
+        {
+            self.delta.renamed.push(Rename {
+                from: id(&b.path).into(),
+                to: new_id.clone(),
+            });
+        }
+        if names::own(&to.path) {
+            self.delta.touched.remove(&note);
+            self.delta.removed.retain(|x| *x != new_id);
+            self.delta.files.insert(new_id);
+            self.fresh_index |= key(&to.path).starts_with(".minna/index");
+        } else if to.gone {
+            self.delta.touched.remove(&note);
+            self.delta.removed.push(new_id);
+        } else {
+            self.delta.touched.insert(note);
         }
     }
 
