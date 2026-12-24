@@ -297,7 +297,7 @@ let away: ReturnType<typeof setTimeout> | undefined;
 export function say(text: string, ...actions: Message["actions"]) {
   clearTimeout(away);
   app.message = { text, actions };
-  away = setTimeout(() => (app.message = null), actions.length ? 8000 : 5000);
+  away = setTimeout(() => (app.message = null), actions.length ? 6000 : 4000);
 }
 
 const SAID: Partial<Record<CoreError["code"], string>> = {
