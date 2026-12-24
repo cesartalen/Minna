@@ -48,11 +48,11 @@ pub struct Folder {
     /// Nobody else opens the folder while this is locked.
     lock: Arc<File>,
     pub events: Arc<Events>,
-    wake: Sender<Wake>,
+    pub wake: Sender<Wake>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
-enum Wake {
+pub enum Wake {
     File(notify::Result<notify::Event>),
     Close,
     Look,
@@ -249,6 +249,9 @@ fn count(core: &Core, phase: Phase) -> Status {
     }
 }
 
+/// The longest that the first frame of the page is waited for.
+const FIRST_FRAME: Duration = Duration::from_secs(3);
+
 /// The thread.
 struct Watching {
     folder: Arc<Folder>,
@@ -259,6 +262,7 @@ struct Watching {
     plugins: bool,
     /// Still to be compared letter by letter, a few at a time, since a file can change without its size and time doing so.
     compare: Vec<String>,
+    begun: Instant,
     told: Instant,
     copied: Option<Instant>,
     /// Looks more that the first reading has taken for files that were being written.
@@ -276,6 +280,7 @@ impl Watching {
             keys: HashSet::new(),
             plugins: false,
             compare: vec![],
+            begun: Instant::now(),
             told: Instant::now(),
             copied: None,
             waited: 0,
@@ -292,16 +297,18 @@ impl Watching {
             let wait = match looked {
                 Ok(again) => {
                     faults = 0;
-                    if !ready && self.folder.status().phase == Phase::Ready {
-                        ready = true;
-                        if self.until_shown() {
-                            return;
+                    let hold = self.holds_back();
+                    if !hold {
+                        if !ready && self.folder.status().phase == Phase::Ready {
+                            ready = true;
+                            self.when_ready();
                         }
-                        self.when_ready();
+                        self.copy_now_and_then();
                     }
-                    self.copy_now_and_then();
                     match again {
                         true => Duration::from_millis(250),
+                        // `painted` wakes this thread before that.
+                        false if hold => FIRST_FRAME,
                         false if !self.compare.is_empty() => Duration::from_millis(500),
                         // Nobody tells when a file that did not answer does.
                         false if wait::is_late(&self.folder.root) => Duration::from_secs(2),
@@ -433,18 +440,9 @@ impl Watching {
         }
     }
 
-    /// What can wait leaves the computer to the page until its first frame is there. True: close.
-    fn until_shown(&mut self) -> bool {
-        let start = Instant::now();
-        while !self.folder.events.shown.load(Ordering::SeqCst)
-            && start.elapsed() < Duration::from_secs(3)
-        {
-            if self.closing() {
-                return true;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        false
+    /// What can wait leaves the computer to the page until its first frame is there. Looking cannot.
+    fn holds_back(&self) -> bool {
+        !self.folder.events.shown.load(Ordering::SeqCst) && self.begun.elapsed() < FIRST_FRAME
     }
 
     /// The first search should not have to wait for the list of words.

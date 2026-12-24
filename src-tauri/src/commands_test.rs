@@ -11,10 +11,14 @@ pub struct Page {
 
 impl Page {
     pub fn new(app: App) -> (Page, Start) {
+        let (page, start) = Page::not_shown(app);
+        page.app.painted();
+        (page, start)
+    }
+    pub fn not_shown(app: App) -> (Page, Start) {
         let app = Arc::new(app);
         let (page, heard) = channel();
         let start = app.start(page).unwrap();
-        app.events.shown.store(true, Ordering::SeqCst);
         (Page { app, heard }, start)
     }
     pub fn open(bench: &Bench) -> Page {

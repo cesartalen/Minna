@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    commands::{self, tests::Page},
+    commands::{self, App, tests::Page},
     notes::tests::Bench,
 };
 use serde_json::Value;
@@ -16,6 +16,20 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
         assert!(Instant::now() < end, "never: {what}");
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// While the page is being drawn only what can wait has to.
+#[test]
+fn a_change_is_seen_before_the_first_frame() {
+    let bench = Bench::new("frame");
+    bench.write("a.md", "one");
+    let page = Page::open(&bench);
+    page.app.stop();
+    let (page, _) = Page::not_shown(App::new(bench.data(), false));
+    bench.write("a.md", "two");
+    let start = Instant::now();
+    page.until("changed", |v| v["notes"][0]["title"] == "two");
+    assert!(start.elapsed() < FIRST_FRAME, "{:?}", start.elapsed());
 }
 
 /// Only for the test below, which starts it.

@@ -5,7 +5,7 @@ use crate::{
     store::{self, Core},
     types::*,
     wait,
-    watch::{Folder, Reader, lock},
+    watch::{Folder, Reader, Wake, lock},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -187,6 +187,14 @@ impl App {
             *ready = Some((seq, edit::notes(&folder.reader().db)?));
         }
         Ok(())
+    }
+
+    /// What waited for the first frame can begin.
+    fn painted(&self) {
+        self.events.shown.store(true, Ordering::SeqCst);
+        if let Some(folder) = &*lock(&self.now) {
+            let _ = folder.wake.send(Wake::Look);
+        }
     }
 
     fn start(self: &Arc<App>, page: Channel<Event>) -> R<Start> {
@@ -383,8 +391,8 @@ pub fn started(app: Now) -> R<()> {
 /// The page's first frame is ready, so the window never flashes white.
 #[tauri::command(async)]
 pub fn painted(app: Now, window: WebviewWindow) {
-    app.events.shown.store(true, Ordering::SeqCst);
     crate::show(&window);
+    app.painted();
 }
 
 #[tauri::command(async)]
