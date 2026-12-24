@@ -11,13 +11,13 @@ test("has everything prototype 32 shows", async () => {
   assert.equal(notes.filter((n) => n.kind === "news").length, 6);
   assert.equal(notes.filter((n) => n.kind === "day").length, 15);
   assert.equal(notes.filter((n) => n.span).length, 3);
-  assert.deepEqual(parts.list.map((p) => `${p.id} ${p.form}`), ["news newspaper", "italian phrasebook", "diary year", "house list", "rest list"]);
+  assert.deepEqual(parts.list.map((p) => `${p.id} ${p.form}`), ["news newspaper", "italian phrasebook", "diary year", "house list", "rest list", "lisbon year"]);
   const questions = await demo.questions();
   assert.equal(questions.filter((q) => q.kind === "pair").length, 20);
   assert.equal(questions.filter((q) => q.kind === "asked").length, 14);
   assert.equal((await demo.index()).list.length, 66);
   const { list } = await demo.changes(0, "outside");
-  assert.deepEqual(list.map((c) => c.kind), ["edited", "edited", "removed", "moved"]);
+  assert.deepEqual(list.map((c) => c.kind), ["edited", "new", "edited", "removed"]);
   for (const c of list) for (const p of c.pieces) assert.equal((await one(c.note)).text.slice(...p.at), p.after);
 });
 
@@ -58,17 +58,17 @@ test("undoes each kind of change, both ways", async () => {
   const undone = await demo.undo(list.map((c) => c.id));
   assert.equal(undone.refused.length, 0);
   assert.doesNotMatch((await one(note)).text, /Burro/);
-  assert.match((await one("inbox/Butter")).text, /Burro/);
+  assert.match((await one("inbox/Burro")).text, /Burro/);
   assert.equal(await one("People and places/Books people recommended"), null);
   await demo.undo(undone.done.map((d) => d.by));
   assert.equal((await one(note)).text, before);
-  assert.equal(await one("inbox/Butter"), null);
+  assert.equal(await one("inbox/Burro"), null);
   assert.ok(await one("People and places/Books people recommended"));
   assert.ok((await demo.changes(0, "outside")).list.every((c) => !c.undone));
 });
 
 test("refuses to undo what has been touched since", async () => {
-  const { refused, done } = await demo.undo(["4"]); // the boiler, written in above
+  const { refused, done } = await demo.undo(["2"]); // the boiler, written in above
   assert.deepEqual([done.length, refused[0].why], [0, "touched"]);
 });
 

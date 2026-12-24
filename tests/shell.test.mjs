@@ -318,10 +318,10 @@ test("the first start: a folder, what is in it, and then the notes", async () =>
   await start({}, "?first");
   await page.getByRole("heading", { name: "Where should your notes live?" }).waitFor();
   await button("Choose a folder").click();
-  await page.getByText("44 notes found.").waitFor();
+  await page.getByText("45 notes found.").waitFor();
   await button("Use this folder").click();
   await page.getByRole("navigation", { name: "Pages and parts" }).waitFor();
-  assert.equal(await page.evaluate(() => minna.notes.all.length), 44);
+  assert.equal(await page.evaluate(() => minna.notes.all.length), 45);
 });
 
 test("calm words when the folder is away, while reading, and for what was not saved", async () => {

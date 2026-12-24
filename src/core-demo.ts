@@ -1,5 +1,5 @@
 import type { Change, Core, CoreError, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
-import json from "./demo.json";
+import json from "../tests/demo.json"; // what the Rust core makes of tests/folder.txt
 
 /**
  * The core in memory, with example notes, for an ordinary browser. It never reads Markdown: after a write only the text,
@@ -29,7 +29,7 @@ interface World extends Demo {
 }
 
 const demo_ = json as unknown as Demo;
-// The example folder has no drawings yet, so notes get theirs here: [file, what it shows].
+// The example folder has one drawing, so other notes get theirs here: [file, what it shows].
 const drawings = import.meta.glob<string>("./drawings/*.svg", { eager: true, query: "?raw", import: "default" });
 const drawn: Record<string, [link: string, text: string]> = {
   "Tidal turbine": ["tides", "A month of tides. The highest come when the Sun and Moon line up."],
@@ -40,9 +40,13 @@ const drawn: Record<string, [link: string, text: string]> = {
   "Lisbon adds early ferries": ["river", "The first boat leaves before six."],
   "A week in Lisbon": ["river", "First light over the water."],
 };
+const svg = (link: string) => {
+  const file = drawings[`./${link.replace("../", "")}`];
+  return file ? `data:image/svg+xml,${encodeURIComponent(file)}` : null;
+};
 for (const n of demo_.notes) {
   const found = Object.entries(drawn).find(([title]) => n.title.startsWith(title))?.[1];
-  if (!found) continue;
+  if (!found || n.picture) continue;
   n.picture = { link: `drawings/${found[0]}.svg`, text: found[1] };
   // Also in the text, under the title, and what is said about places further down follows.
   const text = demo_.texts[n.id]!;
@@ -110,6 +114,8 @@ function written(note: Note, text: string): Note {
   return placed({ ...note, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !heading, start, date, words: all.split(/\s+/).length });
 }
 
+/** Until the page is loaded again. */
+const pasted: Record<string, string> = {};
 const world = begin();
 let seq = 1;
 let count = Math.max(...world.changes.map((c) => Number(c.id)));
@@ -299,7 +305,16 @@ export const demo: Core = {
   },
 
   read: async (ids) => ids.map((id) => world.files[id] ?? (noteOf(id) ? { id, head: noteOf(id)!.head, text: world.texts[id]! } : null)),
-  pictures: async (of) => of.map(({ link }) => (drawings[`./${link}`] ? `data:image/svg+xml,${encodeURIComponent(drawings[`./${link}`]!)}` : null)),
+  pictures: async (of) => of.map(({ link }) => pasted[link] ?? svg(link)),
+  async savePicture(note, bytes) {
+    if (!noteOf(note)) fail("missing", note);
+    if (bytes.length > 10 << 20) fail("big", "a picture may be 10 MB");
+    const text = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
+    const kind = /^\x89PNG/.test(text) ? "png" : /^\xff\xd8\xff/.test(text) ? "jpeg" : /^GIF8/.test(text) ? "gif" : /^RIFF[^]{4}WEBP/.test(text) ? "webp" : fail("name", "not a png, jpg, gif or webp");
+    const link = `pictures/${new Date().toLocaleDateString("sv-SE")}-${Object.keys(pasted).length + 1}.${kind === "jpeg" ? "jpg" : kind}`;
+    pasted[link] = `data:image/${kind};base64,${btoa(text)}`;
+    return link;
+  },
   questions: async () => world.questions,
   index: async () => ({ list: world.index, bad: [] }),
   gather: async (about) => about.map(gather),
