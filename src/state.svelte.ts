@@ -107,21 +107,29 @@ const keepSoon = () => (timer ??= setTimeout(keep, 200));
 /** Until somebody has arranged something, the first day's page is made anew when other parts are found, and is not kept. */
 let untouched: Arrangement | undefined;
 export function follow(parts: Part[]) {
-  if (app.arrangement !== untouched) return;
-  kept.arrangement = app.arrangement = untouched = first(parts);
+  if (app.arrangement === untouched) kept.arrangement = app.arrangement = untouched = first(shown(parts));
+}
+/** The parts on that page. Those a person has seen there stay in their places, and what is new comes after them. */
+function shown(parts: Part[]) {
+  const had = ((app.remembered.first ?? []) as string[]).flatMap((id) => parts.find((p) => p.id === id) ?? []);
+  const rest = had.filter((p) => p.folders.includes("*"));
+  const some = [...had.filter((p) => !rest.includes(p)), ...parts.filter((p) => !had.includes(p)).slice(0, 5 - had.length), ...rest];
+  const ids = some.map((p) => p.id);
+  if (`${ids}` !== `${app.remembered.first}`) remember("first", ids);
+  return some;
 }
 
 export async function open(parts: Part[]) {
   const saved = (await core.settings("app")) as unknown as Partial<Saved>;
-  const start = first(parts);
+  app.remembered = saved.remembered ?? {};
+  const start = first(saved.arrangement ? parts : shown(parts));
   app.arrangement = { ...start, ...saved.arrangement, look: { ...look, ...saved.arrangement?.look } };
   if (!saved.arrangement) untouched = app.arrangement;
-  app.remembered = saved.remembered ?? {};
   app.steps = saved.steps ?? [];
   app.undone = saved.undone ?? [];
   app.opened = app.page;
-  const { arrangement, remembered, steps, undone } = app;
-  kept = { arrangement, remembered, steps, undone };
+  const { arrangement, steps, undone } = app;
+  kept = { arrangement, remembered: saved.remembered, steps, undone };
   ready = true;
   addEventListener("pagehide", () => timer && keep());
 }
