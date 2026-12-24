@@ -736,6 +736,26 @@ fn five_thousand_notes_within_the_budget() {
         time("e a s t", &mut words, &mut v);
     }
     report("the most common words", &mut v, &mut every);
+    let mut v = vec![];
+    for i in 0..100 {
+        let word = &known[r.below(known.len())];
+        time(
+            ["july", "2026", "14 october", "last week", "decem"][i % 5],
+            &mut words,
+            &mut v,
+        );
+        time(&format!("{word} in july"), &mut words, &mut v);
+        time(&format!("{} in 2026", common[i % 8]), &mut words, &mut v);
+        time(
+            &format!("what did I write about the {word}"),
+            &mut words,
+            &mut v,
+        );
+        time(&format!("vad skrev jag om {word}"), &mut words, &mut v);
+    }
+    report("times and sentences", &mut v, &mut every);
+    v.sort_by(f64::total_cmp);
+    assert!(v[v.len() * 95 / 100] < 50.0);
     every.sort_by(f64::total_cmp);
     let p95 = every[every.len() * 95 / 100];
     println!("all: p95 {p95:.1} ms");
