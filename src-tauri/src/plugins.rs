@@ -5,6 +5,7 @@ use crate::{
     names,
     store::clock,
     types::{Code, PluginInfo, R, fail},
+    wait,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -67,6 +68,13 @@ struct About {
 
 /// The files of one plugin, or in plain words why it cannot be used.
 fn read(root: &Path, id: &str) -> Result<(About, Files), String> {
+    let (top, name) = (root.to_path_buf(), id.to_string());
+    let place = root.join(".minna").join("plugins").join(id);
+    let read = wait::timed(&place, move |_| Ok(read_now(&top, &name)));
+    read.unwrap_or_else(|e| Err(format!("The files cannot be read: {e}.")))
+}
+
+fn read_now(root: &Path, id: &str) -> Result<(About, Files), String> {
     let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
     if id.is_empty() || id.len() > 60 || !id.chars().all(good) {
         return Err("The folder's name may only have small letters, digits and \"-\".".into());

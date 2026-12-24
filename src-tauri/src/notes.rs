@@ -1,19 +1,20 @@
 //! Notes and their versions: recording, saving, recovery. What the page asks for is in `edit.rs`, what others do in `look.rs`.
 
 use crate::{
-    files::{self, OnDisk},
+    encoding,
+    files::{self, OnDisk, is_there},
     format,
     names::{self, Names, id, key},
-    repair, search,
+    search,
     store::{self, Core, Row},
     types::{By, Changed, Code, Note, Problem, Question, R, Rename, Stale, fail},
+    wait::{self, Work},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     collections::{BTreeSet, HashMap},
     fs, io,
-    path::{Path, PathBuf},
-    time::Duration,
+    path::Path,
 };
 
 /// A run of outside changes, and a sitting of saves, end after 10 minutes of quiet.
@@ -102,51 +103,10 @@ pub struct Delta {
     pub stale: Stale,
 }
 
-/// Which note a text belongs to when no file has its path.
-#[derive(Clone, Copy)]
-enum Whose {
-    /// A new one, even if a note with this name was here before and is gone.
-    New,
-    Note(i64),
-    /// After a crash only the path is known.
-    AsPath,
-}
-
-/// One text on its way to the disk: a row in `unsaved`.
-struct Pending {
-    row: i64,
-    path: String,
-    base: Option<Vec<u8>>,
-    content: Vec<u8>,
-    whose: Whose,
-    author: Author,
-    part_of: Option<i64>,
-    undoes: Option<i64>,
-}
-
-/// What a stop in the middle of a save has left in `.minna/tmp`.
-struct Left {
-    new: PathBuf,
-    old: PathBuf,
-    /// Holds `size` and `path`.
-    about: PathBuf,
-    path: String,
-    /// Of the new text. If the file is shorter, it was not written to its end.
-    size: usize,
-    /// By this database, which knows what to do.
-    mine: bool,
-    /// By this one, or one that was here before it.
-    ours: bool,
-    over: bool,
-}
-
-/// Longer than a save can take. Only asked about what another computer has left.
-const SAVING: Duration = Duration::from_secs(10);
-
 /// Time and size of the file a version came from.
-type Mark = (i64, u64);
+pub type Mark = (i64, u64);
 /// "Look at the file again next time."
-const UNSURE: Mark = (-1, 0);
+pub const UNSURE: Mark = (-1, 0);
 
 impl Core {
     // ---- what is known
@@ -186,14 +146,14 @@ impl Core {
     /// Is the folder there, and still ours? An unplugged drive, or another folder in its place, must not look like
     /// "everything was removed".
     pub fn here(&self) -> R<()> {
-        match store::read_id(&self.root) {
+        match store::read_id(&self.root)? {
             Some(id) if id == self.folder_id => return Ok(()),
             Some(_) => return Err(fail(Code::Folder, "another folder is in its place")),
             None => {}
         }
-        let some = |row: &Row| names::full(&self.root, &row.path).exists();
-        let known = self.files.values().filter(|r| !names::own(&r.path));
-        if !self.root.is_dir() || (self.files.len() > 1 && !known.take(200).any(some)) {
+        let listing = files::list(&self.root)?;
+        let ours = |path: &str| !names::own(path) && self.files.contains_key(&key(path));
+        if self.files.len() > 1 && !listing.files.iter().any(|e| ours(&e.path)) {
             return Err(fail(Code::Folder, "the folder is away"));
         }
         // Somebody removed `.minna`, but the notes are there.
@@ -375,7 +335,7 @@ impl Core {
         let mtime = if fresh { -1 } else { mark.0 };
         let new_id = id(&to.path).to_string();
         let own = names::own(&to.path);
-        let text = files::decode(&to.content).map(|d| d.0);
+        let text = encoding::decode(&to.content).map(|d| d.0);
         let mut parsed = self.parse(note, &to.path, text.as_deref())?;
         if text.is_none() {
             parsed.note.problem = Problem::Binary;
@@ -467,7 +427,7 @@ impl Core {
     /// A note that is listed but not read: its name is all there is. No version, since no text was met or changed.
     pub(crate) fn mark_problem(&mut self, note: i64, problem: Problem, mark: Mark) -> R<()> {
         let (state, head) = self.state(note)?;
-        let text = files::decode(&state.content).map(|d| d.0);
+        let text = encoding::decode(&state.content).map(|d| d.0);
         let mut parsed = self.parse(note, &state.path, text.as_deref())?;
         parsed.note.problem = problem;
         self.db
@@ -765,19 +725,28 @@ impl Core {
 
     fn put_away(&mut self, note: i64, live: &State, put: Put) -> R<Outcome> {
         let full = names::inside(&self.root, &live.path)?;
-        // What somebody writes just now must not go to the bin with it.
-        let still = files::patiently(|| files::still(&full, &live.content, false))?;
-        if still.is_none() {
-            self.look_at(&live.path)?;
-            return Ok(Outcome::Conflict);
-        }
         // If the program stops before it is recorded, it was still the person who did it.
         store::set(&self.db, "core", "removing", Some(&live.path))?;
-        let result = discard(&full);
-        drop(still);
-        if let Err(e) = result {
+        let content = live.content.clone();
+        let result = wait::work(&full.clone(), move |go| {
+            // What somebody writes just now must not go to the bin with it.
+            let still = files::patiently(|| files::still(&full, &content, false))?;
+            if still.is_some() {
+                go.on()?;
+                discard(&full)?;
+            }
+            Ok(still.is_some())
+        });
+        let Work::Done(result) = result else {
+            // If it goes in the end, a look finds out.
+            return Err(wait::late().into());
+        };
+        if !matches!(result, Ok(true)) {
             store::set(&self.db, "core", "removing", None)?;
-            return Err(e);
+        }
+        if !result? {
+            self.look_at(&live.path)?;
+            return Ok(Outcome::Conflict);
         }
         self.step(7, &live.path)?;
         let to = State {
@@ -798,7 +767,7 @@ impl Core {
 
     /// A new note, or one that was gone.
     fn bring(&mut self, put: Put) -> R<Outcome> {
-        let path = self.real_path(&put.to.path)?;
+        let path = real_path(&self.root, &put.to.path)?;
         self.look_at(&path)?;
         if self.files.contains_key(&key(&path)) {
             return Ok(Outcome::Taken);
@@ -816,7 +785,7 @@ impl Core {
         {
             return self.respell(live, put);
         }
-        let path = self.real_path(&put.to.path)?;
+        let path = real_path(&self.root, &put.to.path)?;
         if path == live.path {
             return Ok(Outcome::Done(put.base));
         }
@@ -824,7 +793,7 @@ impl Core {
         let to = names::inside(&self.root, &path)?;
         if key(&path) != key(&live.path) {
             self.look_at(&path)?;
-            if self.files.contains_key(&key(&path)) || to.exists() {
+            if self.files.contains_key(&key(&path)) || is_there(&to) {
                 return Ok(Outcome::Taken);
             }
         }
@@ -832,7 +801,10 @@ impl Core {
             self.look_at(&live.path)?;
             return Ok(Outcome::Conflict);
         };
-        files::patiently(|| files::move_new(&from, &to))?;
+        wait::timed(&from.clone(), move |go| {
+            go.on()?;
+            files::patiently(|| files::move_new(&from, &to))
+        })?;
         let to = State {
             path,
             ..live.clone()
@@ -850,13 +822,17 @@ impl Core {
             return Ok(Outcome::Conflict);
         }
         let parts: Vec<&str> = put.to.path.split('/').collect();
-        let mut at = self.root.clone();
-        for (new, old) in parts.iter().zip(live.path.split('/')) {
-            if *new != old {
-                files::patiently(|| fs::rename(at.join(old), at.join(new)))?;
+        let (mut at, was, to) = (self.root.clone(), live.path.clone(), put.to.path.clone());
+        let at = wait::timed(&from, move |go| {
+            go.on()?;
+            for (new, old) in to.split('/').zip(was.split('/')) {
+                if new != old {
+                    files::patiently(|| fs::rename(at.join(old), at.join(new)))?;
+                }
+                at.push(new);
             }
-            at.push(new);
-        }
+            Ok(at)
+        })?;
         let new = |path: &str| {
             let mut same = true;
             let mut all: Vec<&str> = path.split('/').collect();
@@ -900,430 +876,25 @@ impl Core {
             Ok(Outcome::Done(head))
         })
     }
-
-    /// The path with its folder made, and written as the disk writes it: "the HOUSE/x" when "The house" is there.
-    pub(crate) fn real_path(&self, path: &str) -> R<String> {
-        let full = names::inside(&self.root, path)?;
-        let (Some(parent), Some(name)) = (full.parent(), path.rsplit('/').next()) else {
-            return Err(fail(Code::Name, format!("no name: {path:?}")));
-        };
-        fs::create_dir_all(parent)?;
-        let parent = fs::canonicalize(parent)?;
-        let folder = parent
-            .strip_prefix(&self.root)
-            .map_err(|_| fail(Code::Name, "leads out of the folder"))?;
-        let mut parts: Vec<_> = folder
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        parts.push(name.into());
-        Ok(parts.join("/"))
-    }
-
-    // ---- saving, see "Saving" in arch-core
-
-    /// Tests stop here, or let another program act.
-    #[cfg(test)]
-    fn step(&mut self, step: u8, path: &str) -> R<()> {
-        self.test.step(step, &self.root, path)
-    }
-    #[cfg(not(test))]
-    fn step(&mut self, _: u8, _: &str) -> R<()> {
-        Ok(())
-    }
-
-    fn save(&mut self, path: String, base: Option<Vec<u8>>, put: Put) -> R<Outcome> {
-        // A rename's references or an undo, not what the page sent: that may be kept for the same note, and stays.
-        let ours = put.part_of.is_some() || put.undoes.is_some();
-        let row = match ours {
-            true => self.keep(&path, base.as_deref(), &put.to.content, false)?,
-            false => self.hold(&path, base.as_deref(), &put.to.content, false)?,
-        };
-        self.step(1, &path)?;
-        let result = self.finish(Pending {
-            row,
-            path,
-            base,
-            content: put.to.content.clone(),
-            whose: put.note.map_or(Whose::New, Whose::Note),
-            author: put.author,
-            part_of: put.part_of,
-            undoes: put.undoes,
-        });
-        let failed = match &result {
-            Ok(Outcome::Done(_)) => false,
-            Ok(_) => true,
-            // With an old file set aside, the row is what recovers it.
-            Err(e) => e.code != Code::Inside && !there(&self.tmp(row, "old")),
-        };
-        if ours && failed {
-            // Nothing the person has written, so nothing to offer them.
-            self.db.execute("DELETE FROM unsaved WHERE id=?", [row])?;
-        }
-        result
-    }
-
-    /// Keeps a text in the database until it is safe on the disk. The page has it too, so the next one for this note replaces it;
-    /// but texts from before the page was started stay until the person has said what to do.
-    pub(crate) fn hold(
-        &mut self,
-        path: &str,
-        base: Option<&[u8]>,
-        content: &[u8],
-        stuck: bool,
-    ) -> R<i64> {
-        let at = self.now();
-        // A new note has sent nothing before, even if one with its name has.
-        let mine = base.and_then(|_| self.told.get(&key(path)).copied());
-        let changed = match mine {
-            Some(row) => self
-                .db
-                .prepare_cached(
-                    "UPDATE unsaved SET path=?,base=?,content=?,at=?,stuck=? WHERE id=?",
-                )?
-                .execute(params![path, base, content, at, stuck, row])?,
-            None => 0,
-        };
-        if let (Some(row), 1) = (mine, changed) {
-            return Ok(row);
-        }
-        let row = self.keep(path, base, content, stuck)?;
-        if base.is_some() {
-            self.told.insert(key(path), row);
-        }
-        Ok(row)
-    }
-
-    fn keep(&self, path: &str, base: Option<&[u8]>, content: &[u8], stuck: bool) -> R<i64> {
-        self.db
-            .prepare_cached("INSERT INTO unsaved(path,base,content,at,stuck) VALUES(?,?,?,?,?)")?
-            .execute(params![path, base, content, self.now(), stuck])?;
-        Ok(self.db.last_insert_rowid())
-    }
-
-    /// `row`: in `unsaved`, or 0, which none of them has. What a stop leaves there is then removed at the next start.
-    pub(crate) fn tmp(&self, row: i64, kind: &str) -> PathBuf {
-        let token = self.tokens.last().map_or("", |t| t);
-        self.tmp_of(token, row, kind)
-    }
-
-    fn tmp_of(&self, token: &str, row: i64, kind: &str) -> PathBuf {
-        let tmp = self.root.join(".minna").join("tmp");
-        tmp.join(format!("{token}-{row}.{kind}.tmp"))
-    }
-
-    fn finish(&mut self, p: Pending) -> R<Outcome> {
-        let to = names::inside(&self.root, &p.path)?;
-        let (new, old) = (self.tmp(p.row, "new"), self.tmp(p.row, "old"));
-        // Enough to put things right without the database.
-        let about = format!("{}\n{}", p.content.len(), p.path);
-        fs::write(self.tmp(p.row, "path"), about)?;
-        #[cfg(test)]
-        {
-            fs::write(&new, &p.content[..p.content.len() / 2])?;
-            self.step(2, &p.path)?;
-        }
-        let mark = files::write_flushed(&new, &p.content)?;
-        self.step(3, &p.path)?;
-        let swapped = match &p.base {
-            Some(base) => files::patiently(|| {
-                let between = || {
-                    self.step(4, &p.path)
-                        .map_err(|_| io::Error::other("stopped"))
-                };
-                files::swap(&to, &new, &old, base, between)
-            })?,
-            None => match files::patiently(|| files::move_new(&new, &to)) {
-                Err(_) if there(&to) => false,
-                moved => moved.map(|_| true)?,
-            },
-        };
-        if !swapped {
-            let outcome = self.stuck(&p);
-            // The old one held `base`, which is in the history, and the new one is in `unsaved`.
-            self.clear(p.row);
-            return outcome;
-        }
-        self.step(5, &p.path)?;
-        let version = self.commit(&p, mark)?;
-        self.step(6, &p.path)?;
-        self.clear(p.row);
-        Ok(Outcome::Done(version))
-    }
-
-    fn clear(&self, row: i64) {
-        // The path last: without it nobody knows what the others are.
-        for kind in ["new", "old", "path"] {
-            let _ = fs::remove_file(self.tmp(row, kind));
-        }
-    }
-
-    /// The text is on the disk. Records it.
-    fn commit(&mut self, p: &Pending, mark: Mark) -> R<i64> {
-        self.within(|c| {
-            let mut note = c.files.get(&key(&p.path)).map(|r| r.id);
-            if note.is_none() {
-                note = match p.whose {
-                    Whose::New => None,
-                    Whose::Note(note) => Some(note),
-                    Whose::AsPath => c.gone(&p.path)?,
-                };
-            }
-            let to = State {
-                path: p.path.clone(),
-                gone: false,
-                content: p.content.clone(),
-            };
-            let put = Put {
-                note,
-                base: 0,
-                to: &to,
-                author: p.author,
-                part_of: p.part_of,
-                undoes: p.undoes,
-            };
-            let version = c.record(put, mark)?;
-            if p.part_of.is_some() || p.undoes.is_some() {
-                c.db.execute("DELETE FROM unsaved WHERE id=?", [p.row])?;
-            } else {
-                c.saved(&p.path, p.row, &p.content)?;
-            }
-            Ok(version)
-        })
-    }
-
-    /// The text is safe: it and what the page sent before it for this note need not be kept.
-    pub(crate) fn saved(&mut self, path: &str, row: i64, content: &[u8]) -> R<()> {
-        let mine = self.told.remove(&key(path)).unwrap_or(row);
-        self.db
-            .prepare_cached("DELETE FROM unsaved WHERE id IN (?1,?2) OR (content=?3 AND (path=?4 OR base IS NULL))")?
-            .execute(params![row, mine, content, path])?;
-        Ok(())
-    }
-
-    /// Somebody else has written there. Theirs stays, and the person's text is kept to be offered.
-    fn stuck(&mut self, p: &Pending) -> R<Outcome> {
-        self.db
-            .prepare_cached("UPDATE unsaved SET stuck=1 WHERE id=?")?
-            .execute([p.row])?;
-        self.look_at(&p.path)?;
-        Ok(Outcome::Conflict)
-    }
-
-    /// After a stop in the middle of a save. Before the first look at the folder.
-    pub fn recover(&mut self) -> R<()> {
-        self.here()?;
-        self.put_back()?;
-        if let Some(path) = store::get(&self.db, "core", "removing")? {
-            store::set(&self.db, "core", "removing", None)?;
-            let row = self.files.get(&key(&path)).cloned();
-            if let Some(row) = row
-                && !there(&names::inside(&self.root, &path)?)
-            {
-                self.within(|c| c.record_gone(&row, Author::User))?;
-            }
-        }
-        for left in self.left()? {
-            match self.bring_left(left) {
-                Err(e) if e.code != Code::Inside => {}
-                other => other?,
-            }
-        }
-        // The newest first: if there are several for one note, that is the one the person wrote last.
-        let mut all = vec![];
-        {
-            let mut query = self.db.prepare(
-                "SELECT id,path,base,content FROM unsaved WHERE stuck=0 ORDER BY id DESC",
-            )?;
-            let mut rows = query.query([])?;
-            while let Some(row) = rows.next()? {
-                all.push(Pending {
-                    row: row.get(0)?,
-                    path: row.get(1)?,
-                    base: row.get(2)?,
-                    content: row.get(3)?,
-                    whose: Whose::AsPath,
-                    author: Author::User,
-                    part_of: None,
-                    undoes: None,
-                });
-            }
-        }
-        for p in all {
-            match self.recover_one(p) {
-                // The text stays in `unsaved`, is offered to the person, and is tried again next time.
-                Err(e) if e.code != Code::Inside => {}
-                other => other?,
-            }
-        }
-        self.tidy()
-    }
-
-    fn recover_one(&mut self, p: Pending) -> R<()> {
-        let to = names::inside(&self.root, &p.path)?;
-        let old = self.tmp(p.row, "old");
-        let bytes = |path| R::Ok(read(path)?.map(|d| d.bytes));
-        let disk = bytes(&to)?;
-        if let Some(replaced) = bytes(&old)? {
-            if disk.is_none() {
-                // Somebody holds it. See `put_back`.
-                return Ok(());
-            }
-            self.take_text(&p.path, replaced)?;
-            files::patiently(|| fs::remove_file(&old))?;
-        }
-        if disk.as_ref() == Some(&p.content) {
-            self.commit(&p, UNSURE)?;
-        } else if disk == p.base {
-            if let Some(base) = &p.base {
-                // A new database has not seen it yet.
-                self.take_text(&p.path, base.clone())?;
-            }
-            self.finish(p)?;
-        } else {
-            self.stuck(&p)?;
-        }
-        Ok(())
-    }
-
-    /// The saves that somebody was stopped in the middle of, except our own that were completed.
-    fn left(&self) -> R<Vec<Left>> {
-        let mut all = vec![];
-        let mut waits = self.db.prepare_cached("SELECT 1 FROM unsaved WHERE id=?")?;
-        let tmp = fs::read_dir(self.root.join(".minna").join("tmp"));
-        for entry in tmp.into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let name = name
-                .strip_suffix(".path.tmp")
-                .and_then(|n| n.rsplit_once('-'));
-            let Some((token, Ok(row))) = name.map(|(token, row)| (token, row.parse())) else {
-                continue;
-            };
-            let about = fs::read_to_string(entry.path()).unwrap_or_default();
-            let Some((Ok(size), path)) = about.split_once('\n').map(|(s, p)| (s.parse(), p)) else {
-                continue;
-            };
-            let mine = self.tokens.last().is_some_and(|t| t == token);
-            if names::inside(&self.root, path).is_err() || (mine && !waits.exists([row])?) {
-                continue;
-            }
-            let at = entry.metadata().and_then(|m| m.modified());
-            let ours = self.tokens.iter().any(|t| t == token);
-            all.push(Left {
-                new: self.tmp_of(token, row, "new"),
-                old: self.tmp_of(token, row, "old"),
-                about: entry.path(),
-                path: path.into(),
-                size,
-                mine,
-                ours,
-                // Another Minna on another computer may be in the middle of it.
-                over: ours || at.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > SAVING)),
-            });
-        }
-        Ok(all)
-    }
-
-    /// Gives notes their files back that lost them between the two moves of a swap. False: not yet, somebody holds one.
-    pub fn put_back(&self) -> R<bool> {
-        let mut all = true;
-        for left in self.left()? {
-            let to = names::inside(&self.root, &left.path)?;
-            if there(&to) || !there(&left.old) {
-                continue;
-            }
-            all &= left.over
-                && to.parent().is_some_and(|p| fs::create_dir_all(p).is_ok())
-                && files::move_new(&left.old, &to).is_ok();
-        }
-        Ok(all)
-    }
-
-    /// What a save had reached when the database that knew of it was lost: what it replaced, and what the person had typed.
-    fn bring_left(&mut self, left: Left) -> R<()> {
-        if left.mine || !(left.ours || !self.indexed) {
-            return Ok(());
-        }
-        let disk = read(&names::inside(&self.root, &left.path)?)?.map(|d| d.bytes);
-        if let Some(old) = read(&left.old)? {
-            if disk.is_none() {
-                return Ok(());
-            }
-            self.take_text(&left.path, old.bytes)?;
-        }
-        if let Some(new) = read(&left.new)?
-            && new.bytes.len() == left.size
-            && disk.as_ref() != Some(&new.bytes)
-        {
-            self.db.execute(
-                "INSERT INTO unsaved(path,base,content,at,stuck)
-                 SELECT ?1,iif(?2,x'',NULL),?3,?4,1 WHERE NOT EXISTS (SELECT 1 FROM unsaved WHERE path=?1 AND content=?3)",
-                params![left.path, disk.is_some(), new.bytes, self.now()],
-            )?;
-        }
-        if left.ours {
-            for file in [&left.new, &left.old, &left.about] {
-                let _ = fs::remove_file(file);
-            }
-        }
-        Ok(())
-    }
-
-    /// Records a text that was there before the one that is there now.
-    fn take_text(&mut self, path: &str, content: Vec<u8>) -> R<()> {
-        let note = self.files.get(&key(path)).map(|r| r.id);
-        let note = match note {
-            Some(note) if self.state(note)?.0.content == content => return Ok(()),
-            Some(note) => Some(note),
-            None => self.gone(path)?,
-        };
-        let to = State {
-            path: path.into(),
-            gone: false,
-            content,
-        };
-        let put = Put::new(note, 0, &to, self.author());
-        self.within(|c| c.record(put, UNSURE))?;
-        Ok(())
-    }
-
-    /// Removes the temporary files of this database that no kept text needs. Everything in them is in the history by now.
-    fn tidy(&self) -> R<()> {
-        let mut query = self.db.prepare("SELECT 1 FROM unsaved WHERE id=?")?;
-        let mine = self.tokens.last().map_or("", |t| t);
-        for entry in fs::read_dir(self.root.join(".minna").join("tmp"))?.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let rest = name.strip_prefix(mine).and_then(|n| n.strip_prefix('-'));
-            let row = rest.and_then(|n| n.split('.').next()?.parse::<i64>().ok());
-            if let Some(row) = row
-                && !query.exists([row])?
-            {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
-        Ok(())
-    }
 }
 
-impl Core {
-    /// The texts that wait for the person, also as files beside the database. They are nowhere else, and it may be damaged.
-    pub fn write_down_kept(&mut self) -> R<()> {
-        let mut query = self
-            .db
-            .prepare_cached("SELECT id,at,length(content) FROM unsaved ORDER BY id")?;
-        let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        let now: Vec<(i64, i64, i64)> = rows.collect::<Result<_, _>>()?;
-        if self.written_down.as_ref() == Some(&now) {
-            return Ok(());
-        }
-        repair::write_down(&self.dir, &self.db)?;
-        self.written_down = Some(now);
-        Ok(())
-    }
-}
-
-fn there(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
+/// The path with its folder made, and written as the disk writes it: "the HOUSE/x" when "The house" is there.
+pub(crate) fn real_path(root: &Path, path: &str) -> R<String> {
+    let full = names::inside(root, path)?;
+    let (Some(parent), Some(name)) = (full.parent(), path.rsplit('/').next()) else {
+        return Err(fail(Code::Name, format!("no name: {path:?}")));
+    };
+    fs::create_dir_all(parent)?;
+    let parent = fs::canonicalize(parent)?;
+    let folder = parent
+        .strip_prefix(root)
+        .map_err(|_| fail(Code::Name, "leads out of the folder"))?;
+    let mut parts: Vec<_> = folder
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    parts.push(name.into());
+    Ok(parts.join("/"))
 }
 
 /// None: no such file. Errors are for files that are there but cannot be read just now.
@@ -1337,16 +908,16 @@ pub(crate) fn read(path: &Path) -> io::Result<Option<OnDisk>> {
 
 /// To the bin. Where there is none (a network drive, a very long path) the file is just removed: the history has its text.
 #[cfg(not(test))]
-fn discard(path: &Path) -> R<()> {
-    if files::bin(path).is_err() && there(path) {
+fn discard(path: &Path) -> io::Result<()> {
+    if files::bin(path).is_err() && is_there(path) {
         files::patiently(|| fs::remove_file(path))?;
     }
     Ok(())
 }
 /// Tests remove thousands of files. Only the one in `files.rs` that is about the bin uses it.
 #[cfg(test)]
-fn discard(path: &Path) -> R<()> {
-    Ok(files::patiently(|| fs::remove_file(path))?)
+fn discard(path: &Path) -> io::Result<()> {
+    files::patiently(|| fs::remove_file(path))
 }
 
 // ---- for the reading side

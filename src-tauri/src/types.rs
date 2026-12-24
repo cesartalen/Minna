@@ -69,6 +69,7 @@ impl From<std::io::Error> for CoreError {
         let code = match (error.raw_os_error(), error.kind()) {
             // Sharing and lock violations: another program holds the file.
             (Some(32 | 33), _) if cfg!(windows) => Code::Busy,
+            (_, TimedOut) => Code::Busy,
             (_, PermissionDenied | ReadOnlyFilesystem) => Code::Readonly,
             (_, StorageFull | QuotaExceeded) => Code::Full,
             (_, NotFound) => Code::Missing,

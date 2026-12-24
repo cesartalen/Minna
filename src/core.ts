@@ -166,7 +166,8 @@ export interface Start {
   unsaved: Unsaved[];
   /** Start without plugins from the folder. failed: `started` was never called last time. asked: --safe or the key. */
   safe: "" | "failed" | "asked";
-  /** The database was damaged. backup: yesterday's copy is in use. empty: history and logs begin again. The old file is kept. */
+  /** backup: the database was damaged, and yesterday's copy is in use. empty: history and logs begin again, because it was damaged
+   *  or because the last history from this path has too little in common with the folder. What was there is kept. */
   repaired: "" | "backup" | "empty";
 }
 export interface Parts { head: number; list: Part[]; /** Lines that could not be understood, from 1. */ bad: number[] }
