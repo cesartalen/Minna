@@ -95,22 +95,18 @@ export class Writing {
   async leave(field: Field) {
     if (field.arriving()) await this.rest();
     this.fields.delete(field);
-<<<<<<< HEAD
-    await this.save();
+    await this.done();
     this.close();
   }
   close() {
     if (!this.fields.size && !this.dirty && this.id && gap?.w !== this && open.get(this.id) === this) open.delete(this.id);
-=======
-    await this.done();
-    if (!this.fields.size && !this.dirty && this.id && open.get(this.id) === this) open.delete(this.id);
->>>>>>> feat/app
   }
 
   /** The person has stopped writing here, so what comes next is another step. */
   async done() {
     await this.save();
-    this.#change = "";
+    // Another sheet may have gone on with it.
+    if (gap?.w !== this && ![...this.fields].some((f) => f.editing())) this.#change = "";
   }
 
   /** Something was typed in `from`. */
@@ -342,7 +338,7 @@ export function between(id: NoteId) {
   const now = (gap = { w, page: app.page, keys: "" });
   setTimeout(() => {
     if (gap === now) gap = undefined;
-    w.close();
+    if (!w.fields.size) void w.done().then(() => w.close());
   }, 4000);
 }
 /** The hand is in the text again. Gives what was typed before that. */
