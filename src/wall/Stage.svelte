@@ -722,6 +722,7 @@
   .side.bottom.right { left: auto; top: auto; width: 20px; height: 20px; }
   .corner { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; color: var(--blue); cursor: nwse-resize; touch-action: none; }
   .corner::after, .side.bottom.right::after { content: ""; position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; opacity: .55; }
+  :global([data-leaf]:has([data-panel]) > [data-side]) { color: #fff; }
   .guide { position: absolute; left: 0; top: 0; z-index: 9001; background: var(--blue); pointer-events: none; }
 
   @media (pointer: coarse) {
@@ -734,7 +735,7 @@
 
   .near { position: absolute; bottom: 16px; z-index: 3; display: flex; align-items: center; padding: 3px; border-radius: 7px; background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 8px 24px -10px #0a142850; }
   .near i { width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
-  .percent { min-width: 52px; padding: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .percent { min-width: 52px; padding: 0; font-weight: 600; }
   .near .tool[aria-pressed="true"] { background: var(--blue); color: var(--bg); }
   .chip { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; padding: 7px 14px 8px; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: 14px; font-weight: 600; white-space: nowrap; box-shadow: 0 14px 30px -6px #0a142860; }
 
