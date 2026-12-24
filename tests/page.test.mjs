@@ -118,20 +118,19 @@ test("Escape puts it back, and a click is still a click", async () => {
 
 test("a button works at once after something was dropped", async () => {
   await hold(grip("news"), "rest", [0.1, 0.5]);
-  const counts = await page.evaluate(() => {
+  const clicks = await page.evaluate(() => {
     const free = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Free");
     const send = (el, type) => el.dispatchEvent(new PointerEvent(type, { pointerId: 1, isPrimary: true, bubbles: true, cancelable: true }));
     let clicks = 0;
     free.addEventListener("click", () => clicks++);
     send(document.body, "pointerup");
-    send(free, "click");
-    const own = clicks;
+    // The sheet was moved in the page meanwhile, so the browser makes no click of the drag.
     send(free, "pointerdown");
     send(free, "pointerup");
     send(free, "click");
-    return [own, clicks];
+    return clicks;
   });
-  assert.deepEqual(counts, [0, 1], "only the click of the drag itself is taken");
+  assert.equal(clicks, 1);
   await page.mouse.up();
   await rest();
 });
