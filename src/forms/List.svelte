@@ -91,7 +91,7 @@
 
 <style>
   .rows .row { padding-block: calc(6px + var(--air, 0px)) calc(7px + var(--air, 0px)); }
-  .rows b { font-size: 17px; overflow-wrap: normal; }
+  .rows b { -webkit-line-clamp: 2; line-clamp: 2; font-size: 17px; overflow-wrap: normal; }
   @container (max-width: 224px) { .rows .row { grid-template-columns: minmax(0, 1fr); } }
   .both { height: 100%; }
   .reads { display: grid; grid-template-columns: var(--half) minmax(0, 1fr); }
@@ -99,6 +99,8 @@
   .list { margin: 0 -12px; padding-bottom: 24px; }
   h2 { font-size: 14px; font-weight: 600; color: var(--sub); padding: 14px 12px 4px; }
   b, span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
+  /* What it is about, and then how it begins. */
+  span:has(+ .more:global(:not([hidden]))) { color: var(--ink); }
   .more { margin-top: 4px; -webkit-line-clamp: none; line-clamp: none; }
   /* Only where there is room, which is measured. */
   .more:global([hidden]) { display: none; }
