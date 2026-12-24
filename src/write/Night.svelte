@@ -114,9 +114,9 @@
           <div class="head">
             <h2>{c.title}</h2>
             {#if note}<button class="btn alt" data-note={note.id} onclick={() => run("open", note.id)}>Open note</button>{/if}
-            <button class="btn" disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>
+            <button class="btn alt" disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>
+            <p class="quiet" role="status">{off ? back(c) : c.why || { new: "A new note.", edited: "Changed.", moved: "Moved.", removed: "Removed." }[c.kind]}</p>
           </div>
-          <p class="quiet" role="status">{off ? back(c) : c.why || { new: "A new note.", edited: "Changed.", moved: "Moved.", removed: "Removed." }[c.kind]}</p>
           {#if problem}
             <div class="refused">
               <p><b>This could not be undone.</b> {WHY[problem.why]}</p>
@@ -134,7 +134,7 @@
           {:else if c.kind === "removed"}
             {#await removed(c) then text}{@render sides(text, "", ["Before", "After"], false, off)}{/await}
           {:else}
-            {@render sides(c.kind === "moved" ? `Your words, ${place(c.from!)}.` : "", note ? note.gist || said(note.start) : "", ["Before", `After, ${now(c.note)}`], false, off)}
+            {@render sides(c.kind === "moved" ? `Your words, ${place(c.from!)}.` : "", note ? note.gist || said(note.start) || note.title : off ? c.title : "", ["Before", `After, ${now(c.note)}`], false, off)}
           {/if}
         </section>
       {/each}
@@ -144,7 +144,7 @@
 </div>
 
 <style>
-  .scroll { height: 100%; overflow-y: auto; container-type: inline-size; }
+  .scroll { zoom: var(--tz); height: 100%; overflow-y: auto; container-type: inline-size; }
   .night { max-width: calc(820px + 2 * var(--p)); margin: 0 auto; padding: 0 var(--p) 28px; }
   header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; padding-top: 28px; }
   h1 { font-size: 36px; line-height: 42px; font-weight: 680; letter-spacing: -.03em; font-stretch: var(--wide); }
@@ -153,6 +153,7 @@
   section { border-top: 1px solid var(--line); margin-top: 24px; padding: 20px 0 6px; }
   .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   h2 { flex: 1 1 200px; font-size: 20px; line-height: 26px; font-weight: 650; letter-spacing: -.02em; overflow-wrap: anywhere; }
+  .head p { flex-basis: 100%; }
   .btn { height: 34px; padding: 0 14px; font-size: 14px; }
   .btn:disabled { opacity: .5; }
   .sides { display: grid; grid-template-columns: 2fr 3fr; gap: 16px 28px; margin-top: 12px; font-size: 17px; line-height: 26px; }
@@ -169,5 +170,6 @@
   @container (max-width: 600px) {
     .sides { grid-template-columns: 1fr; }
     .head h2 { flex-basis: 100%; }
+    .head .btn { order: 1; }
   }
 </style>
