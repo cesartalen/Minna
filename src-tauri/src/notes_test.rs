@@ -1,8 +1,12 @@
 use super::*;
 use crate::{encoding, wait};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicU32, Ordering},
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
 };
 
 /// Things only tests set.
@@ -1106,10 +1110,7 @@ fn a_process_that_saves() {
 /// `KILL_ROUNDS` for more of them.
 #[test]
 fn a_killed_process_loses_nothing() {
-    use std::{
-        process, thread,
-        time::{Duration, Instant},
-    };
+    use std::{process, thread, time::Instant};
     let rounds = std::env::var("KILL_ROUNDS").map_or(6, |r| r.parse().unwrap());
     let bench = Bench::new("killed");
     bench.write("n.md", "base end");
