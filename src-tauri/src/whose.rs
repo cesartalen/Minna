@@ -66,7 +66,7 @@ fn choose_for(data: &Path, root: &Path, mine: Option<String>) -> R<Choice> {
     if let Some(id) = &mine
         && !taken
         && begun(&dir(id))
-        && (last.contains(id) || holds(&dir(id), root)?.is_none_or(|h| h.half || h.known == 0))
+        && (last.contains(id) || is_of(&dir(id), root)?)
     {
         return Ok(Choice::of(id.clone()));
     }
@@ -148,6 +148,11 @@ struct Holds {
     half: bool,
     /// The folder has at least one note, also of those that are gone.
     any: bool,
+}
+
+/// Is this the folder of that history, going by its notes?
+pub fn is_of(dir: &Path, root: &Path) -> R<bool> {
+    Ok(holds(dir, root)?.is_none_or(|h| h.half || h.known == 0))
 }
 
 /// How much of a history is in this folder: files with the same path and size. None if it cannot be read.

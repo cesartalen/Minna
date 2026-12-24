@@ -18,7 +18,7 @@ use serde::Deserialize;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -367,12 +367,25 @@ pub fn read_id(root: &Path) -> R<Option<String>> {
 }
 
 /// `seen`: the id it had when this one was chosen. Error `folder` if another has taken its place since.
-fn give_id(root: &Path, id: &str, seen: Option<&String>) -> R<()> {
+pub fn give_id(root: &Path, id: &str, seen: Option<&String>) -> R<()> {
+    let file = id_file(root);
+    // Asked first: one that has come when it is read is another folder's.
+    let there = files::is_there(&file);
     match read_id(root)? {
         Some(now) if now == id => Ok(()),
-        now if now.as_ref() == seen => Ok(fs::write(id_file(root), id)?),
+        now if now.as_ref() == seen && there => Ok(fs::write(file, id)?),
+        now if now.as_ref() == seen => first_id(&file, id),
         _ => Err(fail(Code::Folder, "another folder is in its place")),
     }
+}
+
+/// Never over another, which may have come a moment ago.
+fn first_id(file: &Path, id: &str) -> R<()> {
+    let mut new = fs::File::create_new(file).map_err(|e| match e.kind() {
+        ErrorKind::AlreadyExists => fail(Code::Folder, "another folder is in its place"),
+        _ => e.into(),
+    })?;
+    Ok(new.write_all(id.as_bytes())?)
 }
 
 pub fn new_id() -> String {
@@ -583,6 +596,10 @@ mod tests {
         fs::create_dir_all(other.join(".minna")).unwrap();
         let theirs = new_id();
         fs::write(id_file(&other), &theirs).unwrap();
+        // It came after the look.
+        let late = first_id(&id_file(&other), &new_id());
+        assert_eq!(late.unwrap_err().code, Code::Folder);
+        assert_eq!(read_id(&other).unwrap().as_ref(), Some(&theirs));
         // Chosen for a folder without an id, and for one that had its own.
         for mine in [None, Some(new_id())] {
             fs::create_dir_all(root.join(".minna")).unwrap();

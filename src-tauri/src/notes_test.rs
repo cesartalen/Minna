@@ -925,6 +925,36 @@ fn without_its_minna_a_folder_keeps_its_history_or_the_person_is_told() {
 
 /// Used here and on another computer, which puts back the id from before the copy was made.
 #[test]
+fn a_stranger_with_one_name_in_common_is_not_ours() {
+    let bench = Bench::new("one-name");
+    for i in 0..10 {
+        bench.write(&format!("{i}.md"), format!("mine {i}"));
+    }
+    let mut core = bench.ready();
+    let known = core.files.len();
+    let away = bench.base.join("away");
+    fs::rename(bench.root(), &away).unwrap();
+    for name in ["1.md", "x.md", "y.md"] {
+        bench.write(name, "theirs");
+    }
+    assert_eq!(core.here().unwrap_err().code, Code::Folder);
+    assert_eq!(core.look_now().unwrap_err().code, Code::Folder);
+    assert!(!bench.root().join(".minna").exists());
+    assert_eq!(core.files.len(), known);
+
+    // But ours without its `.minna` is, also when a few of its notes are gone.
+    fs::rename(bench.root(), bench.base.join("theirs")).unwrap();
+    fs::rename(&away, bench.root()).unwrap();
+    fs::rename(bench.root().join(".minna"), bench.base.join("minna")).unwrap();
+    for i in 0..4 {
+        fs::remove_file(bench.root().join(format!("{i}.md"))).unwrap();
+    }
+    core.here().unwrap();
+    let id = store::read_id(&core.root).unwrap();
+    assert_eq!(id.as_ref(), Some(&core.folder_id));
+}
+
+#[test]
 fn an_id_without_a_history_here_is_told() {
     use crate::types::Repaired;
     let bench = Bench::new("unknown-id");
