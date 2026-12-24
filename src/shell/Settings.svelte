@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { arrows } from "../arrows.ts";
+  import { core } from "../core.ts";
   import { notes } from "../notes.svelte.ts";
   import { undoing } from "../page/open.svelte.ts";
   import { allow, deny, plugins, refresh } from "../plugins.svelte.ts";
@@ -68,7 +69,8 @@
   <Folder />
 
   <h2>Plugins</h2>
-  <p>Plugins change what Minna shows and does. They lie in the folder .minna/plugins beside your notes.</p>
+  <p>Plugins change what Minna shows and does.</p>
+  <button class="btn alt" onclick={() => core.showFolder("plugins").catch(trouble)}>Open the plugin folder</button>
   {#if plugins.safe}<p class="box">Plugins from your folder are off this time. They are back the next time Minna starts.</p>{/if}
   <ul>
     {#each plugins.list as p (p.id)}
@@ -84,7 +86,7 @@
         </div>
         {#if asking?.id === p.id}{#key asking}
           <div class="box" role="group" aria-label="Turn on {p.name}?">
-            {#if asking.again}<p role="alert"><b>The files of {p.name} were changed while you were being asked.</b> So this is a new question, about the new files.</p>{/if}
+            {#if asking.again}<p role="alert"><b>The files of {p.name} were changed while you were being asked.</b> This is about the new files.</p>{/if}
             <p>{p.name} will be able to read all your notes, change them, and send them to others. Minna cannot check what it does. Turn it on only if you trust whoever made it.</p>
             <button class="btn" disabled={!!busy} onclick={(e) => yes(e, p)}>I trust it, turn it on</button>
             <button class="btn alt" onclick={() => { asking = null; void back(p.id); }} {@attach (el) => el.focus()}>Not now</button>
@@ -96,7 +98,7 @@
 
   {#if choices.length}
     <h2>Which one to use</h2>
-    <p>More than one offers the same thing. Without a choice it is the one turned on last.</p>
+    <p>More than one offers the same thing.</p>
     {#each choices as c (c.key)}
       <div class="choice">
         <b id="use-{c.key}">{c.title}</b>
@@ -108,13 +110,8 @@
   {/if}
 
   <h2>Start over</h2>
-  <p>Pages, looks and choices go back to how they were on the first day. Your notes and parts stay as they are.</p>
+  <p>Pages, looks and choices are as on the first day. Your notes and parts stay.</p>
   <button class="btn alt" onclick={over}>Start over</button>
-
-  <footer>
-    <button class="btn" onclick={() => (app.dialog = null)}>Done</button>
-    <button class="btn alt" onclick={() => (app.dialog = "help")}>How this works</button>
-  </footer>
 </article>
 
 <style>
@@ -125,13 +122,12 @@
   h2 + p + .btn { margin-top: 12px; }
   ul { margin-top: 10px; border-top: 1px solid var(--line); }
   li { border-bottom: 1px solid var(--line); padding: 10px 0; }
-  li > div:first-child { display: flex; align-items: center; gap: 12px; min-height: 36px; }
+  li > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 36px; }
   li span { flex: 1; }
   li b, .choice b { font-weight: 620; }
   .btn { height: 36px; padding: 0 14px; }
   .box { margin-top: 10px; padding: 14px 16px; border-radius: 6px; background: var(--soft); }
   .box p { margin-bottom: 12px; }
   .choice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 10px; }
-  footer { display: flex; gap: 8px; margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--line); }
   @media (max-width: 760px) { .btn { height: 44px; } }
 </style>

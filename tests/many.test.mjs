@@ -52,7 +52,7 @@ test("5,000 notes", { timeout: 600_000 }, async (t) => {
     await app.page.keyboard.press("Escape");
 
     const turns = [];
-    for (const page of ["folder 1", "folder 2", "Today", "folder 3", "Every word", "Today", "folder 4", "Five questions", "Today"])
+    for (const page of ["folder 1", "folder 2", "Today", "folder 3", "Index", "Today", "folder 4", "Five questions", "Today"])
       turns.push(await time(press(page), `[...document.querySelectorAll("aside [aria-current=page]")].some((b) => b.innerText.trim() === "${page}") && document.querySelector("main [data-leaf]")`));
     t.diagnostic(`to another page: median ${middle(turns)} ms, worst ${Math.max(...turns)} ms`);
     assert.ok(middle(search) < 1000, `search ${search}`);

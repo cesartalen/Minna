@@ -47,7 +47,7 @@
     {#each list("look") as l (l.id)}
       {const v = $derived(with_(l))}
       <button aria-pressed={chosen(l)} style:background={paint(l, "--bg") ?? (dark(l) ? "#15191f" : "#fff")} style:color={paint(l, "--ink") ?? (dark(l) ? "#edf0f4" : "#0c1117")} onclick={() => run("look", l.id)}>
-        <i style:background={paint(l, "--panel") ?? `oklch(${dark(l) ? 0.38 : 0.41} ${v.ink ? 0 : dark(l) ? 0.12 : 0.165} ${v.hue})`}></i><b class={v.face}>{l.title}</b>
+        <i style:background={paint(l, "--panel") ?? `oklch(${dark(l) ? 0.44 : 0.41} ${v.ink ? 0 : dark(l) ? 0.125 : 0.165} ${v.hue})`}></i><b class={v.face}>{l.title}</b>
       </button>
     {/each}
   </div>
@@ -61,11 +61,10 @@
   {@render few("Size of text", "size", [[0, "Small"], [1, "Normal"], [2, "Large"], [3, "Larger"]])}
   {@render few("Room around things", "dense", [[0, "Close"], [1, "Normal"], [2, "Airy"]])}
   {#if !shell.phone}<div class="last">{@render check("Show the left column", app.arrangement.column, () => run("column"))}</div>{/if}
-  <p class="quiet">Pages and parts are renamed and moved in the column itself.</p>
 </aside>
 
 <style>
-  aside { width: 296px; padding: 0 20px 24px; overflow: auto; background: var(--bg); border-left: 1px solid var(--line); }
+  aside { zoom: var(--tz); width: 296px; padding: 0 20px 24px; overflow: auto; background: var(--bg); border-left: 1px solid var(--line); }
   header { display: flex; align-items: center; justify-content: space-between; height: 60px; margin-right: -8px; }
   h2 { font-size: 19px; font-weight: 720; letter-spacing: -.03em; }
   h3 { margin: 20px 0 8px; font-size: 14px; font-weight: 600; }
@@ -87,11 +86,10 @@
   .check[aria-checked="true"] i { background: var(--blue); }
   .check[aria-checked="true"] i::after { translate: 14px; }
   .last { margin-top: 14px; }
-  p { margin-top: 10px; font-size: 14px; line-height: 20px; }
   /* From 1280 the page makes room. Below that there is none to give, so the panel lies over it. */
-  @media (max-width: 1279px) { aside { position: fixed; z-index: 20; inset: 60px 0 0 auto; box-shadow: -22px 0 44px -30px #0a142850; } }
+  @media (max-width: 1279px) { aside { position: fixed; z-index: 20; inset: calc(60px / var(--tz)) 0 0 auto; box-shadow: -22px 0 44px -30px #0a142850; } }
   @media (max-width: 760px) {
-    aside { z-index: 25; inset: auto 0 0; width: auto; height: 62dvh; border: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -20px 60px #0a142830; animation: up .22s var(--ease); }
+    aside { z-index: 25; inset: auto 0 0; width: auto; height: calc(62dvh / var(--tz)); border: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -20px 60px #0a142830; animation: up .22s var(--ease); }
     .seg button { height: 38px; }
     .check { padding: 11px 0; }
   }

@@ -14,7 +14,7 @@ export interface World {
   titles: { plain: string; note: Note }[];
   look: LookValues;
   looks: { id: string; title: string }[];
-  /** Forms that need no part: "night" is "Last night". */
+  /** Forms that need no part: "night" is "What changed". */
   asides: { id: string; title: string }[];
   /** How much room the page has. */
   size: [w: number, h: number];
@@ -134,7 +134,8 @@ function meant(words: string, w: World, topics = true): Thing | null {
   if (!had && VAGUE.test(t)) return null;
   const part = had ?? w.parts.find((p) => t.length > 2 && plain(p.title).startsWith(t));
   if (part) return { name: part.title, sheet: { part: part.id } };
-  const aside = w.asides.find((a) => t.length > 3 && fold(a.title).startsWith(t));
+  const was = { "last night": "night", "every word": "index" }[t]; // their first names
+  const aside = w.asides.find((a) => a.id === was || (t.length > 3 && fold(a.title).startsWith(t)));
   if (aside) return { name: aside.title, sheet: { form: aside.id } };
   const note = (w.titles.find((x) => x.plain === t) ?? w.titles.find((x) => t.length > 3 && x.note.kind === "note" && x.plain.startsWith(t)))?.note;
   if (note) return { name: note.title, sheet: { form: "note", note: note.id } };
@@ -257,7 +258,10 @@ function opening(words: string, w: World): Wish {
 /** In this order: the first that has an answer is what was meant. `own` gives words as they were written, with their capitals. */
 const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wish | null][] = [
   [/^(undo|redo)(?: that| it)?$/, ([, what]) => ({ say: `${cap(what!)} the last change`, run: [what!] })],
-  [/^(?:open |show |go to )?(?:the |my )?(settings|help)$/, ([, what]) => ({ say: `Open ${cap(what!)}`, run: [what!] })],
+  [/^(?:undo |show |see )?what .*agent (?:did|do|(?:has )?done|changed)$|^(?:open |show |go to )?(?:last night|what(?: has)? changed)$/, () => ({ say: "See what the agent did, and undo any of it", go: "form:night" })],
+  [/^(?:make|turn) (?:this|it|that) (?:into )?a (?:question|card)$/, () => ({ say: "Write it on one line in a note, with two colons between: “il conto :: the bill”. Then it is a question." })],
+  [/^(?:open |show |go to )?(?:the |my )?(settings|help)$|^(?:use|choose|open|change) (?:an?other |a different |an? |the |my )?(?:notes )?folder$|^(?:(?:turn|switch) (?:on|off) )?(?:a |the |my )?plugins?$/,
+    ([, what = "settings"]) => ({ say: `Open ${cap(what)}`, run: [what] })],
   [/^(?:(?:change|open|show) )?(?:the |my )?(?:look|colou?rs|fonts?)$|^(?:open )?make it (?:mine|yours)$/, () => ({ say: "Open Make it yours", run: ["yours"] })],
   [/^(?:close|hide) (?:this|it)$|^(?:go )?back$/, () => ({ say: "Go one step back", run: ["back"] })],
   [/^(?:make |create |start |add |give me )?(?:a |an )?(?:new|empty)(?: empty)? page$/, () => ({ say: "Make a new page. It starts empty", page: emptyPage() })],
@@ -270,11 +274,12 @@ const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wi
     return hue === undefined ? null : { say: `Use ${a ?? b} as the colour`, edit: (draft) => void Object.assign(draft.look, { hue, ink: false }) };
   }],
   [/^(hide|show) (?:the )?(?:left )?(?:column|sidebar)$/, ([, how]) => ({ say: `${cap(how!)} the left column`, edit: (draft) => void (draft.column = how === "show") })],
-  [/^(?:use|try|give me) (?:the )?(\w+)$/, ([, name], w) => {
-    const look = w.looks.find((l) => fold(l.title) === name);
-    return look ? { say: `Use the look ${look.title}`, run: ["look", look.id] } : null;
+  [/^(?:use|try|give me) (?:the )?(\w+)$|^(?:use )?(?:the )?(?:look (\w+)|(\w+) look)$/, ([, name, a, b], w) => {
+    const look = w.looks.find((l) => fold(l.title) === (name ?? a ?? b));
+    if (look) return { say: `Use the look ${look.title}`, run: ["look", look.id] };
+    return name ? null : { say: `There is no look called “${a ?? b}”. There are ${w.looks.map((l) => l.title).join(", ")}.` };
   }],
-  [/^(?:practi[sc]e|quiz me|test me|five questions)(?: (?:on |in |my )?(.+))?$/, ([, what], w) => {
+  [/^(?:practi[sc]e|quiz me|test me|(?:five |my |ask me )?questions)(?: (?:on |in |my )?(.+))?$/, ([, what], w) => {
     if (!w.asides.some((a) => a.id === "quiz")) return null;
     const thing = what ? meant(what, w, false) : null;
     if (what && !thing) return unknown(what, w);
@@ -288,10 +293,6 @@ const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wi
     const more = (a ?? b) !== "smaller";
     return notch("size", 3, more, w, `Make the text ${more ? "larger" : "smaller"}, everywhere`, `The text is already as ${more ? "large" : "small"} as it gets.`);
   }],
-  [/^(?:use )?(?:the )?(?:look (\w+)|(\w+) look)$/, ([, a, b], w) => {
-    const look = w.looks.find((l) => fold(l.title) === (a ?? b));
-    return look ? { say: `Use the look ${look.title}`, run: ["look", look.id] } : { say: `There is no look called “${a ?? b}”. There are ${w.looks.map((l) => l.title).join(", ")}.` };
-  }],
   [/^(?:make (?:it|this) )?(?:a |as a )?(tidy|free|wall)(?: up| page)?$/, ([, how], w) => {
     const layout = how === "tidy" ? "tidy" : "free";
     if (w.page.layout === layout) return { say: `${w.name} is ${layout} already.` };
@@ -301,7 +302,7 @@ const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wi
     const { page, parts } = newPage(own(words!), w);
     return { say: `Make a page called ${page.name}${parts ? `, and a part called ${page.name} in the column` : page.root ? "" : ". It starts empty"}`, page, parts };
   }],
-  [/^(?:(?:make|create|start|add|give me) )?(?:a |an )?(?:new )?part (?:for|about|called|named|with|on) (.{2,})$/, ([, words], w, own) => {
+  [/^(?:(?:make|create|start|add|give me) )?(?:a |an )?(?:(?:new )?part (?:for|about|called|named|with|on)|new part) (.{2,})$/, ([, words], w, own) => {
     const had = named(words!, w.parts);
     if (had) return { say: `You have ${had.title} already`, button: "Go there", go: `part:${had.id}` };
     const part = newPart(own(words!), w);

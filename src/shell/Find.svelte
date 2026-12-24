@@ -4,15 +4,15 @@
   import { notes, questions } from "../notes.svelte.ts";
   import Map from "../page/Map.svelte";
   import { run } from "../registry.svelte.ts";
-  import { app, remember, trouble } from "../state.svelte.ts";
+  import { app, trouble } from "../state.svelte.ts";
   import type { Hit, Note, Range } from "../types.ts";
   import { marked } from "../ui.ts";
   import { finder } from "./finder.svelte.ts";
   import { grant, makePart, put, shell, toPage, visit, world } from "./shell.svelte.ts";
-  import { acts, cap, fold, named, size, wish, type Wish } from "./wishes.ts";
+  import { acts, cap, named, wish, type Wish } from "./wishes.ts";
 
-  // What was written is there again after a reload, or when the column has been away.
-  shell.words = String(app.remembered.find ?? "");
+  // What was written is there again after a reload, but not the next time Minna starts.
+  shell.words = sessionStorage.find ?? "";
   shell.finding = !!shell.words;
 
   let field: HTMLInputElement;
@@ -22,17 +22,12 @@
   const asked = $derived(words ? wish(words, world()) : null);
   const hits = $derived(answer?.hits.slice(0, asked ? 4 : 40) ?? []);
   const had = $derived(named(words, notes.parts));
-  const about = $derived(hits.length && !asked && !had ? notes.gather(fold(words)) : undefined);
   /** Enter came before the answer: what it stands for is done when the answer is here. */
   let eager = $state("");
   /** The wish that Enter does. */
   const ready = $derived(asked && !asked.mild && acts(asked) ? asked : null);
 
-  $effect(() => {
-    const now = shell.words;
-    const timer = setTimeout(() => (app.remembered.find ?? "") !== now && remember("find", now || null), 200);
-    return () => clearTimeout(timer);
-  });
+  $effect(() => void (sessionStorage.find = shell.words));
   // The page answers while you search, as it does when something is chosen.
   $effect(() => {
     const found = shell.finding && !asked && words.length > 2 && answer?.words === words ? answer.hits.slice(0, 8).map((h) => h.note) : [];
@@ -138,8 +133,7 @@
     {#if words && search.failed === words}<p class="via">The search did not work this time. Change the words to try again.</p>{/if}
     {#if hits.length && !asked}
       <div class="keep">
-        {#if had}<button class="tool" data-drag="part:{had.id}" onclick={() => visit(`part:${had.id}`)}>Open {had.title}</button>
-        {:else if about && size(about) > 1}<button class="tool" onclick={() => { void makePart(words); shell.leave(); }}>Keep “{cap(words)}” as a part</button>{/if}
+        {#if had}<button class="tool" data-drag="part:{had.id}" onclick={() => visit(`part:${had.id}`)}>Open {had.title}</button>{/if}
         <button class="tool" data-drag="find:{words}" onclick={() => { put(`find:${words}`); shell.leave(); }}>Keep this search here</button>
       </div>
     {/if}

@@ -55,6 +55,7 @@ test("Ctrl F finds too, also from a text, and the help says so", async () => {
   await page.keyboard.press("Control+f");
   assert.equal(await page.evaluate(() => getSelection().toString()), "boiler");
   await page.evaluate(() => (minna.app.dialog = "help"));
+  await page.getByText("Keys", { exact: true }).click();
   await page.locator("dt", { hasText: "/ or Ctrl F" }).waitFor();
 });
 
@@ -94,7 +95,9 @@ test("finding: why it matches, the page answers, nothing typed is lost", async (
 test("what was searched for is what is kept, as a part and as a sheet", async () => {
   await start();
   await say("boiler");
-  await button("Keep “Boiler” as a part").click();
+  await button("Keep as a part").waitFor();
+  await button("Keep as a part").click();
+  await page.locator("#found").waitFor({ state: "detached" });
   await until(() => minna.app.page.startsWith("part:"));
   const [title, all] = await page.evaluate(() => { const part = minna.notes.part(minna.app.page.slice(5)); return [part.title, minna.notes.of(part.id).length === minna.notes.all.length]; });
   assert.deepEqual([title, all], ["Boiler", false]);
@@ -254,7 +257,7 @@ test("looks: the panel makes room, a look and a colour, one step each", async ()
   await slider.press("ArrowRight");
   assert.equal(await page.evaluate(() => { dispatchEvent(new Event("pagehide")); return JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => localStorage[k].includes('"settings"')))).settings.app.arrangement.look.hue; }), 101, "kept at once");
   await page.keyboard.press("Escape"); // the keyboard goes to the page
-  assert.equal(await width(), before);
+  assert.equal(await width(), before - Math.round(228 * 0.17), "the column has the larger text too");
   await until(() => minna.app.arrangement.look.hue === 101 && document.activeElement.matches(".place"));
   await page.keyboard.press("Control+z");
   await until(() => minna.app.arrangement.look.hue === 100);
@@ -579,6 +582,170 @@ test("a message can be used while a dialog is open, and the dialog has a name", 
   await page.getByRole("dialog", { name: "Settings" }).waitFor();
   await button("Do").click();
   assert.equal(await page.evaluate(() => window.done), true);
+});
+
+test("a search is there after a reload, but not the next time Minna starts", async () => {
+  await start();
+  await say("boiler");
+  await page.locator("#found .row").first().waitFor();
+  await page.waitForTimeout(400);
+  const next = await context.newPage(); // a window of its own, as a new start is
+  await next.goto(app.url);
+  await next.getByRole("list", { name: "Pages" }).waitFor({ timeout: 10_000 });
+});
+
+test("text of any size: the frame follows, and nothing is cut or outside the window", async () => {
+  await start();
+  const height = (name) => page.getByText(name, { exact: true }).last().evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().height; });
+  const all = async () => {
+    const got = [await height("Index")];
+    await button("More for this page").click();
+    got.push(await height("Make a copy of this page"));
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => minna.run("settings"));
+    got.push(await height("Your notes"));
+    await page.keyboard.press("Escape");
+    return got;
+  };
+  const size = (n) => page.evaluate((n) => minna.change("", (d) => { d.look.size = n; }), n);
+  const before = await all();
+  await size(3);
+  for (const [i, now] of (await all()).entries()) assert.ok(now > before[i] * 1.1 && now < before[i] * 1.25, `${i}: ${before[i]} and ${now}`);
+  for (const [width, height] of [[1024, 700], [768, 700], [390, 844], [360, 480]]) {
+    await page.setViewportSize({ width, height });
+    const within = async (what) => {
+      await page.waitForTimeout(300);
+      const out = await page.evaluate(() => [...document.querySelectorAll("main > .bar button, main > .bar input, .menu, .menu .mi, dialog, dialog button, .message")].filter((e) => e.checkVisibility()).flatMap((e) => {
+        const r = e.getBoundingClientRect();
+        return r.left < -1 || r.right > innerWidth + 1 || (e.matches(".menu, dialog, .message") && (r.top < -1 || r.bottom > innerHeight + 1)) ? [e.ariaLabel ?? e.innerText ?? e.className] : [];
+      }));
+      assert.deepEqual(out, [], `${what} at ${width}`);
+    };
+    await within("the bar");
+    for (const name of ["Add to this page", "More for this page"]) {
+      await button(name).click();
+      await within(name);
+      await page.keyboard.press("Escape");
+    }
+    for (const id of ["settings", "help"]) {
+      await page.evaluate((id) => minna.run(id), id);
+      await within(id);
+      assert.ok(await page.locator("dialog").evaluate((e) => [...e.querySelectorAll("li")].every((li) => li.scrollWidth <= li.clientWidth) && e.scrollWidth <= e.clientWidth), `a row is wider than the others in ${id} at ${width}`);
+      await page.keyboard.press("Escape");
+    }
+  }
+});
+
+test("what is new since one last looked, and how much waits, is told in the column", async () => {
+  await start();
+  const sign = (id) => page.locator(`.foot [data-drag="form:${id}"] small`);
+  assert.equal(await sign("night").innerText(), "new");
+  assert.equal(await sign("index").count(), 0);
+  await button("What changed").click();
+  await sign("night").waitFor({ state: "detached" });
+  await page.waitForTimeout(400);
+  await page.reload();
+  await button("What changed").waitFor();
+  await until(() => minna.changes.all.length);
+  assert.equal(await sign("night").count(), 0);
+  await page.evaluate(() => minna.add("form", { ...minna.get("form", "quiz"), waits: () => 12 }, "test"));
+  await until(() => document.querySelector('.foot [data-drag="form:quiz"] small')?.innerText === "12");
+});
+
+test("Settings and Help close with a cross, and the keys are a second step", async () => {
+  for (const options of [{}, PHONE]) {
+    await start(options);
+    for (const id of ["settings", "help"]) {
+      await page.evaluate((id) => minna.run(id), id);
+      await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("dialog").waitFor({ state: "detached" });
+    }
+    if (options === PHONE) return;
+    await page.evaluate(() => minna.run("help"));
+    assert.equal(await page.locator("dt").first().isVisible(), false);
+    await page.getByText("Keys", { exact: true }).click();
+    assert.equal(await page.locator("dt").first().isVisible(), true);
+    await context.close();
+  }
+});
+
+test("a message lies over the field for writing, or where it covers least, and its Undo can be pressed", async () => {
+  await start();
+  for (const [width, size, pick] of [[1440, 1, false], [1440, 3, false], [1024, 1, false], [768, 1, false], [1440, 1, true], [1024, 1, true]]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.evaluate(([size, pick]) => {
+      minna.change("", (d) => { d.look.size = size; });
+      minna.app.pick = pick ? { label: "Boiler", word: "boiler", notes: minna.notes.all.slice(0, 5).map((n) => n.id) } : null;
+      minna.say("Boiler service is in The house now.", { title: "Undo", run: () => { window.undone = true; } });
+    }, [size, pick]);
+    await page.waitForTimeout(300);
+    const at = await page.evaluate(() => Object.fromEntries([".message", ".place", ".jot", ".title", ".picked .keep"].map((q) => [q, document.querySelector(q)?.getBoundingClientRect().toJSON()])));
+    const [message, place, jot, title, keep] = Object.values(at);
+    const where = `${width}, ${size}, ${pick}: ${JSON.stringify(at)}`;
+    assert.ok(message.bottom <= place.top && message.left >= place.left, where);
+    if (pick) assert.ok(message.right <= keep.left, where);
+    else assert.ok(Math.abs(message.right - jot.right) < 2, where);
+    if (!pick && width === 1440) assert.ok(message.left >= title.right, where);
+    await page.locator(".message").getByRole("button", { name: "Undo" }).click();
+    assert.ok(await page.evaluate(() => { const was = window.undone; window.undone = false; return was; }));
+  }
+});
+
+test("nothing is new before something outside Minna has changed", async () => {
+  await start();
+  await page.evaluate(async () => {
+    const { list } = await minna.core.changes(0, "outside");
+    window.list = [];
+    minna.core.changes = async () => ({ list: window.list, more: false });
+    window.tell = (some) => { window.list = some; minna.notes.apply({ seq: 9e9, by: "outside", renamed: [], removed: [], files: [], notes: [], parts: null, stale: { questions: false, index: false, changes: true, plugins: false } }); };
+    window.tell([]);
+    window.one = list.slice(0, 1);
+  });
+  const sign = page.locator('.foot [data-drag="form:night"] small');
+  await sign.waitFor({ state: "detached" });
+  await page.evaluate(() => window.tell(window.one));
+  await sign.waitFor();
+});
+
+test("the field for writing has room for its words in a narrow window", async () => {
+  await start({ viewport: { width: 768, height: 800 } });
+  assert.ok(await page.locator(".jot :is(input, textarea)").first().evaluate((e) => {
+    const c = new OffscreenCanvas(1, 1).getContext("2d");
+    const s = getComputedStyle(e);
+    c.font = s.font;
+    return c.measureText(e.placeholder).width <= e.clientWidth; // of a field that is without its padding
+  }));
+});
+
+test("the ring around a row lies inside it, and the greys have the hue of the look", async () => {
+  await start();
+  await say("boiler");
+  await page.locator("#found .row").first().waitFor();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => getComputedStyle(document.activeElement).outlineOffset), "-2px");
+  const column = () => page.locator("aside").first().evaluate((e) => { const c = new OffscreenCanvas(1, 1).getContext("2d"); c.fillStyle = getComputedStyle(e).backgroundColor; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data]; });
+  const [red, , blue] = await column();
+  assert.ok(blue > red);
+  await page.evaluate(() => minna.run("look", "press"));
+  await until(() => document.documentElement.style.getPropertyValue("--h") === "27");
+  const [r, , b] = await column();
+  assert.ok(r > b);
+});
+
+test("the first day: a folder is made, one that is there is asked about, and an empty one says what a part is", async () => {
+  await start({}, "?first");
+  await page.evaluate(() => { minna.core.makeFolder = async () => ({ path: "Documents/Minna", made: false }); });
+  await button("Make a folder for me").click();
+  await page.getByText("You have a folder called Minna already, with 45 notes. Use it?").waitFor();
+  await page.reload();
+  await button("Make a folder for me").click();
+  await page.getByRole("navigation", { name: "Pages and parts" }).waitFor();
+  await page.evaluate(() => { const none = { questions: false, index: false, changes: false, plugins: false }; minna.notes.apply({ seq: 9e9, by: "outside", renamed: [], files: [], notes: [], removed: minna.notes.all.map((n) => n.id), parts: null, stale: none }); });
+  await page.getByText("A part is one subject").waitFor();
+  await page.evaluate(() => { window.shown = []; minna.core.showFolder = async (which) => void window.shown.push(which); minna.run("settings"); });
+  await button("Open the folder").click();
+  await button("Open the plugin folder").click();
+  assert.deepEqual(await page.evaluate(() => window.shown), ["notes", "plugins"]);
 });
 
 test("finding works when the column is a plugin's", async () => {

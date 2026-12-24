@@ -299,6 +299,8 @@ export const demo: Core = {
   colours: async () => {},
   pickFolder: async () => "Documents/Minna",
   inspectFolder: async (path) => ({ path, notes: world.notes.length, more: false, cloud: false, refused: "" }),
+  makeFolder: async () => ({ path: "Documents/Minna", made: true }),
+  showFolder: async () => {},
   async openFolder(path) {
     world.folder = path;
     store?.setItem(KEY, JSON.stringify(world));

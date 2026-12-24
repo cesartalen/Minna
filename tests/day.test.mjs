@@ -133,7 +133,7 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     put(file(name), "# Roof tiles\nTwo tiles are loose.\n\nThe roofer comes on Monday.\n");
     await until(() => has(name, "Two tiles are loose. Mine.\n\nThe roofer comes on Monday."));
     await home();
-    await button("Last night").click();
+    await button("What changed").click();
     await says("What was changed outside Minna");
     await page.locator("main").getByText("Roof tiles").first().waitFor();
   });
@@ -216,7 +216,7 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     await button("Settings").click();
     await says("Plugins from your folder are off this time");
     assert.equal(await page.locator("#lamp").count(), 0);
-    await button("Done").click();
+    await button("Close").click();
     await sleep(3500);
     await app.close();
 
@@ -228,7 +228,7 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     await says("Plugins from your folder are off this time");
     await button("Turn off Lamp").click();
     await button("Turn on Lamp").waitFor();
-    await button("Done").click();
+    await button("Close").click();
   });
 
   assert.deepEqual(errors, [], "nothing went wrong unseen, and the content policy stopped nothing");
