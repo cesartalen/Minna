@@ -32,6 +32,8 @@ const says = (text) => page.getByText(text).first().waitFor();
 const beside = () => page.locator("section.beside");
 const sheet = (title) => page.locator("[data-leaf]").filter({ has: page.locator("[data-drag^=leaf]", { hasText: title }) }).first();
 const titled = (name, title) => until(async () => (await button(name).getAttribute("title")).startsWith(title));
+/** Nothing glides any more. */
+const still = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
 /** Pulls something by the mouse, as a hand does. */
 async function pull(from, dx, dy) {
   const box = await from.boundingBox();
@@ -130,7 +132,8 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     await beside().locator(".ed p").first().click();
     await page.keyboard.press("End");
     await page.keyboard.type(" Mine.");
-    put(file(name), "# Roof tiles\nTwo tiles are loose.\n\nThe roofer comes on Monday.\n");
+    // Minna may have saved by now, and the other program begins from what is in the file.
+    put(file(name), readFileSync(file(name), "utf8").replace("is called", "comes on Monday"));
     await until(() => has(name, "Two tiles are loose. Mine.\n\nThe roofer comes on Monday."));
     await home();
     await button("What changed").click();
@@ -167,11 +170,13 @@ test("the first day", { timeout: 600_000 }, async (t) => {
 
   await t.test("sheets are moved, on the page and on the wall", async () => {
     await home();
+    await still();
     const [a, b] = [await sheet("The house").boundingBox(), await sheet("News").boundingBox()];
     await pull(sheet("The house").locator("[data-drag^=leaf]").first(), b.x - a.x - 20, b.y - a.y + b.height / 2);
     await titled("Undo", "Undo: Moving The house");
     await button("Free").click();
-    await sleep(600);
+    await titled("Undo", "Undo: Making the page a wall");
+    await still();
     await pull(sheet("Diary").locator("[data-drag^=leaf]").first(), 100, 120);
     await titled("Undo", "Undo: Moving Diary");
     await button("Tidy").click();
