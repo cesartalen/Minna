@@ -54,7 +54,7 @@
       const h = shut.has(l.id) ? head() : Math.round((p.y + p.h) * drawn) - y;
       const r = { x, y, w: Math.round((p.x + p.w) * drawn) - x, h, z: p.z };
       const was = before_[l.id];
-      now[l.id] = was && was.x === r.x && was.y === r.y && was.w === r.w && was.h === r.h && was.z === r.z ? was : r;
+      now[l.id] = was && String(Object.values(was)) === String(Object.values(r)) ? was : r;
     }
     return (before_ = now);
   });
@@ -370,10 +370,8 @@
     });
     if (!app.remembered[WROTE]) remember(WROTE, true);
     // Close enough to read what one writes, and no closer, so that what it lies beside stays in sight.
-    if (view.zoom >= 0.75) return look.show(at);
-    const near = wall.beside(at, Object.entries(base.at).flatMap(([id, r]) => (id === l.id ? [] : r)));
-    look.set(wall.zoomed(view, 0.75, [(x - view.x) * view.zoom, (y - view.y) * view.zoom]));
-    look.showAll(near);
+    if (view.zoom < 0.75) look.set(wall.zoomed(view, 0.75, [(x - view.x) * view.zoom, (y - view.y) * view.zoom]));
+    look.show(at);
   }
   /** Nothing lies where the line is said. */
   const clear = $derived.by(() => {
@@ -656,9 +654,9 @@
     {#each guides as g (g.axis)}
       <i
         class="guide"
-        style:transform={g.axis === "x" ? `translate(${g.at * drawn}px, ${g.from * drawn}px)` : `translate(${g.from * drawn}px, ${g.at * drawn}px)`}
-        style:width={g.axis === "x" ? "1px" : `${(g.to - g.from) * drawn}px`}
-        style:height={g.axis === "y" ? "1px" : `${(g.to - g.from) * drawn}px`}
+        style:transform="translate({(g.axis === "x" ? [g.at, g.from] : [g.from, g.at]).map((by) => `${by * drawn}px`).join()})"
+        style:width="{g.axis === "x" ? 1 : (g.to - g.from) * drawn}px"
+        style:height="{g.axis === "y" ? 1 : (g.to - g.from) * drawn}px"
       ></i>
     {/each}
   </div>

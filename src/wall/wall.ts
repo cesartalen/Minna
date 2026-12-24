@@ -47,12 +47,6 @@ export function around(some: Rect[]): Rect | null {
   const y = Math.min(...some.map((r) => r.y));
   return { x, y, w: Math.max(...some.map((r) => r.x + r.w)) - x, h: Math.max(...some.map((r) => r.y + r.h)) - y };
 }
-/** With a corner or an edge of the nearest of them, if that is not too far away. */
-export function beside(r: Rect, some: Rect[], size = 90): Rect {
-  const edge = (at: number, from: number, room: number) => clamp(at, from, from + Math.max(0, room - size));
-  const all = some.map((o) => around([r, { x: edge(r.x, o.x, o.w), y: edge(r.y, o.y, o.h), w: size, h: size }])!);
-  return all.sort((a, b) => a.w + a.h - b.w - b.h).find((o) => o.w < 1800 && o.h < 1200) ?? r;
-}
 export const extent = (free: Free) => around([...Object.values(free.at), ...free.areas.map(whole)]);
 
 // ------------------------------------------------------------------ looking

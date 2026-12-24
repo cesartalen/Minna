@@ -41,13 +41,6 @@
   const many = $derived(leaf.tabs.length > 1);
   const alone = $derived(!beside && page.root?.t === "leaf");
   const before = $derived(beside ? open.trail?.at(-1) : undefined);
-  /** What sort of thing it is, quieter after its name. */
-  const kin = $derived.by(() => {
-    const note = notes.get(sheet.note ?? "");
-    if (note && form?.id === "note") return notes.partOf(note)?.title ?? "Not placed yet";
-    return !sheet.part && form && form.title !== nameOf(sheet) ? form.title : "";
-  });
-
   /** What the heading says of what belongs to the chosen thing. */
   let said = $state.raw<Answer>({ count: 0, more: "" });
   // The name comes first. The control beside it gets shorter, then becomes a picture.
@@ -270,7 +263,6 @@
           </div>
         {:else if title && !(quiet && !unseen)}
           <h2 class={{ slim: at.w - title.length * 8.6 < (sheet.part ? 94 : 62) }}>{title}</h2>
-          {#if kin}<span class="part fits"><span>{kin}</span></span>{/if}
         {/if}
         {#if said.count && !bare}
           <b class="count" aria-label="{said.count} belong to it">{said.count}</b>
@@ -330,8 +322,6 @@
   /* Shown whole or not at all: what has no room beside the first, empty one goes to a line that is not seen. */
   .fits { display: flex; flex-wrap: wrap; min-width: 0; height: 28px; line-height: 28px; overflow: clip; }
   .fits::before { content: ""; height: 100%; }
-  .part { flex: 0 1000 auto; padding-left: 8px; font-size: 13.5px; color: var(--sub); white-space: nowrap; }
-  .panel .part { color: var(--psub); }
   .tabs { display: flex; min-width: 0; height: 100%; margin-left: -9px; }
   [role="tab"] { padding: 0 9px; font-weight: 550; color: var(--sub); border-radius: 0; cursor: grab; }
   [role="tab"]:hover { color: var(--ink); }

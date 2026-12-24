@@ -660,7 +660,7 @@ test("what is written from afar keeps something else in sight, and undo takes it
   await page.waitForFunction(() => document.activeElement.isContentEditable);
   await rest();
   assert.ok(await page.evaluate(() => {
-    const w = document.querySelector('[role=group][aria-label="The wall"]').getBoundingClientRect();
+    const w = document.querySelector(".layer").parentElement.getBoundingClientRect();
     return [...document.querySelectorAll("[data-leaf]")].filter((e) => {
       const b = e.getBoundingClientRect();
       return Math.min(b.right, w.right) - Math.max(b.left, w.left) > 60 && Math.min(b.bottom, w.bottom) - Math.max(b.top, w.top) > 60;

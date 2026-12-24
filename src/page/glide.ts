@@ -30,6 +30,5 @@ export function arrive(ids: string[]) {
 export function glide(el: HTMLElement, from: Rect, to: Rect) {
   if (calm.current) return;
   const { e, f } = moved(el.parentElement!);
-  const size = Math.abs(from.w - to.w) + Math.abs(from.h - to.h) > 2 ? { width: `${from.w}px`, height: `${from.h}px` } : {};
-  el.animate([{ translate: `${from.x - e - to.x}px ${from.y - f - to.y}px`, ...size }, {}], { duration: 320, easing: "cubic-bezier(.25, .8, .25, 1)" });
+  el.animate([{ translate: `${from.x - e - to.x}px ${from.y - f - to.y}px`, width: `${from.w}px`, height: `${from.h}px` }, {}], { duration: 320, easing: "cubic-bezier(.25, .8, .25, 1)" });
 }

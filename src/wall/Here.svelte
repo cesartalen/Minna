@@ -27,9 +27,9 @@
     here.delete(id);
     const note = draft?.id ?? saved;
     // The place and the note in it are one step.
-    const i = app.steps.findLastIndex((s) => note && s.changes?.includes(note));
-    const put = app.steps[i - 1];
-    if (put?.say === WRITING) app.steps = app.steps.toSpliced(i - 1, 2, { ...put, changes: app.steps[i]!.changes });
+    const i = app.steps.findLastIndex((s) => s.say === WRITING);
+    const text = app.steps[i + 1];
+    if (note && i >= 0 && text?.changes && !text.was) app.steps = app.steps.toSpliced(i, 2, { ...app.steps[i]!, changes: text.changes });
     changePage("", (p) => {
       const mine = leaves(p.root).find((l) => l.id === leaf.id)!;
       if (note) mine.tabs = mine.tabs.map((s) => (s.id === id ? { id: uid(), form: "note", note } : s));

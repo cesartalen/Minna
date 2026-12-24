@@ -184,7 +184,7 @@
   };
 </script>
 
-{#snippet how()}<p class="when">For more, write one in any note, on a line of its own: <span class="example">the tide :: la marea</span></p>{/snippet}
+{#snippet how()}<p class="when">Write a new one in any note, on a line of its own:</p><p class="example">the tide :: la marea</p>{/snippet}
 
 {#snippet lines()}
   <div class="line">
@@ -212,8 +212,7 @@
           <p>{soon.count === 1 ? "One question rests" : `${soon.count} questions rest`}. The next one comes back {wait(soon.days).toLowerCase()}, just before you would forget it.</p>
           {@render how()}
         {:else}
-          <p>Write one in any note, on a line of its own:</p>
-          <p class="example">the tide :: la marea</p>
+          {@render how()}
           <p>It is asked here, and comes back just before you would forget it.</p>
         {/if}
         {#if sheet.id === page}<div class="acts"><button class="btn" {@attach take} onclick={leave}>Done</button></div>{/if}
@@ -325,8 +324,7 @@
   .acts .btn { flex: 1 1 0; max-width: 240px; height: 52px; padding: 0 10px; font-size: 17px; text-align: center; }
   .btn.light { background: #fff; color: var(--panel); }
   .reply > p:not(.when, .example) { font-size: 18px; line-height: 27px; }
-  .example { font: 400 1em/1.45 var(--read); color: var(--blue); }
-  .reply > .example { font-size: 22px; }
+  .example { font: 400 20px/30px var(--read); color: var(--blue); }
   ul { flex: 1; min-height: 0; overflow: auto; }
   li { padding: 10px 0; border-top: 1px solid var(--line); }
   li button { font-size: 19px; line-height: 25px; font-weight: 380; letter-spacing: -.015em; }
