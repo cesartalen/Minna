@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { choose, fresh, launch, place, put, run, sleep } from "./window.mjs";
+import { choose, fresh, launch, many, place, put, run, sleep, words } from "./window.mjs";
 
 async function open(data, args = []) {
   const { page, began, ended, kill } = await launch(data, args);
@@ -142,21 +142,6 @@ test("notes, others, undo, pictures, plugins and a second start", { timeout: 120
     await again.close();
   }
 });
-
-const words = "water light house bread morning river paper stone garden winter letter window kitchen summer voice table".split(" ");
-/** Made once and kept, as a person's notes are: files that nobody has read before are slow for another reason. */
-function many() {
-  const root = join(place, "5000-notes");
-  if (existsSync(join(root, "done.txt"))) return root;
-  let seed = 7;
-  const below = (n) => (seed = (seed * 48271) % 2147483647) % n;
-  for (let i = 0; i < 5000; i++) {
-    const text = Array.from({ length: 40 + below(700) }, (_, w) => words[below(16)] + (w % 9 ? "" : i % 97) + (w % 14 ? "" : ".\n\n")).join(" ");
-    put(join(root, `folder ${i % 12}/note ${i}.md`), `---\ngist: about ${words[i % 16]} ${i}\n---\n# Note ${i} ${words[below(16)]}\n\n${text}\n\nQ: what is ${i}?\nA: a number\n`);
-  }
-  writeFileSync(join(root, "done.txt"), "");
-  return root;
-}
 
 test("5,000 notes within the budgets", { timeout: 600_000 }, async (t) => {
   const root = many();
