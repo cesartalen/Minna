@@ -39,10 +39,12 @@ export const sizeOf = (sheet: Sheet, w: number, h: number) => (formOf(sheet)?.si
 
 /** A colour of its own for any sheet. White is the default, so a page stays calm until somebody wants otherwise. */
 export const hues = { Sun: 92, Peach: 55, Rose: 12, Lilac: 312, Sky: 245, Sea: 195, Leaf: 140 };
-const PAINT = [55, 92, 140, 195, 312, 245, 12];
+/** The parts are neighbours of the hue that everything has, on both sides of it. */
+const PAINT = [0, 40, -40, 80, -80, 20, -20];
 export function hueOf(sheet: Sheet): number | null {
   if (sheet.hue !== undefined || !sheet.part || !app.look.paint) return sheet.hue ?? null;
-  return PAINT[notes.parts.findIndex((p) => p.id === sheet.part) % PAINT.length] ?? null;
+  const i = notes.parts.findIndex((p) => p.id === sheet.part);
+  return i < 0 ? null : (app.look.hue + 360 + PAINT[i % 7]!) % 360;
 }
 
 /** A part made from the chosen word is that word: marking everything in it would say nothing. */

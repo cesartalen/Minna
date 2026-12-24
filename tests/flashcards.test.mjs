@@ -272,8 +272,10 @@ test("a new day comes also to a window that is never left", async () => {
   await page.clock.install();
   await page.reload();
   await page.locator("[data-leaf]").first().waitFor();
+  const waits = () => page.evaluate(() => minna.get("form", "quiz").waits());
   await quiz("italian");
   await page.locator(".quiz h1").waitFor();
+  assert.equal(await waits(), 0, "what is new does not wait");
   while (await guess().count()) {
     await page.keyboard.press("Enter");
     await page.clock.runFor(300);
@@ -283,8 +285,10 @@ test("a new day comes also to a window that is never left", async () => {
     await page.waitForTimeout(120);
   }
   await page.getByText("That is it for now").waitFor();
+  assert.equal(await waits(), 0);
   await page.clock.fastForward("25:00:00");
   await guess().waitFor();
+  assert.equal(await waits(), 5);
 });
 
 test("an answer on its way when it is turned off is kept, and tells nobody", async () => {
