@@ -58,7 +58,7 @@ test("a note is read as a page: its title once, no front matter, who changed wha
   const words = await page.locator("section.beside").innerText();
   assert.equal(await page.locator("section.beside h1").count(), 1);
   assert.doesNotMatch(words, /---|gist:|date:|near:/);
-  for (const part of ["The house, 14 October 2026", "E4 means low pressure. Top up to 1.5 bar.", "Reworded by the agent", "Goes with", "In your diary", "In the news", "Remove this note"]) assert.ok(words.includes(part), part);
+  for (const part of ["The house", "14 October 2026", "E4 means low pressure. Top up to 1.5 bar.", "Reworded by the agent", "Goes with", "In your diary", "In the news", "Remove this note"]) assert.ok(words.includes(part), part);
   assert.equal(await page.locator("section.beside .ed").getAttribute("contenteditable"), null);
   // What hangs under a paragraph lies between it and the next, over neither.
   const [p, cap] = await page.evaluate(() => ["section.beside .ed p:last-of-type", "section.beside aside.hung"].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()));
@@ -95,9 +95,9 @@ test("two clicks on a word begin writing there, with a bar for what is chosen", 
   await bar.waitFor();
   const over = await page.evaluate(() => {
     const [a, b] = [document.querySelector(".tools[popover]"), getSelection().getRangeAt(0)].map((x) => x.getBoundingClientRect());
-    return a.top - b.bottom;
+    return b.top - a.bottom;
   });
-  assert.ok(over > 30, `it lies over the next line: ${over}`);
+  assert.ok(over >= 0 && over < 12, `it lies beside the words: ${over}`);
   await bar.getByRole("button", { name: /^Bold/ }).click();
   await folderHas(boiler, "The **boiler** showed");
   await bar.getByRole("button", { name: /^List/ }).click();
@@ -426,7 +426,15 @@ test("a quick note from the bar", async () => {
   await say("Kept in your inbox.");
   assert.match(await inFolder("inbox/Buy yeast"), /\nBuy yeast$/);
   assert.equal(await field.inputValue(), "");
-  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await page.keyboard.type("Nuts for the cake"); // N would be a command
+  await page.keyboard.press("Enter");
+  await folderHas("inbox/Nuts for the cake", "Nuts for the cake");
+  await field.fill("Figs");
+  await page.getByRole("button", { name: "Keep", exact: true }).click();
+  await page.keyboard.type("Dates");
+  assert.equal(await field.inputValue(), "Dates", "ready for the next, also after the button");
+  await field.fill("");
+  await page.evaluate(() => minna.run("open", "inbox/Buy yeast"));
   await page.locator("section.beside .ed").waitFor();
   assert.equal((await page.locator("section.beside .scroll").innerText()).match(/Buy yeast/g).length, 1, "not both as a title and as text");
 });
@@ -510,6 +518,101 @@ test("20,000 words in the app: open, type and save", async () => {
   console.log(`a letter in 20,000 words: median ${times[30]} ms, slowest ${times.at(-1)} ms`);
   await folderHas(id, "x".repeat(60));
   assert.ok(times[30] < 50);
+});
+
+test("the size of text is also that of an open note, with its bar and its menu in place, and of a page to write on", async () => {
+  await show(boiler);
+  const line = () => page.locator("section.beside .ed p").nth(1).evaluate((e) => e.getBoundingClientRect().height);
+  const before = await line();
+  await page.evaluate(() => (minna.app.arrangement = { ...minna.app.arrangement, look: { ...minna.app.arrangement.look, size: 3 } }));
+  await page.waitForTimeout(200);
+  assert.ok(Math.abs((await line()) / before - 1.17) < 0.02, `${before} ${await line()}`);
+  const near = (one, other) => page.evaluate(([one, other]) => {
+    const [a, b] = [one, other].map((x) => (x ? document.querySelector(x) : getSelection().getRangeAt(0)).getBoundingClientRect());
+    return [a.left - b.left, Math.min(Math.abs(b.top - a.bottom), Math.abs(a.top - b.bottom))].map(Math.round);
+  }, [one, other]);
+  await page.getByRole("button", { name: /Move to another part/ }).click();
+  const [x, y] = await near(".menu", ".way .tool");
+  assert.ok(Math.abs(x) < 3 && y < 10, `menu ${x} ${y}`);
+  await page.keyboard.press("Escape");
+  await page.locator("section.beside .ed p").first().dblclick({ position: { x: 60, y: 12 } });
+  await page.locator(".tools[popover]").waitFor();
+  const [, up] = await near(".tools[popover]", "");
+  assert.ok(up < 12, `bar ${up}`);
+  await page.evaluate(() => minna.run("write", "A title"));
+  await page.locator(".write").waitFor();
+  assert.ok((await page.locator(".write").evaluate((e) => e.currentCSSZoom)) > 1.1);
+});
+
+test("while one writes, Done lies over no line, and the caret is never under it", async () => {
+  const id = await page.evaluate(async () => (await minna.core.create("inbox", `# Long\n\n${Array(40).fill("Some words that fill a line and go on to the next one, as words do.").join("\n\n")}`)).id);
+  await show(id);
+  await page.locator("section.beside").getByRole("button", { name: "Edit" }).click();
+  await page.locator("section.beside .ed p").first().click();
+  const under = () => page.evaluate(() => {
+    const done = [...document.querySelectorAll("section.beside button")].find((b) => b.textContent === "Done").getBoundingClientRect();
+    const text = document.querySelector("section.beside .ed").getBoundingClientRect();
+    // Where the button is, no letter is seen in the whole width of the text.
+    const free = [0.02, 0.5, 0.98].every((x) => !document.elementFromPoint(text.left + text.width * x, done.top + 12).closest(".ed"));
+    const caret = getSelection().getRangeAt(0).getClientRects()[0] ?? getSelection().anchorNode.parentElement.getBoundingClientRect();
+    return { free, clear: caret.top >= done.bottom };
+  });
+  for (let i = 0; i < 30; i++) await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(100);
+  assert.deepEqual(await under(), { free: true, clear: true });
+  for (let i = 0; i < 25; i++) {
+    await page.keyboard.press("ArrowUp");
+    assert.deepEqual(await under(), { free: true, clear: true }, `up ${i}`);
+  }
+});
+
+test("a note is moved to another part where it says where it lies, and back with one undo", async () => {
+  await show(boiler);
+  await edit();
+  await page.keyboard.type(" at least");
+  await page.getByRole("button", { name: "The house. Move to another part" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Italian" }).click();
+  await say("“Boiler service” is in Italian now.");
+  const id = await page.evaluate((id) => minna.notes.get(id).id, boiler);
+  assert.match(id, /^(?!The house).*\/Boiler service$/);
+  await folderHas(id, "1.5 bar at least");
+  await page.getByRole("button", { name: "Italian. Move to another part" }).waitFor();
+  assert.equal(await page.evaluate(() => minna.app.steps.at(-1).say), "Moving “Boiler service”");
+  await page.evaluate(() => minna.undo());
+  await folderHas(boiler, "1.5 bar at least");
+  await page.getByRole("button", { name: "The house. Move to another part" }).waitFor();
+});
+
+test("the chosen words become the answer to a question, and the caret waits for it", async () => {
+  await show(boiler);
+  await page.locator("section.beside .ed p").first().dblclick({ position: { x: 60, y: 12 } });
+  await page.getByRole("button", { name: "Question", exact: true }).click();
+  await page.keyboard.type("What broke?");
+  await folderHas(boiler, "is broken.\n\nQ: What broke?\nA: boiler\n\nQ: What does");
+  await page.waitForFunction(async () => (await minna.core.questions()).some((q) => q.front?.includes("What broke?")));
+});
+
+test("a note that was only moved is shown with its words, where it is now, and without signs", async () => {
+  await page.evaluate(async () => {
+    const { id: one } = await minna.core.create("The house", "Buy milk");
+    const { id: two } = await minna.core.create("The house", "# Costs\n\n- [ ] order gasket");
+    const change = (id, note, title, more) => ({ id, run: 900, at: Date.now(), by: "outside", note, title, kind: "moved", from: `inbox/${title}`, pieces: [], cut: false, why: "Placed from your inbox.", undone: null, ...more });
+    const piece = { before: "## Costs", after: "## Costs\n- [ ] order gasket\n- [x] pay", at: null, from: null };
+    minna.core.changes = async () => ({ more: false, list: [change("901", one, "Buy milk"), change("902", two, "Costs", { kind: "edited", from: null, pieces: [piece] })] });
+    await minna.core.create("inbox", "Something, so that the list is read again");
+    minna.go("form:night");
+  });
+  await say("After, in The house");
+  const words = await page.locator(".night").innerText();
+  assert.ok(words.includes("Buy milk") && !words.includes("Taken away."), words);
+  assert.match(words, /Costs\n☐ order gasket\n☑ pay/);
+  assert.doesNotMatch(words, /##|- \[/);
+});
+
+test("a long title is set smaller", async () => {
+  const id = await page.evaluate(async () => (await minna.core.create("inbox", "# Everything the electrician said about the old wiring in the kitchen and why it must be done before spring\n\nCall.")).id);
+  await show(id);
+  assert.ok((await page.locator("section.beside h1").evaluate((e) => e.getBoundingClientRect().height)) <= 4 * 32);
 });
 
 test("enough contrast in light and dark, and nothing cut, from phone to large", async () => {

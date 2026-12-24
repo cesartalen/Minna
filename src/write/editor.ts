@@ -51,6 +51,8 @@ export interface Editor {
   link(to: string): void;
   turn(to: Pick<Plan, "type" | "level" | "check">): void;
   table(what: "row" | "column", add: boolean): void;
+  /** The chosen words become an answer, and the caret waits where its question goes. */
+  ask(): void;
   /** The element that shows this paragraph now. `at` tells which, if there are more like it. */
   shown(paragraph: string, at?: number): HTMLElement | undefined;
 }
@@ -435,7 +437,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     let box = root.parentElement;
     while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
     if (!at || !box) return;
-    const { top, bottom } = box.getBoundingClientRect();
+    const { top: edge, bottom } = box.getBoundingClientRect();
+    const top = edge + (parseFloat(getComputedStyle(box).scrollPaddingTop) || 0);
     if (at.top < top + 8) box.scrollTop -= top + 24 - at.top;
     else if (at.bottom > bottom - 8) box.scrollTop += at.bottom - bottom + 24;
   }
@@ -750,6 +753,16 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     });
     change(s.from.b, some.length, made, s.f);
     select(s.a, s.f);
+  }
+  function ask() {
+    const s = selection();
+    if (!s) return;
+    const words = within(s).map(({ b, c, from, to }) => letters(cut(read(blocks[b]!, c), from, to))).join(" ").replace(/\s+/g, " ").trim();
+    let i = s.to.b;
+    // Neither a list nor another question and its answer is split.
+    while ((blocks[i]!.type === "li" && blocks[i + 1]?.type === "li") || /^A: /.test(blocks[i + 1]?.text ?? "")) i++;
+    const b = blocks[i]!;
+    change(i, 1, [{ ...b, sep: "" }, paragraph([{ t: "Q: " }]), paragraph([{ t: `A: ${words}` }], b.sep)], { b: i + 1, c: 0, o: 3 });
   }
   function tick(i: number) {
     const s = document.activeElement === root && caret();
@@ -1326,6 +1339,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     mark: (k) => mark(k),
     link,
     turn,
+    ask,
     table,
     shown(paragraph, at = -1) {
       const own = blocks.filter((b) => !isEmpty(b));

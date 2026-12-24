@@ -1639,3 +1639,26 @@ check("20,000 words: opening, typing, a change from outside, everything deleted 
   console.log("20,000 words, ms:", { ...took, key: waits[waits.length >> 1], slowest: waits.at(-1) });
   assert.ok(waits[waits.length >> 1] < 60 && took.opened < 1500);
 });
+
+test("chosen words become an answer, after what they stand in, and one undo takes it back", async () => {
+  const ask = async (from, to, key) => {
+    await caret(from, to);
+    await page.evaluate(() => E.ask());
+    await page.keyboard.type(key);
+  };
+  for (const [from, to, want] of [
+    ["First |para", "para| here", S.replace("here.\n\n", "here.\n\nQ: Which?\nA: para\n\n")],
+    ["|one", "one|", S.replace("- two\n\n", "- two\n\nQ: Which?\nA: one\n\n")],
+    ["|Last", "Last| one", `${S}\nQ: Which?\nA: Last\n`],
+    ["First| para", "Second| bold", S.replace("para.\n\n- one", "para.\n\nQ: Which?\nA: para here. Second\n\n- one")],
+  ]) {
+    await mount(S);
+    await ask(from, to, "Which?");
+    await same(want, from);
+    for (let i = 0; i < 2; i++) await page.keyboard.press("Control+z");
+    await same(S, `${from}, undone`);
+  }
+  await mount("Q: How hot is it?\nA: Hot\n\nEnd\n");
+  await ask("How |hot", "hot| is", "Which?");
+  await same("Q: How hot is it?\nA: Hot\n\nQ: Which?\nA: hot\n\nEnd\n");
+});

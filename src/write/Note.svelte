@@ -1,10 +1,12 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { notes, questions } from "../notes.svelte.ts";
+  import Icon from "../Icon.svelte";
+  import Menu from "../Menu.svelte";
   import { get, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
-  import { app, change, remember, say, trouble } from "../state.svelte.ts";
-  import type { Json, Note, NoteId, Sheet } from "../types.ts";
+  import { app, change, remember, say, trouble, zoom } from "../state.svelte.ts";
+  import type { Json, Note, NoteId, Part, Sheet } from "../types.ts";
   import { date } from "../ui.ts";
   import { said } from "./said.ts";
   import { writing } from "./writing.svelte.ts";
@@ -24,16 +26,13 @@
     await tick();
     button?.focus({ preventScroll: true });
   }
-  const level = $derived(editing ? "full" : h < 130 || w < 190 ? "title" : h < 280 ? "brief" : "full");
+  const level = $derived(editing ? "full" : h < 130 * zoom() || w < 190 * zoom() ? "title" : h < 280 * zoom() ? "brief" : "full");
 
   const long = { day: "numeric", month: "long", year: "numeric" } as const;
-  const meta = $derived.by(() => {
-    if (!note) return "";
-    const written = date(note.date, long);
-    if (news) return [`${note.source}, ${written}.`, note.because && `Picked for you: ${note.because}`].join(" ");
-    if (note.folder === "inbox") return `In your inbox, ${written}`;
-    return `${notes.partOf(note)?.title ?? "Your notes"}, ${written}`;
-  });
+  const written = $derived(note ? date(note.date, long) : "");
+  const place = $derived(note && (note.folder === "inbox" ? "In your inbox" : (notes.partOf(note)?.title ?? "Your notes")));
+  const folder = (p: Part) => p.folders.find((f) => f !== "*");
+  const others = $derived(notes.parts.filter((p) => folder(p) && (note!.folder === "inbox" || p !== notes.partOf(note!))));
 
   // Each neighbour once, in the group that tells what it is.
   const near = $derived.by(() => {
@@ -56,6 +55,17 @@
     const mine = <T,>(x: T): T => JSON.parse(JSON.stringify(x, (_, v) => (v?.id === sheet.id && v.form === "note" ? { ...v, note: to } : v)));
     if (app.remembered.open) remember("open", mine(app.remembered.open as Json));
     change("", (all) => void Object.assign(all, mine(all)));
+  }
+
+  async function move(part: Part) {
+    const { id, title } = note!;
+    try {
+      await writing(id).save();
+      await notes.rename(id, `${folder(part)}/${id.split("/").pop()}`);
+      say(`“${title}” is in ${part.title} now.`, { title: "Undo", run: () => run("undo") });
+    } catch (e) {
+      trouble(e);
+    }
   }
 
   async function remove() {
@@ -85,9 +95,10 @@
 {#snippet under(headed: boolean)}
   {#if note}
     {#if !headed && !note.untitled}<h1>{note.title}</h1>{/if}
-    {#if news && note.gist}<p class="lead">{note.gist}</p>{/if}
-    <p class="meta">{meta}</p>
-    {#if note.gist && !news}<p class="gist">{note.gist}</p>{/if}
+    {#if news}
+      {#if note.gist}<p class="lead">{note.gist}</p>{/if}
+      <p class="meta">{note.source}, {written}. {note.because && `Picked for you: ${note.because}`}</p>
+    {:else if headed || note.gist}<p class={{ gist: note.gist }}>{note.gist}</p>{/if}
   {/if}
 {/snippet}
 
@@ -101,7 +112,7 @@
   <button class={["small", level]} onclick={() => run("open", note.id)} data-note={note.id}>
     <b>{note.title}</b>
     {#if level === "brief"}
-      <span class="meta">{meta}</span>
+      <span class="meta">{news ? note.source : place}, {written}</span>
       <span class="room" bind:clientHeight={room}><span class="start" style:-webkit-line-clamp={lines}>{note.gist || said(note.start)}</span></span>
       {#if note.gist || note.start}<span class="link">Read it all</span>{/if}
     {/if}
@@ -111,9 +122,21 @@
   <div class="scroll" bind:this={scroll} tabindex={editing ? undefined : 0} role="region" aria-label={note.title}>
     <div class={["paper", { news, two: near.length }]}>
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <article ondblclick={() => !news && !note.problem && (editing = true)}>
-        {#if !news && !note.problem}
-          <div class={["way", { editing }]}><button class="tool" bind:this={button} onclick={() => (editing ? done() : (editing = true))}>{editing ? "Done" : "Edit"}</button></div>
+      <article class={{ long: note.title.length > 60 }} ondblclick={() => !news && !note.problem && (editing = true)}>
+        {#if !news}
+          <div class={["way", { editing }]}>
+            {#if others.length}
+              <Menu title="{place}. Move to another part">
+                {#snippet button()}{place}<Icon of="down" />{/snippet}
+                {#snippet children(close)}
+                  <h2>Move to</h2>
+                  {#each others as p (p.id)}<button class="mi" onclick={() => (close(), move(p))}><span>{p.title}</span></button>{/each}
+                {/snippet}
+              </Menu>
+            {:else}<span>{place}</span>{/if}
+            <span>{written}</span>
+            {#if !note.problem}<button class="tool" bind:this={button} onclick={() => (editing ? done() : (editing = true))}>{editing ? "Done" : "Edit"}</button>{/if}
+          </div>
         {/if}
         {#if note.problem}
           {@render under(false)}
@@ -143,20 +166,26 @@
 {/if}
 
 <style>
+  .scroll, .small, .gone { zoom: var(--tz); }
   .scroll { height: 100%; overflow-y: auto; overscroll-behavior: contain; container-type: inline-size; }
   .scroll:focus-visible { outline-offset: -2px; }
-  .paper { max-width: calc(660px + 2 * var(--p)); min-height: 100%; margin: 0 auto; padding: 6px var(--p) 0; display: grid; grid-template: auto auto 1fr / minmax(0, 1fr); }
-  article { position: relative; }
-  .way { position: absolute; right: -9px; top: 0; height: 100%; z-index: 1; pointer-events: none; }
-  .way .tool { pointer-events: auto; background: var(--bg); }
-  .way .tool:hover { background: linear-gradient(var(--hover), var(--hover)) var(--bg); }
-  .way.editing .tool { position: sticky; top: 6px; color: var(--blue); font-weight: 650; }
-  article :global(:is(.ed > h1:first-child, .first > h1)) { padding-right: 56px; }
+  .paper { max-width: calc(660px + 2 * var(--p)); min-height: 100%; margin: 0 auto; padding: 0 var(--p); display: grid; grid-template: auto auto 1fr / minmax(0, 1fr); }
+  .way { display: flex; align-items: center; gap: 6px; height: 40px; margin: 0 -19px 8px; padding: 0 10px; color: var(--sub); }
+  .way :global(.menu) { zoom: calc(1 / var(--tz)); }
+  .way > span { font-size: 14px; white-space: nowrap; }
+  .way > span:first-child { padding-left: 9px; }
+  .way > .tool { margin-left: auto; color: var(--ink); }
+  /* What is written goes under it, whole lines at a time. */
+  .editing { position: sticky; top: 0; z-index: 1; background: var(--bg); }
+  .editing > .tool { color: var(--blue); font-weight: 650; }
+  .scroll:has(.editing) { scroll-padding-top: 40px; }
+  article.long :global(h1) { font-size: 26px; line-height: 32px; letter-spacing: -.02em; }
 
   h1 { font-size: 36px; line-height: 42px; font-weight: 680; letter-spacing: -.03em; font-stretch: var(--wide); text-wrap: balance; overflow-wrap: anywhere; }
   .meta { color: var(--sub); padding-top: 8px; }
   p.meta { padding-bottom: 22px; text-wrap: pretty; }
-  .gist { position: relative; margin-bottom: 22px; padding: 1px 0; font-size: 18px; line-height: 28px; font-weight: 550; text-wrap: pretty; }
+  p:empty { height: 14px; }
+  .gist { position: relative; margin: 8px 0 22px; padding: 1px 0; font-size: 18px; line-height: 28px; font-weight: 550; text-wrap: pretty; }
   .gist::before { content: ""; position: absolute; left: -19px; top: 0; bottom: 0; border-left: 5px solid var(--soft); }
 
   .nears nav { border-top: 1px solid var(--line); margin-top: 34px; padding-top: 18px; }
@@ -180,7 +209,6 @@
     .two { max-width: calc(1040px + 2 * var(--p)); grid-template: auto 1fr / minmax(0, 660px) minmax(0, 1fr); column-gap: 72px; }
     .two .nears { grid-column: 2; grid-row: 1 / 3; padding-top: 118px; }
     .two .nears nav:first-child { border: 0; margin: 0; }
-    .two .way { right: auto; left: calc(100% + 72px + min(100cqi - 2 * var(--p), 1040px) - 732px); transform: translateX(calc(-100% + 9px)); }
     .two article { grid-column: 1; }
   }
 
