@@ -684,3 +684,37 @@ test("what is written from afar keeps something else in sight, and undo takes it
   assert.equal(await page.locator("[data-leaf]").count(), 6);
   await page.getByText("A thought more").first().waitFor();
 });
+
+test("all sheets become names at the same closeness", async () => {
+  for (const [z, names] of [[0.5, 0], [0.4, 5]]) {
+    await page.evaluate((zoom) => minna.remember("wall", { today: { x: 0, y: 0, zoom } }), z);
+    await page.reload();
+    await tool("See all").waitFor();
+    await rest();
+    assert.equal(await page.locator(".whole").count(), names, String(z));
+  }
+});
+
+test("a double click on a sheet begins a note in a free place, and what is typed at once is its text", async () => {
+  await sheet("house").evaluate((e) => e.querySelector(".body").dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 })));
+  await page.keyboard.type("Far too many words for a title in a sheet");
+  await rest();
+  const text = page.locator(".here [contenteditable]");
+  assert.equal(await text.innerText(), "Far too many words for a title in a sheet");
+  const [mine, others] = await page.locator("[data-leaf]").evaluateAll((all) => [true, false].map((own) => all.filter((e) => !!e.querySelector(".here") === own).map((e) => e.getBoundingClientRect().toJSON())));
+  assert.ok(others.every((r) => r.right <= mine[0].left || r.left >= mine[0].right || r.bottom <= mine[0].top || r.top >= mine[0].bottom), "it covers nothing");
+  const seen = await text.evaluate((e) => {
+    const [h, box] = [e.querySelector("h1"), e.closest(".text")];
+    return [box.scrollTop, box.scrollHeight - box.clientHeight, parseFloat(getComputedStyle(h).fontSize)];
+  });
+  assert.deepEqual(seen, [0, 0, 26]);
+});
+
+test("a name typed before the frame is pulled is the name, and no command", async () => {
+  await tool("Name a place").click();
+  await page.keyboard.type("Garden");
+  await page.keyboard.press("Enter");
+  await rest();
+  assert.equal(await page.evaluate(() => minna.openPage().data.free.areas.at(-1).name), "Garden");
+  assert.equal(await tool("Name a place").getAttribute("aria-pressed"), "false");
+});
