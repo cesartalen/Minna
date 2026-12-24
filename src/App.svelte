@@ -97,16 +97,9 @@
   dialog:focus-visible { outline: 0; }
   .sq { float: right; position: sticky; z-index: 1; top: -12px; margin: -12px -16px 0 8px; background: var(--bg); }
   dialog::backdrop { background: #0a142870; }
-  .message { zoom: var(--ui, var(--tz)); position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 46px; max-width: calc((100vw - 24px) / var(--tz)); padding: 6px 8px 6px 18px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }
+  .message { zoom: var(--ui, var(--tz)); position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 40px; max-width: calc((100vw - 24px) / var(--tz)); padding: 3px 6px 3px 16px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }
   .message button { padding: 6px 10px; font-weight: 700; }
   .message button:focus-visible { outline-color: var(--bg); }
-  /* Over the field for writing, and to the left of it if it needs more room. When something is chosen that field is away, and what can be done is to the right. */
-  @media (min-width: 761px) {
-    .message[popover] { min-height: 52px; inset: 4px anchor(--jot right, 12px) auto calc(anchor(--bar left, 0px) + 12px); justify-self: end; translate: none; }
-    .message.up { justify-self: start; }
-    /* Just below the bar while the field is in use. */
-    :global(body:has(.jot input:is(:focus, :not(:placeholder-shown)))) .message[popover] { top: calc(anchor(--bar bottom, 60px) + 8px); }
-  }
   /* Above the pages along the bottom, and above what is chosen. */
   @media (max-width: 760px) {
     .message { bottom: calc(70px + env(safe-area-inset-bottom)); width: max-content; }

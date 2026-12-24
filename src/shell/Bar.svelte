@@ -82,7 +82,7 @@
 </div>
 
 <style>
-  .bar { --ui: 1; zoom: var(--tz); anchor-name: --bar; container: bar / inline-size; position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; height: 60px; padding: 0 14px 0 var(--p); border-bottom: 1px solid var(--line); }
+  .bar { --ui: 1; zoom: var(--tz); container: bar / inline-size; position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; height: 60px; padding: 0 14px 0 var(--p); border-bottom: 1px solid var(--line); }
   h1, .title { flex: 0 1 auto; min-width: 40px; font: 900 33px/38px Head, "Arial Narrow", sans-serif; white-space: nowrap; }
   h1 { padding-right: 8px; overflow: hidden; text-overflow: ellipsis; }
   .title { padding-right: 10px; }
@@ -94,16 +94,19 @@
   .title input:focus { outline: 2px solid var(--blue); }
   .date { margin-right: 12px; font-size: 16px; color: var(--sub); white-space: nowrap; }
   /* Beside the tools, and as wide whatever the title is, so that it lies still from page to page. A long title takes from it. */
-  .jot { anchor-name: --jot; flex: 0 1000 clamp(190px, 100cqi - 500px, 420px); min-width: clamp(90px, 24cqi, 184px); margin: 0 14px 0 auto; }
+  .jot { container: jot / inline-size; flex: 0 1000 clamp(190px, 100cqi - 500px, 420px); min-width: 36px; margin: 0 14px 0 auto; }
+  /* A field that would cut its own words is only its pencil. */
+  @container jot (max-width: 177px) { .jot :global(input) { visibility: hidden; } }
   .seg { margin: 0 4px; }
   .bar > :global(.add) { margin: 0 2px 0 4px; padding: 0 12px 0 9px; background: var(--ink); color: var(--bg); font-weight: 600; }
   .bar > :global(.add:hover), .bar > :global(.add[aria-expanded="true"]) { background: var(--ink); opacity: .86; }
   .picked :is(.date, .seg) { display: none; }
-  @container bar (max-width: 820px) { .date { display: none; } }
-  /* It is among the dots too. */
-  @container bar (max-width: 600px) { .seg { display: none; } }
+  /* The name is the last to give way. Tidy and Free are among the dots too. */
+  @container bar (max-width: 960px) { .date { display: none; } }
+  @container bar (max-width: 800px) { .sheet:not(:empty) ~ .seg { display: none; } }
+  @container bar (max-width: 700px) { .jot { flex-basis: 36px; } .seg { display: none; } }
   /* There is no room to grow in. */
-  @media (max-width: 1180px) { .bar { --ui: initial; zoom: 1; } .date { display: none; } .jot { margin-right: 8px; } }
+  @media (761px <= width <= 1180px) { .bar { --ui: initial; zoom: 1; } .jot { margin-right: 8px; } }
   @media (max-width: 760px) {
     .bar { height: 54px; padding: 0 6px 0 var(--p); gap: 0; border: 0; background: var(--col); }
     .bar > .tool:first-child { margin-left: -14px; }

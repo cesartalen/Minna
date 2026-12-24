@@ -129,11 +129,12 @@ export async function grant(wish: Wish): Promise<boolean> {
   return true;
 }
 
-/** Makes a part about any word, or goes to the one there is. */
-export async function makePart(words: string) {
+/** Makes a part about any word, or one with a `folder` of its own, or goes to the one there is. */
+export async function makePart(words: string, folder = false) {
   const had = named(words, notes.parts);
   if (had) return go(`part:${had.id}`);
   const part = await made(words, newPart);
+  if (part && folder) Object.assign(part, { about: "", form: "", why: "", folders: [part.title.replace(/[<>:"/\\|?*.]/g, " ").trim() || part.id] });
   if (part && (await grant({ say: `Making the part ${part.title}`, parts: [...notes.parts, part], go: `part:${part.id}` }))) say(`${part.title} is a part now.`, undoing);
 }
 /** A page for a word, with what is known about it unless it should be `empty`. */
