@@ -9,6 +9,7 @@ use crate::{
     store::{self, Core, Row},
     types::{By, Changed, Code, Note, Problem, Question, R, Rename, Stale, fail},
     wait::{self, Work},
+    whose,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
@@ -148,15 +149,12 @@ impl Core {
             Some(_) => return Err(fail(Code::Folder, "another folder is in its place")),
             None => {}
         }
-        let listing = files::list(&self.root)?;
-        let ours = |path: &str| !names::own(path) && self.files.contains_key(&key(path));
-        if self.files.len() > 1 && !listing.files.iter().any(|e| ours(&e.path)) {
+        if !whose::is_of(&self.dir, &self.root)? {
             return Err(fail(Code::Folder, "the folder is away"));
         }
         // Somebody removed `.minna`, but the notes are there.
         fs::create_dir_all(self.root.join(".minna").join("tmp"))?;
-        fs::write(self.root.join(".minna").join("id"), &self.folder_id)?;
-        Ok(())
+        store::give_id(&self.root, &self.folder_id, None)
     }
 
     // ---- recording
