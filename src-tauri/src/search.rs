@@ -12,6 +12,7 @@ use crate::{
     when::{self, Asked, When},
 };
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
@@ -699,7 +700,7 @@ fn row_of(db: &Connection, id: &str) -> R<Option<i64>> {
     Ok(query.query_row([key], |r| r.get(0)).optional()?)
 }
 
-/// The place in a note that says most of what was asked for. None: nothing in it would show why it was found.
+/// How a note is shown among the answers. None: nothing in it would show why it was found.
 fn hit(
     db: &Connection,
     words: &mut Words,
@@ -714,16 +715,50 @@ fn hit(
     let Some((path, info, content)) = row else {
         return Ok(None);
     };
-    let info: Note = serde_json::from_str(&info)?;
-    let text = encoding::text(&content);
-    let id = names::id(&path).to_string();
-
-    struct Place {
-        score: usize,
-        text: String,
-        at: Option<Range>,
-        question: Option<String>,
+    let mut info: Note = serde_json::from_str(&info)?;
+    info.id = names::id(&path).to_string();
+    let best = best_place(db, words, all, note, &info, &encoding::text(&content))?;
+    let titled = score(db, words, all, &info.title)? > 0;
+    let mut text = format::plain(&best.text);
+    if best.score == 0
+        && !titled
+        && let Some(why) = beside_text(db, words, all, &info, &text)?
+    {
+        text = why;
     }
+    let day = when.filter(|w| w.has(&info.date));
+    if let Some(day) = day.and_then(|_| when::said(&info.date)) {
+        text = led(&day, &text);
+    }
+    let (text, marks) = shown(db, words, all, &text)?;
+    if marks.is_empty() && day.is_none() && !titled {
+        return Ok(None);
+    }
+    Ok(Some(Hit {
+        note: info.id,
+        question: best.question,
+        text,
+        marks,
+        at: best.at,
+    }))
+}
+
+struct Place {
+    score: usize,
+    text: String,
+    at: Option<Range>,
+    question: Option<String>,
+}
+
+/// The place in a note that says most of what was asked for: a question, a sentence, or what the index says of it.
+fn best_place(
+    db: &Connection,
+    words: &mut Words,
+    all: &[Wanted],
+    note: i64,
+    info: &Note,
+    text: &str,
+) -> R<Place> {
     let mut best = Place {
         score: 0,
         text: match info.gist.is_empty() {
@@ -755,7 +790,7 @@ fn hit(
         best.score -= 1;
     }
     asked.sort_unstable();
-    for (sentence, at) in format::sentences(&text) {
+    for (sentence, at) in format::sentences(text) {
         let i = asked.partition_point(|q| q[0] <= at[0]);
         if i > 0 && at[0] < asked[i - 1][1] {
             continue;
@@ -771,10 +806,10 @@ fn hit(
         }
     }
     // Found by the agent's words for it: show the place the agent quoted.
-    for (said, quote) in words.said.get(&id).cloned().unwrap_or_default() {
+    for (said, quote) in words.said.get(&info.id).cloned().unwrap_or_default() {
         let score = score(db, words, all, &said)?;
         if score > best.score {
-            let at = format::Finder::new(&text).find(&quote);
+            let at = format::Finder::new(text).find(&quote);
             // As the note has it, with its own capitals.
             let own = |[a, b]: Range| {
                 let units: Vec<u16> = text.encode_utf16().skip(a).take(b - a).collect();
@@ -789,38 +824,29 @@ fn hit(
             };
         }
     }
-    let mut text = format::plain(&best.text);
-    if best.score == 0 && self::score(db, words, all, &info.title)? == 0 {
-        // Not in what is read. Then in the lines before it, as `because`, or in the folder's name.
-        let read = |name: &str| !matches!(name, "near" | "date" | "from" | "to" | "title");
-        let lines = info.meta.iter().filter(|m| read(m.0));
-        let lines = lines.flat_map(|(_, m)| match m {
-            Meta::One(one) => std::slice::from_ref(one),
-            Meta::Many(many) => many,
-        });
-        let folder = led(&info.folder, &text);
-        for why in lines.chain([&folder]) {
-            if self::score(db, words, all, why)? > 0 {
-                text = format::plain(why);
-                break;
-            }
+    Ok(best)
+}
+
+/// Not in what is read. Then in the lines before it, as `because`, or in the folder's name.
+fn beside_text(
+    db: &Connection,
+    words: &mut Words,
+    all: &[Wanted],
+    info: &Note,
+    text: &str,
+) -> R<Option<String>> {
+    let read = |name: &str| !matches!(name, "near" | "date" | "from" | "to" | "title");
+    let lines = info.meta.iter().filter(|m| read(m.0));
+    let lines = lines.flat_map(|(_, m)| match m {
+        Meta::One(one) => std::slice::from_ref(one),
+        Meta::Many(many) => many,
+    });
+    for why in lines.chain([&led(&info.folder, text)]) {
+        if score(db, words, all, why)? > 0 {
+            return Ok(Some(format::plain(why)));
         }
     }
-    let day = when.filter(|w| w.has(&info.date));
-    if let Some(day) = day.and_then(|_| when::said(&info.date)) {
-        text = led(&day, &text);
-    }
-    let (text, marks) = shown(db, words, all, &text)?;
-    if marks.is_empty() && day.is_none() && self::score(db, words, all, &info.title)? == 0 {
-        return Ok(None);
-    }
-    Ok(Some(Hit {
-        note: id,
-        question: best.question,
-        text,
-        marks,
-        at: best.at,
-    }))
+    Ok(None)
 }
 
 fn led(by: &str, text: &str) -> String {
@@ -938,6 +964,16 @@ pub fn index(db: &Connection) -> R<Index> {
 
 // ---------------------------------------------------------------- gather and related
 
+/// What `gather` needs of a `Note`. To read all of every note takes twice as long.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Brief {
+    id: String,
+    kind: Kind,
+    date: String,
+    near: Vec<String>,
+}
+
 /// Everything about some words. The words must all be there, as beginnings when they are longer than three letters.
 pub fn gather(db: &Connection, words: &mut Words, about: &[String]) -> R<Vec<Gathered>> {
     if about.len() > 100 {
@@ -946,15 +982,17 @@ pub fn gather(db: &Connection, words: &mut Words, about: &[String]) -> R<Vec<Gat
     let now = db.unchecked_transaction()?;
     let db: &Connection = &now;
     words.refresh(db)?;
-    let mut notes: HashMap<i64, Note> = HashMap::new();
+    let mut notes: HashMap<i64, Brief> = HashMap::new();
     let mut query = db.prepare_cached("SELECT id,path,info FROM note WHERE gone=0")?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
         let path: String = row.get(1)?;
         if !names::own(&path) {
-            let mut note: Note = serde_json::from_str(row.get_ref(2)?.as_str().unwrap_or("{}"))?;
+            let mut note: Brief = serde_json::from_str(row.get_ref(2)?.as_str().unwrap_or("{}"))?;
             note.id = names::id(&path).to_string();
-            note.near = words.names.resolve_all(&note.near, &note.id);
+            if note.kind != Kind::Note {
+                note.near = words.names.resolve_all(&note.near, &note.id);
+            }
             notes.insert(row.get(0)?, note);
         }
     }
@@ -1000,9 +1038,9 @@ pub fn gather(db: &Connection, words: &mut Words, about: &[String]) -> R<Vec<Gat
         for n in &core {
             rest.remove(n);
         }
-        let mut rest: Vec<&Note> = rest.iter().filter_map(|n| notes.get(n)).collect();
+        let mut rest: Vec<&Brief> = rest.iter().filter_map(|n| notes.get(n)).collect();
         rest.sort_by(|a, b| {
-            let order = |n: &Note| (n.kind != Kind::Note, Reverse(n.date.clone()));
+            let order = |n: &Brief| (n.kind != Kind::Note, Reverse(n.date.clone()));
             order(a)
                 .cmp(&order(b))
                 .then_with(|| names::order(&a.id, &b.id))
