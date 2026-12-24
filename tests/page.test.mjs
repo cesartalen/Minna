@@ -200,7 +200,7 @@ test("a note lies beside the page, a chain of them goes back, and closing restor
   await page.evaluate(() => minna.run("open", "The house/Boiler service"));
   await rest();
   assert.deepEqual(await boxes(), exact, "the page has not moved");
-  const heading = page.locator("section.beside header h2");
+  const heading = page.locator("section.beside h1");
   assert.equal(await heading.innerText(), "Boiler service");
   await page.evaluate(() => minna.run("open", "The house/Paint colours"));
   await rest();

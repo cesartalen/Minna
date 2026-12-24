@@ -7,7 +7,7 @@ import type { Rect } from "./tree.ts";
  */
 let box: HTMLElement | undefined;
 let top = 0;
-export const was = new Map<string, { at: Rect; body: Node }>();
+export const was = new Map<string, { at: Rect; body?: HTMLElement }>();
 
 export function stands(el: HTMLElement) {
   box = el;
@@ -23,7 +23,7 @@ export function arrive(ids: string[]) {
     const m = moved(el.parentElement!).multiply(moved(el));
     const at = { x: m.e, y: m.f - top, w: parseFloat(el.style.width) * m.a, h: parseFloat(el.style.height) * m.a };
     const seen = at.x < innerWidth && at.y < innerHeight && at.x + at.w > 0 && at.y + at.h > 0;
-    if (seen && ids.includes(id)) was.set(id, { at, body: el.querySelector(".body")!.cloneNode(true) });
+    if (seen && ids.includes(id)) was.set(id, { at, body: el.querySelector(".body")!.cloneNode(true) as HTMLElement });
   }
   setTimeout(() => was.clear(), 500); // what is put there later has not come from anywhere
 }

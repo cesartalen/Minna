@@ -90,7 +90,7 @@ test("the quiz uses nothing in the page but what any plugin is promised", () => 
   const promised = /What a plugin's views can count on[^]*?\*\//.exec(readFileSync("src/types.ts", "utf8"))[0];
   const quiz = readFileSync("src/plugins/flashcards/Quiz.svelte", "utf8");
   const [body, css] = [quiz.slice(0, quiz.indexOf("<style>")), quiz.slice(quiz.indexOf("<style>"))];
-  for (const [, name] of css.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(promised.includes(name), name);
+  for (const [, name] of css.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(promised.includes(name) || body.includes(`style:${name}=`) || body.includes(`setProperty("${name}"`), name); // or its own
   for (const [, names] of body.matchAll(/class="([^"{]+)"/g))
     for (const name of names.split(" ")) assert.ok(new RegExp(`\\.${name}\\b`).test(css) || promised.includes(`.${name}`), name);
   assert.ok(!/Mona|Head\b|from "\.\.\/\.\.\/(?!types)/.test(quiz));

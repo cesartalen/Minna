@@ -77,17 +77,19 @@
   };
   /** Where it lay in the layout before this one, and a picture of what was in it, until the form has found its sizes. */
   const old = untrack(() => was.get(leaf.id));
-  const picture = old?.body as HTMLElement | undefined;
   function clear() {
     if (body?.querySelector(".wait")) return void requestAnimationFrame(clear);
-    if (old) picture!.remove();
-    else if (!calm.current) body?.animate({ opacity: [0, 1] }, 120);
+    if (old) {
+      old.body?.remove();
+      old.body = undefined;
+    } else if (!calm.current) body?.animate({ opacity: [0, 1] }, 120);
   }
   function come(el: HTMLElement) {
-    if (!old) return;
-    body.before(picture!);
-    picture!.inert = true;
-    picture!.style.cssText += "position:absolute;top:var(--head)";
+    if (!old?.body) return;
+    was.delete(leaf.id);
+    body.before(old.body);
+    old.body.inert = true;
+    old.body.style.cssText += "position:absolute;top:var(--head)";
     untrack(() => glide(el, old.at, at));
   }
   // What is in sight comes first, and what is not is ready before anybody gets there.
