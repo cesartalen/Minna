@@ -61,6 +61,17 @@ impl Bench {
         fs::create_dir_all(base.join("notes")).unwrap();
         Bench { base }
     }
+    /// Another process of this program, which runs only that test and finds this bench with `given`.
+    pub fn process(&self, test: &str) -> std::process::Command {
+        let mut run = std::process::Command::new(std::env::current_exe().unwrap());
+        run.args([test, "--exact"]).env("MINNA_BENCH", &self.base);
+        run
+    }
+    /// None: nobody has started this process for the test it is in.
+    pub fn given() -> Option<std::mem::ManuallyDrop<Bench>> {
+        let base = std::env::var_os("MINNA_BENCH")?.into();
+        Some(std::mem::ManuallyDrop::new(Bench { base }))
+    }
     pub fn root(&self) -> PathBuf {
         self.base.join("notes")
     }
@@ -1101,10 +1112,9 @@ fn texts_kept_as_files_come_back_when_there_is_no_database_at_all() {
 #[test]
 fn a_process_that_saves() {
     use std::io::Write;
-    let Some(base) = std::env::var_os("MINNA_KILLED") else {
+    let Some(bench) = Bench::given() else {
         return;
     };
-    let bench = std::mem::ManuallyDrop::new(Bench { base: base.into() });
     let mut told = fs::File::options();
     let mut told = told.append(true).open(bench.base.join("told")).unwrap();
     let mut core = bench.ready();
@@ -1132,9 +1142,8 @@ fn a_killed_process_loses_nothing() {
     for round in 0..rounds {
         fs::write(bench.base.join("told"), "").unwrap();
         for kill in 0..=round % 3 {
-            let mut child = process::Command::new(std::env::current_exe().unwrap())
-                .args(["notes::tests::a_process_that_saves", "--exact"])
-                .env("MINNA_KILLED", &bench.base)
+            let mut child = bench
+                .process("notes::tests::a_process_that_saves")
                 .stdout(process::Stdio::null())
                 .stderr(process::Stdio::null())
                 .spawn()

@@ -152,6 +152,29 @@ fn nothing_chosen_is_empty_and_no_error() {
 }
 
 #[test]
+fn what_was_made_ready_is_used_only_while_it_is_true() {
+    let bench = Bench::new("ready");
+    bench.write("a.md", "# One");
+    let page = Page::open(&bench);
+    let folder = page.app.folder().unwrap().unwrap();
+    let title = || {
+        let start = page.app.start(channel().0).unwrap();
+        start.notes[0].title.clone()
+    };
+    page.app.prepare().unwrap();
+    // To see that it is this one that is used.
+    lock(&folder.ready).as_mut().unwrap().1[0].title = "Ready".into();
+    assert_eq!(title(), "Ready");
+    assert_eq!(title(), "One", "used once");
+
+    page.app.prepare().unwrap();
+    let head = folder.core().unwrap().head_of("a");
+    let saved = page.app.save(|c| c.write("a", head, "# Two")).unwrap();
+    assert!(saved.ok);
+    assert_eq!(title(), "Two");
+}
+
+#[test]
 fn events_come_before_the_answer_and_in_order() {
     let bench = Bench::new("events");
     for i in 0..30 {
@@ -553,8 +576,8 @@ fn a_note_waits_no_longer_for_six_that_never_open_than_for_one() {
     let (well, at) = saves.pop().unwrap();
     assert!(well.unwrap().ok);
     let took = at - start;
-    println!("the healthy one after {took:?}");
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    // One after the other they would take six times as long as one. On a calm computer it is 3.8 seconds.
+    assert!(took < wait::PATIENCE * 3, "{took:?}");
     for (saved, _) in saves {
         assert_eq!(saved.unwrap_err().code, Code::Busy);
     }
@@ -565,10 +588,9 @@ fn a_note_waits_no_longer_for_six_that_never_open_than_for_one() {
 /// below, which starts it.
 #[test]
 fn a_process_that_is_closed() {
-    let Some(base) = std::env::var_os("MINNA_CLOSED") else {
+    let Some(bench) = Bench::given() else {
         return;
     };
-    let bench = std::mem::ManuallyDrop::new(Bench { base: base.into() });
     let page = Page::open(&bench);
     let folder = page.app.folder().unwrap().unwrap();
     // The first looks are over.
@@ -586,9 +608,8 @@ fn a_process_that_is_closed() {
 fn what_was_typed_just_before_the_end_is_kept() {
     let bench = Bench::new("closed");
     bench.write("a.md", "a");
-    let done = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["commands::tests::a_process_that_is_closed", "--exact"])
-        .env("MINNA_CLOSED", &bench.base)
+    let done = bench
+        .process("commands::tests::a_process_that_is_closed")
         .output()
         .unwrap();
     assert!(done.status.success(), "{done:?}");
