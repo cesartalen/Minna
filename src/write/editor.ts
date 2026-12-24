@@ -1,7 +1,9 @@
 import {
-  address, cells, cut, DEEPEST, depthIn, differences, END, follow, fromHtml, inline, isEmpty, kind, letters, make, MARKS, parse, PICTURE, reshape, runs, safe, source, stringify, textOf, withText,
+  cells, cut, DEEPEST, depthIn, END, inline, isEmpty, kind, letters, make, MARKS, parse, PICTURE, reshape, runs, source, stringify, textOf, withText,
   type Block, type Mark, type Plan, type Run, type Type,
 } from "./md.ts";
+import { address, fromHtml, safe } from "./html.ts";
+import { differences, follow } from "./versions.ts";
 
 /**
  * The editor: one `contenteditable` page over a list of blocks. The blocks decide what the text is, and the page shows

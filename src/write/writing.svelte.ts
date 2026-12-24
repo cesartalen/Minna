@@ -4,7 +4,8 @@ import { run } from "../registry.svelte.ts";
 import { app, atEnd, remember, say, uid } from "../state.svelte.ts";
 import type { Json } from "../types.ts";
 import type { Editor } from "./editor.ts";
-import { merge, pairs, parse, source, type Block, type Clash } from "./md.ts";
+import { parse, source, type Block } from "./md.ts";
+import { merge, pairs, type Clash } from "./versions.ts";
 
 /**
  * Keeps what somebody writes. The text is saved to the folder when they pause, and until that is done every letter is

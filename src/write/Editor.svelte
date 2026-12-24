@@ -6,7 +6,7 @@
   import { app, go, say } from "../state.svelte.ts";
   import { mount, type Editor } from "./editor.ts";
   import { addPicture, find, picture } from "./links.ts";
-  import type { Clash } from "./md.ts";
+  import type { Clash } from "./versions.ts";
   import { differing, latest, said, when } from "./said.ts";
   import Tools from "./Tools.svelte";
   import Words from "./Words.svelte";
