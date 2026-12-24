@@ -1,6 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from "svelte/reactivity";
   import { core } from "./core.ts";
+  import Icon from "./Icon.svelte";
   import { notes } from "./notes.svelte.ts";
   import { failed } from "./plugins.svelte.ts";
   import { get, list } from "./registry.svelte.ts";
@@ -71,6 +72,7 @@
 <!-- Outside the shell, so that no shell can lose them. -->
 {#if app.dialog}
   <dialog aria-label={(get("piece", app.dialog) as { title?: string } | undefined)?.title} {@attach (el) => el.showModal()} onclose={() => (app.dialog = null)}>
+    <button class="tool sq" aria-label="Close" onclick={() => (app.dialog = null)}><Icon of="close" /></button>
     <Slot kind="piece" id={app.dialog} />
     {@render message()}
   </dialog>
@@ -90,12 +92,16 @@
 {/snippet}
 
 <style>
-  dialog { margin: auto; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 28px 32px; border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 24px 80px #0006; }
+  /* `--ui`: a message or menu in here is as large as this already. */
+  dialog { --ui: 1; zoom: var(--tz); margin: auto; width: min(560px, calc((100vw - 32px) / var(--tz))); max-height: calc((100dvh - 32px) / var(--tz)); overflow: auto; padding: 28px 32px; border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 24px 80px #0006; }
   dialog:focus-visible { outline: 0; }
+  .sq { float: right; position: sticky; z-index: 1; top: -12px; margin: -12px -16px 0 8px; background: var(--bg); }
   dialog::backdrop { background: #0a142870; }
-  .message { position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 46px; max-width: calc(100vw - 24px); padding: 6px 8px 6px 18px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }
+  .message { zoom: var(--ui, var(--tz)); position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 46px; max-width: calc((100vw - 24px) / var(--tz)); padding: 6px 8px 6px 18px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }
   .message button { padding: 6px 10px; font-weight: 700; }
   .message button:focus-visible { outline-color: var(--bg); }
+  /* On the page's name, where it hides nothing that is read or written. */
+  @media (min-width: 761px) { .message[popover] { inset: 7px auto auto calc(anchor(--bar left, 0px) + 12px); translate: none; } }
   /* Above the pages along the bottom, and above what is chosen. */
   @media (max-width: 760px) {
     .message { bottom: calc(70px + env(safe-area-inset-bottom)); width: max-content; }

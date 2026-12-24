@@ -23,11 +23,11 @@
   function show(el: HTMLElement) {
     el.showPopover();
     const place = () => {
-      const [r, w, h] = [opener.getBoundingClientRect(), el.offsetWidth, el.offsetHeight];
+      const [r, { width: w, height: h }, zoom] = [opener.getBoundingClientRect(), el.getBoundingClientRect(), el.currentCSSZoom];
       const x = r.left + w > innerWidth - 12 ? r.right - w : r.left;
       const y = r.bottom + 6 + h > innerHeight - 12 && r.top - h > 18 ? r.top - h - 6 : r.bottom + 6;
-      el.style.setProperty("--x", `${Math.max(12, x)}px`);
-      el.style.setProperty("--y", `${Math.max(12, Math.min(y, innerHeight - h - 12))}px`);
+      el.style.setProperty("--x", `${Math.max(12, x) / zoom}px`);
+      el.style.setProperty("--y", `${Math.max(12, Math.min(y, innerHeight - h - 12)) / zoom}px`);
     };
     place();
     const resized = new ResizeObserver(place);
@@ -58,8 +58,8 @@
 {/if}
 
 <style>
-  .menu { position: fixed; inset: var(--y, 0) auto auto var(--x, 0); width: 268px; max-height: calc(100dvh - 24px); overflow: auto; padding: 6px; border: 0; border-radius: 8px; background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 24px 60px -10px #0a142840; font: 15px/22px Mona, "Segoe UI", system-ui, sans-serif; }
-  .wide { width: auto; max-width: min(900px, calc(100vw - 24px)); padding: 18px 20px 20px; }
+  .menu { zoom: var(--ui, var(--tz)); position: fixed; inset: var(--y, 0) auto auto var(--x, 0); width: 268px; max-height: calc((100dvh - 24px) / var(--tz)); overflow: auto; padding: 6px; border: 0; border-radius: 8px; background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 24px 60px -10px #0a142840; font: 15px/22px Mona, "Segoe UI", system-ui, sans-serif; }
+  .wide { width: auto; max-width: min(900px, calc((100vw - 24px) / var(--tz))); padding: 18px 20px 20px; }
   .menu :global(h2) { padding: 9px 10px 4px; font-size: 13px; line-height: 22px; font-weight: 550; letter-spacing: 0; color: var(--sub); }
   .menu :global(hr) { margin: 6px 10px; border: 0; border-top: 1px solid var(--line); }
   .menu :global(p) { padding: 4px 10px 8px; font-size: 14px; line-height: 20px; color: var(--sub); }
@@ -78,7 +78,7 @@
   .menu :global(.pad button) { height: 40px; display: grid; place-items: center; box-shadow: inset 0 0 0 1px var(--line); color: var(--blue); --map-w: 34px; --map-h: 24px; --map-dim: .75; }
   .menu :global(.pad button:hover) { background: var(--soft); box-shadow: inset 0 0 0 1px var(--blue); }
   @media (max-width: 760px) {
-    .menu { inset: auto 0 0; width: auto; max-width: none; max-height: 84dvh; padding: 14px 10px max(24px, env(safe-area-inset-bottom)); border-radius: 14px 14px 0 0; animation: up .22s var(--ease); }
+    .menu { inset: auto 0 0; width: auto; max-width: none; max-height: calc(84dvh / var(--tz)); padding: 14px 10px max(24px, env(safe-area-inset-bottom)); border-radius: 14px 14px 0 0; animation: up .22s var(--ease); }
     .menu::backdrop { background: #0a142870; }
     .menu :global(.mi) { min-height: 46px; font-size: 16px; }
     .menu :global(input) { height: 46px; font-size: 17px; }
