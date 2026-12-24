@@ -82,6 +82,9 @@ pub fn own(path: &str) -> bool {
     path.starts_with('.') || matches!(&*key(path), "agents.md" | "claude.md")
 }
 
+/// `own` for a query: these are the notes, when `note` is called `n`.
+pub const NOT_OWN: &str = "n.key NOT LIKE '.%' AND n.key NOT IN ('agents.md','claude.md')";
+
 /// Is this an id the core works with? Checked before anything touches the disk.
 pub fn check(id: &str) -> R<()> {
     let bad = |why: &str| Err(fail(Code::Name, format!("{why}: {id:?}")).about(id));
@@ -221,18 +224,20 @@ impl Names {
 
     /// The id, written as on disk. `link` is a path from the top or a name alone, with or without ".md".
     pub fn resolve(&self, link: &str) -> Option<&str> {
-        let key = key(id(link.trim().trim_start_matches('/')));
-        let known = self.ids.get(&key).or_else(|| self.was.get(&key));
-        known
-            .or_else(|| self.leaf.get(&key).and_then(|x| x.as_ref()))
-            .map(|x| &**x)
+        self.find(link, true)
     }
 
     /// Like `resolve`, but not by way of earlier names: is the reference right as it stands?
     pub fn leads_now(&self, link: &str) -> Option<&str> {
+        self.find(link, false)
+    }
+
+    fn find(&self, link: &str, earlier: bool) -> Option<&str> {
         let key = key(id(link.trim().trim_start_matches('/')));
+        let was = || self.was.get(&key).filter(|_| earlier);
         let leaf = || self.leaf.get(&key).and_then(|x| x.as_ref());
-        self.ids.get(&key).or_else(leaf).map(|x| &**x)
+        let found = self.ids.get(&key).or_else(was).or_else(leaf);
+        found.map(|x| &**x)
     }
 
     /// Resolved, each once, without those that lead nowhere or to `me`.

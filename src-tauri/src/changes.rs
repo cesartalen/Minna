@@ -190,8 +190,9 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
     };
     let mut query = db.prepare(&format!(
         "SELECT v.change, max(v.at), max(v.run), min(v.author) FROM version v JOIN note n ON n.id=v.note
-         WHERE v.author IN ({authors}) AND v.at>=? AND n.key NOT LIKE '.%' AND n.key NOT IN ('agents.md','claude.md')
+         WHERE v.author IN ({authors}) AND v.at>=? AND {}
          GROUP BY v.change ORDER BY max(v.id) DESC LIMIT ?",
+        names::NOT_OWN,
     ))?;
     let rows = query.query_map(params![since, MOST_CHANGES as i64 + 1], |r| {
         Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -256,20 +257,25 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             (one.pieces, one.cut) = pieces(&text(before), &text(&what.to.after), &current, from);
         }
         if one.by == By::Outside {
-            let ours = |r: &&Reason| {
+            let ours = reasons.iter().filter(|r| {
                 let same = |id: &str| names::key(id) == names::key(&r.note);
                 names.resolve(&r.note) == Some(&one.note)
                     || same(&one.note)
                     || from.as_deref().is_some_and(same)
-            };
-            let in_run = reasons.iter().filter(ours).rfind(|r| r.run == run);
-            let soon = |r: &&Reason| (at..at + LATE).contains(&r.at);
-            let why = in_run.or_else(|| reasons.iter().filter(ours).find(soon));
-            one.why = why.map_or(String::new(), |r| r.why.clone());
+            });
+            one.why = why(ours, run, at);
         }
         out.list.push(one);
     }
     Ok(out)
+}
+
+/// The last reason written in the same run, else the first one soon after.
+fn why<'a>(reasons: impl Iterator<Item = &'a Reason> + Clone, run: i64, at: i64) -> String {
+    let in_run = reasons.clone().filter(|r| r.run == run).last();
+    let soon = |r: &&Reason| (at..at + LATE).contains(&r.at);
+    let found = in_run.or_else(|| reasons.clone().find(soon));
+    found.map_or(String::new(), |r| r.why.clone())
 }
 
 fn pieces(
