@@ -123,7 +123,7 @@ export function settled(blocks: Block[], i: number, count: number, some: Block[]
     if (b.type === "li" && (depth !== right || saved.copy().read(b).depth !== right || !(alike || free))) b = placed(b, right!, [...blocks.slice(0, start), ...above, ...out]);
     else if (b.pre && depth !== undefined && !alike && !free) b = { ...b, pre: " ".repeat(now.open.at(-1) ?? 0) };
     if (!isEmpty(b)) saved.read(b);
-    out.push(now.read(b).depth === b.depth ? b : { ...b, depth, fresh: true });
+    out.push(now.read(b).depth === b.depth ? b : { ...b, depth, fresh: b.fresh || depth === undefined });
   };
   const came: { at: number; now: number }[] = []; // what came beside each other stays so
   for (const b of some) {
