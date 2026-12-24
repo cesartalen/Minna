@@ -281,6 +281,7 @@ fn open_now(data: &Path, path: &Path) -> R<Core> {
     fs::create_dir_all(tmp.parent().unwrap_or(&root)).map_err(away)?;
     let Choice {
         id,
+        seen,
         from,
         waiting,
         denied,
@@ -295,9 +296,7 @@ fn open_now(data: &Path, path: &Path) -> R<Core> {
         copy(&from, &dir)?;
     }
     // Not before it has its history: a stop here must not leave it with an empty one.
-    if read_id(&root)?.as_ref() != Some(&id) {
-        fs::write(id_file(&root), &id)?;
-    }
+    give_id(&root, &id, seen.as_ref())?;
     fs::write(dir.join("folder"), root.to_string_lossy().as_bytes())?;
     let (db, mut repaired) = repair::open(&dir)?;
     if let Some(waiting) = waiting {
@@ -365,6 +364,15 @@ pub fn read_id(root: &Path) -> R<Option<String>> {
     };
     let id = id.trim();
     Ok(is_id(id).then(|| id.to_lowercase()))
+}
+
+/// `seen`: the id it had when this one was chosen. Error `folder` if another has taken its place since.
+fn give_id(root: &Path, id: &str, seen: Option<&String>) -> R<()> {
+    match read_id(root)? {
+        Some(now) if now == id => Ok(()),
+        now if now.as_ref() == seen => Ok(fs::write(id_file(root), id)?),
+        _ => Err(fail(Code::Folder, "another folder is in its place")),
+    }
 }
 
 pub fn new_id() -> String {
@@ -565,6 +573,33 @@ mod tests {
         let gone = bench.base.join("no such");
         assert_eq!(open(&bench.data(), &gone).err().unwrap().code, Code::Folder);
         assert!(!gone.exists());
+    }
+
+    #[test]
+    fn a_folder_that_takes_the_place_of_another_keeps_its_id() {
+        let bench = Bench::new("takes-place");
+        let (root, away) = (bench.root(), bench.base.join("away"));
+        let other = bench.base.join("other");
+        fs::create_dir_all(other.join(".minna")).unwrap();
+        let theirs = new_id();
+        fs::write(id_file(&other), &theirs).unwrap();
+        // Chosen for a folder without an id, and for one that had its own.
+        for mine in [None, Some(new_id())] {
+            fs::create_dir_all(root.join(".minna")).unwrap();
+            if let Some(mine) = &mine {
+                fs::write(id_file(&root), mine).unwrap();
+            }
+            let choice = choose(&bench.data(), &root).unwrap();
+            fs::rename(&root, &away).unwrap();
+            fs::rename(&other, &root).unwrap();
+            let given = give_id(&root, &choice.id, choice.seen.as_ref());
+            assert_eq!(given.unwrap_err().code, Code::Folder);
+            assert_eq!(read_id(&root).unwrap().as_ref(), Some(&theirs));
+            fs::rename(&root, &other).unwrap();
+            fs::rename(&away, &root).unwrap();
+            give_id(&root, &choice.id, choice.seen.as_ref()).unwrap();
+            assert_eq!(read_id(&root).unwrap(), Some(choice.id));
+        }
     }
 
     #[test]

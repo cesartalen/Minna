@@ -15,6 +15,8 @@ use std::{
 #[derive(Default)]
 pub struct Choice {
     pub id: String,
+    /// What the folder itself said.
+    pub seen: Option<String>,
     /// The history that a new one begins as a copy of.
     pub from: Option<PathBuf>,
     /// Another history from this path. The texts that wait for the person there are offered here too.
@@ -46,8 +48,15 @@ impl Choice {
 ///
 /// Nothing is taken from anybody. A folder that comes back finds its history by its id, and gets a copy if another has it.
 pub fn choose(data: &Path, root: &Path) -> R<Choice> {
+    let seen = read_id(root)?;
+    Ok(Choice {
+        seen: seen.clone(),
+        ..choose_for(data, root, seen)?
+    })
+}
+
+fn choose_for(data: &Path, root: &Path, mine: Option<String>) -> R<Choice> {
     let dir = |id: &str| data.join("folders").join(id);
-    let mine = read_id(root)?;
     let last = last_here(data, root);
     let taken = mine
         .as_ref()
