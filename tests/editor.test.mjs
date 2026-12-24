@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { after, before, beforeEach, test } from "node:test";
 import { chromium } from "playwright-core";
 import { build } from "vite";
-import { LOOK, SHOW } from "./look.mjs";
+import { serve } from "./look.mjs";
 
 const odd = readFileSync("tests/odd.txt", "utf8").replace(/\r\n/g, "\n");
 const S = "# Title\n\nFirst para here.\n\nSecond **bold** para.\n\n- one\n- two\n\nLast one.\n";
@@ -12,14 +12,13 @@ const LINES = "p,h1,h2,h3,li>div,blockquote,pre>code,td,th,.raw";
 
 let browser, page, errors;
 before(async () => {
-  const [{ output }] = await build({ configFile: false, logLevel: "warn", build: { write: false, minify: false, lib: { entry: "tests/editor.ts", formats: ["iife"], name: "Editor" } } });
+  const [{ output }] = await build({ configFile: false, logLevel: "warn", build: { write: false, minify: false, lib: { entry: "tests/editor.ts", formats: ["es"] } } });
   browser = await chromium.connect(process.env.BROWSER, { timeout: 15_000 });
   const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, permissions: ["clipboard-read", "clipboard-write"] });
   page = await context.newPage();
   page.setDefaultTimeout(5000);
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.setContent(`<!doctype html><style>${LOOK}</style><main id="app"></main><script>window.show = ${SHOW}</script>`);
-  await page.addScriptTag({ content: output[0].code });
+  await serve(page, "Editor", output[0].code);
 });
 after(() => browser?.close()); // only our connection to it
 beforeEach(() => (errors = []));
@@ -1098,8 +1097,6 @@ check("rows, columns and boxes from other places are pasted with their words apa
 });
 check("made-up pages: words that are apart stay apart, and none go missing", async () => {
   const fault = await page.evaluate(([seed, rounds]) => {
-    const css = document.head.appendChild(document.createElement("style"));
-    css.textContent = ".flex{display:flex}.column{display:flex;flex-direction:column}.grid{display:grid}.tr{display:table-row}.td{display:table-cell}";
     let x = seed;
     let fault = null;
     const random = (n) => ((x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff) >>> 8) % n;
@@ -1141,6 +1138,8 @@ check("made-up pages: words that are apart stay apart, and none go missing", asy
       const html = random(4) ? block() : inline();
       const root = document.querySelector("#app");
       root.innerHTML = html;
+      // The page it comes from has its styles, whatever the policy is here.
+      for (const e of root.querySelectorAll("[style]")) e.style.cssText = e.getAttribute("style");
       const all = Editor.fromHtml(html, root.innerText);
       const got = Editor.stringify({ front: "", blocks: all, end: "", eol: "\n" });
       // Letters only: the marks may stand in the middle of a word.
@@ -1151,7 +1150,6 @@ check("made-up pages: words that are apart stay apart, and none go missing", asy
         if (!fault || html.length < fault.html.length) fault = { round, want: words.slice(i, i + 3), got: said.slice(i, i + 3), html, said: got };
       }
     }
-    css.remove();
     return fault;
   }, [Number(process.env.SEED ?? 1), Number(process.env.ROUNDS ?? 1500)]);
   assert.equal(fault, null);
@@ -1358,6 +1356,94 @@ check("backticks in two cells of a row leave them two cells", async () => {
   await type("```");
   await mount(await page.evaluate(() => E.text()));
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".ed td")].map((c) => c.textContent)), ["y```", "z```"]);
+});
+
+check("styles are read from what is pasted, whatever the policy is", async () => {
+  const from = async (html, want, plain = "") => {
+    await mount("");
+    await paste({ "text/html": html, "text/plain": plain });
+    await same(want, html);
+  };
+  await from(`<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><p dir="ltr"><span style="font-weight:400;font-style:normal;white-space:pre-wrap;">Plain and </span><span style="font-weight:700;font-style:normal">bold</span><span style="font-weight:400;font-style:italic"> slanted</span></p></b>`, "Plain and **bold** *slanted*");
+  await from('<p>Price <span style="display: none">old 99</span>120</p>', "Price 120");
+  await from(`<div style="font-family: Consolas, 'Courier New', monospace;white-space: pre;"><div><span style="color: #c586c0;">if</span> (a) {</div><div>    b();</div><div>}</div></div>`, "```\nif (a) {\n    b();\n}\n```");
+});
+check("cells that are merged keep the others in their columns", async () => {
+  const from = async (rows, want) => {
+    await mount("");
+    await paste({ "text/html": `<table>${rows}</table>` });
+    await same(want, rows);
+  };
+  await from("<tr><th>Day<th>Time<th>What</tr><tr><td rowspan=2>Mon<td>9<td>Bread</tr><tr><td>10<td>Tea</tr><tr><td>Tue<td colspan=2>Rest</tr>", "| Day | Time | What |\n| --- | --- | --- |\n| Mon | 9 | Bread |\n|  | 10 | Tea |\n| Tue | Rest |  |");
+  await from("<tr><td colspan=9>All</tr><tr><td>a<td rowspan=0>b</tr><tr><td>c</tr>", "| All |  |\n| --- | --- |\n| a | b |\n| c |  |");
+});
+const depths = () => page.evaluate(() => [...document.querySelectorAll(".ed li")].map((li) => li.textContent + li.style.getPropertyValue("--d") + li.ariaLevel).join(" "));
+check("items stand as deep as the file says, wherever they are put", async () => {
+  const both = async (want) => {
+    assert.equal(await depths(), want);
+    await mount(await text());
+    assert.equal(await depths(), want);
+  };
+  const list = "- a\n  - b\n  - c\n- d\n";
+  await mount(list);
+  await caret("|b", "c|");
+  await key("Control+x", "Control+v");
+  await both("a01 b12 c12 d01");
+  await mount(list);
+  await caret("|b", "c|");
+  await key("Control+c");
+  await caret("d|");
+  await key("Enter", "Control+v");
+  await both("a01 b12 c12 d01 b12 c12");
+  await key("Control+z");
+  // Out of its list the first one is at the edge.
+  await mount("- a\n  - b\n    - c\n");
+  await caret("|b");
+  await key("Backspace");
+  await both("a01 b01 c12");
+  // A paragraph with a space before it belongs to the item above, and so does what follows.
+  await mount("- a\n\nmore\n\n  - b\n");
+  assert.equal(await depths(), "a01 b01");
+  await caret("|more");
+  await type(" ");
+  await both("a01 b12");
+  // In a list with wide steps, one step is one step.
+  await mount("- a\n    - b\n    - c\n");
+  await caret("c|");
+  await key("Tab");
+  await both("a01 b12 c23");
+  await caret("c|");
+  await key("Shift+Tab");
+  await both("a01 b12 c12");
+});
+check("a mark goes on over the edge of another, both ways", async () => {
+  const [sign, keys] = [{ b: "**", i: "*", s: "~~", c: "`" }, { b: "Control+b", i: "Control+i", c: "Control+e" }];
+  for (const one of "bisc")
+    for (const two of "bic")
+      for (const [first, from, to] of [["a", "|bb", "cc|"], ["b", "|aa", "bb|"]]) {
+        if (one === two) continue;
+        const [x, y] = first === "a" ? [`${sign[one]}aa bb${sign[one]} cc`, [0, 1]] : [`aa ${sign[one]}bb cc${sign[one]}`, [1, 2]];
+        await mount(`The ${x} end\n`);
+        await caret(from, to);
+        await key(keys[two]);
+        const tag = { b: "STRONG", i: "EM", s: "S", c: "CODE" };
+        const marks = () => page.evaluate(([words]) => words.map((word) => {
+          const walker = document.createTreeWalker(document.querySelector(".ed"), 4);
+          for (let n; (n = walker.nextNode()); ) if (n.data.includes(word)) {
+            const out = [];
+            for (let e = n.parentElement; !e.matches("p"); e = e.parentElement) out.push(e.tagName);
+            return out.sort().join();
+          }
+        }), [["aa", "bb", "cc"]]);
+        const want = [0, 1, 2].map((i) => [...(y.includes(i) ? [tag[one]] : []), ...((first === "a" ? i > 0 : i < 2) ? [tag[two]] : [])].sort().join());
+        assert.deepEqual(await marks(), want, `${one} ${two} ${x}`);
+        const written = await text();
+        await mount(written);
+        assert.deepEqual(await marks(), want, written);
+        await caret(from, to);
+        await key(keys[two]);
+        assert.deepEqual(await marks(), [0, 1, 2].map((i) => (y.includes(i) ? tag[one] : "")), written);
+      }
 });
 
 /** Any two places, and a key. Gives what can be seen. */

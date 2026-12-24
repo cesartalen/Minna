@@ -1,5 +1,5 @@
 import {
-  address, cells, cut, DEEPEST, differences, END, follow, fromHtml, inline, isEmpty, kind, letters, make, MARKS, parse, PICTURE, reshape, runs, safe, source, stringify, textOf, withText,
+  address, cells, cut, DEEPEST, depthIn, differences, END, follow, fromHtml, inline, isEmpty, kind, letters, make, MARKS, parse, PICTURE, reshape, runs, safe, source, stringify, textOf, withText,
   type Block, type Mark, type Plan, type Run, type Type,
 } from "./md.ts";
 
@@ -80,9 +80,17 @@ const size = (rs: Run[]) => letters(rs).length;
 const flat = (rs: Run[]): Run[] => [{ t: rs.map((r) => (r.t === PICTURE && r.e) || r.t).join("") }];
 const isSource = (b: Block) => b.type === "code" || b.type === "raw";
 const order = (x: Place, y: Place) => x.b - y.b || x.c - y.c || x.o - y.o;
-const shifted = (b: Block, by: number): Block => {
+/** An item one step in or out, in line with those above it. */
+const shifted = (b: Block, by: number, above: Block[]): Block => {
   const depth = Math.max(0, Math.min(DEEPEST, b.depth! + by));
-  return { ...b, depth, pre: "  ".repeat(depth) + b.pre.trimStart() };
+  const near = above.findLast((x) => x.type === "li" ? x.depth! <= depth : x.depth === undefined);
+  const indent = near?.type === "li" ? /^\s*/.exec(near.pre)![0] + "  ".repeat(depth - near.depth!) : "";
+  return { ...b, depth, pre: indent + b.pre.trimStart() };
+};
+const setDepth = (e: HTMLElement, { type, depth }: Block) => {
+  e.style.setProperty("--d", String(depth));
+  if (type === "li") e.ariaLevel = String(depth! + 1);
+  else e.className = depth === undefined ? "" : "in";
 };
 const ticked = (b: Block, check: boolean): Block => ({ ...b, check, pre: b.pre.replace(/\[[ xX]\]/, check ? "[x]" : "[ ]") });
 
@@ -195,20 +203,17 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
     const rs = read(b);
     if (b.type === "li") {
-      const li = el("li", { "aria-level": String(b.depth! + 1) });
+      const li = el("li");
       if (b.check !== undefined) li.append(el("span", { class: "box", role: "checkbox", tabindex: "0", "aria-checked": String(b.check), "aria-label": letters(rs) || "Done", contenteditable: "false" }));
       li.append(fill(el("div"), rs));
-      li.style.setProperty("--d", String(b.depth));
+      setDepth(li, b);
       return li;
     }
     if (b.type === "code") return el("pre", { spellcheck: "false" }, fill(el("code"), rs));
     if (b.type === "raw") return fill(el("div", { class: "raw", spellcheck: "false" }), rs);
     if (b.type === "h") return fill(el(`h${b.level}` as "h1"), rs);
     const e = fill(el(b.type === "quote" ? "blockquote" : "p"), rs);
-    if (b.depth !== undefined) {
-      e.className = "in";
-      e.style.setProperty("--d", String(b.depth));
-    }
+    if (b.depth !== undefined) setDepth(e, b);
     return e;
   }
   const linesOf = (e: Element): HTMLElement[] => (lines.has(e) ? [e as HTMLElement] : [...e.querySelectorAll<HTMLElement>("td, th, li > div, pre > code")]);
@@ -245,6 +250,18 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
     number(from, to);
   }
+  /** Every item as deep as it is when the file is read, wherever it was before. Answers where the changes end. */
+  function nest(from: number, to: number) {
+    while (blocks[from - 1]?.depth !== undefined) from--;
+    const list: number[] = [];
+    for (let k = from; blocks[k] && (k < to || list.length); k++) {
+      const depth = depthIn(list, blocks[k]!);
+      if (depth === blocks[k]!.depth) continue;
+      setDepth(els[k]!, (blocks[k] = { ...blocks[k]!, depth }));
+      to = Math.max(to, k + 1);
+    }
+    return to;
+  }
   /** Numbers in every list in [from, to], as every reader of Markdown shows them: the first as written, then one more each time. */
   function number(from: number, to: number) {
     // A paragraph that belongs to an item has a depth too.
@@ -270,7 +287,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (whole !== e && !whole.firstChild) whole.remove();
     }
     keep(i, blocks.splice(i, count, ...some), some);
-    attach(i, i + some.length + 1);
+    attach(i, nest(i, i + some.length + 1));
     // A box that had focus may be gone, and the next keys are for this text.
     if (here && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
   }
@@ -526,6 +543,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (b === old) return;
     if (blocks[i] === old) keep(i, [old], [b]); // or it was done when it was drawn again
     blocks[i] = b;
+    const to = nest(i, i + 1);
+    if (to > i + 1) attach(i, to);
     record({ i, old: [old], put: [b], before: caretBefore, after: caret(s), typing: true });
     on.onchange?.();
   }
@@ -598,7 +617,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       return insert([{ t: `\n${indent}` }], s);
     }
     if (now.type === "table") return down(s.from);
-    if (s.empty && !said && (now.type === "li" || now.type === "quote")) return change(s.from.b, 1, [now.depth ? shifted(now, -1) : plain(now)], s.from);
+    if (s.empty && !said && (now.type === "li" || now.type === "quote")) return change(s.from.b, 1, [now.depth ? shifted(now, -1, blocks.slice(0, s.from.b)) : plain(now)], s.from);
     if (s.empty && now.type === "p" && /^```\w*$/.test(said)) return change(s.f.b, 1, [{ ...make({ type: "code", eol: file.eol }), pre: said + file.eol, sep: now.sep }], { ...s.f, o: 0 });
     if (s.empty && now.type === "p" && /^\|([^|]+\|)+$/.test(said)) {
       const head = said.split("|").slice(1, -1).map((t) => [{ t: t.trim() }]);
@@ -619,7 +638,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   /** Backspace at the start of a block. */
   function join(i: number) {
     const [b, before] = [blocks[i]!, blocks[i - 1]];
-    if (b.type !== "p" && cells(b).length === 1 && !(on.titled && !i)) return change(i, 1, [b.depth ? shifted(b, -1) : plain(b)], { b: i, c: 0, o: 0 });
+    if (b.type !== "p" && cells(b).length === 1 && !(on.titled && !i)) return change(i, 1, [b.depth ? shifted(b, -1, blocks.slice(0, i)) : plain(b)], { b: i, c: 0, o: 0 });
     if (!before) return;
     if (before.type === "hr") return change(i - 1, 1, [], { b: i - 1, c: 0, o: 0 });
     if (isPicture(before)) return choose(i - 1, i);
@@ -975,7 +994,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         // One step in from the item above, or the file would say something else.
         const above = blocks[s.from.b - 1];
         if (!e.shiftKey && b.type === "li" && !(above?.type === "li" && above.depth! >= b.depth!)) return true;
-        const some = blocks.slice(s.from.b, s.to.b + 1).map((x) => (x.type === "li" ? shifted(x, e.shiftKey ? -1 : 1) : x));
+        const some: Block[] = [];
+        for (const x of blocks.slice(s.from.b, s.to.b + 1)) some.push(x.type === "li" ? shifted(x, e.shiftKey ? -1 : 1, [...blocks.slice(0, s.from.b), ...some]) : x);
         change(s.from.b, some.length, some, s.f);
         return did(select(s.a, s.f));
       }

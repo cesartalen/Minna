@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { chromium } from "playwright-core";
 import { build } from "vite";
-import { LOOK, SHOW } from "./look.mjs";
+import { serve } from "./look.mjs";
 
 const SEED = Number(process.env.SEED ?? 1);
 const ROUNDS = Number(process.env.ROUNDS ?? 60);
@@ -28,16 +28,13 @@ async function fresh(body) {
   const errors = [];
   page.setDefaultTimeout(20_000);
   page.on("pageerror", (e) => errors.push(e.stack));
-  const html = `<!doctype html><style>${LOOK}</style><main></main><script>window.show = ${SHOW}</script>`;
-  await page.route("http://localhost/**", (route) => (route.request().url().endsWith("a.js") ? route.fulfill({ contentType: "text/javascript", body }) : route.fulfill({ contentType: "text/html", body: html })));
-  await page.goto("http://localhost/");
-  await page.evaluate(async () => (window.R = await import("http://localhost/a.js")));
+  await serve(page, "R", body);
   return { page, errors, cdp: await context.newCDPSession(page) };
 }
 after(() => browser?.close()); // only our connection to it
 
 const BLOCKS = [
-  "Q: Why so?\nA: Because", "Q: one\n\nA: two", "Q: b\nA: c\nQ: d\nA: e\nmore",
+  "- a\n    - far in\n    - b\n        - c\n- d", "1. a\n   - b\n\n     more\n2. c", "Q: Why so?\nA: Because", "Q: one\n\nA: two", "Q: b\nA: c\nQ: d\nA: e\nmore",
   "Plain words here", "One **bold words** and *slanted* end", "Press `Ctrl C` now", "See [[Paint colours|the colours]] and [[Lena]] too", "A [link to it](https://example.com/a_(b)) in text",
   "Escaped \\*stars\\* and \\[x\\] a_b_c 2 * 3", "Line one\nline **two**\nline three", "Zero\u200bwidth\u200bแม่น้ำ\u200bhere", "Emoji 👩‍👩‍👧 and 👍🏽 and 🇸🇪 end", "a\u030angstro\u0308m and ångström",
   "***both*** ~~gone~~ __other__ _under_", "Word &amp; word &lt;b&gt;", "**[[Lena]] `code` x**", "# Heading *one*", "## Sharp C \\#", "Under\n===", "## Closed ##", "~~~\ntilde\n~~~", "* [X] star\n+ plus", "3) three\n4) four",

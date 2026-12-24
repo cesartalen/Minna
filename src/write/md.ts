@@ -57,6 +57,19 @@ const lined = (s: string) => s.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const bare = (line: string) => line.replace(/\r?\n$/, "");
 const blank = (line: string | undefined) => line !== undefined && !line.trim();
 
+/**
+ * How deep an item stands, or a paragraph that belongs to one, by how far in those before it are. `list` remembers them
+ * from one block to the next.
+ */
+export function depthIn(list: number[], { type, pre, text }: Block) {
+  if (type === "li") {
+    const w = width(/^[ \t]*/.exec(pre)![0]);
+    while (list.length && list.at(-1)! > w) list.pop();
+    if (!list.length || list.at(-1)! + 1 < w) list.push(w);
+  } else if (type !== "p" || !/^[ \t]/.test(pre + text)) list.length = 0;
+  return list.length ? Math.min(list.length - 1, DEEPEST) : undefined;
+}
+
 // ------------------------------------------------------------------ files and blocks
 
 export function parse(src: string): File {
@@ -64,7 +77,7 @@ export function parse(src: string): File {
   const lines = lined(src.slice(front.length));
   const blocks: Block[] = [];
   let n = 0;
-  let list: number[] = []; // how far in the open list items are
+  const list: number[] = [];
 
   const more = (test: (line: string, next: string) => boolean) => {
     while (n < lines.length && test(lines[n]!, lines[n + 1] ?? "")) n++;
@@ -99,12 +112,8 @@ export function parse(src: string): File {
       b.type = "hr";
       b.pre = line;
     } else if ((m = ITEM.exec(line))) {
-      const w = width(m[1]!);
-      while (list.length && list.at(-1)! > w) list.pop();
-      if (!list.length || list.at(-1)! + 1 < w) list.push(w);
       b.type = "li";
       b.pre = m[0];
-      b.depth = Math.min(list.length - 1, DEEPEST);
       b.ordered = /\d/.test(m[2]!);
       if (m[4]) b.check = /x/i.test(m[4]);
       more((l) => goesOn(l) && !ITEM.test(bare(l)));
@@ -122,10 +131,7 @@ export function parse(src: string): File {
       b.type = "raw";
       more((l) => !blank(l));
     } else {
-      if (/^[ \t]/.test(line) && list.length) {
-        b.pre = /^[ \t]+/.exec(line)![0];
-        b.depth = Math.min(list.length - 1, DEEPEST);
-      }
+      if (list.length) b.pre = /^[ \t]*/.exec(line)![0];
       more((l) => goesOn(l) && !(ASKS.test(l) && ASKS.test(lines[n - 1]!)));
       if (n - from > 1 && /^ {0,3}=+[ \t]*$/.test(bare(lines[n - 1]!))) b.level = 1;
       else if (n < lines.length && /^ {0,3}-+[ \t]*$/.test(bare(lines[n]!))) {
@@ -135,7 +141,8 @@ export function parse(src: string): File {
       under = !!b.level;
       if (under) b.type = "h";
     }
-    if (b.type !== "li" && !(b.type === "p" && b.pre)) list = [];
+    const depth = depthIn(list, b);
+    if (depth !== undefined) b.depth = depth;
 
     const body = lines.slice(from, n).join("");
     const tail = /(\r?\n)?$/.exec(body)![0];
@@ -343,7 +350,10 @@ function write(rs: Run[], escape = false) {
     let want = ORDER.flatMap((k): Open[] => (r[k] ? [[k, r[k]]] : []));
     if (!r.t.trim() && !r.c && (!r.e || isBreak(r))) {
       const [p, q] = [parts[i - 1], parts[i + 1]];
-      want = want.filter(([k, as]) => p?.[k] === as && q?.[k] === as && p.t.trim() && q.t.trim());
+      // It goes on over a space, but does not begin there.
+      want = want.filter(([k, as]) => p?.[k] === as && q?.[k] === as && p.t.trim() && q.t.trim() && open.some((o) => o[0] === k));
+      const stays = open.findIndex(([k]) => !want.some((w) => w[0] === k));
+      if (stays >= 0) want = want.filter(([k]) => open.findIndex((o) => o[0] === k) < stays);
     }
     let kept = 0;
     while (kept < open.length && want.some(([k, as]) => k === open[kept]![0] && as === open[kept]![1])) kept++;
@@ -641,8 +651,11 @@ function collect(root: Element, plain: { text: string; at: number }): Found[] {
       if (n.nodeType !== 1) continue;
       const e = n as HTMLElement;
       const tag = e.tagName;
+      const written = e.getAttribute("style") ?? "";
+      // The policy of the app leaves out styles that are written in HTML, but not those that are set.
+      if (written && e.style) e.style.cssText = written;
       const { display, position, cssFloat, marginLeft, marginRight, fontWeight, fontStyle, fontFamily, whiteSpace } = e.style ?? {};
-      const word = /mso-list:\s*(ignore|[^;]*level(\d))/i.exec(e.getAttribute("style") ?? ""); // Word's lists are paragraphs
+      const word = /mso-list:\s*(ignore|[^;]*level(\d))/i.exec(written); // Word's lists are paragraphs
       if (display === "none" || e.hidden || (word && !word[2])) continue;
       const beside = BESIDE.test(tag) || /^inline-/.test(display) || /absolute|fixed/.test(position) || /left|right/.test(cssFloat) || parseFloat(marginLeft) > 0 || parseFloat(marginRight) > 0;
       if (beside) apart = true;
@@ -663,6 +676,19 @@ function collect(root: Element, plain: { text: string; at: number }): Found[] {
         flush();
         const found = [...rows].map((r) => [...r.cells].map((x) => collect(x, plain)));
         const cells = found.map((r) => r.map((some) => some.flatMap((b) => (b.cells?.flat() ?? [b.rs]).flatMap((rs) => [{ t: " " }, ...rs]).slice(b === some[0] ? 1 : 0))));
+        // A cell that is merged with others has its words in the first, and the others are empty.
+        const ends: number[] = []; // the row where each column is free again
+        [...rows].forEach((row, i) => {
+          for (let j = 0, n = 0; n < row.cells.length; j++) {
+            if (ends[j]! > i) cells[i]!.splice(j, 0, []);
+            else {
+              const { colSpan, rowSpan } = row.cells[n++]!;
+              for (let k = 0; k < colSpan; k++) ends[j + k] = Math.max(ends[j + k] ?? 0, rowSpan ? i + rowSpan : END);
+              if (n < row.cells.length) cells[i]!.splice(j + 1, 0, ...Array.from({ length: colSpan - 1 }, () => []));
+              j += colSpan - 1;
+            }
+          }
+        });
         const wide = Math.max(...cells.map((r) => r.length));
         if (cells.length > 1 && wide > 1) out.push({ type: "table", cells, rs: [] });
         // One row is a line, and one column is a line for each. With more than words in them they are only places on a page.

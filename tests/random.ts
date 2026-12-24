@@ -31,8 +31,8 @@ const seen = (at: Element) =>
     .map((line) => leaves(line).map(([t, marks]) => [...t].map((c) => (c === "\n" ? c : `${c}${/\s/.test(c) ? "" : `{${marks}}`}`)).join("")).join(""))
     .join("\n").split("\n").map((l) => l.trim()).filter(Boolean).join("\n").replaceAll("{}", "");
 
-/** What stands in front of each item: its number, its box, or nothing but a dot. */
-const signs = (at: Element) => [...at.querySelectorAll("li")].map((li) => `${li.querySelector(".box")?.ariaChecked ?? ""}${li.dataset.n ?? "•"}`).join(" ");
+/** What stands in front of each item: how far in it is, and its number, its box, or nothing but a dot. */
+const signs = (at: Element) => [...at.querySelectorAll<HTMLElement>("li")].map((li) => `${">".repeat(Number(li.style.getPropertyValue("--d")))}${li.querySelector(".box")?.ariaChecked ?? ""}${li.dataset.n ?? "•"}`).join(" ");
 let slow = 0;
 
 export async function begin(text: string, titled: boolean) {
