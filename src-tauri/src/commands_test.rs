@@ -552,6 +552,7 @@ fn a_note_waits_no_longer_for_six_that_never_open_than_for_one() {
     let (well, at) = saves.pop().unwrap();
     assert!(well.unwrap().ok);
     let took = at - start;
+    println!("the healthy one after {took:?}");
     assert!(took < Duration::from_secs(5), "{took:?}");
     for (saved, _) in saves {
         assert_eq!(saved.unwrap_err().code, Code::Busy);
