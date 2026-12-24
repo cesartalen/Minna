@@ -7,18 +7,23 @@
  * Tokens. One hue decides every colour, with lightness fixed so contrast always holds.
  * --h hue, --c how much colour, --p room at the sides, --head height of a heading, --tz size of text,
  * --face and --wide letters in sheets, --read letters in notes. `App.svelte` sets those that a look changes.
- * The first --col and --ink are also in `src-tauri/src/main.rs`.
+ * The first --col and --ink are, nearly, in `src-tauri/src/main.rs` too.
  */
 :root {
   color-scheme: light;
   --h: 262; --c: 1; --p: 24px; --head: 42px; --tz: 1; --wide: 100%;
   --face: Mona, "Segoe UI", system-ui, sans-serif; --read: "Text Serif", Georgia, serif;
-  --bg: #fff; --col: #f5f7f9; --wall: #e6eaee; --ink: #0c1117; --sub: #55606c; --line: #dce1e7; --hover: #0c11170c; --del: #a02d2d;
+  --bg: #fff; --hover: #0c11170c; --del: #a02d2d;
   --ease: cubic-bezier(.25, .8, .25, 1);
+  /* The greys have a touch of the hue. */
+  --col: oklch(.975 calc(.006 * var(--c)) var(--h)); --wall: oklch(.935 calc(.011 * var(--c)) var(--h)); --line: oklch(.905 calc(.014 * var(--c)) var(--h));
+  --sub: oklch(.485 calc(.025 * var(--c)) var(--h)); --ink: oklch(.175 calc(.014 * var(--c)) var(--h));
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #15191f; --col: #0f1317; --wall: #090c0f; --ink: #edf0f4; --sub: #a4aeb9; --line: #2b323a; --hover: #ffffff10; --del: #f29a94;
+  --bg: oklch(.213 calc(.013 * var(--c)) var(--h)); --col: oklch(.185 calc(.011 * var(--c)) var(--h)); --wall: oklch(.15 calc(.009 * var(--c)) var(--h));
+  --line: oklch(.315 calc(.018 * var(--c)) var(--h)); --sub: oklch(.745 calc(.02 * var(--c)) var(--h)); --ink: oklch(.955 calc(.007 * var(--c)) var(--h));
+  --hover: #ffffff10; --del: #f29a94;
 }
 /* Everything made from the hue. A sheet with a hue of its own repeats it: `.own` for its accents, `.tint` for its paper too. */
 :root, .tint, .own {
@@ -31,14 +36,14 @@
 :root[data-theme="dark"], [data-theme="dark"] :is(.tint, .own) {
   --blue: oklch(.81 calc(.105 * var(--c)) var(--h));
   --soft: oklch(.29 calc(.05 * var(--c)) var(--h));
-  --panel: oklch(.38 calc(.12 * var(--c)) var(--h));
+  --panel: oklch(.44 calc(.125 * var(--c)) var(--h));
   --psub: oklch(.87 calc(.05 * var(--c)) var(--h));
   --pen: oklch(.42 calc(.1 * var(--c)) var(--h));
 }
 .own, .tint { --c: 1; }
 .tint {
-  --bg: oklch(.915 .075 var(--h)); --sub: oklch(.4 .045 var(--h)); --line: oklch(.82 .08 var(--h));
-  --blue: oklch(.38 .12 var(--h)); --soft: oklch(.85 .1 var(--h)); --pen: oklch(.8 .13 var(--h));
+  --bg: oklch(.94 .04 var(--h)); --sub: oklch(.42 .04 var(--h)); --line: oklch(.86 .045 var(--h));
+  --blue: oklch(.39 .11 var(--h)); --soft: oklch(.89 .06 var(--h)); --pen: oklch(.83 .1 var(--h));
 }
 [data-theme="dark"] .tint {
   --bg: oklch(.31 .055 var(--h)); --sub: oklch(.83 .04 var(--h)); --line: oklch(.42 .06 var(--h));
@@ -89,6 +94,7 @@ mark { background: var(--pen); color: var(--ink); border-radius: 2px; }
 .row b { font-weight: 620; font-size: 16px; letter-spacing: -.01em; }
 .row time { font-size: 13px; color: var(--sub); white-space: nowrap; }
 .row span { grid-column: 1 / -1; color: var(--sub); }
+.row:focus-visible { outline-offset: -2px; }
 .row:hover { background: var(--hover); }
 .row[aria-current] { background: var(--soft); }
 .row[aria-current] :is(span, time) { color: var(--ink); }
