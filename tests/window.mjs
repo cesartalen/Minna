@@ -43,7 +43,7 @@ export function many() {
 
 /** Runs the program aside, see there. */
 export async function run(args, env) {
-  const how = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-InputFormat", "None", "-File", resolve("tests/aside.ps1"), exe, args.join(" ")];
+  const how = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-InputFormat", "None", "-File", resolve("tests/aside.ps1"), exe, `-arguments:${args.join(" ")}`];
   const aside = spawn("powershell", how, { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"] });
   const lines = createInterface(aside.stdout)[Symbol.asyncIterator]();
   const pid = Number((await lines.next()).value);
@@ -58,7 +58,8 @@ export async function launch(data, args = []) {
   const app = await run(args, { MINNA_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` });
   const { began, shown, ended } = app;
   let browser, page;
-  for (let i = 0; !page && i < 300; i++) {
+  // WebView2 first waits until the one before has gone, which takes many seconds on a busy computer.
+  while (!page && Date.now() - began < 60_000) {
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null);
     page = browser?.contexts()[0].pages().find((p) => p.url().startsWith("http://tauri.localhost"));
     // Connected to the empty page that is there first, playwright does not follow to the next.

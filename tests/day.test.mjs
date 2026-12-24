@@ -11,7 +11,7 @@ const file = (name) => join(notes, name);
 const has = (name, text) => existsSync(file(name)) && readFileSync(file(name), "utf8").includes(text);
 /** Until it is so, or a failure that says what was waited for. */
 async function until(is) {
-  for (let i = 0; i < 160; i++) {
+  for (let i = 0; i < 300; i++) {
     if (await is()) return;
     await sleep(50);
   }
@@ -23,7 +23,7 @@ const errors = [];
 async function open(...args) {
   app = await launch(data, args);
   page = app.page;
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(20_000);
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 }
@@ -43,15 +43,23 @@ async function pull(from, dx, dy) {
   await sleep(150);
   await page.mouse.up();
 }
-async function find(words) {
+/** Out of writing, out of the note, out of the search. */
+async function home() {
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press("Escape");
+    await sleep(100);
+  }
   await button("Today").click();
+}
+async function find(words) {
+  await home();
   await page.keyboard.press("/");
   await page.keyboard.type(words);
   await page.locator("#found .row").first().click();
   await beside().locator(".ed").waitFor();
 }
 
-test("the first day", { timeout: 300_000 }, async (t) => {
+test("the first day", { timeout: 600_000 }, async (t) => {
   t.after(() => app?.kill());
 
   await t.test("a first start, and an empty folder", async () => {
@@ -124,7 +132,7 @@ test("the first day", { timeout: 300_000 }, async (t) => {
     await page.keyboard.type(" Mine.");
     put(file(name), "# Roof tiles\nTwo tiles are loose.\n\nThe roofer comes on Monday.\n");
     await until(() => has(name, "Two tiles are loose. Mine.\n\nThe roofer comes on Monday."));
-    await page.keyboard.press("Escape");
+    await home();
     await button("Last night").click();
     await says("What was changed outside Minna");
     await page.locator("main").getByText("Roof tiles").first().waitFor();
@@ -140,8 +148,7 @@ test("the first day", { timeout: 300_000 }, async (t) => {
   });
 
   await t.test("sheets are moved, on the page and on the wall", async () => {
-    await button("Today").click();
-    await page.keyboard.press("Escape");
+    await home();
     const [a, b] = [await sheet("The house").boundingBox(), await sheet("News").boundingBox()];
     await pull(sheet("The house").locator("[data-drag^=leaf]").first(), b.x - a.x - 20, b.y - a.y + b.height / 2);
     await titled("Undo", "Undo: Moving The house");
@@ -217,6 +224,7 @@ test("the first day", { timeout: 300_000 }, async (t) => {
     assert.ok(!existsSync(notes), "nothing is made where the folder was");
     renameSync(`${notes} elsewhere`, notes);
     await open();
+    await home();
     await sheet("The house").getByText("Boiler service").first().waitFor();
   });
 });

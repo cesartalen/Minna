@@ -238,6 +238,7 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
 let turn: Promise<void> = Promise.resolve();
 export const undo = () => (turn = turn.then(() => hop("steps", "undone")));
 export const redo = () => (turn = turn.then(() => hop("undone", "steps")));
+atEnd(() => turn);
 
 // ------------------------------------------------------------------ pages
 
