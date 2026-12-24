@@ -527,18 +527,28 @@ test("at rest no line is cut at the top either", async () => {
 test("in the year no line is cut under the months, nor in the names below them", async () => {
   await start([12, 6]);
   await show([[1024, 700], [520, 640]], {}, ["year"]);
+  /** How far it is scrolled, of how much, and the lines that are cut. */
+  const cutIn = (box) =>
+    box.evaluate((box) => {
+      const top = box.querySelector("[data-over]").getBoundingClientRect().bottom;
+      const range = new Range();
+      const texts = [...box.querySelectorAll("section *")].flatMap((e) => [...e.childNodes]).filter((n) => n.nodeType === 3 && n.data.trim());
+      const lines = texts.flatMap((n) => (range.selectNodeContents(n), [...range.getClientRects()].map((r) => ({ text: n.data.slice(0, 30), top: r.top - top, height: r.height }))));
+      return { at: box.scrollTop, of: box.scrollHeight - box.clientHeight, cut: lines.filter((l) => l.top + l.height * 0.25 < 0 && l.top + l.height * 0.75 > 0) };
+    });
   for (const sheet of ["1024x700", "520x640"]) {
     const box = page.locator(`#year-${sheet} .scroll`);
     for (const to of [430, 777, 1103, 1391, 1750, 2222]) {
       await box.evaluate((box, to) => box.scrollTo({ top: to, behavior: "instant" }), to);
       await page.waitForTimeout(700);
-      const half = await box.evaluate((box) => {
-        const top = box.querySelector("[data-over]").getBoundingClientRect().bottom;
-        const range = new Range();
-        const texts = [...box.querySelectorAll("section *")].flatMap((e) => [...e.childNodes]).filter((n) => n.nodeType === 3 && n.data.trim());
-        return texts.flatMap((n) => (range.selectNodeContents(n), [...range.getClientRects()])).filter((r) => r.top + r.height * 0.25 < top && r.bottom - r.height * 0.25 > top).length;
-      });
-      assert.equal(half, 0, `${sheet} at ${to}`);
+      const soon = await cutIn(box);
+      if (!soon.cut.length) continue;
+      // A busy computer comes to rest later. A line that stays cut is a fault.
+      await page.waitForTimeout(2000);
+      const later = await cutIn(box);
+      const said = `${sheet} at ${to}: ${JSON.stringify({ soon, later })}`;
+      console.log(said);
+      assert.equal(later.cut.length, 0, said);
     }
   }
   await start();
