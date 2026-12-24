@@ -45,6 +45,10 @@ impl CoreError {
         self.id = Some(id.into());
         self
     }
+    /// Is it the folder that is away, and not something wrong with a note?
+    pub fn is_away(&self) -> bool {
+        self.code == Code::Folder
+    }
 }
 
 impl From<rusqlite::Error> for CoreError {

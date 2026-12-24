@@ -2,7 +2,7 @@
 
 use crate::{
     encoding,
-    files::{self, OnDisk, is_there},
+    files::{self, Mark, OnDisk, is_there},
     format,
     names::{self, Names, id, key},
     search,
@@ -29,8 +29,18 @@ const CUT: i64 = 200;
 pub struct State {
     pub path: String,
     pub gone: bool,
-    /// Exact bytes. A gone note keeps its last text. `files::decode` gives the text.
+    /// Exact bytes. A gone note keeps its last text. `encoding::decode` gives the text.
     pub content: Vec<u8>,
+}
+
+impl State {
+    pub fn there(path: &str, content: Vec<u8>) -> State {
+        State {
+            path: path.into(),
+            gone: false,
+            content,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,9 +113,7 @@ pub struct Delta {
     pub stale: Stale,
 }
 
-/// Time and size of the file a version came from.
-pub type Mark = (i64, u64);
-/// "Look at the file again next time."
+/// In the place of a file's mark: "look at it again next time."
 pub const UNSURE: Mark = (-1, 0);
 
 impl Core {
@@ -113,18 +121,7 @@ impl Core {
 
     /// The state now, and its head. Also for a gone note.
     pub fn state(&self, note: i64) -> R<(State, i64)> {
-        let mut query = self
-            .db
-            .prepare_cached("SELECT path,gone,content,head FROM note WHERE id=?")?;
-        let state = query.query_row([note], |r| {
-            let state = State {
-                path: r.get(0)?,
-                gone: r.get(1)?,
-                content: r.get(2)?,
-            };
-            Ok((state, r.get(3)?))
-        })?;
-        Ok(state)
+        state(&self.db, note)
     }
 
     /// The change a version belongs to. Its id as text is what the page gives to `undo`.
@@ -814,7 +811,7 @@ impl Core {
             ..live.clone()
         };
         let put = Put { to: &to, ..put };
-        self.within(|c| c.record(put, (disk.mtime, disk.size)))
+        self.within(|c| c.record(put, disk.mark()))
             .map(Outcome::Done)
     }
 
@@ -854,7 +851,7 @@ impl Core {
         others.retain(|r| Some(r.id) != put.note && r.head > 0 && new(&r.path) != r.path);
         // Somebody may have written there just now. Then the next look must see it.
         let disk = read(&at)?.filter(|d| d.bytes == live.content);
-        let mark = disk.map_or(UNSURE, |d| (d.mtime, d.size));
+        let mark = disk.map_or(UNSURE, |d| d.mark());
         self.within(|c| {
             let to = State {
                 path: put.to.path.clone(),
@@ -885,7 +882,8 @@ impl Core {
 /// The path with its folder made, and written as the disk writes it: "the HOUSE/x" when "The house" is there.
 pub(crate) fn real_path(root: &Path, path: &str) -> R<String> {
     let full = names::inside(root, path)?;
-    let (Some(parent), Some(name)) = (full.parent(), path.rsplit('/').next()) else {
+    let name = names::leaf(path);
+    let Some(parent) = full.parent() else {
         return Err(fail(Code::Name, format!("no name: {path:?}")));
     };
     fs::create_dir_all(parent)?;
@@ -925,6 +923,20 @@ fn discard(path: &Path) -> io::Result<()> {
 }
 
 // ---- for the reading side
+
+/// How a note is now, and its head. Also for a gone one.
+pub fn state(db: &Connection, note: i64) -> R<(State, i64)> {
+    let mut query = db.prepare_cached("SELECT path,gone,content,head FROM note WHERE id=?")?;
+    let state = query.query_row([note], |r| {
+        let state = State {
+            path: r.get(0)?,
+            gone: r.get(1)?,
+            content: r.get(2)?,
+        };
+        Ok((state, r.get(3)?))
+    })?;
+    Ok(state)
+}
 
 /// A note for the page, from what `info` holds.
 pub(crate) fn fill(info: &str, path: &str, head: i64, was: &[String], names: &Names) -> R<Note> {

@@ -352,7 +352,7 @@ impl App {
             let saved = run(c);
             if let Some(row) = early {
                 // `run` has kept it itself, if it has to be kept.
-                c.db.execute("DELETE FROM unsaved WHERE id=?", [row])?;
+                c.drop_kept(row)?;
             }
             saved
         })

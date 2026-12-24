@@ -552,7 +552,7 @@ pub fn plain(l: &str) -> String {
         text.push_str(&s[from..k.start]);
         if !(k.wiki && k.image) {
             text.push_str(if k.wiki {
-                k.shown.rsplit('/').next().unwrap_or("")
+                names::leaf(k.shown)
             } else {
                 k.shown
             });
@@ -719,7 +719,7 @@ fn answer(s: &str, folder: &str) -> (String, Vec<String>) {
     text.push_str(&s[from..]);
     let text = text.trim();
     let back = match (text.is_empty(), found.first()) {
-        (true, Some(l)) => l.shown.rsplit('/').next().unwrap_or(l.shown),
+        (true, Some(l)) => names::leaf(l.shown),
         _ => text,
     };
     (back.to_string(), near)
@@ -738,7 +738,7 @@ pub struct Parsed {
 /// `id` decides folder, kind, date and the title of an empty note. `born` is the day to use when nothing else says one.
 pub fn parse(id: &str, t: &str, born: &str) -> Parsed {
     let f = front(t);
-    let (folder, name) = id.rsplit_once('/').unwrap_or(("", id));
+    let (folder, name) = (names::folder(id), names::leaf(id));
     let named = f.one("title");
     let head = prose(t, f.body).find(|l| l.text.starts_with("# ") && heading(l.text).is_some());
     let first = || prose(t, f.body).find(|l| !plain(l.text).is_empty());
@@ -758,29 +758,12 @@ pub fn parse(id: &str, t: &str, born: &str) -> Parsed {
     };
     let (mut asked, places) = questions(t, f.body, title_line, folder);
 
-    let mut start = String::new();
-    if untitled {
-        start.push_str(title.get(cut(&title, 200).len()..).unwrap_or("").trim());
-    }
-    let mut left = start.chars().count();
-    let mut places = places.iter().peekable();
-    for l in prose(t, after) {
-        if left >= 200 {
-            break;
-        }
-        while places.next_if(|p| p.1 <= l.start).is_some() {}
-        if places.peek().is_some_and(|p| p.0 <= l.start) {
-            continue;
-        }
-        let text = plain(l.text);
-        if !text.is_empty() {
-            if !start.is_empty() {
-                start.push(' ');
-            }
-            start.push_str(&text);
-            left += text.chars().count() + 1;
-        }
-    }
+    // The title is the first line, but a very long line goes on after it.
+    let rest = match untitled {
+        true => title[cut(&title, 200).len()..].trim(),
+        false => "",
+    };
+    let start = beginning(rest, t, after, &places);
 
     let mut near = f.list("near");
     let mut first_picture = None;
@@ -838,7 +821,7 @@ pub fn parse(id: &str, t: &str, born: &str) -> Parsed {
             .take(MOST_FIELDS)
             .map(|(k, v)| (k.clone(), meta(v)))
             .collect(),
-        start: cut(&start, 200).trim_end().to_string(),
+        start,
         words: t[f.body..]
             .split_whitespace()
             .filter(|w| w.contains(char::is_alphanumeric))
@@ -850,6 +833,31 @@ pub fn parse(id: &str, t: &str, born: &str) -> Parsed {
         note,
         questions: asked,
     }
+}
+
+/// The first 200 letters of `already` and the text from `from`, without marks and questions.
+fn beginning(already: &str, t: &str, from: usize, questions: &Places) -> String {
+    let mut out = already.to_string();
+    let mut letters = out.chars().count();
+    let mut questions = questions.iter().peekable();
+    for l in prose(t, from) {
+        if letters >= 200 {
+            break;
+        }
+        while questions.next_if(|q| q.1 <= l.start).is_some() {}
+        if questions.peek().is_some_and(|q| q.0 <= l.start) {
+            continue;
+        }
+        let text = plain(l.text);
+        if !text.is_empty() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&text);
+            letters += text.chars().count() + 1;
+        }
+    }
+    cut(&out, 200).trim_end().to_string()
 }
 
 fn span(f: &Front) -> Option<Span> {

@@ -4,7 +4,7 @@
 use crate::{
     encoding, format,
     names::{self, Names},
-    notes::{Author, Outcome, Put, State, unpatch},
+    notes::{self, Author, Outcome, Put, State, unpatch},
     store::Core,
     types::{
         By, Change, Changes, Code, Did, Note, Piece, R, Refused, Undone, UndoneOne, Version, fail,
@@ -36,14 +36,7 @@ fn missing(what: &str) -> crate::types::CoreError {
 }
 
 fn state(db: &Connection, note: i64) -> R<State> {
-    let mut query = db.prepare_cached("SELECT path,gone,content FROM note WHERE id=?")?;
-    Ok(query.query_row([note], |r| {
-        Ok(State {
-            path: r.get(0)?,
-            gone: r.get(1)?,
-            content: r.get(2)?,
-        })
-    })?)
+    Ok(notes::state(db, note)?.0)
 }
 
 struct Step {

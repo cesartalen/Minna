@@ -58,6 +58,11 @@ pub fn folder(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |p| p.0)
 }
 
+/// "Boiler service.md" of "The house/Boiler service.md".
+pub fn leaf(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 /// Where a file we know is on the disk. For a name from anywhere else: `inside`.
 pub fn full(root: &Path, path: &str) -> PathBuf {
     root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR))
@@ -186,7 +191,7 @@ impl Names {
                 names.was.insert(key(self::id(old)), id.into());
             }
             if !own(path) {
-                let leaf = key(id.rsplit('/').next().unwrap_or(id));
+                let leaf = key(self::leaf(id));
                 names
                     .leaf
                     .entry(leaf)

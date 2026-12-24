@@ -1,5 +1,6 @@
 use super::*;
 use crate::encoding;
+use crate::types::Code;
 use crate::{notes::tests::Bench, types::By};
 use std::fs;
 
@@ -67,15 +68,15 @@ fn a_folder_that_is_away_removes_nothing() {
     // The database must be elsewhere, so the folder can be moved while it is open.
     let away = bench.base.join("unplugged");
     fs::rename(bench.root(), &away).unwrap();
-    assert!(is_away(&core.look_now().unwrap_err()));
+    assert!(core.look_now().unwrap_err().is_away());
     // An empty folder in its place is not "everything was removed" either.
     fs::create_dir_all(bench.root()).unwrap();
-    assert!(is_away(&core.look_now().unwrap_err()));
+    assert!(core.look_now().unwrap_err().is_away());
     fs::create_dir_all(bench.root().join(".minna")).unwrap();
     fs::write(bench.root().join(".minna/id"), "0123456789abcdef").unwrap();
-    assert!(is_away(&core.look_now().unwrap_err()));
+    assert!(core.look_now().unwrap_err().is_away());
     let saved = core.write("a", core.head_of("a"), "typed meanwhile");
-    assert!(is_away(&saved.unwrap_err()));
+    assert!(saved.unwrap_err().is_away());
     assert_eq!(core.files.len(), 4);
     // Kept, and saved when it can be.
     assert_eq!(

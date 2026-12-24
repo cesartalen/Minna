@@ -5,11 +5,11 @@
 
 use crate::{
     encoding,
-    files::{self, Entry, Listing, OnDisk},
+    files::{self, Entry, Listing, Mark, OnDisk},
     names::{self, id, key},
-    notes::{self, Author, Put, State},
+    notes::{self, Author, Put, State, UNSURE},
     store::{self, Core, Row},
-    types::{Code, Problem, R, Rename},
+    types::{Problem, R, Rename},
     wait,
 };
 use std::{
@@ -44,12 +44,6 @@ impl Plan {
         let paths: Vec<PathBuf> = self.want.iter().map(|w| w.full.clone()).collect();
         files::read_all(&paths)
     }
-}
-
-/// A note that was gone after a look, or that came.
-struct Seen {
-    fresh: Vec<(Entry, OnDisk)>,
-    again: bool,
 }
 
 impl Core {
@@ -128,7 +122,7 @@ impl Core {
                 } else {
                     Problem::None
                 };
-                c.mark_problem(note, problem, (-1, 0))?;
+                c.mark_problem(note, problem, UNSURE)?;
             }
             Ok(())
         })
@@ -141,15 +135,13 @@ impl Core {
 
     fn take_in_all(&mut self, plan: Plan, got: Vec<io::Result<OnDisk>>, grace: bool) -> R<bool> {
         let now = files::nanos(std::time::SystemTime::now());
-        let mut now_seen = Seen {
-            fresh: vec![],
-            again: false,
-        };
+        let mut again = false;
+        let mut fresh = vec![];
         for (want, got) in plan.want.into_iter().zip(got) {
             let key = key(&want.entry.path);
             let row = self.files.get(&key).cloned();
             if row.as_ref().map(|r| (r.id, r.head)) != want.had {
-                now_seen.again = true;
+                again = true;
                 continue;
             }
             let disk = match got {
@@ -158,7 +150,7 @@ impl Core {
                     if matches!(e.raw_os_error(), Some(32 | 33))
                         || e.kind() == io::ErrorKind::NotFound =>
                 {
-                    now_seen.again = true;
+                    again = true;
                     continue;
                 }
                 Err(e) => {
@@ -171,49 +163,54 @@ impl Core {
                         // Not again until something happens to it, or the person opens it.
                         self.refused.insert(key);
                     }
-                    self.set_problem(&want.entry, row, problem, (-1, 0))?;
+                    self.set_problem(&want.entry.path, want.entry.born, row, problem, UNSURE)?;
                     continue;
                 }
             };
             self.refused.remove(&key);
             if grace && (0..100_000_000).contains(&now.saturating_sub(disk.mtime)) {
-                now_seen.again = true;
+                again = true;
                 continue;
             }
             let problem = problem_of(&disk);
             if problem != Problem::None {
-                self.set_problem(&want.entry, row, problem, (disk.mtime, disk.size))?;
+                self.set_problem(&want.entry.path, want.entry.born, row, problem, disk.mark())?;
                 continue;
             }
             match row {
                 Some(row) => self.compare(&want.entry.path, row, disk)?,
-                None => now_seen.fresh.push((want.entry, disk)),
+                None => fresh.push((want.entry, disk)),
             }
         }
-        let mut again = now_seen.again;
         let lost = self.lost(&plan.listing, plan.seen.as_ref())?;
-        let lost = self.renamed_outside(lost, now_seen.fresh)?;
+        let lost = self.renamed_outside(lost, fresh)?;
+        again |= self.record_lost(lost, plan.more, grace, again)?;
+        self.moved_and_edited()?;
+        Ok(again)
+    }
 
+    /// Those that nothing else explains. True: some are left until the next look.
+    fn record_lost(&mut self, lost: Vec<Row>, more: bool, grace: bool, again: bool) -> R<bool> {
         // A file that has just vanished may be on its way back: many programs save that way. And while others are still
         // to be read, one of them may be this one with a new name.
         let was = std::mem::take(&mut self.missing);
-        let patience = if again || plan.more { 20 } else { 1 };
+        let patience = if again || more { 20 } else { 1 };
+        let mut left = false;
         for row in lost {
             let key = key(&row.path);
             let times = was.get(&key).copied().unwrap_or(0);
-            if plan.more || (grace && times < patience) {
-                self.missing.insert(key, times + u32::from(!plan.more));
-                again = true;
+            if more || (grace && times < patience) {
+                self.missing.insert(key, times + u32::from(!more));
+                left = true;
                 continue;
             }
             // One that the app has removed, but that took so long that nobody waited.
             match self.doing(&row.path, None)? {
-                Some(doing) => self.record_doing(doing, (0, 0)).map(|_| ())?,
-                None => self.record_gone(&row, self.author())?,
+                Some(doing) => self.record_doing(doing, (0, 0))?,
+                None => self.record_gone(&row)?,
             }
         }
-        self.moved_and_edited()?;
-        Ok(again)
+        Ok(left)
     }
 
     pub fn author(&self) -> Author {
@@ -237,10 +234,11 @@ impl Core {
 
     fn set_problem(
         &mut self,
-        entry: &Entry,
+        path: &str,
+        born: i64,
         row: Option<Row>,
         problem: Problem,
-        mark: (i64, u64),
+        mark: Mark,
     ) -> R<()> {
         // Somebody else holds it for a moment: what we know is still the best answer.
         if row.as_ref().is_some_and(|r| r.head > 0)
@@ -251,7 +249,7 @@ impl Core {
         let note = match row {
             Some(row) if row.problem == problem && (row.mtime, row.size) == mark => return Ok(()),
             Some(row) => row.id,
-            None => self.row_for(&entry.path, entry.born)?,
+            None => self.row_for(path, born)?,
         };
         self.mark_problem(note, problem, mark)
     }
@@ -259,30 +257,25 @@ impl Core {
     /// A file we know, read again.
     fn compare(&mut self, path: &str, row: Row, disk: OnDisk) -> R<()> {
         let (old, head) = self.state(row.id)?;
-        let mark = (disk.mtime, disk.size);
+        let mark = disk.mark();
         if head > 0 && old.content == disk.bytes && old.path == path {
             if row.problem != Problem::None {
                 return self.mark_problem(row.id, Problem::None, mark);
             }
             return self.trust(&row, mark);
         }
-        let to = State {
-            path: path.into(),
-            gone: false,
-            content: disk.bytes,
-        };
+        let to = State::there(path, disk.bytes);
         // Never read before: that is a first reading, whenever it happens.
         let author = if head == 0 {
             Author::Found
         } else {
             self.author()
         };
-        self.record_theirs(Some(row.id), &to, author, mark)?;
-        Ok(())
+        self.record_theirs(Some(row.id), &to, author, mark)
     }
 
     /// The text is the one we know. Remembers the file's time, unless it is so fresh that a second save could have the same.
-    fn trust(&mut self, row: &Row, mark: (i64, u64)) -> R<()> {
+    fn trust(&mut self, row: &Row, mark: Mark) -> R<()> {
         let now = files::nanos(std::time::SystemTime::now());
         if (row.mtime, row.size) == mark || now.saturating_sub(mark.0).abs() < 50_000_000 {
             return Ok(());
@@ -302,8 +295,8 @@ impl Core {
         note: Option<i64>,
         to: &State,
         author: Author,
-        mark: (i64, u64),
-    ) -> R<i64> {
+        mark: Mark,
+    ) -> R<()> {
         if let Some(mut doing) = self.doing(&to.path, Some(&to.content))? {
             doing.note = note;
             return self.record_doing(doing, mark);
@@ -316,11 +309,11 @@ impl Core {
             rows.next()?.map(|r| r.get(0)).transpose()?
         };
         let author = if mine.is_some() { Author::User } else { author };
-        let version = self.record(Put::new(note, 0, to, author), mark)?;
+        self.record(Put::new(note, 0, to, author), mark)?;
         if let Some(row) = mine {
             self.saved(&to.path, row, &to.content)?;
         }
-        Ok(version)
+        Ok(())
     }
 
     /// Files we know that were not listed, and are really not there.
@@ -368,40 +361,36 @@ impl Core {
         }
         let author = self.author();
         for (entry, disk) in fresh {
+            let mark = disk.mark();
             let text = (names::own(&entry.path), disk.bytes);
-            let mut same = by_text.get_mut(&text).filter(|ids| !ids.is_empty());
-            let to = State {
-                path: entry.path.clone(),
-                gone: false,
-                content: text.1,
-            };
-            let mark = (disk.mtime, disk.size);
-            let name = |path: &str| key(path.rsplit('/').next().unwrap_or(path));
-            let same = same.as_mut().map(|ids| {
+            let same = by_text.get_mut(&text).filter(|ids| !ids.is_empty());
+            // If several had this text, the one that had this name in another folder.
+            let name = |path: &str| key(names::leaf(path));
+            let same = same.map(|ids| {
                 let named = |note: &i64| {
-                    lost.iter()
-                        .any(|r| r.id == *note && name(&r.path) == name(&to.path))
+                    let mut lost = lost.iter();
+                    lost.any(|r| r.id == *note && name(&r.path) == name(&entry.path))
                 };
                 ids.remove(ids.iter().position(named).unwrap_or(0))
             });
-            if let Some(note) = same {
-                lost.retain(|r| r.id != note);
-                self.record_theirs(Some(note), &to, author, mark)?;
-                continue;
-            }
-            let note = self.row_for(&to.path, entry.born)?;
+            let note = match same {
+                Some(note) => note,
+                None => self.row_for(&entry.path, entry.born)?,
+            };
+            lost.retain(|r| r.id != note);
+            let to = State::there(&entry.path, text.1);
             self.record_theirs(Some(note), &to, author, mark)?;
         }
         Ok(lost)
     }
 
-    pub(crate) fn record_gone(&mut self, row: &Row, author: Author) -> R<()> {
+    fn record_gone(&mut self, row: &Row) -> R<()> {
         let (state, _) = self.state(row.id)?;
         let to = State {
             gone: true,
             ..state
         };
-        self.record(Put::new(Some(row.id), 0, &to, author), (0, 0))?;
+        self.record(Put::new(Some(row.id), 0, &to, self.author()), (0, 0))?;
         Ok(())
     }
 
@@ -419,35 +408,19 @@ impl Core {
             // Perhaps it only has another name, and only a look at everything can tell.
             return self.look_now();
         }
-        self.within(|c| match (row, disk) {
-            (_, None) => Ok(()),
-            (row, Some(disk)) => {
-                let path = row.as_ref().map_or(path, |r| &r.path).to_string();
-                let problem = problem_of(&disk);
-                match row {
-                    _ if problem != Problem::None => {
-                        let entry = Entry {
-                            path,
-                            mtime: disk.mtime,
-                            size: disk.size,
-                            born: disk.mtime / 1_000_000_000,
-                            cloud: false,
-                        };
-                        c.set_problem(&entry, row, problem, (disk.mtime, disk.size))
-                    }
-                    Some(row) => c.compare(&path, row, disk),
-                    None => {
-                        let note = c.gone(&path)?;
-                        let author = c.author();
-                        let mark = (disk.mtime, disk.size);
-                        let to = State {
-                            path,
-                            gone: false,
-                            content: disk.bytes,
-                        };
-                        c.record_theirs(note, &to, author, mark).map(|_| ())
-                    }
-                }
+        let Some(disk) = disk else {
+            return Ok(());
+        };
+        let path = row.as_ref().map_or(path, |r| &r.path).to_string();
+        let (problem, mark) = (problem_of(&disk), disk.mark());
+        self.within(|c| match row {
+            _ if problem != Problem::None => {
+                c.set_problem(&path, disk.mtime / 1_000_000_000, row, problem, mark)
+            }
+            Some(row) => c.compare(&path, row, disk),
+            None => {
+                let (note, author) = (c.gone(&path)?, c.author());
+                c.record_theirs(note, &State::there(&path, disk.bytes), author, mark)
             }
         })
     }
@@ -651,11 +624,6 @@ fn pairs(old: &[String], new: &[String]) -> Vec<(usize, usize)> {
         .collect();
     found.sort();
     found
-}
-
-/// For errors that say the folder is away, not that something is wrong with a note.
-pub fn is_away(error: &crate::types::CoreError) -> bool {
-    error.code == Code::Folder
 }
 
 #[cfg(test)]

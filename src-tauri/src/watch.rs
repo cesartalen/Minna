@@ -2,7 +2,7 @@
 
 use crate::{
     commands::Events,
-    look::{BATCH, is_away},
+    look::BATCH,
     names::{self, key},
     notes::{Author, Delta},
     repair,
@@ -205,7 +205,7 @@ impl Folder {
         if repair::is_damage(error) {
             repair::mark(&self.dir);
         }
-        if is_away(error) && self.status().phase != Phase::Away {
+        if error.is_away() && self.status().phase != Phase::Away {
             self.set_away();
             // The thread waits for the folder to come back.
             let _ = self.wake.send(Wake::Look);
@@ -309,7 +309,7 @@ impl Watching {
                         false => Duration::from_secs(60),
                     }
                 }
-                Err(e) if is_away(&e) => {
+                Err(e) if e.is_away() => {
                     self.watcher = None;
                     self.folder.set_away();
                     Duration::from_secs(2)
@@ -333,19 +333,8 @@ impl Watching {
     fn look(&mut self, recovered: &mut bool) -> R<bool> {
         let folder = self.folder.clone();
         if self.watcher.is_none() {
-            // Before the look, so nothing falls in between.
-            let wake = self.folder.wake.clone();
-            let watcher = notify::recommended_watcher(move |event| {
-                let _ = wake.send(Wake::File(event));
-            });
-            // Without it there is still the look once a minute.
-            if let Ok(mut watcher) = watcher
-                && watcher
-                    .watch(&self.folder.root, RecursiveMode::Recursive)
-                    .is_ok()
-            {
-                self.watcher = Some(watcher);
-            }
+            // Before the look, so nothing falls in between. Without it there is still the look once a minute.
+            self.watcher = self.listen().ok();
         }
         let back = {
             let mut core = folder.core()?;
@@ -424,6 +413,15 @@ impl Watching {
                 return Ok(true);
             }
         }
+    }
+
+    fn listen(&self) -> notify::Result<RecommendedWatcher> {
+        let wake = self.folder.wake.clone();
+        let mut watcher = notify::recommended_watcher(move |event| {
+            let _ = wake.send(Wake::File(event));
+        })?;
+        watcher.watch(&self.folder.root, RecursiveMode::Recursive)?;
+        Ok(watcher)
     }
 
     /// At most five a second, but always the last one.

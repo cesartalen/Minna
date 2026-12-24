@@ -153,11 +153,20 @@ pub fn cloud(_: &fs::Metadata) -> bool {
     false
 }
 
+/// Time and size of a file. When they are the same, so is the text.
+pub type Mark = (i64, u64);
+
 #[derive(Debug)]
 pub struct OnDisk {
     pub bytes: Vec<u8>,
     pub mtime: i64,
     pub size: u64,
+}
+
+impl OnDisk {
+    pub fn mark(&self) -> Mark {
+        (self.mtime, self.size)
+    }
 }
 
 /// Time and size come from the open file: a listing can be old while somebody is writing.
@@ -207,7 +216,7 @@ pub fn read_all(paths: &[PathBuf]) -> Vec<io::Result<OnDisk>> {
 // ---- changing files
 
 /// Writes a new file and does not return before it is on the disk. Gives its time and size.
-pub fn write_flushed(path: &Path, bytes: &[u8]) -> io::Result<(i64, u64)> {
+pub fn write_flushed(path: &Path, bytes: &[u8]) -> io::Result<Mark> {
     let mut file = File::create(path)?;
     file.write_all(bytes)?;
     #[cfg(not(test))]

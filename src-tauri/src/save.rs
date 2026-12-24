@@ -2,9 +2,9 @@
 
 use crate::{
     encoding,
-    files::{self, is_there},
+    files::{self, Mark, is_there},
     names::{self, key},
-    notes::{Author, Mark, Outcome, Put, State, UNSURE, read},
+    notes::{Author, Outcome, Put, State, UNSURE, read},
     repair,
     store::Core,
     types::{Code, R},
@@ -137,6 +137,14 @@ impl Core {
         Ok(self.db.last_insert_rowid())
     }
 
+    /// A text that need not be kept any more: it is a note now, or nobody wants it.
+    pub(crate) fn drop_kept(&self, row: i64) -> R<()> {
+        self.db
+            .prepare_cached("DELETE FROM unsaved WHERE id=?")?
+            .execute([row])?;
+        Ok(())
+    }
+
     /// It is recorded, or came to nothing.
     pub(crate) fn end(&self, row: i64) -> R<()> {
         self.db
@@ -170,7 +178,7 @@ impl Core {
     }
 
     /// The disk says that it was done, but it was never recorded. Inside `within`.
-    pub(crate) fn record_doing(&mut self, doing: Doing, mark: Mark) -> R<i64> {
+    pub(crate) fn record_doing(&mut self, doing: Doing, mark: Mark) -> R<()> {
         self.end(doing.row)?;
         let to = State {
             path: doing.path,
@@ -190,7 +198,8 @@ impl Core {
             undoes: doing.undoes,
             ..Put::new(doing.note, 0, &to, author)
         };
-        self.record(put, mark)
+        self.record(put, mark)?;
+        Ok(())
     }
 
     /// Keeps a text in the database until it is safe on the disk. The page has it too, so the next one for this note replaces it;
@@ -344,11 +353,7 @@ impl Core {
                     Whose::AsPath => c.gone(&p.path)?,
                 };
             }
-            let to = State {
-                path: p.path.clone(),
-                gone: false,
-                content: p.content.clone(),
-            };
+            let to = State::there(&p.path, p.content.clone());
             let put = Put {
                 note,
                 base: 0,
@@ -451,7 +456,7 @@ impl Core {
             None => None,
         };
         if disk == doing.content && disk != known {
-            self.within(|c| c.record_doing(doing, UNSURE)).map(|_| ())
+            self.within(|c| c.record_doing(doing, UNSURE))
         } else {
             self.end(doing.row)
         }
@@ -584,11 +589,7 @@ impl Core {
             Some(note) => Some(note),
             None => self.gone(path)?,
         };
-        let to = State {
-            path: path.into(),
-            gone: false,
-            content,
-        };
+        let to = State::there(path, content);
         let put = Put::new(note, 0, &to, self.author());
         self.within(|c| c.record(put, UNSURE))?;
         Ok(())
