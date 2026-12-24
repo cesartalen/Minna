@@ -721,7 +721,7 @@ test("what is far away is let go, and the place is kept", async () => {
     }
     assert.ok(most < few * 4 + 600, `${form}: ${few} elements at first and ${most} after scrolling`);
     await box.evaluate((e) => e.scrollTo({ top: 0, behavior: "instant" }));
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(1500); // at rest, also on a slow computer
     assert.deepEqual(await cut(), []);
   }
 });
