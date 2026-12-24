@@ -56,10 +56,11 @@ export function answers(id: string, does: boolean) {
 export const narrow = new MediaQuery("max-width: 760px");
 export const calm = new MediaQuery("prefers-reduced-motion: reduce");
 export const frame = (id: string) => document.querySelector<HTMLElement>(`[data-leaf="${CSS.escape(id)}"]`);
-/** Goes to a sheet, which has to be seen: what fills or covers the page makes way. */
-export async function focus(id: string | undefined) {
+/** Goes to a sheet, which has to be seen: what fills or covers the page makes way, unless it is `rather`. */
+export async function focus(id: string | undefined, rather?: string) {
   await tick();
   if (id && frame(id)?.closest("[inert]")) {
+    if (rather) return void focus(rather);
     remember("open", null);
     await tick();
   }
@@ -163,7 +164,7 @@ export function close(l: Leaf) {
   if (opened().fill === l.id && l.tabs.length < 2) unfill();
   changePage(`Taking away ${nameOf(sheet)}`, (p) => void (p.root = tree.drop(p.root, sheet.id)));
   say(`${nameOf(sheet)} is off this page.`, undoing);
-  void focus(l.tabs.length > 1 ? l.id : beside);
+  void focus(l.tabs.length > 1 ? l.id : beside, opened().beside?.id); // a note that is read beside the page stays
 }
 export const change = (what: string, sheet: Sheet, edit: (sheet: Sheet) => void) =>
   changePage(`${what} ${nameOf(sheet)}`, (p) => tree.leaves(p.root).flatMap((l) => l.tabs).forEach((s) => s.id === sheet.id && edit(s)));
