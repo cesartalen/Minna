@@ -60,7 +60,7 @@ export function marked(text: string, marks: Range[]) {
 
 /** Any CSS colour as "#rrggbb", which is what the title bar takes. */
 export function hex(colour: string) {
-  const c = new OffscreenCanvas(1, 1).getContext("2d")!;
+  const c = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!; // not on the graphics card, which takes 60 ms to answer
   c.fillStyle = colour;
   c.fillRect(0, 0, 1, 1);
   return `#${[...c.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
