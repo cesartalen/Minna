@@ -91,6 +91,34 @@ test("finding: why it matches, the page answers, nothing typed is lost", async (
   await until(() => minna.notes.all.some((n) => n.title === "zzkite flying"));
 });
 
+test("what was searched for is what is kept, as a part and as a sheet", async () => {
+  await start();
+  await say("boiler");
+  await button("Keep “Boiler” as a part").click();
+  await until(() => minna.app.page.startsWith("part:"));
+  const [title, all] = await page.evaluate(() => { const part = minna.notes.part(minna.app.page.slice(5)); return [part.title, minna.notes.of(part.id).length === minna.notes.all.length]; });
+  assert.deepEqual([title, all], ["Boiler", false]);
+  await page.evaluate(() => minna.go("today"));
+  await say("coffee");
+  await button("Keep this search here").click();
+  await until(() => JSON.stringify(minna.openPage().root).includes('"query":"coffee"'));
+  await say("zebra");
+  await button("Start a part for “Zebra”").click();
+  await until(() => minna.notes.parts.some((p) => p.title === "Zebra"));
+});
+
+test("the name of a page is whole when there is room for it", async () => {
+  for (const width of [1024, 1280, 1920]) {
+    await start({ viewport: { width, height: 800 } });
+    for (const id of ["today", "part:house", "part:italian"]) {
+      await page.evaluate((id) => minna.go(id), id);
+      await page.waitForTimeout(250);
+      assert.ok(await page.locator("#page-name").evaluate((e) => e.scrollWidth <= e.clientWidth), `${id} at ${width}`);
+    }
+    if (width < 1920) await context.close();
+  }
+});
+
 test("a wish is shown first, done on Enter, and one step to undo", async () => {
   await start();
   await say("diary beside italian");
