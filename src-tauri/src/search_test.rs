@@ -407,7 +407,7 @@ fn a_note_comes_before_news_that_says_as_much() {
 
 #[test]
 fn times_find_their_notes() {
-    let (_b, core, mut words) = sample_core();
+    let (b, mut core, mut words) = sample_core();
     let mut find = |q: &str| search_on(&core.db, &mut words, q, "2026-12-24").unwrap();
     let july = find("july");
     assert_eq!(
@@ -448,6 +448,23 @@ fn times_find_their_notes() {
     assert!(!ids(&find("2025")).iter().any(|n| n.starts_with("Diary")));
     // Notes without a date of their own came here today, but that is not when they are from.
     assert_eq!(find("today").hits, []);
+    // A date follows its note.
+    let mut on = |core: &Core| {
+        let found = search_on(&core.db, &mut words, "3 february 2024", "2026-12-24").unwrap();
+        ids(&found).join(" ")
+    };
+    assert_eq!(on(&core), "");
+    b.write("When.md", "---\ndate: 2024-02-03\n---\n# When\n");
+    core.look_now().unwrap();
+    assert_eq!(on(&core), "When");
+    b.write("When.md", "---\ndate: 2024-02-04\n---\n# When\n");
+    core.look_now().unwrap();
+    assert_eq!(on(&core), "");
+    b.write("When.md", "---\ndate: 2024-02-03\n---\n# When\n");
+    core.look_now().unwrap();
+    b.take_out("When.md");
+    core.look_now().unwrap();
+    assert_eq!(on(&core), "");
 }
 
 /// Every answer shows why it is one, in words without Markdown.

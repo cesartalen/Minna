@@ -127,6 +127,9 @@ pub struct Words {
     letters: HashMap<char, Option<char>>,
     names: Names,
     index: Vec<Entry>,
+    /// The kind and date of those notes that say when they are from. Without a date of its own a note only has the day its
+    /// file came here, and a whole folder may have come on one day.
+    dates: HashMap<i64, (Kind, String)>,
     /// What the index says about each note, and the words it quotes there.
     said: HashMap<String, Vec<(String, String)>>,
 }
@@ -169,8 +172,12 @@ impl Words {
                 let mask = letters(&word);
                 self.all.insert(word, (row.get(1)?, mask));
             }
+            self.dates.clear();
+            self.read_dates(db, None)?;
         } else {
             for (note, _) in changed {
+                self.dates.remove(&note);
+                self.read_dates(db, Some(note))?;
                 let content: Vec<u8> = db
                     .prepare_cached("SELECT content FROM note WHERE id=?")?
                     .query_row([note], |r| r.get(0))?;
@@ -201,6 +208,27 @@ impl Words {
             }
         }
         self.newest = newest;
+        Ok(())
+    }
+
+    /// Of one note, or of all.
+    fn read_dates(&mut self, db: &Connection, note: Option<i64>) -> R<()> {
+        let which = match note {
+            Some(_) => "id=?",
+            None => "? IS NULL",
+        };
+        let mut query = db.prepare_cached(&format!(
+            "SELECT id,path,info FROM note WHERE {which} AND gone=0 AND head>0"
+        ))?;
+        let mut rows = query.query([note])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(1)?;
+            let info: Note = serde_json::from_str(row.get_ref(2)?.as_str().unwrap_or("{}"))?;
+            let own = info.meta.contains_key("date") || format::day(names::leaf(&path)).is_some();
+            if own && !names::own(&path) {
+                self.dates.insert(row.get(0)?, (info.kind, info.date));
+            }
+        }
         Ok(())
     }
 
@@ -465,15 +493,18 @@ fn search_on(db: &Connection, words: &mut Words, query: &str, today: &str) -> R<
         .trim_end_matches(['?', '!', '.'])
         .ends_with(char::is_alphanumeric);
     let mut asked = when::asked(db, &tokens, open, today)?;
-    let mut got = Got::default();
-    if let Some(asked) = &asked {
-        got = by_date(db, &tokens, asked, open)?;
-    }
-    if got.notes.is_empty() {
-        got = by_words(db, words, told(tokens.clone()), open)?;
-    }
+    let from_then = match &asked {
+        Some(asked) => by_date(db, words, &tokens, asked, open)?,
+        None => None,
+    };
+    let timed = from_then.is_some();
+    let mut got = match from_then {
+        Some(got) => got,
+        None => by_words(db, words, told(tokens.clone()), open)?,
+    };
     // Nothing from that time and nothing that says so: then without the time.
     if let Some(Asked { at, .. }) = &asked
+        && !timed
         && (got.notes.is_empty() || got.loose)
         && at.len() < tokens.len()
     {
@@ -509,8 +540,14 @@ struct Got {
 }
 
 /// The notes of a time, the diary first, with those that name it in the text. If there are other words too, those that
-/// have them.
-fn by_date(db: &Connection, tokens: &[String], asked: &Asked, open: bool) -> R<Got> {
+/// have them. None: there are none, and the words may mean something else.
+fn by_date(
+    db: &Connection,
+    words: &Words,
+    tokens: &[String],
+    asked: &Asked,
+    open: bool,
+) -> R<Option<Got>> {
     let last = asked.at.end == tokens.len();
     let phrase = tokens[asked.at.clone()].join(" ");
     let half = open && last && !asked.sure;
@@ -520,7 +557,7 @@ fn by_date(db: &Connection, tokens: &[String], asked: &Asked, open: bool) -> R<G
     let keep = telling(tokens);
     let rest = (0..tokens.len()).filter(|i| keep[*i] && !asked.at.contains(i));
     let rest: Vec<String> = rest.map(|i| tokens[i].clone()).collect();
-    let mut dated = dated(db, &asked.when)?;
+    let mut dated = dated(words, &asked.when);
     let mut got = Got::default();
     if rest.is_empty() {
         let text = rows_of(db, &phrase, HITS as i64)?;
@@ -532,7 +569,7 @@ fn by_date(db: &Connection, tokens: &[String], asked: &Asked, open: bool) -> R<G
             false => text.into_iter().chain(days).chain(others).collect(),
         };
         got.all = named;
-        return Ok(got);
+        return Ok(Some(got).filter(|g| asked.sure || !g.notes.is_empty()));
     }
     got.all = Wanted::list(rest, open && !last);
     let query = Wanted::together(&got.all, " AND ");
@@ -547,33 +584,24 @@ fn by_date(db: &Connection, tokens: &[String], asked: &Asked, open: bool) -> R<G
         )?);
         got.all.extend(named);
     }
-    Ok(got)
+    Ok(Some(got).filter(|g| !g.notes.is_empty()))
 }
 
-/// Notes from then, by kind (the diary, other notes, news) and the newest first. A note that has no date of its own only
-/// has the day its file came here, which says nothing: a whole folder may have come on one day.
-fn dated(db: &Connection, when: &When) -> R<Vec<(i64, Kind)>> {
-    let mut query = db.prepare_cached(
-        "SELECT id, path, json_extract(info,'$.date'), json_extract(info,'$.kind'), json_extract(info,'$.meta.date') IS NOT NULL
-         FROM note WHERE gone=0 AND head>0",
-    )?;
-    let mut rows = query.query([])?;
-    let mut out = vec![];
-    while let Some(row) = rows.next()? {
-        let (path, date): (String, Option<String>) = (row.get(1)?, row.get(2)?);
-        let date = date.unwrap_or_default();
-        let own = row.get(4)? || format::day(names::leaf(&path)).is_some();
-        if own && when.has(&date) && !names::own(&path) {
-            let kind = match row.get_ref(3)?.as_str().unwrap_or_default() {
-                "day" => (0, Kind::Day),
-                "news" => (2, Kind::News),
-                _ => (1, Kind::Note),
+/// Notes from then, by kind (the diary, other notes, news) and the newest first.
+fn dated(words: &Words, when: &When) -> Vec<(i64, Kind)> {
+    let then = words.dates.iter().filter(|(_, d)| when.has(&d.1));
+    let mut out: Vec<_> = then
+        .map(|(row, (kind, date))| {
+            let first = match kind {
+                Kind::Day => 0,
+                Kind::Note => 1,
+                Kind::News => 2,
             };
-            out.push((kind.0, Reverse(date), row.get::<_, i64>(0)?, kind.1));
-        }
-    }
-    out.sort_by(|a, b| (a.0, &a.1, a.2).cmp(&(b.0, &b.1, b.2)));
-    Ok(out.into_iter().map(|n| (n.2, n.3)).collect())
+            (first, Reverse(date), *row, *kind)
+        })
+        .collect();
+    out.sort_by_key(|n| (n.0, n.1, n.2));
+    out.into_iter().map(|n| (n.2, n.3)).collect()
 }
 
 fn by_words(db: &Connection, words: &mut Words, tokens: Vec<String>, open: bool) -> R<Got> {
