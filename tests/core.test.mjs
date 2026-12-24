@@ -1,11 +1,10 @@
 // The core in the real release window: every kind of call from the page, and the budgets with 5,000 notes.
 // The page's own code is not used, only the calls, so a change in the interface does not matter here.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { choose, exe, fresh, launch, place, put, sleep } from "./window.mjs";
+import { choose, fresh, launch, place, put, run, sleep } from "./window.mjs";
 
 async function open(data, args = []) {
   const { page, began, ended, kill } = await launch(data, args);
@@ -126,8 +125,8 @@ test("notes, others, undo, pictures, plugins and a second start", { timeout: 120
     assert.equal(await call("colours", { paper: "#102030", ink: "#ffffff" }), null);
 
     // A second start shows the first one and ends.
-    const second = spawn(exe, { env: { ...process.env, MINNA_DATA: data } });
-    const code = await Promise.race([new Promise((ok) => second.once("exit", ok)), sleep(10_000).then(() => "still running")]);
+    const second = await run([], { MINNA_DATA: data });
+    const code = await Promise.race([second.ended, sleep(10_000).then(() => "still running")]);
     if (code === "still running") second.kill();
     assert.equal(code, 0);
   } finally {
