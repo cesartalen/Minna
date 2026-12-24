@@ -28,6 +28,9 @@ export const fill =
     });
   };
 
+/** So little of a picture says nothing, and is not shown alone at an edge. */
+const SLIVER = 60;
+const sliver = (e: HTMLElement, seen: number) => seen > 0 && seen < SLIVER * enlarged(e);
 /**
  * Never half a line where it scrolls: at rest, a line that would be cut at the foot is left out. See `evenTop` for the other end.
  * Text side by side does not share its lines, so each `data-column` ends where it suits it.
@@ -35,12 +38,12 @@ export const fill =
 export function whole(box: HTMLElement) {
   unclip(box);
   const edge = box.getBoundingClientRect();
-  // A drawing in the way of the edge ends there instead.
+  // A picture in the way of the edge ends there instead.
   for (const e of find(box, "[data-stretch]")) {
     e.style.height = "";
     const r = e.getBoundingClientRect();
     const scale = enlarged(e);
-    if (!box.scrollTop && r.top + 90 * scale < edge.bottom && r.bottom > edge.bottom) e.style.height = `${(edge.bottom - r.top) / scale}px`;
+    if (!box.scrollTop && r.top + SLIVER * scale <= edge.bottom && r.bottom > edge.bottom) e.style.height = `${(edge.bottom - r.top) / scale}px`;
   }
   if (box.scrollHeight - box.scrollTop - box.clientHeight < 3) return;
   const columns = find(box, "[data-column]").filter((e) => e.getBoundingClientRect().bottom > edge.bottom);
@@ -59,6 +62,7 @@ export function evenTop(box: HTMLElement) {
   const over = find(box, "[data-over]");
   const edge = over[0]?.getBoundingClientRect().bottom ?? box.getBoundingClientRect().top;
   const lines = linesIn(box, edge - 90, edge + 90, over);
+  for (const e of find(box, "[data-stretch]")) if (sliver(e, e.getBoundingClientRect().bottom - edge)) lines.push([e.getBoundingClientRect().top, e.getBoundingClientRect().bottom]);
   const whole = (y: number) => !lines.some(([top, bottom]) => top < y - 1 && bottom > y + 1);
   if (whole(edge)) return false;
   const left = (box.scrollHeight - box.clientHeight - box.scrollTop) * enlarged(box);
@@ -72,6 +76,7 @@ function lastLine(area: HTMLElement, edge: number, not: HTMLElement[]) {
   const lines = linesIn(area, near, edge, not);
   // A heading does not stand alone at the foot: it goes with the first line under it.
   for (const e of find(area, "[data-heads]")) lines.push([e.getBoundingClientRect().top, e.getBoundingClientRect().bottom + 40]);
+  for (const e of find(area, "[data-stretch]")) if (sliver(e, edge - e.getBoundingClientRect().top)) lines.push([e.getBoundingClientRect().top, e.getBoundingClientRect().bottom]);
   let y = edge;
   while (y > near) {
     const cut = lines.filter(([top, bottom]) => top < y && bottom > (y < edge ? y + 1 : y - 6)); // nor one that touches the edge

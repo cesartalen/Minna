@@ -622,6 +622,36 @@ test("in a small list a title has at most two lines, and what has the focus show
   assert.deepEqual([...new Set(all)], ["true,-2px,true"]);
 });
 
+test("a picture in the newspaper is whole, lower or left out where the sheet ends, and never a sliver", async () => {
+  await start();
+  /** How much of each picture is seen, in its own pixels, and all of it. */
+  const pictures = () => page.evaluate(() => [...document.querySelectorAll("#all .pic .place")].map((place) => {
+    const [box, column] = [place.closest(".scroll"), place.closest("[data-column]")];
+    const r = place.getBoundingClientRect();
+    const scale = r.height / place.offsetHeight;
+    const end = (e) => e.getBoundingClientRect().bottom - (parseFloat(e.style.clipPath.split(" ")[2]) || 0) * (e.getBoundingClientRect().height / e.offsetHeight);
+    const seen = Math.max(0, Math.min(end(box), end(column), r.bottom) - Math.max(box.getBoundingClientRect().top, r.top)) / scale;
+    const topless = r.width / r.height > 5.9 && getComputedStyle(place.firstElementChild).maskSize !== "contain";
+    return { at: place.closest("section").id, seen: Math.round(seen), all: Math.round(r.height / scale), topless };
+  }));
+  const kinds = new Set();
+  for (const size of [1, 3])
+    for (const w of [989, 700, 390]) {
+      await show(Array.from({ length: 16 }, (_, i) => [w, 500 + i * 17]), { size }, ["newspaper"], { newspaper: "news" });
+      const all = await pictures();
+      assert.deepEqual(all.filter((p) => p.topless || (p.seen > 1 && p.seen < p.all - 1)), [], `text ${size}, ${w} wide`);
+      for (const p of all) kinds.add(p.seen > 1);
+    }
+  assert.equal(kinds.size, 2, "some are left out");
+  await show([[989, 560]], { size: 1 }, ["newspaper"], { newspaper: "news" });
+  for (let top = 40; top < 640; top += 40) {
+    await page.locator("#all .scroll").evaluate((box, top) => box.scrollTo({ top, behavior: "instant" }), top);
+    await page.waitForTimeout(700);
+    const [p] = await pictures();
+    assert.ok(p.seen <= 1 || p.seen >= 59, `${p.seen} of ${p.all} seen from ${top}`);
+  }
+});
+
 test("a new size of text is there before the forms are fitted to it", async () => {
   await start();
   for (const height of [760, 844]) {
