@@ -65,7 +65,7 @@
 </aside>
 
 <style>
-  aside { width: 296px; padding: 0 20px 24px; overflow: auto; scrollbar-width: thin; background: var(--bg); border-left: 1px solid var(--line); }
+  aside { width: 296px; padding: 0 20px 24px; overflow: auto; background: var(--bg); border-left: 1px solid var(--line); }
   header { display: flex; align-items: center; justify-content: space-between; height: 60px; margin-right: -8px; }
   h2 { font-size: 19px; font-weight: 720; letter-spacing: -.03em; }
   h3 { margin: 20px 0 8px; font-size: 14px; font-weight: 600; }

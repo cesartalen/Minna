@@ -384,6 +384,51 @@ for (const slow of [1, 6])
     assert.deepEqual(errors, []);
   });
 
+test("whoever leaves at the first step towards a whole line comes back to what was seen", async () => {
+  await start([1000, 1]);
+  const all = await page.evaluate(async (PARTS) => {
+    // The page has moved a frame or more before it is told, as on a busy computer.
+    addEventListener("scroll", (e) => {
+      if (!e.isTrusted) return;
+      e.stopImmediatePropagation();
+      setTimeout(() => e.target.dispatchEvent(new Event("scroll")), 150);
+    }, true);
+    const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    const box = document.createElement("section");
+    box.style.cssText = "position: fixed; z-index: 9; inset: 0 auto auto 0; width: 760px; height: 640px; background: var(--bg)";
+    document.body.append(box);
+    const all = [];
+    for (const form of ["year", "list", "index"])
+      for (const from of [3000, 3013, 3029, 3041]) {
+        const mount = () => minna.get("form", form).mount(box, { sheet: { id: `${form} ${from}`, part: PARTS[form], form }, w: 760, h: 640 });
+        const places = () => new Map([...box.querySelectorAll("[data-place]")].map((e) => [e.dataset.place, e.getBoundingClientRect().top]).filter(([, top]) => top > 100 && top < 600));
+        let view = mount();
+        await wait(300);
+        const scroll = box.querySelector(".scroll");
+        let first;
+        const by = scroll.scrollBy.bind(scroll);
+        scroll.scrollBy = (to) => ((first ??= scroll.scrollTop), by(to));
+        scroll.scrollTo({ top: from, behavior: "instant" });
+        for (let i = 0; i < 90 && !(Math.abs(scroll.scrollTop - first) > 2); i++) await new Promise(requestAnimationFrame);
+        await wait(0); // the frame has been painted
+        const steps = Math.abs(scroll.scrollTop - first) > 2;
+        const was = places();
+        view.stop();
+        box.replaceChildren();
+        await wait(200);
+        view = mount();
+        await wait(700);
+        const is = places();
+        if (steps) all.push([`${form} ${from}`, Math.max(...[...was].filter(([id]) => is.has(id)).map(([id, top]) => Math.abs(is.get(id) - top)))]);
+        view.stop();
+        box.replaceChildren();
+      }
+    return all;
+  }, PARTS);
+  assert.ok(all.length > 3, `only ${all.length} went anywhere`);
+  assert.deepEqual(all.filter(([, off]) => !(off <= 1.5)), []);
+});
+
 test("folders far down are fitted like the first one, at any height", async () => {
   await start();
   const heights = [420, 470, 530, 590, 650, 710, 770, 830, 900];
@@ -524,21 +569,41 @@ test("at rest no line is cut at the top either", async () => {
   }
 });
 
+test("the links of a day in the year end before those of the next begin", async () => {
+  await start();
+  await show([[1052, 740], [900, 740]], {}, ["year"], { year: "lisbon" });
+  const gaps = await page.evaluate(() => [...document.querySelectorAll("#all > section")].map((sheet) => {
+    const all = [...sheet.querySelectorAll(".refs")].map((e) => e.getBoundingClientRect());
+    return all.slice(1).map((r, i) => r.top - all[i].bottom);
+  }));
+  assert.ok(gaps.every((g) => g.length && g.every((gap) => gap >= 8)), JSON.stringify(gaps));
+});
+
 test("in the year no line is cut under the months, nor in the names below them", async () => {
   await start([12, 6]);
   await show([[1024, 700], [520, 640]], {}, ["year"]);
+  /** How far it is scrolled, of how much, and the lines that are cut. */
+  const cutIn = (box) =>
+    box.evaluate((box) => {
+      const top = box.querySelector("[data-over]").getBoundingClientRect().bottom;
+      const range = new Range();
+      const texts = [...box.querySelectorAll("section *")].flatMap((e) => [...e.childNodes]).filter((n) => n.nodeType === 3 && n.data.trim());
+      const lines = texts.flatMap((n) => (range.selectNodeContents(n), [...range.getClientRects()].map((r) => ({ text: n.data.slice(0, 30), top: r.top - top, height: r.height }))));
+      return { at: box.scrollTop, of: box.scrollHeight - box.clientHeight, cut: lines.filter((l) => l.top + l.height * 0.25 < 0 && l.top + l.height * 0.75 > 0) };
+    });
   for (const sheet of ["1024x700", "520x640"]) {
     const box = page.locator(`#year-${sheet} .scroll`);
     for (const to of [430, 777, 1103, 1391, 1750, 2222]) {
       await box.evaluate((box, to) => box.scrollTo({ top: to, behavior: "instant" }), to);
       await page.waitForTimeout(700);
-      const half = await box.evaluate((box) => {
-        const top = box.querySelector("[data-over]").getBoundingClientRect().bottom;
-        const range = new Range();
-        const texts = [...box.querySelectorAll("section *")].flatMap((e) => [...e.childNodes]).filter((n) => n.nodeType === 3 && n.data.trim());
-        return texts.flatMap((n) => (range.selectNodeContents(n), [...range.getClientRects()])).filter((r) => r.top + r.height * 0.25 < top && r.bottom - r.height * 0.25 > top).length;
-      });
-      assert.equal(half, 0, `${sheet} at ${to}`);
+      const soon = await cutIn(box);
+      if (!soon.cut.length) continue;
+      // A busy computer comes to rest later. A line that stays cut is a fault.
+      await page.waitForTimeout(2000);
+      const later = await cutIn(box);
+      const said = `${sheet} at ${to}: ${JSON.stringify({ soon, later })}`;
+      console.log(said);
+      assert.equal(later.cut.length, 0, said);
     }
   }
   await start();

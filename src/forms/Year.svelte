@@ -131,12 +131,14 @@
                 {const refs = $derived(away(n))}
                 {const text = $derived(body(n))}
                 {const next = $derived(own[p * PIECE + j + 1] ?? months[i + 1]?.[1][0])}
-                <div class={["day", { in: k }]} data-note={n.id} data-place={n.id} style:--gap="{next ? Math.min(26, daysBetween(n.date, next.date)) : 0}px" style:--refs={Math.max(2, refs.length)}>
+                <div class={["day", { in: k }]} data-note={n.id} data-place={n.id} style:--gap="{next ? Math.min(26, daysBetween(n.date, next.date)) : 0}px">
                   <time datetime={n.date}><b>{Number(n.date.slice(8))}</b> {date(n.date, { weekday: "short" }).slice(0, 3)}</time>
-                  {#if k?.first}<p class="mark">{k.landmark.title}, {date(k.landmark.span!.from)} to {k.landmark.span!.to ? date(k.landmark.span!.to) : "now"}</p>{/if}
-                  <h3 dir="auto"><button onclick={() => (n.kind === "day" && w / zoom() > 440 ? chooseNote(n, sheet) : run("open", n.id))}>{soft(n.title)}</button></h3>
-                  {#each text.some as p}<p dir="auto">{p}</p>{/each}
-                  {#if !text.all}<button class="link" onclick={() => run("open", n.id)}>Read all of it</button>{/if}
+                  <div class="told">
+                    {#if k?.first}<p class="mark">{k.landmark.title}, {date(k.landmark.span!.from)} to {k.landmark.span!.to ? date(k.landmark.span!.to) : "now"}</p>{/if}
+                    <h3 dir="auto"><button onclick={() => (n.kind === "day" && w / zoom() > 440 ? chooseNote(n, sheet) : run("open", n.id))}>{soft(n.title)}</button></h3>
+                    {#each text.some as p}<p dir="auto">{p}</p>{/each}
+                    {#if !text.all}<button class="link" onclick={() => run("open", n.id)}>Read all of it</button>{/if}
+                  </div>
                   {#if refs.length}
                     <div class="refs">
                       {#each refs as x (x.id)}<button data-whole {...to(x)}><b dir="auto">{x.title}</b>{#if notes.partOf(x) && !notes.partOf(x)!.folders.includes("*")}{" "}<span>{notes.partOf(x)!.title}</span>{/if}</button>{/each}
@@ -208,9 +210,10 @@
   .end { padding: 0 0 8px var(--side); color: var(--sub); font-size: 15px; }
   .end::before { content: ""; display: block; width: 17px; height: 3px; margin: 0 0 12px -38px; background: var(--ink); }
   @container (min-width: 860px) {
-    .year:has(.refs) .day { padding-right: 300px; }
-    .day { min-height: calc(var(--refs) * 38px + 12px); }
-    .refs { position: absolute; right: 0; top: 4px; width: 264px; margin: 0; flex-direction: column; align-items: flex-start; }
+    .day { display: flex; gap: 36px; min-height: 88px; }
+    .told { flex: 1; }
+    .year:has(.refs) .told { max-width: calc(100% - 300px); }
+    .refs { flex: 0 0 264px; margin: 0; flex-direction: column; align-items: flex-start; }
   }
   @container (max-width: 700px) {
     .year { --side: 86px; }
