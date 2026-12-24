@@ -212,6 +212,8 @@ struct Watching {
     copied: Option<Instant>,
     /// Looks more that the first reading has taken for files that were being written.
     waited: u8,
+    /// Looks put off because a note could not get its file back, see `Core::put_back`.
+    held: u8,
 }
 
 impl Watching {
@@ -226,6 +228,7 @@ impl Watching {
             told: Instant::now(),
             copied: None,
             waited: 0,
+            held: 0,
         }
     }
 
@@ -287,6 +290,15 @@ impl Watching {
             {
                 self.watcher = Some(watcher);
             }
+        }
+        let back = folder.core()?.put_back()?;
+        if !back && self.held < 80 {
+            // A note without its file must not look removed. After 20 seconds the others are looked at all the same.
+            self.held += 1;
+            return Ok(true);
+        }
+        if back {
+            self.held = 0;
         }
         if !*recovered {
             let mut core = folder.core()?;

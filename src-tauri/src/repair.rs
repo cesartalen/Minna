@@ -9,6 +9,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, types::Value};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -19,25 +20,61 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// missing, so that the next look at the folder records what it meets as `found`.
 pub fn open(dir: &Path) -> R<(Connection, Repaired)> {
     let path = dir.join("minna.db");
-    let backup = dir.join("minna-backup.db");
-    if !path.exists() {
-        return match backup.exists() {
-            true => replace(dir),
-            false => Ok((store::connect(&path)?, Repaired::No)),
-        };
+    let backup = dir.join("minna-backup.db").exists();
+    let mut made = 0;
+    if path.exists() {
+        // Before anything is read or put aside. If not even this can be read, that is for `damaged` to say.
+        match Connection::open(&path)
+            .map_err(CoreError::from)
+            .and_then(|db| store::version(&db))
+        {
+            Err(e) if e.code == Code::Newer => return Err(e),
+            version => made = version.unwrap_or(-1),
+        }
     }
-    // Before anything is read or put aside. If not even this can be read, that is for `damaged` to say.
-    if let Err(e) = Connection::open(&path)
-        .map_err(CoreError::from)
-        .and_then(|db| store::version(&db))
-        && e.code == Code::Newer
-    {
-        return Err(e);
-    }
-    if dir.join("damaged").exists() || damaged(&path, backup.exists())? {
+    let lost = match path.exists() {
+        true => dir.join("damaged").exists() || damaged(&path, backup)?,
+        false => backup,
+    };
+    if lost {
         return replace(dir);
     }
-    Ok((store::connect(&path)?, Repaired::No))
+    if made > 0 {
+        return Ok((store::connect(&path)?, Repaired::No));
+    }
+    // The first one, or somebody has removed the one that was here.
+    new_token(dir)?;
+    let db = store::connect(&path)?;
+    bring_kept(dir, &db)?;
+    Ok((db, Repaired::No))
+}
+
+/// The database and its daily copy, those that are there.
+pub fn both(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    let both = ["minna.db", "minna-backup.db"].map(|name| dir.join(name));
+    both.into_iter().filter(|file| file.exists())
+}
+
+/// Every token the databases here have had, see `Core::tokens`.
+pub fn tokens(dir: &Path) -> R<Vec<String>> {
+    let all = match fs::read_to_string(dir.join("token")) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return new_token(dir),
+        all => all?,
+    };
+    let all: Vec<String> = all.lines().map(Into::into).collect();
+    match all.last().is_some_and(|t| store::is_id(t)) {
+        true => Ok(all),
+        false => new_token(dir),
+    }
+}
+
+/// Before a database is made anew: it numbers its rows from the start, and must not take older files for its own.
+fn new_token(dir: &Path) -> R<Vec<String>> {
+    let old = fs::read_to_string(dir.join("token")).unwrap_or_default();
+    let mut all: Vec<String> = old.lines().map(Into::into).collect();
+    all.push(store::new_id());
+    files::write_flushed(&dir.join("token"), all.join("\n").as_bytes())?;
+    Ok(all)
 }
 
 /// Call when the database has given an error that `is_damage`. The next start repairs it.
@@ -97,6 +134,7 @@ fn whole(path: &Path) -> R<bool> {
 
 /// Puts the damaged file aside, and yesterday's copy or a new one in its place.
 fn replace(dir: &Path) -> R<(Connection, Repaired)> {
+    new_token(dir)?;
     let path = dir.join("minna.db");
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let aside = dir.join(format!(

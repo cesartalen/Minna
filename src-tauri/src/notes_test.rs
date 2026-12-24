@@ -315,14 +315,7 @@ fn crash((create, stop, out_at, out, after, again): Case) -> Vec<&'static str> {
         gone: false,
         content: MINE.into(),
     };
-    let _ = core.put(Put {
-        note,
-        base,
-        to: &to,
-        author: Author::User,
-        part_of: None,
-        undoes: None,
-    });
+    let _ = core.put(Put::new(note, base, &to, Author::User));
     let acted = out_at > 0 && core.test.out.is_none();
     drop(core);
 
@@ -513,17 +506,7 @@ fn a_failed_transaction_leaves_memory_as_the_database() {
         content: b"x".to_vec(),
     };
     let result: R<()> = core.within(|c| {
-        c.record(
-            Put {
-                note: Some(note),
-                base: 0,
-                to: &to,
-                author: Author::User,
-                part_of: None,
-                undoes: None,
-            },
-            UNSURE,
-        )?;
+        c.record(Put::new(Some(note), 0, &to, Author::User), UNSURE)?;
         Err(fail(Code::Full, "test"))
     });
     assert_eq!(result.unwrap_err().code, Code::Full);
@@ -715,4 +698,349 @@ fn the_newest_of_several_texts_is_saved_at_the_start() {
     assert_eq!(bench.read("a.md").unwrap(), "second");
     let kept = crate::edit::unsaved(&core.db).unwrap();
     assert_eq!((kept.len(), &*kept[0].text), (1, "first"));
+}
+
+// ---- which history belongs to a folder
+
+/// A folder with four notes, an edit, a review and a waiting text. Gives its id.
+fn lived_in(bench: &Bench) -> String {
+    for name in ["a", "b", "c", "d"] {
+        bench.write(&format!("{name}.md"), format!("text of {name}"));
+    }
+    let mut core = bench.ready();
+    core.set("a", "new text of a");
+    store::log_append(&core.db, "cards", vec![serde_json::json!(1)]).unwrap();
+    core.hold("b.md", Some(b""), b"typed", true).unwrap();
+    core.folder_id.clone()
+}
+
+/// All of a folder's history, or nothing of it.
+fn has_lived(core: &Core) -> bool {
+    let texts = core.all_texts();
+    let reviews = store::log_read(&core.db, "cards", 0).unwrap().len();
+    let found = [
+        texts.contains(&b"text of a"[..]),
+        texts.contains(&b"typed"[..]),
+        reviews == 1,
+    ];
+    assert!(found[0] == found[1] && found[1] == found[2], "{found:?}");
+    found[0]
+}
+
+fn open_ready(bench: &Bench, folder: &Path) -> Core {
+    let mut core = store::open(&bench.data(), folder).unwrap();
+    core.recover().unwrap();
+    while core.look_once().1 {}
+    core.set_indexed().unwrap();
+    core
+}
+
+#[test]
+fn a_new_folder_in_an_old_ones_place_does_not_take_its_history() {
+    for notes in [0, 1] {
+        let bench = Bench::new("place");
+        let id = lived_in(&bench);
+        let old = bench.base.join("notes 2025");
+        fs::rename(bench.root(), &old).unwrap();
+        fs::create_dir(bench.root()).unwrap();
+        for name in ["d.md"].iter().take(notes) {
+            fs::copy(old.join(name), bench.root().join(name)).unwrap();
+        }
+        let core = bench.ready();
+        assert!(!has_lived(&core) && core.folder_id != id, "{notes}");
+        drop(core);
+        let core = open_ready(&bench, &old);
+        assert!(has_lived(&core) && core.folder_id == id, "{notes}");
+    }
+}
+
+#[test]
+fn a_guess_that_was_wrong_hides_nothing() {
+    let bench = Bench::new("guess");
+    lived_in(&bench);
+    let old = bench.base.join("notes 2025");
+    fs::rename(bench.root(), &old).unwrap();
+    // The new one begins with most of the old notes, and looks like the old one without its `.minna`.
+    for name in ["b.md", "c.md", "d.md"] {
+        bench.write(name, fs::read(old.join(name)).unwrap());
+    }
+    let mut core = bench.ready();
+    assert!(has_lived(&core));
+    for name in ["b", "c", "d"] {
+        core.set(name, "of this year");
+    }
+    drop(core);
+    let core = open_ready(&bench, &old);
+    assert!(has_lived(&core));
+    assert_eq!(core.text("a"), "new text of a");
+}
+
+#[test]
+fn a_copy_has_the_history_too_and_goes_its_own_way() {
+    let bench = Bench::new("copied");
+    let id = lived_in(&bench);
+    let copy = bench.base.join("copy");
+    fs::create_dir_all(copy.join(".minna")).unwrap();
+    for name in ["a.md", "b.md", "c.md", ".minna/id"] {
+        fs::copy(bench.root().join(name), copy.join(name)).unwrap();
+    }
+    fs::write(copy.join("c.md"), "other").unwrap();
+    let mut two = open_ready(&bench, &copy);
+    assert!(has_lived(&two) && two.folder_id != id);
+    // What is different here is nobody's change.
+    assert_eq!(two.authors(two.note("c")), ["found", "found"]);
+    two.set("a", "in the copy");
+    let one = bench.ready();
+    assert!(has_lived(&one) && one.folder_id == id);
+    assert!(!one.all_texts().contains(&b"in the copy"[..]));
+    let id = two.folder_id.clone();
+    drop((one, two));
+    assert_eq!(open_ready(&bench, &copy).folder_id, id, "for good");
+}
+
+#[test]
+fn an_emptied_folder_and_one_from_a_backup_keep_their_history() {
+    let bench = Bench::new("emptied");
+    let id = lived_in(&bench);
+    for name in ["a", "b", "c", "d"] {
+        bench.take_out(&format!("{name}.md"));
+    }
+    let core = bench.ready();
+    assert!(has_lived(&core) && core.folder_id == id);
+    drop(core);
+    let minna = fs::read(bench.root().join(".minna/id")).unwrap();
+    fs::rename(bench.root(), bench.base.join("broken")).unwrap();
+    bench.write(".minna/id", minna);
+    bench.write("a.md", "text of a");
+    let _ = fs::remove_file(bench.base.join("broken/.minna/id"));
+    let core = bench.ready();
+    assert!(has_lived(&core) && core.folder_id == id);
+    assert_eq!(core.text("a"), "text of a");
+}
+
+/// A cloud program fetches the notes a while after Minna has met an empty folder.
+#[test]
+fn notes_that_come_back_late_find_their_history() {
+    let bench = Bench::new("late");
+    let id = lived_in(&bench);
+    let away = bench.base.join("away");
+    fs::rename(bench.root(), &away).unwrap();
+    fs::create_dir(bench.root()).unwrap();
+    assert!(!has_lived(&bench.ready()));
+    for name in ["a.md", "b.md", "c.md", "d.md"] {
+        fs::copy(away.join(name), bench.root().join(name)).unwrap();
+    }
+    let core = bench.ready();
+    assert!(has_lived(&core) && core.folder_id == id);
+}
+
+#[test]
+fn an_id_from_somebody_who_shares_the_folder_stays() {
+    let bench = Bench::new("shared");
+    lived_in(&bench);
+    bench.write(".minna/id", "0123456789abcdef");
+    let core = bench.ready();
+    assert!(has_lived(&core));
+    assert_eq!(core.folder_id, "0123456789abcdef");
+}
+
+/// Made by the program at 6b29285, the last one with version 1.
+#[test]
+fn a_real_database_of_version_1_is_brought_up_to_date() {
+    let bench = Bench::new("version-1");
+    let id = "946c67d8b7e2a6f1";
+    let dir = bench.data().join("folders").join(id);
+    let open = || {
+        let mut core = bench.open();
+        core.recover().unwrap();
+        while core.look_once().1 {}
+        core
+    };
+    fs::create_dir_all(&dir).unwrap();
+    let old = include_bytes!("../../tests/version-1.db");
+    fs::write(dir.join("minna.db"), old).unwrap();
+    bench.write(".minna/id", id);
+    bench.write("m.md", "# m\n");
+    bench.write("n.md", "typed while away");
+    let mut core = open();
+    assert_eq!(core.repaired, crate::types::Repaired::No);
+    core.set("n", "after the change");
+    let texts = |core: &Core| -> Vec<String> {
+        let all = core.versions(core.note("n")).into_iter();
+        all.map(|v| String::from_utf8(v.state.content).unwrap())
+            .collect()
+    };
+    let all = ["after the change", "typed while away", "# n\none\n"];
+    assert_eq!(texts(&core), all);
+    assert_eq!(core.authors(core.note("n")), ["user", "user", "found"]);
+    drop(core);
+    assert_eq!(texts(&open()), all);
+}
+
+// ---- a stop in the middle of a save, and no database that knows of it
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Lost {
+    Damaged,
+    Missing,
+    Backup,
+    /// Another computer, or everything in the data folder is gone.
+    AllData,
+}
+
+#[test]
+fn a_stop_in_a_save_and_a_lost_database_lose_no_text() {
+    for lost in [Lost::Damaged, Lost::Missing, Lost::Backup, Lost::AllData] {
+        for (step, theirs) in [(3, false), (4, false), (4, true), (5, false)] {
+            let what = format!("{lost:?}, stopped at {step}, theirs {theirs}");
+            let bench = Bench::new("lost");
+            bench.write("The house/n.md", "in the morning");
+            bench.write("other.md", "other");
+            let mut core = bench.ready();
+            if lost == Lost::Backup {
+                crate::repair::daily(&core.dir).unwrap();
+            }
+            core.set("The house/n", "at noon");
+            core.test.stop = step;
+            let head = core.head_of("The house/n");
+            core.write("The house/n", head, "typed").unwrap_err();
+            let dir = core.dir.clone();
+            drop(core);
+            if theirs {
+                bench.write("The house/n.md", "theirs");
+            }
+            match lost {
+                Lost::Damaged | Lost::Backup => {
+                    fs::write(dir.join("minna.db"), "no database ".repeat(1000)).unwrap()
+                }
+                Lost::Missing => fs::rename(dir.join("minna.db"), dir.join("lost")).unwrap(),
+                Lost::AllData => {
+                    fs::rename(bench.data(), bench.base.join("data-1")).unwrap();
+                    // As if some time had gone.
+                    let tmp = fs::read_dir(bench.root().join(".minna/tmp")).unwrap();
+                    for file in tmp.flatten() {
+                        let long_ago =
+                            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+                        let file = fs::File::options().write(true).open(file.path()).unwrap();
+                        file.set_modified(long_ago).unwrap();
+                    }
+                }
+            }
+            drop(bench.ready());
+            // Once more: what the first start did not bring must not be tidied away by the next.
+            let core = bench.ready();
+            let texts = core.all_texts();
+            let on_disk = bench.read("The house/n.md");
+            assert!(on_disk.is_some(), "no file: {what}");
+            for text in ["at noon", "typed", "theirs"] {
+                let has = texts.contains(text.as_bytes());
+                assert!(has || (text == "theirs" && !theirs), "{text}: {what}");
+            }
+            assert_eq!(core.text("The house/n"), on_disk.unwrap(), "{what}");
+            assert_eq!(core.text("other"), "other", "{what}");
+        }
+    }
+}
+
+#[test]
+fn texts_kept_as_files_come_back_when_there_is_no_database_at_all() {
+    for how in ["missing", "empty"] {
+        let bench = Bench::new("no-database");
+        bench.write("a.md", "a");
+        let mut core = bench.ready();
+        core.hold("a.md", Some(b"a"), b"typed", true).unwrap();
+        core.write_down_kept().unwrap();
+        let path = core.dir.join("minna.db");
+        drop(core);
+        match how {
+            "missing" => fs::rename(&path, bench.base.join("lost")).unwrap(),
+            _ => fs::write(&path, "").unwrap(),
+        }
+        let mut core = bench.ready();
+        core.write_down_kept().unwrap();
+        let kept = crate::edit::unsaved(&core.db).unwrap();
+        assert_eq!(kept.len(), 1, "{how}");
+        assert_eq!(kept[0].text, "typed");
+        assert_eq!(fs::read_dir(core.dir.join("kept")).unwrap().count(), 1);
+    }
+}
+
+// ---- a real process, really killed
+
+/// Saves without a pause, and writes down what it was told is saved. Only for the test below, which starts it.
+#[test]
+fn a_process_that_saves() {
+    use std::io::Write;
+    let Some(base) = std::env::var_os("MINNA_KILLED") else {
+        return;
+    };
+    let bench = std::mem::ManuallyDrop::new(Bench { base: base.into() });
+    let mut told = fs::File::options();
+    let mut told = told.append(true).open(bench.base.join("told")).unwrap();
+    let mut core = bench.ready();
+    let start = std::process::id();
+    for i in 0.. {
+        // So unlike the last one that it is a version of its own.
+        let letter = ["a", "b", "c"][i % 3];
+        let text = format!("mine {start} {i} {} end", letter.repeat(250));
+        if core.set("n", &text).ok {
+            writeln!(told, "{text}").unwrap();
+        }
+    }
+}
+
+/// Killed at any moment, most often while the note has no file, and sometimes again before it is put right.
+/// `KILL_ROUNDS` for more of them.
+#[test]
+fn a_killed_process_loses_nothing() {
+    use std::{
+        process, thread,
+        time::{Duration, Instant},
+    };
+    let rounds = std::env::var("KILL_ROUNDS").map_or(6, |r| r.parse().unwrap());
+    let bench = Bench::new("killed");
+    bench.write("n.md", "base end");
+    drop(bench.ready());
+    let mut without = 0;
+    for round in 0..rounds {
+        fs::write(bench.base.join("told"), "").unwrap();
+        for kill in 0..=round % 3 {
+            let mut child = process::Command::new(std::env::current_exe().unwrap())
+                .args(["notes::tests::a_process_that_saves", "--exact"])
+                .env("MINNA_KILLED", &bench.base)
+                .stdout(process::Stdio::null())
+                .stderr(process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            let least = Duration::from_millis(200 + 37 * (round * 3 + kill) % 400);
+            // Every fourth at any time. The others wait for a moment without a file, which may never be seen.
+            while start.elapsed() < least
+                || (round % 4 != 0
+                    && start.elapsed() < Duration::from_secs(5)
+                    && there(&bench.root().join("n.md")))
+            {
+                thread::yield_now();
+            }
+            child.kill().unwrap();
+            child.wait().unwrap();
+            without += u32::from(bench.read("n.md").is_none());
+        }
+        let core = bench.ready();
+        let now = bench.read("n.md").expect("the note has its file");
+        assert!(now.ends_with("end"), "{round}: half a text: {now}");
+        assert_eq!(core.text("n"), now);
+        let told = fs::read_to_string(bench.base.join("told")).unwrap();
+        if let Some(last) = told.lines().last() {
+            assert!(
+                core.all_texts().contains(last.as_bytes()),
+                "{round}: {last}"
+            );
+        }
+        let others = core.authors(core.note("n"));
+        assert!(!others.contains(&"outside".into()), "{round}: {others:?}");
+        let left = fs::read_dir(bench.root().join(".minna/tmp")).unwrap();
+        assert_eq!(left.count(), 0, "{round}");
+    }
+    println!("{rounds} rounds, {without} kills left no file");
 }

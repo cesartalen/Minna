@@ -316,17 +316,7 @@ impl Core {
             rows.next()?.map(|r| r.get(0)).transpose()?
         };
         let author = if mine.is_some() { Author::User } else { author };
-        let version = self.record(
-            Put {
-                note,
-                base: 0,
-                to,
-                author,
-                part_of: None,
-                undoes: None,
-            },
-            mark,
-        )?;
+        let version = self.record(Put::new(note, 0, to, author), mark)?;
         if let Some(row) = mine {
             self.saved(&to.path, row, &to.content)?;
         }
@@ -417,17 +407,7 @@ impl Core {
             gone: true,
             ..state
         };
-        self.record(
-            Put {
-                note: Some(row.id),
-                base: 0,
-                to: &to,
-                author,
-                part_of: None,
-                undoes: None,
-            },
-            (0, 0),
-        )?;
+        self.record(Put::new(Some(row.id), 0, &to, author), (0, 0))?;
         Ok(())
     }
 
