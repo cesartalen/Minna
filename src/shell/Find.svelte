@@ -139,8 +139,8 @@
     {#if hits.length && !asked}
       <div class="keep">
         {#if had}<button class="tool" data-drag="part:{had.id}" onclick={() => visit(`part:${had.id}`)}>Open {had.title}</button>
-        {:else if about && size(about) > 1}<button class="tool" onclick={() => { shell.leave(); void makePart(words); }}>Keep “{cap(words)}” as a part</button>{/if}
-        <button class="tool" data-drag="find:{words}" onclick={() => { shell.leave(); put(`find:${words}`); }}>Keep this search here</button>
+        {:else if about && size(about) > 1}<button class="tool" onclick={() => { void makePart(words); shell.leave(); }}>Keep “{cap(words)}” as a part</button>{/if}
+        <button class="tool" data-drag="find:{words}" onclick={() => { put(`find:${words}`); shell.leave(); }}>Keep this search here</button>
       </div>
     {/if}
     {#if hits.length && asked}<p class="via">Or did you mean to find</p>{/if}
@@ -150,7 +150,7 @@
     {/each}
     {#if answer && !answer.hits.length && !asked}<p class="via">Nothing for “{answer.words}”. Try a name, a place or a single word.</p>
       <div class="keep">
-        <button class="tool" onclick={() => { shell.leave(); void makePart(words); }}>Start a part for “{cap(words)}”</button>
+        <button class="tool" onclick={() => { void makePart(words); shell.leave(); }}>Start a part for “{cap(words)}”</button>
         <button class="tool" disabled={writing} onclick={write}>Keep it as a note</button>
       </div>{/if}
     {#if answer?.may.length && !asked}
