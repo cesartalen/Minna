@@ -257,9 +257,9 @@ function opening(words: string, w: World): Wish {
 /** In this order: the first that has an answer is what was meant. `own` gives words as they were written, with their capitals. */
 const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wish | null][] = [
   [/^(undo|redo)(?: that| it)?$/, ([, what]) => ({ say: `${cap(what!)} the last change`, run: [what!] })],
-  [/^(?:undo |show |see )?what (?:did )?(?:the |my )?agent (?:did|do|has done|changed)$|^(?:open |show |go to )?last night$/, () => ({ say: "See what the agent did. Each change has its own Undo there", button: "Show it", go: "form:night" })],
+  [/^(?:undo |show |see )?what (?:did )?(?:the |my )?agent (?:did|do|has done|changed)$|^(?:open |show |go to )?last night$/, () => ({ say: "See what the agent did. Each change has its own Undo there", go: "form:night" })],
   [/^(?:make|turn) (?:this|it|that) (?:into )?a (?:question|card)$/, () => ({ say: "Write it on one line in a note, with two colons between: “il conto :: the bill”. Then it is a question." })],
-  [/^(?:use|choose|open|change) (?:to )?(?:an?other|a different|an?|the|my)?(?: notes)? ?folder$|^(?:turn|switch) (?:on|off) (?:a |the |my )?plugins?$|^plugins?$/, () => ({ say: "Open Settings, where that is done", button: "Open Settings", run: ["settings"] })],
+  [/^(?:use|choose|open|change) (?:to )?(?:an?other|a different|an?|the|my)?(?: notes)? ?folder$|^(?:turn|switch) (?:on|off) (?:a |the |my )?plugins?$|^plugins?$/, () => ({ say: "Open Settings, where that is done", run: ["settings"] })],
   [/^(?:open |show |go to )?(?:the |my )?(settings|help)$/, ([, what]) => ({ say: `Open ${cap(what!)}`, run: [what!] })],
   [/^(?:(?:change|open|show) )?(?:the |my )?(?:look|colou?rs|fonts?)$|^(?:open )?make it (?:mine|yours)$/, () => ({ say: "Open Make it yours", run: ["yours"] })],
   [/^(?:close|hide) (?:this|it)$|^(?:go )?back$/, () => ({ say: "Go one step back", run: ["back"] })],
