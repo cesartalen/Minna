@@ -1,4 +1,5 @@
 import type { Change, Core, CoreError, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
+import { merge } from "./write/versions.ts";
 import json from "../tests/demo.json"; // what the Rust core makes of tests/folder.txt
 
 /**
@@ -159,7 +160,7 @@ function make(before: Side, after: Side, more: Partial<Change> = {}, on?: string
   }
   const change: Change = {
     id: String(++count), run: count, at: Date.now(), by: "app", note: now.id, title: now.title, kind, from: kind === "moved" ? before!.note.id : null,
-    pieces: kind === "edited" ? [{ before: body(before!.text), after: body(after!.text), at: null, from: null }] : [], cut: false, why: "", undone: null, ...more,
+    pieces: kind === "edited" ? [{ before: body(before!.text), after: body(after!.text), at: null, from: null }] : [], cut: false, wrote: "", why: "", undone: null, ...more,
   };
   world.changes.unshift(change);
   world.sides[change.id] = [before, after];
@@ -418,11 +419,14 @@ export const demo: Core = {
       const c = world.changes.find((c) => c.id === id) ?? fail("missing", id);
       const [before, after] = world.sides[id]!;
       const now = sideOf(c.note);
-      if (now?.text !== after?.text) {
+      // What was done since in other paragraphs stays.
+      const kept = before && after && now && now.text !== after.text ? merge(after.text, now.text, before.text) : null;
+      if (now?.text !== after?.text && (!kept || kept.clashes.length || kept.text === now!.text)) {
         undone.refused.push({ change: id, note: c.note, why: "touched", before: before?.text ?? null, now: now?.text ?? null });
         continue;
       }
-      const back = before && { ...before, note: { ...before.note, head: Math.max(before.note.head, now?.note.head ?? 0) + 1 } };
+      const old = kept ? { note: written({ ...now!.note, id: before!.note.id }, kept.text), text: kept.text } : before;
+      const back = old && { ...old, note: { ...old.note, head: Math.max(old.note.head, now?.note.head ?? 0) + 1 } };
       const { id: by } = make(now, back, { undone: null });
       const undoes = world.changes.find((x) => x.undone === id);
       if (undoes) undoes.undone = null;

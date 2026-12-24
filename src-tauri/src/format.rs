@@ -1299,6 +1299,29 @@ fn fields(t: &str) -> Vec<&str> {
 }
 
 fn differ(a: &[&str], b: &[&str], moved: &HashSet<&str>) -> Vec<(Option<String>, Option<String>)> {
+    let mut out = vec![];
+    for Gap { was, now } in gaps(a, b) {
+        let mut old = a[was].iter();
+        for new in &b[now] {
+            let before = if moved.contains(new) {
+                None
+            } else {
+                old.next()
+            };
+            out.push((before.map(|s| s.to_string()), Some(new.to_string())));
+        }
+        out.extend(old.map(|s| (Some(s.to_string()), None)));
+    }
+    out
+}
+
+/// Where two lists differ: `now` stands in the second where `was` stood in the first.
+struct Gap {
+    was: std::ops::Range<usize>,
+    now: std::ops::Range<usize>,
+}
+
+fn gaps(a: &[&str], b: &[&str]) -> Vec<Gap> {
     let pre = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let (a, b) = (&a[pre..], &b[pre..]);
     let suf = a
@@ -1316,19 +1339,95 @@ fn differ(a: &[&str], b: &[&str], moved: &HashSet<&str>) -> Vec<(Option<String>,
     let mut out = vec![];
     let (mut i, mut j) = (0, 0);
     for (x, y) in same.into_iter().chain([(a.len(), b.len())]) {
-        let mut old = a[i..x].iter();
-        for new in &b[j..y] {
-            let before = if moved.contains(new) {
-                None
-            } else {
-                old.next()
-            };
-            out.push((before.map(|s| s.to_string()), Some(new.to_string())));
+        if i < x || j < y {
+            out.push(Gap {
+                was: pre + i..pre + x,
+                now: pre + j..pre + y,
+            });
         }
-        out.extend(old.map(|s| (Some(s.to_string()), None)));
         (i, j) = (x + 1, y + 1);
     }
     out
+}
+
+/// A text in paragraphs, so that some can be exchanged and every other byte stays.
+struct Parted<'a> {
+    front: &'a str,
+    /// What stands before the first paragraph.
+    head: &'a str,
+    /// Each with what stands between it and the next: None after the last.
+    all: Vec<(&'a str, Option<&'a str>)>,
+    tail: &'a str,
+}
+
+fn parted(t: &str) -> Parted<'_> {
+    let body = front(t).body;
+    // From the beginning of its line, with the spaces there.
+    let line = |at: usize| t[body..at].rfind('\n').map_or(body, |i| body + i + 1);
+    let at = paragraphs(t);
+    let at: Vec<_> = at.iter().map(|(a, s)| (line(*a), a + s.len())).collect();
+    let next = at.iter().skip(1).map(|n| Some(n.0)).chain([None]);
+    Parted {
+        front: &t[..body],
+        head: &t[body..at.first().map_or(t.len(), |p| p.0)],
+        all: at
+            .iter()
+            .zip(next)
+            .map(|(p, next)| (&t[p.0..p.1], next.map(|n| &t[p.1..n])))
+            .collect(),
+        tail: at.last().map_or("", |p| &t[p.1..]),
+    }
+}
+
+/// `now` without what was done between `before` and `after`, and with all that was done since. None: both are in the same
+/// paragraph, or in the same place between two.
+pub fn take_back(before: &str, after: &str, now: &str) -> Option<String> {
+    let [b, a, n] = [before, after, now].map(parted);
+    let front = match () {
+        _ if a.front == n.front => b.front,
+        _ if a.front == b.front => n.front,
+        _ => return None,
+    };
+    let texts = |p: &Parted| -> Vec<String> { p.all.iter().map(|p| p.0.trim().into()).collect() };
+    let [old, base, new] = [&b, &a, &n].map(texts);
+    let gaps = |to: &[String]| {
+        let [from, to] = [&base[..], to].map(|t| t.iter().map(String::as_str).collect::<Vec<_>>());
+        gaps(&from, &to)
+    };
+    let (back, since) = (gaps(&old), gaps(&new));
+    let mut all = n.all;
+    // Last first, so that earlier places hold.
+    for Gap { was, now } in back.iter().rev() {
+        let touches = |s: &&Gap| {
+            let (more, s) = (s.now.len() != s.was.len(), &s.was);
+            // What comes back beside something new could belong before or after it.
+            let beside = was.is_empty() && more && (s.start..=s.end).contains(&was.start);
+            beside || s.start < was.end && was.start < s.end
+        };
+        if since.iter().any(|s| touches(&s)) {
+            return None;
+        }
+        let earlier = since.iter().filter(|s| s.was.end <= was.start);
+        let (more, less) = earlier.fold((0, 0), |n, s| (n.0 + s.now.len(), n.1 + s.was.len()));
+        let from = was.start + more - less;
+        all.splice(from..from + was.len(), b.all[now.clone()].iter().copied());
+    }
+    let between = if now.contains("\r\n") {
+        "\r\n\r\n"
+    } else {
+        "\n\n"
+    };
+    let mut out = [front, n.head].concat();
+    let last = all.len().saturating_sub(1);
+    for (i, (text, gap)) in all.into_iter().enumerate() {
+        out += text;
+        out += if i < last {
+            gap.unwrap_or(between)
+        } else {
+            n.tail
+        };
+    }
+    Some(out)
 }
 
 /// The longest run of paragraphs both have, in order.
@@ -1394,6 +1493,83 @@ mod tests {
     }
     fn js(t: &str, r: Range) -> String {
         String::from_utf16(&t.encode_utf16().collect::<Vec<_>>()[r[0]..r[1]]).unwrap()
+    }
+
+    #[test]
+    fn one_part_is_taken_back_and_the_rest_stays() {
+        let before = "---\ngist: old\n---\n# Tea\n\nGreen.\n\n  Two\tcups. \n\nLast.\n";
+        let after = "---\ngist: new\n---\n# Tea\n\nGreen or black.\n\n  Two\tcups. \n\nLast.\n";
+        let back = |now: &str| take_back(before, after, now);
+        let mine = after.replace("Last.", "Last, says Lena.\n\n   Mine.  ");
+        let want = before.replace("Last.", "Last, says Lena.\n\n   Mine.  ");
+        assert_eq!(back(&mine), Some(want));
+        assert_eq!(back(after).as_deref(), Some(before));
+        assert_eq!(back(&after.replace("black", "white")), None);
+        assert_eq!(back(&after.replace("gist: new", "gist: mine")), None);
+        // Added last, and the person went on after it, or in it.
+        let (one, two) = ("One.", "One.\r\n\r\nAgent.\r\n");
+        let mine = "One.\r\n\r\nAgent.\r\n\r\nMine.\r\n";
+        let left = take_back(one, two, mine);
+        assert_eq!(left.as_deref(), Some("One.\r\n\r\nMine.\r\n"));
+        assert_eq!(take_back(one, two, "One.\r\n\r\nAgent. Mine.\r\n"), None);
+        // Taken away from the end, where the person wrote on: nobody knows which was to be first.
+        assert_eq!(take_back("One.\n\nTwo.", "One.", "One.\n\nMine."), None);
+        let first = take_back("One.\n\nTwo.", "One.", "Mine.\n\nOne.\n");
+        assert_eq!(first.as_deref(), Some("Mine.\n\nOne.\n\nTwo.\n"));
+    }
+
+    /// Two write in one text, each in paragraphs of their own.
+    #[test]
+    fn whatever_two_have_written_only_one_is_taken_back() {
+        let mut x = 88172645463325252u64;
+        let mut below = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 9) % n
+        };
+        let mut done = 0;
+        for _ in 0..20_000 {
+            let [mut before, mut after, mut now, mut want] = [const { vec![] }; 4];
+            for i in 0..1 + below(8) {
+                let p = format!("Paragraph {i}.");
+                let new = match below(3) {
+                    0 => vec![],
+                    1 => vec![format!("Other {i}.")],
+                    _ => vec![p.clone(), format!("More {i}.")],
+                };
+                let old = vec![p];
+                let (agent, me) = [(false, false), (true, false), (false, true)][below(3) as usize];
+                before.extend(old.clone());
+                after.extend(if agent { new.clone() } else { old.clone() });
+                now.extend(if agent || me {
+                    new.clone()
+                } else {
+                    old.clone()
+                });
+                want.extend(if me { new } else { old });
+            }
+            let [before, after, now, want] = [before, after, now, want].map(|p| p.join("\n\n"));
+            if let Some(got) = take_back(&before, &after, &now) {
+                // What comes back may stand on either side of a paragraph that the person put in place of another.
+                let sorted = |t: &str| {
+                    let mut all: Vec<_> = t.split("\n\n").map(String::from).collect();
+                    all.sort();
+                    all
+                };
+                let known = |t: &str| {
+                    let all = t
+                        .split("\n\n")
+                        .filter(|p| after.contains(p) || now.contains(p));
+                    all.map(String::from).collect::<Vec<_>>()
+                };
+                let told = format!("{before:?}\n{after:?}\n{now:?}\n{got:?}");
+                assert_eq!(sorted(&got), sorted(&want), "{told}");
+                assert_eq!(known(&got), known(&want), "{told}");
+                done += 1;
+            }
+        }
+        assert!(done > 15_000, "{done}");
     }
 
     #[test]

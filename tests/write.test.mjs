@@ -704,3 +704,14 @@ test("written, Done, and written again: Ctrl Z takes the last sitting only, and 
   await page.waitForFunction(() => minna.app.steps.length === 2);
   assert.match(await inFolder(), /ONE THREE/);
 });
+
+test("What changed shows what the agent wrote in a new note, also when the person has written in it", async () => {
+  await page.evaluate(async () => {
+    const { note } = (await minna.core.changes(0, "outside")).list.find((c) => c.kind === "new");
+    const [{ head }] = await minna.core.read([note]);
+    await minna.core.write(note, head, "# Books people recommended\n\nAll of it is mine now.");
+    minna.go("form:night");
+  });
+  await say("Start with the one Lena mentioned.");
+  assert.doesNotMatch(await page.locator(".night").innerText(), /mine now/);
+});

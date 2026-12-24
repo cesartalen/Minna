@@ -81,9 +81,20 @@ test("undoes each kind of change, both ways", async () => {
   assert.ok((await demo.changes(0, "outside")).list.every((c) => !c.undone));
 });
 
-test("refuses to undo what has been touched since", async () => {
-  const { refused, done } = await demo.undo(["2"]); // the boiler, written in above
-  assert.deepEqual([done.length, refused[0].why], [0, "touched"]);
+test("undoes what others did beside one's own words, and refuses in the same paragraph", async () => {
+  const change = (await demo.changes(0, "outside")).list.find((c) => c.id === "2"); // the boiler, written in above
+  const { text } = await one(boiler);
+  const { done } = await demo.undo(["2"]);
+  const after = (await one(boiler)).text;
+  assert.match(after, /More again\.\n$/);
+  assert.ok(text.includes(change.pieces[0].after) && !after.includes(change.pieces[0].after));
+  await demo.undo([done[0].by]);
+  const now = await one(boiler);
+  assert.equal(now.text, text);
+  const saved = await demo.write(boiler, now.head, text.replace(change.pieces[0].after, `${change.pieces[0].after} Mine.`));
+  const { refused, done: none } = await demo.undo(["2"]);
+  assert.deepEqual([none.length, refused[0].why], [0, "touched"]);
+  await demo.undo([saved.change]);
 });
 
 test("creates, renames, removes and brings back", async () => {
