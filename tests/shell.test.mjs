@@ -738,6 +738,44 @@ test("the card of a look has the colours of the look, and names have room", asyn
   assert.ok(await page.getByRole("radio", { name: "Like the rest" }).evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return e.clientWidth - r.getBoundingClientRect().width >= 12; }));
 });
 
+test("a quick note goes into the part whose page is open, and shows there at once", async () => {
+  await start();
+  const field = page.getByLabel("Write a quick note, then press Enter");
+  const written = (title) => page.evaluate((title) => minna.notes.all.find((n) => n.title === title)?.folder, title);
+  await page.evaluate(() => minna.go("part:diary"));
+  await page.getByPlaceholder("Write in Diary").fill("Walked in the snow");
+  await field.press("Enter");
+  await page.locator(".message", { hasText: "Kept in Diary." }).waitFor();
+  assert.equal(await written("Walked in the snow"), "Diary");
+  await page.locator(".place").getByText("Walked in the snow").first().waitFor();
+  await page.locator(".message").getByRole("button", { name: "Undo" }).click();
+  await until(() => !minna.notes.all.some((n) => n.title === "Walked in the snow"));
+  // No folder of its own, or several parts: the inbox.
+  for (const id of ["part:lisbon", "part:rest", "today"]) {
+    await page.evaluate((id) => minna.go(id), id);
+    await page.getByPlaceholder("Write anything").fill(`A thought on ${id.replace(":", " ")}`);
+    await field.press("Enter");
+    await page.locator(".message", { hasText: "Kept in your inbox." }).waitFor();
+    assert.equal(await written(`A thought on ${id.replace(":", " ")}`), "inbox", id);
+  }
+});
+
+test("a new part gathers by itself, or has notes put in it", async () => {
+  await start();
+  const make = async (name, kind) => {
+    await button("New part").click();
+    await page.keyboard.type(name);
+    await button(kind).click();
+    await until((name) => minna.notes.parts.some((p) => p.title === name) && minna.app.page.startsWith("part:"), name);
+    return page.evaluate((name) => { const { about, folders } = minna.notes.parts.find((p) => p.title === name); return [about, folders]; }, name);
+  };
+  assert.deepEqual(await make("Bread", "Gathers notes by itself"), ["Bread", []]);
+  assert.deepEqual(await make("Choir", "You put notes in yourself"), ["", ["Choir"]]);
+  await page.getByPlaceholder("Write in Choir").fill("Rehearsal on Monday");
+  await page.keyboard.press("Enter");
+  await until(() => minna.notes.all.some((n) => n.id === "Choir/Rehearsal on Monday"));
+});
+
 test("nothing is new before something outside Minna has changed", async () => {
   await start();
   await page.evaluate(async () => {
