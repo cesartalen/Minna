@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, TryLockError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::{self, JoinHandle},
@@ -39,6 +39,8 @@ pub struct Folder {
     core: Mutex<Core>,
     /// The page was loaded again, so it no longer has the texts it sent.
     pub forgot: AtomicBool,
+    /// How many are in `keep_early`. The program does not end before they are done.
+    pub early: AtomicUsize,
     reader: Mutex<Reader>,
     status: Mutex<Status>,
     /// Nobody else opens the folder while this is locked.
@@ -73,6 +75,7 @@ impl Folder {
             lock: core.lock.clone(),
             core: Mutex::new(core),
             forgot: AtomicBool::new(false),
+            early: AtomicUsize::new(0),
             reader: Mutex::new(Reader {
                 db,
                 words: Words::default(),
@@ -105,13 +108,24 @@ impl Folder {
     /// Keeps a text at once if somebody else is changing something and does not get done: the window may be closed before
     /// it is our turn. Gives its row in `unsaved`. None: it is our turn.
     pub fn keep_early(&self, id: Option<&str>, text: &str) -> R<Option<i64>> {
+        self.early.fetch_add(1, Ordering::SeqCst);
+        let kept = self.keep_if_busy(id, text);
+        self.early.fetch_sub(1, Ordering::SeqCst);
+        kept
+    }
+
+    fn keep_if_busy(&self, id: Option<&str>, text: &str) -> R<Option<i64>> {
         let start = Instant::now();
-        while start.elapsed() < Duration::from_millis(300) {
-            if !matches!(self.core.try_lock(), Err(TryLockError::WouldBlock)) {
-                return Ok(None);
+        while matches!(self.core.try_lock(), Err(TryLockError::WouldBlock)) {
+            if start.elapsed() > Duration::from_millis(300) || wait::is_leaving() {
+                return self.keep_now(id, text).map(Some);
             }
             thread::sleep(Duration::from_millis(10));
         }
+        Ok(None)
+    }
+
+    fn keep_now(&self, id: Option<&str>, text: &str) -> R<i64> {
         let db = &self.reader().db;
         db.prepare_cached(
             "INSERT INTO unsaved(path,base,content,at,stuck) VALUES(?1,iif(?2,x'',NULL),?3,?4,1)",
@@ -122,7 +136,7 @@ impl Folder {
             text.as_bytes(),
             store::clock()
         ])?;
-        Ok(Some(db.last_insert_rowid()))
+        Ok(db.last_insert_rowid())
     }
 
     /// As when the minute is over.

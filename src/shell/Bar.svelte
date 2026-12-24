@@ -84,18 +84,19 @@
   .bar { container: bar / inline-size; position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; height: 60px; padding: 0 14px 0 var(--p); border-bottom: 1px solid var(--line); }
   h1, .title { flex: 0 1 auto; min-width: 40px; font: 900 33px/38px Head, "Arial Narrow", sans-serif; white-space: nowrap; }
   h1 { padding-right: 8px; overflow: hidden; text-overflow: ellipsis; }
-  .title input { height: 40px; min-width: 40px; max-width: 300px; margin-left: -8px; padding: 0 8px; field-sizing: content; letter-spacing: 0; text-overflow: ellipsis; }
+  .title { padding-right: 10px; }
+  .title input { height: 40px; min-width: 40px; max-width: min(300px, 100%); margin-left: -8px; padding: 0 8px; field-sizing: content; letter-spacing: 0; text-overflow: ellipsis; }
   .title input:hover { background: var(--hover); }
   .title input:focus { outline: 2px solid var(--blue); }
   .date { margin-right: 12px; font-size: 16px; color: var(--sub); white-space: nowrap; }
-  .jot { flex: 1; min-width: 90px; margin: 0 14px; }
-  .jot > :global(.slot) { max-width: 420px; margin: auto; }
+  /* Beside the tools, and as wide whatever the title is, so that it lies still from page to page. A long title takes from it. */
+  .jot { flex: 0 1000 clamp(180px, 100cqi - 500px, 420px); min-width: clamp(90px, 24cqi, 184px); margin: 0 14px 0 auto; }
   .seg { margin: 0 4px; }
   .bar > :global(.add) { margin: 0 2px 0 4px; padding: 0 12px 0 9px; background: var(--ink); color: var(--bg); font-weight: 600; }
   .bar > :global(.add:hover), .bar > :global(.add[aria-expanded="true"]) { background: var(--ink); opacity: .86; }
   .picked :is(.date, .seg) { display: none; }
   @container bar (max-width: 820px) { .date { display: none; } }
-  @media (max-width: 1180px) { .date { display: none; } .jot { margin: 0 8px; } }
+  @media (max-width: 1180px) { .date { display: none; } .jot { margin-right: 8px; } }
   @media (max-width: 760px) {
     .bar { height: 54px; padding: 0 6px 0 var(--p); gap: 0; border: 0; background: var(--col); }
     .bar > .tool:first-child { margin-left: -14px; }

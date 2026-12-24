@@ -18,7 +18,7 @@ pub struct Choice {
     pub from: Option<PathBuf>,
     /// Another history from this path. The texts that wait for the person there are offered here too.
     pub waiting: Option<PathBuf>,
-    /// It is the last one, and this folder does not get it.
+    /// There is one that this folder does not get: the last one here, or that of its id, which this computer does not have.
     pub denied: bool,
 }
 
@@ -31,7 +31,7 @@ pub struct Choice {
 ///   own path if it holds half of those notes. Otherwise it gets its own id, and a copy if it has any note from there.
 /// - Without an id, or with one that has no history here: the last history from this path, if the folder still holds half of
 ///   its notes. Then `.minna` was removed. If it holds fewer it is a new folder in an old one's place, and begins empty. The
-///   person is told so.
+///   person is told so, as when the id has no history here.
 ///
 /// Nothing is taken from anybody. A folder that comes back finds its history by its id, and gets a copy if another has it.
 pub fn choose(data: &Path, root: &Path) -> R<Choice> {
@@ -76,7 +76,10 @@ pub fn choose(data: &Path, root: &Path) -> R<Choice> {
             choice(new_id(), any.then(|| dir(&id)))
         }
         Some(id) if begun(&dir(&id)) => choice(new_id(), Some(dir(&id))),
-        Some(id) => choice(id, None),
+        Some(id) => Choice {
+            denied: !dir(&id).exists(),
+            ..choice(id, None)
+        },
         None => Choice {
             denied: denied.is_some(),
             waiting: denied,
@@ -194,7 +197,9 @@ pub fn copy(from: &Path, dir: &Path) -> R<()> {
         };
         let db = connect(&new)?;
         // What waits is for the person to decide about here, and what differs is nobody's change.
-        db.execute_batch("UPDATE unsaved SET stuck=1; DELETE FROM setting WHERE owner='core'")?;
+        db.execute_batch(
+            "UPDATE unsaved SET stuck=1; DELETE FROM doing; DELETE FROM setting WHERE owner='core'",
+        )?;
         drop(db);
         return Ok(fs::rename(&new, dir.join("minna.db"))?);
     }

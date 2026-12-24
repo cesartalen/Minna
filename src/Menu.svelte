@@ -58,7 +58,7 @@
 {/if}
 
 <style>
-  .menu { position: fixed; inset: var(--y, 0) auto auto var(--x, 0); width: 268px; max-height: calc(100dvh - 24px); overflow: auto; scrollbar-width: thin; padding: 6px; border: 0; border-radius: 8px; background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 24px 60px -10px #0a142840; font: 15px/22px Mona, "Segoe UI", system-ui, sans-serif; }
+  .menu { position: fixed; inset: var(--y, 0) auto auto var(--x, 0); width: 268px; max-height: calc(100dvh - 24px); overflow: auto; padding: 6px; border: 0; border-radius: 8px; background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 24px 60px -10px #0a142840; font: 15px/22px Mona, "Segoe UI", system-ui, sans-serif; }
   .wide { width: auto; max-width: min(900px, calc(100vw - 24px)); padding: 18px 20px 20px; }
   .menu :global(h2) { padding: 9px 10px 4px; font-size: 13px; line-height: 22px; font-weight: 550; letter-spacing: 0; color: var(--sub); }
   .menu :global(hr) { margin: 6px 10px; border: 0; border-top: 1px solid var(--line); }

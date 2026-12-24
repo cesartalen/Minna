@@ -639,3 +639,206 @@ fn an_id_from_before_two_changes_were_joined() {
     assert_eq!(b.read("a.md").as_deref(), Some(text));
     assert!(b.read("new/b.md").is_none());
 }
+
+// ---- a program that ends in the middle of an undo
+
+type Setup = fn(&Bench, &mut Core) -> Vec<String>;
+/// Each gives the changes to undo. Everything is within one sitting, as when somebody regrets at once.
+const REGRETS: [(&str, Setup); 6] = [
+    ("typed", |_, c| {
+        c.set("a", "typed");
+        vec![about(c, "a").id]
+    }),
+    ("a whole run", |b, c| {
+        c.set("a", "typed");
+        b.write("b.md", "an agent's");
+        b.write("c.md", "an agent's too");
+        c.look_now().unwrap();
+        ["a", "b", "c"].map(|n| about(c, n).id).into()
+    }),
+    ("a new note", |_, c| {
+        assert!(c.create("", "new").unwrap().ok);
+        c.set("new", "typed in a new one");
+        vec![about(c, "new").id]
+    }),
+    ("a removal", |_, c| {
+        c.set("a", "typed");
+        c.remove("a", c.head_of("a")).unwrap().unwrap();
+        vec![about(c, "a").id]
+    }),
+    ("a rename", |_, c| {
+        c.set("ref", "typed [[a]]");
+        c.rename("a", "z").unwrap();
+        vec![about(c, "z").id]
+    }),
+    ("an undo", |_, c| {
+        c.set("a", "typed");
+        let id = about(c, "a").id;
+        vec![undo_all(c, &[&id]).done[0].by.clone()]
+    }),
+];
+
+/// All texts of all notes in the history, and who wrote the newest one of each note.
+fn told(core: &Core) -> (BTreeSet<String>, BTreeMap<String, By>) {
+    let mut query = core.db.prepare("SELECT path FROM note").unwrap();
+    let paths = query.query_map([], |r| r.get::<_, String>(0)).unwrap();
+    let (mut texts, mut last) = (BTreeSet::new(), BTreeMap::new());
+    for path in paths.map(|p| p.unwrap()).filter(|p| !names::own(p)) {
+        let all = history(&core.db, names::id(&path)).unwrap();
+        last.insert(path, all[0].by);
+        texts.extend(
+            all.iter()
+                .map(|v| version_text(&core.db, v.version).unwrap()),
+        );
+    }
+    (texts, last)
+}
+
+/// After the next start: nothing that was in the history is gone from it, nothing is offered as if the person had typed it,
+/// every note is as before the undo or after it, and what was done is called an undo. The undo can be asked for again.
+fn check_regret(
+    what: &str,
+    bench: &Bench,
+    core: Core,
+    ids: &[String],
+    wanted: &BTreeMap<String, String>,
+) {
+    let (texts, by) = told(&core);
+    // As it is known, since the disk may be ahead of that.
+    let rows = core.files.values().filter(|r| !names::own(&r.path));
+    let was: BTreeMap<_, _> = rows
+        .map(|r| (r.path.clone(), core.text(names::id(&r.path))))
+        .collect();
+    drop(core);
+    let mut core = bench.ready();
+    core.look_now().unwrap();
+    core.check_all();
+    let (now, last) = told(&core);
+    let lost: Vec<_> = texts.difference(&now).collect();
+    assert!(lost.is_empty(), "{what}: lost {lost:?}");
+    assert_eq!(crate::edit::unsaved(&core.db).unwrap(), [], "{what}");
+    let is = folder(&core);
+    for path in was.keys().chain(wanted.keys()) {
+        let (is, was, wanted) = (is.get(path), was.get(path), wanted.get(path));
+        assert!(is == was || is == wanted, "{what} {path}: {is:?}");
+    }
+    for (path, who) in &last {
+        let same = by.get(path) == Some(who);
+        // A move that was cut off before it was recorded is found by the next look, and no text is in question.
+        assert!(
+            same || *who == By::Undo || what.starts_with("a rename"),
+            "{what} {path}: {who:?}"
+        );
+    }
+    let left = std::fs::read_dir(core.root.join(".minna/tmp")).unwrap();
+    assert_eq!(left.count(), 0, "{what}: something is left in tmp");
+    if !what.starts_with("a rename") {
+        let r = undo_all(&mut core, &ids.iter().map(|i| &**i).collect::<Vec<_>>());
+        assert_eq!(
+            (r.done.len(), r.refused.len()),
+            (ids.len(), 0),
+            "{what}: {r:?}"
+        );
+        assert_eq!(&folder(&core), wanted, "{what}");
+    }
+}
+
+/// The folder with something in it to regret, and how it looks when that has been undone.
+fn regret(name: &str, setup: Setup) -> (Bench, Core, Vec<String>, BTreeMap<String, String>) {
+    let made = || {
+        let (b, mut core) = bench(
+            name,
+            &[
+                ("a.md", "first"),
+                ("b.md", "b"),
+                ("c.md", "c"),
+                ("ref.md", "[[a]]"),
+            ],
+        );
+        core.test.clock = None;
+        let ids = setup(&b, &mut core);
+        (b, core, ids)
+    };
+    let (_b, mut core, ids) = made();
+    let r = undo_all(&mut core, &ids.iter().map(|i| &**i).collect::<Vec<_>>());
+    assert_eq!(r.refused, [], "{name}");
+    let wanted = folder(&core);
+    let (b, core, ids) = made();
+    (b, core, ids, wanted)
+}
+
+#[test]
+fn an_undo_that_is_cut_off_loses_nothing_that_was_typed() {
+    for (what, setup) in REGRETS {
+        for step in 1..=7 {
+            for first in 0..=1 {
+                let (b, mut core, ids, wanted) = regret("cut", setup);
+                let one: Vec<_> = ids.iter().map(|i| &**i).collect();
+                // Also in the middle of a run: some of it is done by then.
+                undo_all(&mut core, &one[..first.min(ids.len() - 1)]);
+                core.test.stop = step;
+                let _ = undo(&mut core, &ids);
+                core.test.stop = 0;
+                check_regret(
+                    &format!("{what}, step {step}, {first}"),
+                    &b,
+                    core,
+                    &ids,
+                    &wanted,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_undo_that_hangs_when_the_program_ends_loses_nothing_that_was_typed() {
+    // At the same time, since each waits as long as a person would.
+    let one = |what: &str, setup: Setup, step: u8| {
+        let (b, mut core, ids, wanted) = regret("hangs", setup);
+        let gate = core.test.gate.clone();
+        let held = gate.lock().unwrap();
+        core.test.slow_at = step;
+        let _ = undo(&mut core, &ids);
+        core.test.slow_at = 0;
+        drop(held);
+        while crate::wait::is_late(&core.root) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        check_regret(&format!("{what}, hangs at {step}"), &b, core, &ids, &wanted);
+    };
+    std::thread::scope(|s| {
+        for (what, setup) in REGRETS {
+            for step in [2, 3, 4] {
+                s.spawn(move || one(what, setup, step));
+            }
+        }
+    });
+}
+
+#[test]
+fn what_a_late_undo_or_rename_wanted_to_write_is_not_offered() {
+    for rename in [false, true] {
+        let (b, mut core) = bench("late-undo", &[("a.md", "first"), ("ref.md", "[[a]]")]);
+        core.set("ref", "typed [[a]]");
+        let id = about(&core, "ref").id;
+        let gate = core.test.gate.clone();
+        let held = gate.lock().unwrap();
+        core.test.slow_at = 4;
+        match rename {
+            true => assert_eq!(core.rename("a", "z").unwrap().left.len(), 1),
+            false => assert_eq!(undo_all(&mut core, &[&id]).refused[0].why, "busy"),
+        }
+        core.test.slow_at = 0;
+        b.write("ref.md", "theirs");
+        drop(held);
+        while crate::wait::is_late(&core.root) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        core.finish_late().unwrap();
+        assert_eq!(crate::edit::unsaved(&core.db).unwrap(), [], "{rename}");
+        assert_eq!(core.text("ref"), "theirs");
+        assert!(told(&core).0.contains("typed [[a]]"));
+        core.check_all();
+    }
+}

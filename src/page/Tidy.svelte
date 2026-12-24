@@ -19,6 +19,15 @@
   let H = $state(0);
   let box = $state<HTMLElement>();
 
+  /** What is left beside a scroll bar. `bind:clientWidth` hears nothing when one comes or goes. */
+  function room(el: HTMLElement) {
+    const measure = () => void ([W, H] = [el.clientWidth, el.clientHeight]);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }
+
   /** The page while a border is pulled. */
   let pulled = $state.raw<Node | null>(null);
   /** A sheet just let go of glides from there. */
@@ -219,8 +228,7 @@
       role="group"
       aria-label="The page"
       bind:this={box}
-      bind:clientWidth={W}
-      bind:clientHeight={H}
+      {@attach room}
       onscroll={() => (slide = Math.round(box!.scrollLeft / Math.max(1, W)))}
       onscrollcapture={(e) => e.target !== box && scrolled.set(e.target as Element, (e.target as Element).scrollTop)}
       {onfocusin}
@@ -240,7 +248,7 @@
 
 <style>
   .tidy { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; }
-  .stage { grid-row: 2; position: relative; overflow: hidden auto; background: var(--col); scrollbar-width: thin; }
+  .stage { grid-row: 2; position: relative; overflow: hidden auto; background: var(--col); }
 
   @media (prefers-reduced-motion: no-preference) {
     .stage:not(.still) > :global([data-leaf]) { transition: transform .32s var(--ease), width .32s var(--ease), height .32s var(--ease), opacity .2s; }

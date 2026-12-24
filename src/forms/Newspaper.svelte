@@ -154,7 +154,7 @@
         {/if}
       </div>
       {@render rows(left.filter((n) => !earlier.includes(n)))}
-      {#if earlier.length && (!paper || !sides || !beside.some(old))}<h3 class="earlier">{back}</h3>{/if}
+      {#if earlier.length && (!paper || !sides || !beside.some(old))}<h3 class="earlier" data-heads>{back}</h3>{/if}
       {@render rows(earlier)}
       <footer><h2>The end</h2><p>{paper && day === today() ? "That is all for today." : `That is everything in ${part?.title ?? "your notes"}.`}</p></footer>
     </div>
