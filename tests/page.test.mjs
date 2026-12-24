@@ -23,7 +23,20 @@ afterEach(async () => {
   assert.deepEqual(errors, []);
 });
 
-const rest = (ms = 450) => page.waitForTimeout(ms);
+/** Without a time: until the sheets lie still, since a busy computer may show no frame for half a second. */
+const rest = async (ms) => {
+  await page.waitForTimeout(ms ?? 450);
+  if (ms) return;
+  await page.evaluate(async () => {
+    const at = () => [...document.querySelectorAll("[data-leaf]")].map((e) => Object.values(e.getBoundingClientRect().toJSON()).join()).join(" ");
+    for (let was = "", same = 0; same < 4; ) {
+      await new Promise(requestAnimationFrame);
+      const now = at();
+      same = now === was ? same + 1 : 0;
+      was = now;
+    }
+  });
+};
 const sheet = (id) => page.locator(`[data-leaf="${id}"]`);
 const grip = (id) => sheet(id).locator("[data-drag^=leaf]");
 const card = () => page.locator(".card");
