@@ -1,9 +1,10 @@
-//! The disk: listing, reading, encodings, swapping files, the bin, pictures.
+//! The disk: listing, reading, swapping files, the bin, pictures.
 
 use crate::{
     format,
     names::{self, key},
     types::{Code, R, fail},
+    wait::{Go, timed},
 };
 use std::{
     fs::{self, File},
@@ -17,6 +18,13 @@ use std::{
 /// A larger text is listed but not read.
 pub const LIMIT: u64 = 4 << 20;
 pub const PICTURE_LIMIT: u64 = 10 << 20;
+
+/// Is there a file, or anything else?
+pub fn is_there(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+// ---- listing and reading
 
 /// Nanoseconds since 1970.
 pub fn nanos(time: SystemTime) -> i64 {
@@ -154,6 +162,11 @@ pub struct OnDisk {
 
 /// Time and size come from the open file: a listing can be old while somebody is writing.
 pub fn read(path: &Path) -> io::Result<OnDisk> {
+    let file = path.to_path_buf();
+    timed(path, move |_| read_now(&file))
+}
+
+fn read_now(path: &Path) -> io::Result<OnDisk> {
     let file = File::open(path)?;
     let meta = file.metadata()?;
     let mut bytes = Vec::with_capacity(meta.len().min(LIMIT) as usize);
@@ -189,107 +202,6 @@ pub fn read_all(paths: &[PathBuf]) -> Vec<io::Result<OnDisk>> {
     });
     all.sort_by_key(|x| x.0);
     all.into_iter().map(|x| x.1).collect()
-}
-
-// ---- encodings
-
-/// How a text is written on disk, so it can be saved the same way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Encoding {
-    Utf8,
-    Utf8Bom,
-    Utf16Le,
-    Utf16Be,
-    Windows1252,
-}
-use Encoding::*;
-
-/// None: not a text, since it could not be written back as it was.
-pub fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
-    let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
-        let (pairs, odd) = rest.as_chunks::<2>();
-        let units: Vec<u16> = pairs.iter().map(|c| unit(*c)).collect();
-        odd.is_empty().then_some(())?;
-        String::from_utf16(&units).ok()
-    };
-    match bytes {
-        [0xff, 0xfe, rest @ ..] => return Some((wide(rest, u16::from_le_bytes)?, Utf16Le)),
-        [0xfe, 0xff, rest @ ..] => return Some((wide(rest, u16::from_be_bytes)?, Utf16Be)),
-        _ => {}
-    }
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return Some(match text.strip_prefix('\u{feff}') {
-            Some(text) => (text.into(), Utf8Bom),
-            None => (text.into(), Utf8),
-        });
-    }
-    // Every byte means something in Windows-1252, so this is where files that are no text have to be told apart.
-    if bytes.contains(&0) {
-        return None;
-    }
-    let text: Option<String> = bytes.iter().map(|b| from_1252(*b)).collect();
-    Some((text?, Windows1252))
-}
-
-/// For showing: nothing if it is not a text.
-pub fn text(bytes: &[u8]) -> String {
-    decode(bytes).map_or(String::new(), |d| d.0)
-}
-
-/// What somebody has typed: all that can be read of it.
-pub fn typed(bytes: &[u8]) -> String {
-    decode(bytes).map_or_else(|| String::from_utf8_lossy(bytes).into_owned(), |d| d.0)
-}
-
-/// The bytes for a text, in the way asked for if every letter fits and it reads back the same, else as UTF-8.
-pub fn encode(text: &str, how: Encoding) -> Vec<u8> {
-    let bytes = match how {
-        Utf8 => Some(text.as_bytes().to_vec()),
-        Utf8Bom => Some(["\u{feff}", text].concat().into_bytes()),
-        Utf16Le => Some(
-            [0xff, 0xfe]
-                .into_iter()
-                .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
-                .collect(),
-        ),
-        Utf16Be => Some(
-            [0xfe, 0xff]
-                .into_iter()
-                .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
-                .collect(),
-        ),
-        Windows1252 => text.chars().map(to_1252).collect(),
-    };
-    match bytes {
-        Some(bytes) if decode(&bytes).is_some_and(|x| x.0 == text) => bytes,
-        // A text that itself begins with a mark needs one more.
-        _ if text.starts_with('\u{feff}') => encode(text, Utf8Bom),
-        _ => text.as_bytes().to_vec(),
-    }
-}
-
-/// 0x80 to 0x9f. '\0' is not in use.
-const WINDOWS_1252: [char; 32] = [
-    '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0', '‘',
-    '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',
-];
-
-fn from_1252(byte: u8) -> Option<char> {
-    match byte {
-        0x80..=0x9f => Some(WINDOWS_1252[byte as usize - 0x80]).filter(|c| *c != '\0'),
-        _ => Some(byte as char),
-    }
-}
-
-fn to_1252(letter: char) -> Option<u8> {
-    match letter as u32 {
-        code @ (0x01..=0x7f | 0xa0..=0xff) => Some(code as u8),
-        0 => None,
-        _ => {
-            let at = WINDOWS_1252.iter().position(|c| *c == letter)?;
-            Some(0x80 + at as u8)
-        }
-    }
 }
 
 // ---- changing files
@@ -506,6 +418,7 @@ pub fn swap(
     new: &Path,
     old: &Path,
     base: &[u8],
+    go: &Go,
     mut between: impl FnMut() -> io::Result<()>,
 ) -> io::Result<bool> {
     let Some(file) = still(to, base, true)? else {
@@ -515,6 +428,7 @@ pub fn swap(
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     system::carry_over(&file, to, new)?;
+    go.on()?;
     system::move_held(&file, to, old)?;
     between()?;
     let Err(error) = move_new(new, to) else {
@@ -524,7 +438,7 @@ pub fn swap(
     match system::move_held(&file, old, to) {
         Ok(()) => Err(error),
         // Somebody has made the file again.
-        Err(_) if fs::symlink_metadata(to).is_ok() => Ok(false),
+        Err(_) if is_there(to) => Ok(false),
         Err(e) => Err(e),
     }
 }
@@ -548,8 +462,8 @@ fn held(error: &io::Error) -> bool {
 }
 
 /// To the system's bin. The one place that knows the `trash` crate, which nobody maintains.
-pub fn bin(path: &Path) -> R<()> {
-    trash::delete(path).map_err(|e| fail(Code::Inside, format!("the bin: {e}")))
+pub fn bin(path: &Path) -> io::Result<()> {
+    trash::delete(path).map_err(|e| io::Error::other(format!("the bin: {e}")))
 }
 
 // ---- pictures
@@ -557,6 +471,13 @@ pub fn bin(path: &Path) -> R<()> {
 /// A picture in the folder as a data: address. None: missing, too big, not a picture, or outside the folder.
 /// `link` is as written in the note: from the note's folder, else from the top.
 pub fn picture(root: &Path, note: &str, link: &str) -> Option<String> {
+    let (top, note, link) = (root.to_path_buf(), note.to_string(), link.to_string());
+    // Not a path, but a name for the one thing that may never come back.
+    let name = root.join(format!("{note}|{link}"));
+    timed(&name, move |_| Ok(picture_now(&top, &note, &link))).ok()?
+}
+
+fn picture_now(root: &Path, note: &str, link: &str) -> Option<String> {
     let link = format::unescape(link.split(['?', '#']).next()?);
     let ending = key(link.rsplit_once('.')?.1);
     let kind = match &*ending {
@@ -694,52 +615,6 @@ mod tests {
     }
 
     #[test]
-    fn encodings_there_and_back() {
-        let text = "# Påsk\r\n\nmåndag – 5 € …\n";
-        for how in [Utf8, Utf8Bom, Utf16Le, Utf16Be, Windows1252] {
-            let bytes = encode(text, how);
-            assert_eq!(decode(&bytes), Some((text.into(), how)));
-            // A letter that does not fit: as UTF-8, nothing lost.
-            let more = format!("{text}日本 😀");
-            let bytes = encode(&more, how);
-            let expect = if how == Windows1252 { Utf8 } else { how };
-            assert_eq!(decode(&bytes), Some((more, expect)));
-        }
-        assert_eq!(decode(b"p\xe5sk"), Some(("påsk".into(), Windows1252)));
-        // These letters, written as Windows-1252, would be read as UTF-8 and turn into something else.
-        assert_eq!(decode(&encode("Ã¥", Windows1252)).unwrap().0, "Ã¥");
-        // A text beginning with a mark keeps it.
-        assert_eq!(decode(&encode("\u{feff}a", Utf8)).unwrap().0, "\u{feff}a");
-        assert_eq!(decode(b""), Some((String::new(), Utf8)));
-    }
-
-    #[test]
-    fn every_byte_pair_reads_back_or_is_no_text() {
-        for a in 0..=255u8 {
-            for b in 0..=255u8 {
-                for bytes in [
-                    vec![a, b],
-                    vec![b'x', a, b, b'y'],
-                    vec![0xff, 0xfe, a, b],
-                    vec![0xfe, 0xff, a, b, 0],
-                ] {
-                    if let Some((text, how)) = decode(&bytes) {
-                        assert_eq!(encode(&text, how), bytes);
-                    }
-                }
-            }
-        }
-        for bad in [
-            &b"\xff\xfe\x00"[..],
-            b"\xff\xfe\x00\xd8",
-            b"\x89PNG\0\0",
-            b"a\x81",
-        ] {
-            assert_eq!(decode(bad), None, "{bad:?}");
-        }
-    }
-
-    #[test]
     fn swaps_with_a_long_path() {
         let bench = Bench::new("long");
         let root = fs::canonicalize(bench.root()).unwrap();
@@ -749,8 +624,8 @@ mod tests {
         fs::write(&to, "old").unwrap();
         let (new, old) = (root.join("new"), root.join("old"));
         write_flushed(&new, b"new").unwrap();
-        assert!(!swap(&to, &new, &old, b"odd", || Ok(())).unwrap());
-        assert!(swap(&to, &new, &old, b"old", || Ok(())).unwrap());
+        assert!(!swap(&to, &new, &old, b"odd", &Go::default(), || Ok(())).unwrap());
+        assert!(swap(&to, &new, &old, b"old", &Go::default(), || Ok(())).unwrap());
         assert_eq!(
             (fs::read(&to).unwrap(), fs::read(&old).unwrap()),
             (b"new".into(), b"old".into())
@@ -778,8 +653,17 @@ mod tests {
         };
         let held = hold();
         let start = Instant::now();
-        let error =
-            patiently(|| swap(&at("a"), &at("new"), &at("old"), b"old", || Ok(()))).unwrap_err();
+        let error = patiently(|| {
+            swap(
+                &at("a"),
+                &at("new"),
+                &at("old"),
+                b"old",
+                &Go::default(),
+                || Ok(()),
+            )
+        })
+        .unwrap_err();
         assert_eq!(crate::types::CoreError::from(error).code, Code::Busy);
         assert!(start.elapsed() >= Duration::from_secs(2));
         assert_eq!(bench.read("a").unwrap(), "old");
@@ -790,7 +674,17 @@ mod tests {
             thread::sleep(Duration::from_millis(300));
             drop(held);
         });
-        patiently(|| swap(&at("a"), &at("new"), &at("old"), b"old", || Ok(()))).unwrap();
+        patiently(|| {
+            swap(
+                &at("a"),
+                &at("new"),
+                &at("old"),
+                b"old",
+                &Go::default(),
+                || Ok(()),
+            )
+        })
+        .unwrap();
         letting_go.join().unwrap();
         assert_eq!(bench.read("a").unwrap(), "new");
     }
@@ -825,7 +719,17 @@ mod tests {
             drop(file);
             let before = run("icacls", &[&path]);
             write_flushed(&at("new"), b"new").unwrap();
-            assert!(swap(&at("a"), &at("new"), &at("old"), b"old", || Ok(())).unwrap());
+            assert!(
+                swap(
+                    &at("a"),
+                    &at("new"),
+                    &at("old"),
+                    b"old",
+                    &Go::default(),
+                    || Ok(())
+                )
+                .unwrap()
+            );
             assert_eq!(bench.read("a").unwrap(), "new");
             assert_eq!(run("icacls", &[&path]), before, "{more:?}");
             let meta = fs::metadata(at("a")).unwrap();
@@ -844,7 +748,17 @@ mod tests {
         bench.write("a", "old");
         bench.write("new", "new");
         let theirs = || fs::write(at("a"), "theirs");
-        assert!(!swap(&at("a"), &at("new"), &at("old"), b"old", theirs).unwrap());
+        assert!(
+            !swap(
+                &at("a"),
+                &at("new"),
+                &at("old"),
+                b"old",
+                &Go::default(),
+                theirs
+            )
+            .unwrap()
+        );
         assert_eq!(bench.read("a").unwrap(), "theirs");
         assert_eq!(bench.read("old").unwrap(), "old");
         // When the second move cannot be made, the old file is back at once.
@@ -852,7 +766,17 @@ mod tests {
         fs::remove_file(at("old")).unwrap();
         bench.write("new", "new");
         let gone = || fs::remove_file(at("new"));
-        assert!(swap(&at("a"), &at("new"), &at("old"), b"theirs", gone).is_err());
+        assert!(
+            swap(
+                &at("a"),
+                &at("new"),
+                &at("old"),
+                b"theirs",
+                &Go::default(),
+                gone
+            )
+            .is_err()
+        );
         assert_eq!(bench.read("a").unwrap(), "theirs");
     }
 

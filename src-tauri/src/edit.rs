@@ -2,13 +2,16 @@
 //! `seq` in the answers is filled in by `commands.rs`.
 
 use crate::{
-    files::{self, Encoding},
-    format,
+    encoding::{self, Encoding},
+    files, format,
     look::is_away,
     names::{self, Names, id, key},
-    notes::{Author, Outcome, Put, State, fill},
+    notes::{Author, Outcome, Put, State, fill, real_path},
     store::{self, Core, Row},
-    types::{Code, Note, Part, Problem, Question, R, Renamed, Saved, Text, Unsaved, fail},
+    types::{
+        Code, CoreError, Note, Part, Problem, Question, R, Renamed, Saved, Text, Unsaved, fail,
+    },
+    wait,
 };
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
@@ -33,7 +36,7 @@ impl Core {
         let row = self.files.get(&key(path));
         let row = row.or_else(|| self.row(self.names.resolve(id)?)).cloned();
         let text = match &row {
-            Some(row) => files::decode(&self.state(row.id)?.0.content).map(|d| d.0),
+            Some(row) => encoding::decode(&self.state(row.id)?.0.content).map(|d| d.0),
             None => None,
         };
         Ok(Saved {
@@ -66,6 +69,11 @@ impl Core {
         let path = names::path(id);
         let row = match self.known(id) {
             Ok(row) => row,
+            Err(e) if e.code == Code::Readonly => {
+                // It could be read when the person began to write.
+                self.hold(&path, Some(b""), text.as_bytes(), true)?;
+                return Err(e);
+            }
             Err(e) if e.code != Code::Missing => return Err(e),
             Err(e) => {
                 let gone = self.gone(&path)?.is_some();
@@ -82,15 +90,18 @@ impl Core {
             }
         };
         let (now, head) = self.state(row.id)?;
-        let (old, how) = files::decode(&now.content).unwrap_or((String::new(), Encoding::Utf8));
+        let (old, how) = encoding::decode(&now.content).unwrap_or((String::new(), Encoding::Utf8));
         if old == text && row.head > 0 {
             self.within(|c| c.saved(&row.path, 0, &now.content))?;
             return self.done(row.id, head, head);
         }
-        let content = files::encode(text, how);
+        let content = encoding::encode(text, how);
         if content.len() as u64 > files::LIMIT {
             return Err(fail(Code::Big, "a note may be 4 MB").about(id));
         }
+        // The page's own text, which was on its way when it was told to try again.
+        let own = self.followed.get(&row.id) == Some(&(base, head));
+        let base = if own { head } else { base };
         if head != base || row.head == 0 {
             self.hold(&row.path, Some(&now.content), &content, true)?;
             return self.conflict(id, &row.path);
@@ -217,49 +228,20 @@ impl Core {
             .rsplit_once('/')
             .map_or(String::new(), |p| format!("{}/", p.0));
         let day = store::day(&self.db, self.now() / 1000)?;
-        let tmp = self.tmp(0, "new");
-        files::write_flushed(&tmp, bytes)?;
-        let result = self.place_picture(&tmp, &folder, &day, ending);
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        result.map_err(|e| e.about(note))
-    }
-
-    fn place_picture(&self, tmp: &Path, folder: &str, day: &str, ending: &str) -> R<String> {
-        for n in 1..10_000 {
-            let last = if n > 1 {
-                format!("-{n}")
-            } else {
-                String::new()
-            };
-            let path = self.real_path(&format!("{folder}pictures/{day}{last}.{ending}"))?;
-            // `pictures` may be a link to another place in the folder. Then it is not beside the note.
-            let link = match path.get(folder.len()..) {
-                Some(link)
-                    if key(&path).starts_with(&key(folder)) && link.matches('/').count() == 1 =>
-                {
-                    link
-                }
-                _ => {
-                    return Err(fail(
-                        Code::Name,
-                        "the folder for pictures is somewhere else",
-                    ));
-                }
-            };
-            let to = names::inside(&self.root, &path)?;
-            if to.exists() {
-                continue;
+        let (tmp, root, bytes) = (self.tmp(0, "new"), self.root.clone(), bytes.to_vec());
+        let placed = wait::timed(&tmp.clone(), move |go| {
+            files::write_flushed(&tmp, &bytes)?;
+            go.on()?;
+            let result = place_picture(&root, &tmp, &folder, &day, ending);
+            if result.is_err() {
+                let _ = std::fs::remove_file(&tmp);
             }
-            match files::patiently(|| files::move_new(tmp, &to)) {
-                Ok(()) => return Ok(link.to_string()),
-                // Somebody else was first.
-                Err(_) if to.exists() => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Err(fail(Code::Taken, "too many pictures from one day"))
+            Ok(result)
+        });
+        placed
+            .map_err(CoreError::from)
+            .flatten()
+            .map_err(|e| e.about(note))
     }
 
     /// The person said no to a text that was kept.
@@ -275,7 +257,7 @@ impl Core {
     pub fn set_parts(&mut self, base: i64, list: &[Part]) -> R<Saved> {
         const PARTS: &str = ".minna/parts";
         let old = match self.row(PARTS).map(|r| r.id) {
-            Some(note) => files::text(&self.state(note)?.0.content),
+            Some(note) => encoding::text(&self.state(note)?.0.content),
             None => String::new(),
         };
         let saved = self.write(PARTS, base, &format::write_parts(&old, list))?;
@@ -367,7 +349,7 @@ impl Core {
         change: i64,
     ) -> R<Option<bool>> {
         let (now, head) = self.state(note)?;
-        let Some((text, how)) = files::decode(&now.content) else {
+        let Some((text, how)) = encoding::decode(&now.content) else {
             return Ok(Some(false));
         };
         let me = id(&now.path).to_string();
@@ -382,7 +364,10 @@ impl Core {
             let to = match target {
                 Some(t) if t == old => new,
                 Some(t) if own && link.relative => t,
-                None if own && link.relative && names::full(&self.root, &link.to).exists() => {
+                None if own
+                    && link.relative
+                    && files::is_there(&names::full(&self.root, &link.to)) =>
+                {
                     &link.to
                 }
                 _ => continue,
@@ -419,7 +404,7 @@ impl Core {
             return Ok(Some(false));
         }
         let to = State {
-            content: files::encode(&out, how),
+            content: encoding::encode(&out, how),
             ..now
         };
         let put = Put {
@@ -433,6 +418,42 @@ impl Core {
         let saved = self.put(put)?;
         Ok(Some(matches!(saved, Outcome::Done(_))))
     }
+}
+
+fn place_picture(root: &Path, tmp: &Path, folder: &str, day: &str, ending: &str) -> R<String> {
+    for n in 1..10_000 {
+        let last = if n > 1 {
+            format!("-{n}")
+        } else {
+            String::new()
+        };
+        let path = real_path(root, &format!("{folder}pictures/{day}{last}.{ending}"))?;
+        // `pictures` may be a link to another place in the folder. Then it is not beside the note.
+        let link = match path.get(folder.len()..) {
+            Some(link)
+                if key(&path).starts_with(&key(folder)) && link.matches('/').count() == 1 =>
+            {
+                link
+            }
+            _ => {
+                return Err(fail(
+                    Code::Name,
+                    "the folder for pictures is somewhere else",
+                ));
+            }
+        };
+        let to = names::inside(root, &path)?;
+        if to.exists() {
+            continue;
+        }
+        match files::patiently(|| files::move_new(tmp, &to)) {
+            Ok(()) => return Ok(link.to_string()),
+            // Somebody else was first.
+            Err(_) if to.exists() => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(fail(Code::Taken, "too many pictures from one day"))
 }
 
 /// A reference in the way it was written: from the note's folder, a name alone, or a path from the top.
@@ -568,7 +589,7 @@ pub fn texts(db: &Connection, ids: &[String]) -> R<(Vec<Option<Text>>, Vec<Strin
         let mut text = None;
         if let Some((path, head, content, problem)) = row {
             if problem.is_empty() && head > 0 {
-                let decoded = files::decode(&content);
+                let decoded = encoding::decode(&content);
                 text = decoded.map(|(text, _)| Text {
                     id: id(&path).into(),
                     head,
@@ -616,7 +637,7 @@ pub fn unsaved(db: &Connection) -> R<Vec<Unsaved>> {
         all.push(Unsaved {
             key: row.get::<_, i64>(0)?.to_string(),
             id: (!new).then(|| names.resolve(id).unwrap_or(id).to_string()),
-            text: files::typed(&content),
+            text: encoding::typed(&content),
             at: row.get(4)?,
         });
     }

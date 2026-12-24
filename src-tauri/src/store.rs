@@ -2,18 +2,24 @@
 //! The page's questions are answered over a second connection (`connect`), so they never wait for a save or a first reading.
 
 use crate::{
-    folder,
+    encoding, files, folder,
     names::{self, Names},
     notes::Delta,
-    repair, search,
+    repair,
+    save::Late,
+    search,
     types::{Code, CoreError, LogEntry, Parts, Problem, R, Repaired, fail},
+    wait,
+    whose::{Choice, choose, copy},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -106,6 +112,10 @@ pub struct Core {
     pub(crate) refused: HashSet<String>,
     /// Rows in `unsaved` whose text the page itself sent and still has, by `names::key`.
     pub(crate) told: HashMap<String, i64>,
+    /// Saves that nobody could wait for, see there.
+    pub(crate) late: Vec<Late>,
+    /// Heads that came from such a save: note to the head the page still has and the one that is. They follow each other.
+    pub(crate) followed: HashMap<i64, (i64, i64)>,
     /// What `write_down_kept` last wrote: row, time and size.
     pub(crate) written_down: Option<Vec<(i64, i64, i64)>>,
     /// The names behind the references the page has been given.
@@ -117,7 +127,7 @@ pub struct Core {
     pub(crate) came_or_went: bool,
     #[cfg(test)]
     pub(crate) test: crate::notes::Test,
-    _lock: fs::File,
+    pub(crate) lock: Arc<fs::File>,
 }
 
 /// Milliseconds since 1970.
@@ -176,7 +186,7 @@ impl Core {
     }
 }
 
-fn odd(error: impl std::fmt::Display) -> CoreError {
+pub fn odd(error: impl std::fmt::Display) -> CoreError {
     fail(Code::Inside, format!("database: {error}"))
 }
 
@@ -245,7 +255,12 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
     }
     let tmp = names::inside(&root, ".minna/tmp/x")?;
     fs::create_dir_all(tmp.parent().unwrap_or(&root)).map_err(away)?;
-    let (id, from) = choose(data, &root)?;
+    let Choice {
+        id,
+        from,
+        waiting,
+        denied,
+    } = choose(data, &root)?;
     let dir = data.join("folders").join(&id);
     fs::create_dir_all(&dir)?;
     let lock = fs::File::create(dir.join("lock"))?;
@@ -256,13 +271,22 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         copy(&from, &dir)?;
     }
     // Not before it has its history: a stop here must not leave it with an empty one.
-    if read_id(&root).as_ref() != Some(&id) {
+    if read_id(&root)?.as_ref() != Some(&id) {
         fs::write(id_file(&root), &id)?;
     }
     fs::write(dir.join("folder"), root.to_string_lossy().as_bytes())?;
-    let (db, repaired) = repair::open(&dir)?;
+    let (db, mut repaired) = repair::open(&dir)?;
+    if let Some(waiting) = waiting {
+        repair::bring_waiting(&waiting, &db)?;
+    }
+    if denied {
+        // The person is told that undo and reviews begin again.
+        repaired = Repaired::Empty;
+    }
     // Not before the database: a newer Minna's text must not be replaced.
-    if let Err(e) = folder::welcome(&root) {
+    let top = root.clone();
+    let welcome = wait::timed(&root.join("AGENTS.md"), move |_| Ok(folder::welcome(&top)));
+    if let Err(e) = welcome.map_err(CoreError::from).flatten() {
         // The text for agents is no reason to keep somebody from their notes.
         eprintln!("the text for agents: {}", e.message);
     }
@@ -282,6 +306,8 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         missing: HashMap::new(),
         refused: HashSet::new(),
         told: HashMap::new(),
+        late: vec![],
+        followed: HashMap::new(),
         written_down: None,
         told_names: Names::default(),
         fresh_names: false,
@@ -289,144 +315,12 @@ pub fn open(data: &Path, path: &Path) -> R<Core> {
         came_or_went: false,
         #[cfg(test)]
         test: Default::default(),
-        _lock: lock,
+        lock: Arc::new(lock),
     };
     core.reload()?;
     core.told_names = core.names.clone();
     core.parts = parts(&core.db)?;
     Ok(core)
-}
-
-/// Which history belongs to this folder? Gives its id, and the history that a new one begins as a copy of.
-///
-/// - The id in `.minna/id` says it, wherever the folder is: renamed, moved, emptied, or put back from a backup.
-/// - If another folder that is there has the same id, this is a copy: it gets its own id and a copy of the history, if it
-///   has any note from it.
-/// - Without an id, or with one that has no history here: the last history from this path, if the folder still holds half of
-///   its notes. Then `.minna` was removed. If it holds fewer it is a new folder in an old one's place, and begins empty.
-///
-/// Nothing is taken from anybody. A folder that comes back finds its history by its id, and gets a copy if another has it.
-fn choose(data: &Path, root: &Path) -> R<(String, Option<PathBuf>)> {
-    let dir = |id: &str| data.join("folders").join(id);
-    let mine = read_id(root);
-    if let Some(id) = &mine
-        && elsewhere(&dir(id), root, id)
-    {
-        let any = holds(&dir(id), root)?.is_some_and(|h| h.any);
-        return Ok((new_id(), any.then(|| dir(id))));
-    }
-    for last in last_here(data, root) {
-        if mine.as_ref() == Some(&last) || !holds(&dir(&last), root)?.is_some_and(|h| h.half) {
-            continue;
-        }
-        return Ok(match mine {
-            Some(id) if begun(&dir(&id)) => (id, None),
-            // Somebody who shares the folder has given it a new id, which must stay.
-            Some(id) if !dir(&id).exists() => (id, Some(dir(&last))),
-            _ => (last, None),
-        });
-    }
-    Ok((mine.unwrap_or_else(new_id), None))
-}
-
-/// Is the folder that this history was last open for still there, in another place?
-fn elsewhere(dir: &Path, root: &Path, id: &str) -> bool {
-    let other = fs::read_to_string(dir.join("folder")).ok();
-    let other = other.and_then(|o| fs::canonicalize(o).ok());
-    other.is_some_and(|o| o != root && read_id(&o).as_deref() == Some(id))
-}
-
-/// The ids this path has had, the last one first.
-fn last_here(data: &Path, root: &Path) -> Vec<String> {
-    let all = fs::read_dir(data.join("folders")).into_iter().flatten();
-    let mut same: Vec<_> = all
-        .flatten()
-        .filter_map(|entry| {
-            let file = entry.path().join("folder");
-            let at = fs::metadata(&file).and_then(|m| m.modified()).ok()?;
-            let same = Path::new(&fs::read_to_string(&file).ok()?) == root;
-            let id = entry.file_name().into_string().ok()?;
-            (same && is_id(&id)).then_some((at, id))
-        })
-        .collect();
-    same.sort();
-    same.into_iter().rev().map(|x| x.1).collect()
-}
-
-struct Holds {
-    /// At least one note, also of those that are gone.
-    any: bool,
-    /// At least half of those that are not.
-    half: bool,
-}
-
-/// How much of a history is in this folder: files with the same path and size. None if it cannot be read.
-fn holds(dir: &Path, root: &Path) -> R<Option<Holds>> {
-    let count = |file: &Path| -> R<Holds> {
-        let db = Connection::open(file)?;
-        version(&db)?;
-        let mut query = db.prepare("SELECT path,length(content),gone FROM note")?;
-        let mut rows = query.query([])?;
-        let (mut any, mut known, mut there) = (false, 0, 0);
-        while let Some(row) = rows.next()? {
-            let (path, size, gone): (String, i64, bool) = (row.get(0)?, row.get(1)?, row.get(2)?);
-            if names::own(&path) {
-                continue;
-            }
-            let file = names::inside(root, &path).and_then(|f| Ok(fs::metadata(f)?));
-            let same = file.is_ok_and(|m| m.len() as i64 == size);
-            any |= same;
-            known += usize::from(!gone);
-            there += usize::from(!gone && same);
-        }
-        Ok(Holds {
-            any,
-            half: known > 0 && there * 2 >= known,
-        })
-    };
-    for file in repair::both(dir) {
-        match count(&file) {
-            Err(e) if e.code == Code::Newer => return Err(e),
-            Err(_) => {}
-            found => return found.map(Some),
-        }
-    }
-    Ok(None)
-}
-
-/// Has anything happened in this history that cannot be read from the folder again?
-fn begun(dir: &Path) -> bool {
-    let file = dir.join("minna.db");
-    let ask = || {
-        Connection::open(&file)?.query_row(
-            "SELECT EXISTS(SELECT 1 FROM log) OR EXISTS(SELECT 1 FROM unsaved) OR EXISTS(SELECT 1 FROM version
-               WHERE author IN ('user','undo') OR (author='outside' AND old_gone=0))",
-            [],
-            |r| r.get(0),
-        )
-    };
-    // One that cannot be read is for `repair`.
-    dir.exists() && (!file.exists() || ask().unwrap_or(true))
-}
-
-/// The history in `from`, for a folder that has none.
-fn copy(from: &Path, dir: &Path) -> R<()> {
-    let new = dir.join("minna-copy.db");
-    for file in repair::both(from) {
-        let _ = fs::remove_file(&new);
-        let made = Connection::open(&file)
-            .and_then(|db| db.execute("VACUUM INTO ?", [new.to_string_lossy()]));
-        match made.map_err(CoreError::from) {
-            Err(e) if repair::is_damage(&e) => continue,
-            made => made?,
-        };
-        let db = connect(&new)?;
-        // What waits is for the person to decide about here, and what differs is nobody's change.
-        db.execute_batch("UPDATE unsaved SET stuck=1; DELETE FROM setting WHERE owner='core'")?;
-        drop(db);
-        return Ok(fs::rename(&new, dir.join("minna.db"))?);
-    }
-    Ok(())
 }
 
 pub fn is_id(text: &str) -> bool {
@@ -438,10 +332,16 @@ fn id_file(root: &Path) -> PathBuf {
 }
 
 /// The id of a folder, from `.minna/id`. It becomes part of a path, so only what we could have written counts.
-pub fn read_id(root: &Path) -> Option<String> {
-    let id = fs::read_to_string(id_file(root)).ok()?;
+/// Error `folder` if there is no answer, as from a drive that is on its way out.
+pub fn read_id(root: &Path) -> R<Option<String>> {
+    let id = match files::read(&id_file(root)) {
+        Err(e) if e.kind() == ErrorKind::TimedOut => {
+            return Err(fail(Code::Folder, "the folder does not answer"));
+        }
+        id => id.map_or(String::new(), |d| encoding::text(&d.bytes)),
+    };
     let id = id.trim();
-    is_id(id).then(|| id.to_lowercase())
+    Ok(is_id(id).then(|| id.to_lowercase()))
 }
 
 pub fn new_id() -> String {
@@ -467,7 +367,7 @@ pub fn parts(db: &Connection) -> R<Parts> {
     top.sort_by_key(|n| n.to_lowercase());
     let text = file
         .as_ref()
-        .and_then(|f| crate::files::decode(&f.1))
+        .and_then(|f| crate::encoding::decode(&f.1))
         .map(|d| d.0);
     let mut parts = crate::format::parts(text.as_deref(), &top);
     parts.head = file.map_or(0, |f| f.0);

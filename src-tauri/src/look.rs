@@ -4,11 +4,13 @@
 //! In between, the app may have saved: whatever no longer fits the plan waits for the next look.
 
 use crate::{
+    encoding,
     files::{self, Entry, Listing, OnDisk},
     names::{self, id, key},
     notes::{self, Author, Put, State},
     store::{self, Core, Row},
     types::{Code, Problem, R, Rename},
+    wait,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -60,24 +62,32 @@ impl Core {
         }
         let mut seen = HashSet::with_capacity(listing.files.len());
         let mut want = vec![];
-        for entry in std::mem::take(&mut listing.files) {
+        let files = std::mem::take(&mut listing.files);
+        let names: HashSet<String> = files.iter().map(|e| e.path.clone()).collect();
+        for entry in files {
             let key = key(&entry.path);
             let row = self.files.get(&key);
             // Two names that differ only in capital letters, on a disk that allows it: the one we know, else the first.
-            let other = row.is_some_and(|r| r.path != entry.path && self.root_has(&r.path));
+            let other = row.is_some_and(|r| r.path != entry.path && names.contains(&r.path));
             if other || !seen.insert(key.clone()) {
                 continue;
             }
             let same = row.is_some_and(|r| {
                 r.path == entry.path && r.mtime == entry.mtime && r.size == entry.size
             });
+            let full = names::full(&self.root, &entry.path);
+            // It has been told of, and nobody has to wait for it again.
+            if row.is_some_and(|r| r.head > 0 || r.problem == Problem::Refused)
+                && wait::is_late(&full)
+            {
+                continue;
+            }
             // Comparing must not fetch what the person has let the cloud keep.
             let forced = force.contains(&key) && !(same && entry.cloud);
             if !forced && (same || self.refused.contains(&key)) {
                 continue;
             }
             let had = row.map(|r| (r.id, r.head));
-            let full = names::full(&self.root, &entry.path);
             want.push(Want { entry, full, had });
         }
         // What is only in the cloud last, else the newest first.
@@ -96,16 +106,6 @@ impl Core {
             seen: Some(seen),
             more,
         })
-    }
-
-    fn root_has(&self, path: &str) -> bool {
-        let Ok(full) = names::inside(&self.root, path) else {
-            return false;
-        };
-        let name = path.rsplit('/').next();
-        let real = std::fs::canonicalize(&full).ok();
-        real.and_then(|r| r.file_name().map(|n| Some(&*n.to_string_lossy()) == name))
-            .unwrap_or(false)
     }
 
     /// The first time, every name is shown before any text is read.
@@ -161,14 +161,16 @@ impl Core {
                     now_seen.again = true;
                     continue;
                 }
-                Err(_) => {
-                    // Not again until something happens to it, or the person opens it.
+                Err(e) => {
                     let problem = if want.entry.cloud {
                         Problem::Cloud
                     } else {
                         Problem::Refused
                     };
-                    self.refused.insert(key);
+                    if e.kind() != io::ErrorKind::TimedOut {
+                        // Not again until something happens to it, or the person opens it.
+                        self.refused.insert(key);
+                    }
                     self.set_problem(&want.entry, row, problem, (-1, 0))?;
                     continue;
                 }
@@ -204,7 +206,15 @@ impl Core {
                 again = true;
                 continue;
             }
-            let author = self.author();
+            // One that the person has removed, but that took so long that nobody waited.
+            let removed = store::get(&self.db, "core", "removing")?;
+            let author = match removed.as_ref() == Some(&row.path) {
+                true => Author::User,
+                false => self.author(),
+            };
+            if author == Author::User {
+                store::set(&self.db, "core", "removing", None)?;
+            }
             self.record_gone(&row, author)?;
         }
         self.moved_and_edited()?;
@@ -320,9 +330,11 @@ impl Core {
             return Ok(vec![]);
         };
         let gone = |row: &&Row| {
-            // Asked again, since the app may have made or moved it after the listing.
+            // Asked again, since the app may have made or moved it after the listing. And between the two moves of a save
+            // that takes too long it has no file.
             let full = names::full(&self.root, &row.path);
-            matches!(std::fs::symlink_metadata(full), Err(e) if e.kind() == io::ErrorKind::NotFound)
+            !wait::is_late(&full)
+                && matches!(std::fs::symlink_metadata(full), Err(e) if e.kind() == io::ErrorKind::NotFound)
         };
         let known = self
             .files
@@ -521,7 +533,7 @@ impl Core {
         let texts = |notes: &[i64]| -> R<Vec<String>> {
             notes
                 .iter()
-                .map(|n| Ok(files::text(&self.state(*n)?.0.content)))
+                .map(|n| Ok(encoding::text(&self.state(*n)?.0.content)))
                 .collect()
         };
         for (from, to) in pairs(&texts(&went)?, &texts(&came)?) {
@@ -541,7 +553,7 @@ impl Core {
         self.db
             .prepare_cached("UPDATE note SET born=(SELECT born FROM note WHERE id=?) WHERE id=?")?
             .execute([from, to])?;
-        let text = files::decode(&new.content).map(|d| d.0);
+        let text = encoding::decode(&new.content).map(|d| d.0);
         let info = serde_json::to_string(&self.parse(to, &new.path, text.as_deref())?.note)?;
         self.db
             .prepare_cached("UPDATE note SET info=? WHERE id=?")?
@@ -592,7 +604,7 @@ impl Core {
 fn problem_of(disk: &OnDisk) -> Problem {
     match disk {
         _ if disk.size > files::LIMIT => Problem::Big,
-        _ if files::decode(&disk.bytes).is_none() => Problem::Binary,
+        _ if encoding::decode(&disk.bytes).is_none() => Problem::Binary,
         _ => Problem::None,
     }
 }

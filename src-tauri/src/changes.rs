@@ -2,7 +2,7 @@
 //! Notes are only changed with `Core::put`, which gives the new version and checks the disk.
 
 use crate::{
-    files, format,
+    encoding, format,
     names::{self, Names},
     notes::{Author, Outcome, Put, State, unpatch},
     store::Core,
@@ -140,7 +140,7 @@ fn parts(db: &Connection, changes: &[i64]) -> R<HashMap<i64, Vec<Part>>> {
 }
 
 fn text(state: &State) -> String {
-    files::text(&state.content)
+    encoding::text(&state.content)
 }
 
 /// The undo that holds, if this change is undone now: the one to undo to have it back.
