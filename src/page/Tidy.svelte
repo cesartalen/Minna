@@ -19,6 +19,15 @@
   let H = $state(0);
   let box = $state<HTMLElement>();
 
+  /** What is left beside a scroll bar. `bind:clientWidth` hears nothing when one comes or goes. */
+  function room(el: HTMLElement) {
+    const measure = () => void ([W, H] = [el.clientWidth, el.clientHeight]);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }
+
   /** The page while a border is pulled. */
   let pulled = $state.raw<Node | null>(null);
   /** A sheet just let go of glides from there. */
@@ -214,15 +223,12 @@
         {/each}
       </div>
     {/if}
-    <!-- Hidden when all fits: a bar that shows while the window gets smaller takes room that is not given back. -->
     <div
       class={["stage", { still: still || pulled }]}
       role="group"
       aria-label="The page"
       bind:this={box}
-      bind:clientWidth={W}
-      bind:clientHeight={H}
-      style:overflow-y={laid.h > H ? null : "hidden"}
+      {@attach room}
       onscroll={() => (slide = Math.round(box!.scrollLeft / Math.max(1, W)))}
       onscrollcapture={(e) => e.target !== box && scrolled.set(e.target as Element, (e.target as Element).scrollTop)}
       {onfocusin}
