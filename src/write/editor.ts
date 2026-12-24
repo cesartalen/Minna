@@ -1050,7 +1050,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const at = document.caretPositionFromPoint(e.clientX, e.clientY);
     const to = at && place(at.offsetNode, at.offset);
     root.focus({ preventScroll: true });
-    if (to) select(to);
+    select(to ?? selection()?.to ?? endOf(blocks.length - 1)); // never instead of what is chosen
     take(e.dataTransfer);
   });
   listen("paste", (e) => {
@@ -1061,11 +1061,14 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   });
 
   async function show(files: File[]) {
+    const chosen = JSON.stringify(caret());
     for (const file of files) {
       const e = await on.onpicture!(file);
       if (!e || !root.isConnected) continue;
       sync();
       const end = endOf(blocks.length - 1);
+      // Words chosen while it was being saved are not to be replaced.
+      if (selection() && JSON.stringify(caret()) !== chosen) select(selection()!.to);
       insert([{ t: PICTURE, e }], beside(selection() ?? { a: end, f: end, from: end, to: end, empty: true }));
     }
   }

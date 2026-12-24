@@ -1020,6 +1020,45 @@ check("the last word before a picture is deleted, and the caret stays before the
       }
 });
 
+check("a picture never takes words that were not chosen for it", async () => {
+  const bring = (kind, wait, x = 0, y = 0) =>
+    page.evaluate(([kind, x, y]) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["x"], "a.png", { type: "image/png" }));
+      const root = document.querySelector(".ed");
+      root.dispatchEvent(kind === "drop" ? new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true, clientX: x, clientY: y }) : new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, [kind, x, y]).then(() => page.waitForTimeout(wait));
+  const slow = () => page.evaluate(() => {
+    const root = document.createElement("div");
+    document.querySelector("#app").replaceChildren(root);
+    window.E = Editor.mount(root, "one two\n\nthree four\n", { picture: show, onpicture: () => new Promise((go) => setTimeout(go, 150, "![](a.png)")) });
+  });
+  // Dropped where there is no place in the text.
+  await slow();
+  await caret("|two", "two|");
+  await bring("drop", 250, -500, -500);
+  await same("one two![](a.png)\n\nthree four\n");
+  // Chosen while the picture is being saved.
+  await slow();
+  await caret("one two|");
+  await bring("paste", 0);
+  await caret("|four", "four|");
+  await page.waitForTimeout(300);
+  await same("one two\n\nthree four![](a.png)\n");
+  // And at the same place in another paragraph.
+  await slow();
+  await caret("|one", "one|");
+  await bring("paste", 0);
+  await caret("|thr", "thr|");
+  await page.waitForTimeout(300);
+  await same("one two\n\nthr![](a.png)ee four\n");
+  // Chosen for it.
+  await slow();
+  await caret("|four", "four|");
+  await bring("paste", 300);
+  await same("one two\n\nthree ![](a.png)\n");
+});
+
 /** Any two places, and a key. Gives what can be seen. */
 const wild = async (random, keys) => {
   await page.evaluate(([a, b, c, one]) => {
