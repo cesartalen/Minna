@@ -1662,3 +1662,12 @@ test("chosen words become an answer, after what they stand in, and one undo take
   await ask("How |hot", "hot| is", "Which?");
   await same("Q: How hot is it?\nA: Hot\n\nQ: Which?\nA: hot\n\nEnd\n");
 });
+
+test("what is left of an item is a paragraph, and the next number is still an item to others", async () => {
+  await mount("Top\n\n1. a\n   - b\n\n     more\n2. c\n");
+  await caret("To|p", "|more");
+  await page.keyboard.press("Delete");
+  await same("To\n\nmore\n\n2. c\n");
+  await page.keyboard.press("Control+z");
+  await same("Top\n\n1. a\n   - b\n\n     more\n2. c\n");
+});
