@@ -201,7 +201,7 @@ impl Core {
             if let (Outcome::Done(head), Some((note, base))) =
                 (self.finished(&late.save, written)?, before)
             {
-                self.page.followed.insert(note, (base, head));
+                self.page.follows(note, base, head);
             }
         }
         Ok(any)

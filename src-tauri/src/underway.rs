@@ -31,8 +31,9 @@ use std::collections::HashMap;
 pub struct Page {
     /// Rows in `unsaved` whose text it sent and still has, by `names::key`. The next text for that note takes the row over.
     pub sent: HashMap<String, i64>,
-    /// Notes whose late save came to its end: the head the page still has, and the one that is. They follow each other.
-    pub followed: HashMap<i64, (i64, i64)>,
+    /// Notes whose late saves came to their end: the heads the page may still have, and last the one that is. All between them
+    /// is its own text.
+    pub followed: HashMap<i64, Vec<i64>>,
 }
 
 impl Page {
@@ -41,6 +42,21 @@ impl Page {
         let sent = self.sent.remove(from);
         self.sent.remove(to);
         self.sent.extend(sent.map(|row| (to.to_string(), row)));
+    }
+
+    /// A late save has made `head` of `base`.
+    pub fn follows(&mut self, note: i64, base: i64, head: i64) {
+        let heads = self.followed.entry(note).or_default();
+        if heads.last() != Some(&base) {
+            *heads = vec![base];
+        }
+        heads.push(head);
+    }
+
+    /// Is `head` the page's own text, on top of the `base` that it has?
+    pub fn is_own(&self, note: i64, base: i64, head: i64) -> bool {
+        let heads = self.followed.get(&note);
+        heads.is_some_and(|h| h.last() == Some(&head) && h.contains(&base))
     }
 
     /// What it sends from now on is another text.

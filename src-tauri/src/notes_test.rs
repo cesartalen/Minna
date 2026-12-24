@@ -1300,6 +1300,31 @@ fn a_save_that_wakes_up_late_never_writes_over_newer_text() {
 }
 
 #[test]
+fn after_two_late_saves_the_page_is_not_in_conflict_with_itself() {
+    let bench = Bench::new("late-twice");
+    bench.write("n.md", "first");
+    let mut core = bench.ready();
+    let gate = core.test.gate.clone();
+    let head = core.head_of("n");
+    for text in ["typed 1", "typed 2"] {
+        let held = gate.lock().unwrap();
+        core.test.slow_at = 4;
+        let answer = core.write("n", head, text);
+        assert_eq!(answer.unwrap_err().code, Code::Busy);
+        core.test.slow_at = 0;
+        wake(&core, "n", held);
+        assert!(core.finish_late().unwrap());
+    }
+    assert!(core.write("n", head, "typed 3").unwrap().ok);
+    // But what somebody else has written since is not the page's own.
+    bench.write("n.md", "theirs");
+    core.look_now().unwrap();
+    assert!(!core.write("n", head, "typed 4").unwrap().ok);
+    assert_eq!(bench.read("n.md").unwrap(), "theirs");
+    core.check_all();
+}
+
+#[test]
 fn a_late_save_meets_what_another_program_has_written() {
     let bench = Bench::new("late-theirs");
     bench.write("n.md", "first");
