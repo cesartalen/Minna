@@ -156,6 +156,7 @@ test("the first day", { timeout: 600_000 }, async (t) => {
   });
 
   await t.test("search by other words, and a picture", async () => {
+    await home();
     await page.keyboard.press("/");
     await page.keyboard.type("heating man");
     await page.locator("#found .row", { hasText: "Boiler service" }).first().waitFor();
