@@ -151,7 +151,8 @@ async function round(seed, { page, cdp, errors }) {
       log.push(`type ${JSON.stringify(typed)}`);
       await page.keyboard.type(typed);
       await look();
-      const heads = /PRE|RAW/.test(was.kinds[a[0]]) ? [head + typed] : meant(head, typed);
+      // At a drawn line it begins a paragraph, so there too "- " means a list.
+      const heads = was.drawn ? meant("", typed).map((h) => head + h) : /PRE|RAW/.test(was.kinds[a[0]]) ? [head + typed] : meant(head, typed);
       expect(was, heads.map((h) => h + tail), letters, true);
       caret(was, heads, true, 0);
     },
