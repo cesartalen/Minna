@@ -182,6 +182,10 @@
   .two h3 { font-size: clamp(23px, 4.4cqi, 34px); font-weight: 800; }
   /* The picture takes whatever room is left, out to the edges. */
   .foot { flex: 1 1 0; min-height: 0; display: flex; container-type: size; margin: 14px calc(-1 * var(--p)) calc(var(--p) * -.7); }
+  /* Where an edge would cut through what stands at the side or the top of a drawing (900 by 160), it is whole, or that is left out. */
+  @container (min-aspect-ratio: 2.5) and (max-aspect-ratio: 2.9) { .foot :global(.drawing) { mask-size: 195% auto; } }
+  @container (min-aspect-ratio: 5) { .foot :global(.drawing) { mask-size: 100% auto; } }
+  @container (min-aspect-ratio: 5.9) { .foot :global(.drawing) { mask-size: 100% max(125%, 17.78cqw); } }
   /* A strip of a picture says nothing. */
   @container (max-height: 44px) { .foot > :global(*) { display: none; } }
   @container (min-height: 308px) { .foot { min-height: min(19.5cqi, 34cqh); } }
