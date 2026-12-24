@@ -19,14 +19,15 @@
     const now = here ? ed.about() : null;
     about = now && (!now.empty || now.type === "table") && now.type !== "code" && now.type !== "raw" ? now : null;
     if (!about) return void (at = null);
-    const box = (about.empty ? (s!.anchorNode as Node).parentElement!.closest("table") : s!.getRangeAt(0))?.getBoundingClientRect();
-    if (!box) return void (at = null);
+    const table = s!.focusNode!.parentElement!.closest("table");
+    const range = s!.getRangeAt(0);
+    const box = (table ?? range).getBoundingClientRect();
     let view = page.parentElement!;
     while (view.parentElement && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
     const { x, width, top, bottom } = view.getBoundingClientRect();
     if (box.bottom < top || box.top > bottom) return void (at = null);
-    // Over the beginning of what is chosen, so that it stays there while more is chosen. A phone has a bar of its own there.
-    const first = !about.empty && innerWidth > 760 && s!.getRangeAt(0).getClientRects()[0];
+    // Over the table, or the beginning of what is chosen, so that it stays there while more is chosen. A phone has a bar of its own there.
+    const first = innerWidth > 760 && (table ? box : range.getClientRects()[0]);
     if (first && first.top > top + 84) return void (at = { x: first.left, y: first.top - 44, by: 0 });
     const low = Math.min(bottom, innerHeight) - 54;
     at = { x: x + width / 2, y: box.bottom < low - 8 ? low : top + 12, by: 0.5 };
