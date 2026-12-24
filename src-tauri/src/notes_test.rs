@@ -979,7 +979,7 @@ fn a_process_that_saves() {
     let mut told = told.append(true).open(bench.base.join("told")).unwrap();
     let mut core = bench.ready();
     let start = std::process::id();
-    for i in 0.. {
+    for i in 0..usize::MAX {
         // So unlike the last one that it is a version of its own.
         let letter = ["a", "b", "c"][i % 3];
         let text = format!("mine {start} {i} {} end", letter.repeat(250));

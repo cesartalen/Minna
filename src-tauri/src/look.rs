@@ -77,9 +77,7 @@ impl Core {
                 continue;
             }
             let had = row.map(|r| (r.id, r.head));
-            let full = self
-                .root
-                .join(entry.path.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let full = names::full(&self.root, &entry.path);
             want.push(Want { entry, full, had });
         }
         // What is only in the cloud last, else the newest first.
@@ -124,13 +122,7 @@ impl Core {
         // After a repair the texts may be known, and gone names are met again.
         self.within(|c| {
             for entry in new {
-                let note = match c.gone(&entry.path)? {
-                    Some(note) => note,
-                    None => {
-                        let born = store::day(&c.db, entry.born)?;
-                        c.new_row(&entry.path, &born)?
-                    }
-                };
+                let note = c.row_for(&entry.path, entry.born)?;
                 let problem = if entry.cloud {
                     Problem::Cloud
                 } else {
@@ -186,13 +178,7 @@ impl Core {
                 now_seen.again = true;
                 continue;
             }
-            let problem = if disk.size > files::LIMIT {
-                Problem::Big
-            } else if files::decode(&disk.bytes).is_none() {
-                Problem::Binary
-            } else {
-                Problem::None
-            };
+            let problem = problem_of(&disk);
             if problem != Problem::None {
                 self.set_problem(&want.entry, row, problem, (disk.mtime, disk.size))?;
                 continue;
@@ -233,6 +219,17 @@ impl Core {
         }
     }
 
+    /// For a file that came: the note that was here before and is gone, or a new one.
+    fn row_for(&mut self, path: &str, born: i64) -> R<i64> {
+        match self.gone(path)? {
+            Some(note) => Ok(note),
+            None => {
+                let born = store::day(&self.db, born)?;
+                self.new_row(path, &born)
+            }
+        }
+    }
+
     fn set_problem(
         &mut self,
         entry: &Entry,
@@ -249,13 +246,7 @@ impl Core {
         let note = match row {
             Some(row) if row.problem == problem && (row.mtime, row.size) == mark => return Ok(()),
             Some(row) => row.id,
-            None => match self.gone(&entry.path)? {
-                Some(note) => note,
-                None => {
-                    let born = store::day(&self.db, entry.born)?;
-                    self.new_row(&entry.path, &born)?
-                }
-            },
+            None => self.row_for(&entry.path, entry.born)?,
         };
         self.mark_problem(note, problem, mark)
     }
@@ -330,9 +321,7 @@ impl Core {
         };
         let gone = |row: &&Row| {
             // Asked again, since the app may have made or moved it after the listing.
-            let full = self
-                .root
-                .join(row.path.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let full = names::full(&self.root, &row.path);
             matches!(std::fs::symlink_metadata(full), Err(e) if e.kind() == io::ErrorKind::NotFound)
         };
         let known = self
@@ -389,13 +378,7 @@ impl Core {
                 self.record_theirs(Some(note), &to, author, mark)?;
                 continue;
             }
-            let note = match self.gone(&to.path)? {
-                Some(note) => note,
-                None => {
-                    let born = store::day(&self.db, entry.born)?;
-                    self.new_row(&to.path, &born)?
-                }
-            };
+            let note = self.row_for(&to.path, entry.born)?;
             self.record_theirs(Some(note), &to, author, mark)?;
         }
         Ok(lost)
@@ -429,14 +412,9 @@ impl Core {
             (_, None) => Ok(()),
             (row, Some(disk)) => {
                 let path = row.as_ref().map_or(path, |r| &r.path).to_string();
-                let bad = disk.size > files::LIMIT || files::decode(&disk.bytes).is_none();
+                let problem = problem_of(&disk);
                 match row {
-                    _ if bad => {
-                        let problem = if disk.size > files::LIMIT {
-                            Problem::Big
-                        } else {
-                            Problem::Binary
-                        };
+                    _ if problem != Problem::None => {
                         let entry = Entry {
                             path,
                             mtime: disk.mtime,
@@ -543,9 +521,7 @@ impl Core {
         let texts = |notes: &[i64]| -> R<Vec<String>> {
             notes
                 .iter()
-                .map(|n| {
-                    Ok(files::decode(&self.state(*n)?.0.content).map_or(String::new(), |d| d.0))
-                })
+                .map(|n| Ok(files::text(&self.state(*n)?.0.content)))
                 .collect()
         };
         for (from, to) in pairs(&texts(&went)?, &texts(&came)?) {
@@ -610,6 +586,14 @@ impl Core {
             });
         }
         Ok(())
+    }
+}
+
+fn problem_of(disk: &OnDisk) -> Problem {
+    match disk {
+        _ if disk.size > files::LIMIT => Problem::Big,
+        _ if files::decode(&disk.bytes).is_none() => Problem::Binary,
+        _ => Problem::None,
     }
 }
 

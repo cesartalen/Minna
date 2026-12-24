@@ -526,7 +526,7 @@ fn five_thousand_notes_within_the_budget() {
             }
             n += 1;
             let found = time(&q, &mut words, &mut v);
-            let holds: HashSet<i64> = rows_of(&db, &format!("\"{word}\""))
+            let holds: HashSet<i64> = rows_of(&db, &format!("\"{word}\""), -1)
                 .unwrap()
                 .into_iter()
                 .collect();

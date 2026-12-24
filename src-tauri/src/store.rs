@@ -121,7 +121,7 @@ pub struct Core {
 }
 
 /// Milliseconds since 1970.
-fn clock() -> i64 {
+pub fn clock() -> i64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |d| d.as_millis() as i64)
 }

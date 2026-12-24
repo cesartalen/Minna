@@ -140,7 +140,7 @@ fn parts(db: &Connection, changes: &[i64]) -> R<HashMap<i64, Vec<Part>>> {
 }
 
 fn text(state: &State) -> String {
-    files::decode(&state.content).map_or(String::new(), |d| d.0)
+    files::text(&state.content)
 }
 
 /// The undo that holds, if this change is undone now: the one to undo to have it back.

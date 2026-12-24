@@ -191,11 +191,7 @@ impl Core {
             Some(_) => return Err(fail(Code::Folder, "another folder is in its place")),
             None => {}
         }
-        let some = |row: &Row| {
-            self.root
-                .join(row.path.replace('/', std::path::MAIN_SEPARATOR_STR))
-                .exists()
-        };
+        let some = |row: &Row| names::full(&self.root, &row.path).exists();
         let known = self.files.values().filter(|r| !names::own(&r.path));
         if !self.root.is_dir() || (self.files.len() > 1 && !known.take(200).any(some)) {
             return Err(fail(Code::Folder, "the folder is away"));
@@ -815,7 +811,9 @@ impl Core {
     }
 
     fn put_elsewhere(&mut self, live: &State, put: Put) -> R<Outcome> {
-        if key(&put.to.path) == key(&live.path) && folder(&put.to.path) != folder(&live.path) {
+        if key(&put.to.path) == key(&live.path)
+            && names::folder(&put.to.path) != names::folder(&live.path)
+        {
             return self.respell(live, put);
         }
         let path = self.real_path(&put.to.path)?;
@@ -1322,10 +1320,6 @@ impl Core {
         self.written_down = Some(now);
         Ok(())
     }
-}
-
-fn folder(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |p| p.0)
 }
 
 fn there(path: &Path) -> bool {
