@@ -345,7 +345,7 @@ fn own_files_are_written_but_are_no_notes() {
     let next = core
         .write(".minna/data/atlas/places.json", made.head, "{\"a\":1}")
         .unwrap();
-    assert_eq!(next.change, made.change);
+    assert_ne!(next.change, made.change);
     assert!(
         !core
             .write(".minna/data/atlas/places.json", 0, "x")

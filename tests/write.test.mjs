@@ -677,3 +677,30 @@ test("enough contrast in light and dark, and nothing cut, from phone to large", 
       }
     }
 });
+
+test("written, Done, and written again: Ctrl Z takes the last sitting only, and redo ends where undo began", async () => {
+  await show(boiler);
+  const was = await inFolder();
+  const write = async (word) => {
+    await edit();
+    await page.keyboard.type(` ${word}`);
+    await page.locator("section.beside").getByRole("button", { name: "Done" }).click();
+    await folderHas(boiler, word);
+  };
+  const press = async (key, times) => {
+    for (let i = 0; i < times; i++) await page.keyboard.press(key);
+  };
+  await write("ONE");
+  await write("TWO");
+  await press("Control+z", 1);
+  await page.waitForFunction(() => minna.app.undone.length === 1);
+  assert.match(await inFolder(), /ONE(?! TWO)/);
+  await write("THREE");
+  assert.equal(await steps(), 2);
+  await press("Control+z", 3);
+  await page.waitForFunction(() => minna.app.undone.length === 2);
+  assert.equal(await inFolder(), was);
+  await press("Control+y", 3);
+  await page.waitForFunction(() => minna.app.steps.length === 2);
+  assert.match(await inFolder(), /ONE THREE/);
+});
