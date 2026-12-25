@@ -75,7 +75,11 @@
   const under = (id: string) => !narrow.current && (filled ? filled.id !== id : laid.at[id]!.x >= cover);
   /** A sheet can also lie only partly under the note, which makes way for whoever goes on into there. */
   function onfocusin(e: FocusEvent) {
-    if ((e.target as Element).getBoundingClientRect().left - box!.getBoundingClientRect().left >= cover) set({ beside: undefined });
+    const x = (el: Element) => el.getBoundingClientRect().left;
+    const el = e.target as Element;
+    const sheet = el.closest<HTMLElement>("[data-leaf]");
+    // Where the sheet is going, since it may be on its way out from under the note.
+    if (sheet && laid.at[sheet.dataset.leaf!]!.x + x(el) - x(sheet) >= cover) set({ beside: undefined });
   }
   const at = (id: string): Rect & { z?: number } =>
     landing?.id === id ? { ...landing.at, z: 1 } : filled?.id === id && !narrow.current ? { x: 0, y: box?.scrollTop ?? 0, w: W, h: H, z: 2 } : laid.at[id]!;
