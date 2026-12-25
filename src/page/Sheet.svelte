@@ -73,17 +73,18 @@
   });
   /** The page shows at once with its headings, and the sheets are filled in while they fade in. */
   let drawn = $state(false);
+  /** Nothing of the form is seen until all of it is there. */
+  let whole = $state(false);
   const fillIn = () => soon(make);
   const make = () => {
     drawn = true;
-    body?.style.setProperty("opacity", "0"); // until all of it is there
     void tick().then(clear);
   };
   /** Where it lay in the layout before this one, and a picture of what was in it, until the form has found its sizes. */
   const old = untrack(() => was.get(leaf.id));
   function clear() {
     if (body?.querySelector(".wait")) return void requestAnimationFrame(clear);
-    body?.style.removeProperty("opacity");
+    whole = true;
     if (old) {
       old.body?.remove();
       old.body = undefined;
@@ -305,7 +306,7 @@
         {/if}
       </div>
     </header>
-    <div class="body" bind:this={body} hidden={at.h <= top + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} {@attach marks}>
+    <div class="body" bind:this={body} hidden={at.h <= top + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} style:opacity={whole ? null : 0} {@attach marks}>
       {#if drawn}{#key sheet.id}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
     </div>
   </div>

@@ -27,7 +27,8 @@ const boiler = "The house/Boiler service";
 const show = async (id) => {
   await page.evaluate((id) => minna.run("open", id), id);
   await page.locator("section.beside .ed").waitFor();
-  await page.waitForTimeout(400); // it has slid in
+  await page.waitForTimeout(400);
+  await page.locator("section.beside").evaluate((e) => Promise.all(e.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})))); // it has slid in
 };
 /** Begins writing at the end of a paragraph, by default the short "A: 1.5 bar". */
 const edit = async (at = "section.beside .ed p >> nth=5") => {
