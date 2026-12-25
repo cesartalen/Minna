@@ -1,4 +1,5 @@
 import { notes } from "../notes.svelte.ts";
+import { openPart } from "../page/sheets.ts";
 import { view, watch } from "../registry.svelte.ts";
 import { go } from "../state.svelte.ts";
 import type { Entry } from "../types.ts";
@@ -24,9 +25,9 @@ export default [
       id: "write",
       title: "Write a note",
       key: "n",
-      /** With the first line, or the id of a part to write in. */
+      /** With the first line, or the id of a part to write in. Else in the part that is open. */
       async run(about) {
-        const part = notes.part(String(about ?? ""));
+        const part = notes.part(String(about ?? openPart()?.id ?? ""));
         const folder = part?.folders.find((f) => f !== "*");
         await drafts.begin(part ? part.about : String(about ?? ""), folder, !!part);
         go(PAGE);
