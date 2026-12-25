@@ -136,8 +136,8 @@ async function round(seed) {
       await page.waitForTimeout(60);
       // While the sheet is made anew the letters wait.
       await page.waitForFunction((words) => commands.length || [...document.querySelectorAll(".ed")].some((e) => words.every((w) => e.textContent.includes(w))), words, { timeout: 4000 * SLOW }).catch(() => {});
-      const now = await page.evaluate(() => ({ commands, texts: [...document.querySelectorAll(".ed")].map((e) => e.textContent), on: document.activeElement.className || document.activeElement.tagName, page: `${minna.app.page} ${minna.openPage().layout} ${JSON.stringify(minna.openPage().root)} ${JSON.stringify(minna.app.remembered.open)} ${minna.app.message?.text}` }));
-      const why = `round ${seed}\n${log.join("\n")}\nfocus on ${now.on}\n${now.page}\n${now.texts.filter((t) => /start/.test(t)).join("\n") || now.texts.join("\n---\n").slice(0, 900)}`;
+      const now = await page.evaluate(() => ({ commands, texts: [...document.querySelectorAll(".ed")].map((e) => e.textContent), on: document.activeElement.className || document.activeElement.tagName, html: document.querySelector("section.beside")?.innerText.slice(0, 300), page: `${minna.app.page} ${minna.openPage().layout} ${JSON.stringify(minna.openPage().root)} ${JSON.stringify(minna.app.remembered.open)} ${minna.app.message?.text}` }));
+      const why = `round ${seed}\n${log.join("\n")}\nfocus on ${now.on}\nbeside: ${now.html}\n${now.page}\n${now.texts.filter((t) => /start/.test(t)).join("\n") || now.texts.join("\n---\n").slice(0, 900)}`;
       assert.deepEqual(errors, [], why);
       assert.deepEqual(now.commands, [], `commands ${now.commands}: ${why}`);
       assert.ok(now.texts.some((t) => words.every((w) => t.includes(w))), `lost ${words.filter((w) => !now.texts.some((t) => t.includes("one writes start") && t.includes(w)))}: ${why}`);

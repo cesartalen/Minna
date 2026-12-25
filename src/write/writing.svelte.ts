@@ -347,7 +347,7 @@ export function between(id: NoteId) {
       else leave();
     }
     if (!w.fields.size) void w.done().then(() => w.close());
-  }, 2500);
+  }, 4000);
 }
 /** The hand is in the text again. Gives what was typed before that. */
 export function arrived(w: Writing) {
