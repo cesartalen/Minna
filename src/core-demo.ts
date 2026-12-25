@@ -301,7 +301,7 @@ const plugins = (): PluginInfo[] =>
     const bundled = path.startsWith("./");
     const since = world.allowed[p.id] ?? (bundled ? 0 : -1); // -1: off
     const on = since >= 0;
-    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled && !!p.css, since: on ? since : null };
+    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled && !!p.css, since: on ? since : null };
   });
 function allow(id: string, since: number) {
   world.allowed[id] = since;

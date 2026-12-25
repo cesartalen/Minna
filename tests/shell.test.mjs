@@ -636,6 +636,18 @@ test("text of any size: the frame follows, and nothing is cut or outside the win
   }
 });
 
+test("what comes with Minna is turned off and on again", async () => {
+  await start();
+  const quiz = button("Five questions").first();
+  await quiz.waitFor();
+  await page.evaluate(() => minna.run("settings"));
+  await button("Turn off Five questions").click();
+  await button("Turn on Five questions").click();
+  await button("Turn off Five questions").waitFor();
+  await page.keyboard.press("Escape");
+  await quiz.waitFor();
+});
+
 test("a dialog that is opened as another closes stays open", async () => {
   await start();
   await page.evaluate(() => minna.run("settings"));

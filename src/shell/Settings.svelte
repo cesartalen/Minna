@@ -26,9 +26,9 @@
   async function turn(p: PluginInfo, offer?: string) {
     busy = p.id;
     try {
-      await (offer ? allow(p.id, offer) : deny(p.id));
+      await (offer === undefined ? deny(p.id) : allow(p.id, offer)); // what comes with Minna has the offer ""
       asking = null;
-      if (offer && choices.some((c) => c.key === "piece:shell" && c.now === p.id)) say(`${p.name} has the whole window now. Ctrl and comma opens these settings.`);
+      if (offer !== undefined && choices.some((c) => c.key === "piece:shell" && c.now === p.id)) say(`${p.name} has the whole window now. Ctrl and comma opens these settings.`);
     } catch (e) {
       if ((e as { code?: string })?.code !== "changed") trouble(e);
       else {
