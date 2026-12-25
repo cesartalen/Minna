@@ -20,6 +20,13 @@ test("prose has the text and none of the marks", () => {
   assert.deepEqual(w.prose(""), []);
 });
 
+test("a title that is the first line is not told again", () => {
+  const line = note({ title: "Walked in the snow", untitled: true });
+  assert.deepEqual(w.told(line, "Walked in the snow"), []);
+  assert.deepEqual(w.told(line, "Walked in the **snow**\nto the lake.\n\nCold."), ["to the lake.", "Cold."]);
+  assert.deepEqual(w.told(note({ title: "Snow" }), "# Snow\n\nSnow again."), ["Snow again."]);
+});
+
 test("an opening is whole paragraphs, and at least one", () => {
   assert.deepEqual(w.opening(["a b c", "d e", "f"], 5), { some: ["a b c", "d e"], all: false });
   assert.deepEqual(w.opening(["a b c"], 1), { some: ["a b c"], all: true });

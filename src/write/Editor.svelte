@@ -2,14 +2,14 @@
   /** The text somebody wrote in last. */
   let hand: HTMLElement | undefined;
   /** What the page gave the focus to by itself, such as the next heading when a sheet was closed. Nobody chose to go there. */
-  let given: EventTarget | null = null;
+  let given = new WeakSet<EventTarget>(); // so that a sheet that is gone can be forgotten
   let moves = false;
   let pressed: Node | null = null;
   /** The person has pressed something else since the hand was in the text. */
   let left = false;
   addEventListener("pointerdown", (e) => ((moves = false), (left = !hand?.contains(e.target as Node)), (pressed = e.target as Node)), true);
   addEventListener("keydown", (e) => ((moves = /^(Tab|Arrow)/.test(e.key)), (pressed = null)), true);
-  addEventListener("focusin", ({ target }) => (given = moves || (target as Node).contains(pressed) ? null : target));
+  addEventListener("focusin", ({ target }) => (given = new WeakSet(moves || (target as Node).contains(pressed) ? [] : [target!])));
 </script>
 
 <script lang="ts">
@@ -259,8 +259,9 @@
     if (hand !== page && hand?.isConnected && hand.isContentEditable) return;
     const at = document.activeElement as HTMLElement;
     const lost = at.matches("body, .place");
-    if (!lost && at !== given && e.eventPhase === 1) return;
-    if (!(lost ? /^(.|Enter|Backspace|Delete|Arrow.*|Home|End)$/u : at === given ? /^(.|Enter|Backspace)$/u : /^\S$/u).test(e.key)) return;
+    const put = given.has(at);
+    if (!lost && !put && e.eventPhase === 1) return;
+    if (!(lost ? /^(.|Enter|Backspace|Delete|Arrow.*|Home|End)$/u : put ? /^(.|Enter|Backspace)$/u : /^\S$/u).test(e.key)) return;
     if (at.isContentEditable || at.matches("input, textarea, select") || at.closest("[popover], dialog") || app.dialog) return;
     if (page.closest("[inert]") || !page.checkVisibility()) {
       // Covered or fading away while somebody writes.

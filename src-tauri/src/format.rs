@@ -1350,13 +1350,21 @@ fn gaps(a: &[&str], b: &[&str]) -> Vec<Gap> {
     out
 }
 
+#[derive(Clone, Copy)]
+struct Paragraph<'a> {
+    text: &'a str,
+    /// What stands between it and the next: None after the last.
+    gap: Option<&'a str>,
+    /// It begins in a ``` block, or with one.
+    code: bool,
+}
+
 /// A text in paragraphs, so that some can be exchanged and every other byte stays.
 struct Parted<'a> {
     front: &'a str,
     /// What stands before the first paragraph.
     head: &'a str,
-    /// Each with what stands between it and the next: None after the last.
-    all: Vec<(&'a str, Option<&'a str>)>,
+    all: Vec<Paragraph<'a>>,
     tail: &'a str,
 }
 
@@ -1366,6 +1374,7 @@ fn parted(t: &str) -> Parted<'_> {
     let line = |at: usize| t[body..at].rfind('\n').map_or(body, |i| body + i + 1);
     let at = paragraphs(t);
     let at: Vec<_> = at.iter().map(|(a, s)| (line(*a), a + s.len())).collect();
+    let outside: HashSet<usize> = prose(t, body).map(|l| l.start).collect();
     let next = at.iter().skip(1).map(|n| Some(n.0)).chain([None]);
     Parted {
         front: &t[..body],
@@ -1373,14 +1382,18 @@ fn parted(t: &str) -> Parted<'_> {
         all: at
             .iter()
             .zip(next)
-            .map(|(p, next)| (&t[p.0..p.1], next.map(|n| &t[p.1..n])))
+            .map(|(p, next)| Paragraph {
+                text: &t[p.0..p.1],
+                gap: next.map(|n| &t[p.1..n]),
+                code: !outside.contains(&p.0),
+            })
             .collect(),
         tail: at.last().map_or("", |p| &t[p.1..]),
     }
 }
 
 /// `now` without what was done between `before` and `after`, and with all that was done since. None: both are in the same
-/// paragraph, or in the same place between two.
+/// paragraph, or in the same place between two, or a paragraph would come into a ``` block or out of one.
 pub fn take_back(before: &str, after: &str, now: &str) -> Option<String> {
     let [b, a, n] = [before, after, now].map(parted);
     let front = match () {
@@ -1388,7 +1401,7 @@ pub fn take_back(before: &str, after: &str, now: &str) -> Option<String> {
         _ if a.front == b.front => n.front,
         _ => return None,
     };
-    let texts = |p: &Parted| -> Vec<String> { p.all.iter().map(|p| p.0.trim().into()).collect() };
+    let texts = |p: &Parted| -> Vec<String> { p.all.iter().map(|p| p.text.into()).collect() };
     let [old, base, new] = [&b, &a, &n].map(texts);
     let gaps = |to: &[String]| {
         let [from, to] = [&base[..], to].map(|t| t.iter().map(String::as_str).collect::<Vec<_>>());
@@ -1410,6 +1423,10 @@ pub fn take_back(before: &str, after: &str, now: &str) -> Option<String> {
         let earlier = since.iter().filter(|s| s.was.end <= was.start);
         let (more, less) = earlier.fold((0, 0), |n, s| (n.0 + s.now.len(), n.1 + s.was.len()));
         let from = was.start + more - less;
+        let same = |i: usize| all[from + i].code == a.all[was.start + i].code;
+        if !(0..was.len()).all(same) {
+            return None;
+        }
         all.splice(from..from + was.len(), b.all[now.clone()].iter().copied());
     }
     let between = if now.contains("\r\n") {
@@ -1419,15 +1436,20 @@ pub fn take_back(before: &str, after: &str, now: &str) -> Option<String> {
     };
     let mut out = [front, n.head].concat();
     let last = all.len().saturating_sub(1);
-    for (i, (text, gap)) in all.into_iter().enumerate() {
-        out += text;
+    for (i, p) in all.iter().enumerate() {
+        out += p.text;
         out += if i < last {
-            gap.unwrap_or(between)
+            p.gap.unwrap_or(between)
         } else {
             n.tail
         };
     }
-    Some(out)
+    let same = parted(&out)
+        .all
+        .iter()
+        .map(|p| p.code)
+        .eq(all.iter().map(|p| p.code));
+    same.then_some(out)
 }
 
 /// The longest run of paragraphs both have, in order.
@@ -1505,6 +1527,9 @@ mod tests {
         assert_eq!(back(&mine), Some(want));
         assert_eq!(back(after).as_deref(), Some(before));
         assert_eq!(back(&after.replace("black", "white")), None);
+        // Only further in: that is a change too.
+        let left = take_back("- a\n\nb\n", "  - a\n\nb\n", "  - a\n\nb\n\nMine.\n");
+        assert_eq!(left.as_deref(), Some("- a\n\nb\n\nMine.\n"));
         assert_eq!(back(&after.replace("gist: new", "gist: mine")), None);
         // Added last, and the person went on after it, or in it.
         let (one, two) = ("One.", "One.\r\n\r\nAgent.\r\n");
@@ -1516,6 +1541,66 @@ mod tests {
         assert_eq!(take_back("One.\n\nTwo.", "One.", "One.\n\nMine."), None);
         let first = take_back("One.\n\nTwo.", "One.", "Mine.\n\nOne.\n");
         assert_eq!(first.as_deref(), Some("Mine.\n\nOne.\n\nTwo.\n"));
+    }
+
+    /// The person has put a code block round what was there: nothing comes into it, and nothing leaves it.
+    #[test]
+    fn nothing_is_taken_back_into_a_code_block_or_out_of_one() {
+        let five = "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.\n";
+        let four = five.replace("Three.\n\n", "");
+        let fenced = format!("```\n{four}```\n");
+        assert_eq!(take_back(five, &four, &fenced), None);
+        // Moved by the agent, and fenced where it is now.
+        let moved = format!("{four}\nThree.\n");
+        let fenced = format!("{four}\n```\n\nThree.\n\n```\n");
+        assert_eq!(take_back(five, &moved, &fenced), None);
+        // A block somewhere else is in nobody's way.
+        let beside = format!("{four}\n```\n\nMine.\n\n```\n");
+        let want = format!("{five}\n```\n\nMine.\n\n```\n");
+        assert_eq!(take_back(five, &four, &beside), Some(want));
+
+        let mut x = 88172645463325252u64;
+        let mut below = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 9) as usize % n
+        };
+        let code = |all: &[String]| -> BTreeMap<String, bool> {
+            let mut inside = false;
+            let mut out = BTreeMap::new();
+            for p in all {
+                match p == "```" {
+                    true => inside = !inside,
+                    false => _ = out.insert(p.clone(), inside),
+                }
+            }
+            out
+        };
+        let mut done = 0;
+        for _ in 0..20_000 {
+            let before: Vec<String> = (0..6).map(|i| format!("Paragraph {i}.")).collect();
+            let mut after = before.clone();
+            let one = after.remove(below(6));
+            if below(2) == 0 {
+                after.insert(below(6), one);
+            }
+            let mut now = after.clone();
+            let from = below(now.len());
+            now.insert(from, "```".into());
+            now.insert(from + 2 + below(now.len() - from - 1), "```".into());
+            let [b, a, n] = [&before, &after, &now].map(|p| p.join("\n\n"));
+            if let Some(got) = take_back(&b, &a, &n) {
+                let got: Vec<String> = got.split("\n\n").map(String::from).collect();
+                let (was, is) = (code(&now), code(&got));
+                for (p, inside) in is {
+                    let old = was.get(&p).unwrap_or(&false);
+                    assert_eq!(inside, *old, "{p}\n{b:?}\n{a:?}\n{n:?}\n{got:?}");
+                }
+                done += 1;
+            }
+        }
+        assert!(done > 4_000, "{done}");
     }
 
     /// Two write in one text, each in paragraphs of their own.

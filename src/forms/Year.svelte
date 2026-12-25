@@ -15,7 +15,7 @@
   import { jump } from "./scroll.ts";
   import Scroll from "./Scroll.svelte";
   import Strip from "./Strip.svelte";
-  import { daysBetween, group, month, more, opening, pieces, prose, said, soft } from "./words.ts";
+  import { daysBetween, group, month, more, opening, pieces, said, soft, told } from "./words.ts";
 
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
   const size = $derived(level("year", w, h));
@@ -74,7 +74,7 @@
   const away = (n: Note) => notes.links(n.id).filter((x) => notes.partOf(x) !== notes.partOf(n)).slice(0, 3);
   function body(n: Note) {
     if (n.kind !== "day" && n.gist) return { some: [n.gist], all: true };
-    const text = prose(notes.text(n.id) ?? "");
+    const text = told(n, notes.text(n.id));
     return opening(text.length ? text : n.start ? [n.start] : [], 140);
   }
   const ready = $derived(size !== "full" || days.slice(0, 5).every((n) => notes.text(n.id) !== undefined));
@@ -83,8 +83,6 @@
   const words = $derived(w / zoom() >= 600);
   /** Drawn even when far away, so that the sheet can go there. */
   const first = $derived(app.pick && days.find(picked));
-  /** Words longer than a line are broken. */
-  const narrow = $derived(Math.max(7, Math.floor(((w / zoom() - 48) / 12 - 3.8) / 5.6)));
   const long = $derived(w / zoom() < 260 ? 8 : 15);
 </script>
 
@@ -102,13 +100,13 @@
     {#if words}
       <div class="words" data-opt data-yield>
         {#each { length: 12 }, i}
-          <div>{#each (months.find(([m]) => m === `${year}-${String(i + 1).padStart(2, "0")}`)?.[1] ?? []).slice(0, 2).reverse() as n (n.id)}<button dir="auto" data-note={n.id} onclick={open}>{soft(n.title, narrow)}</button>{/each}</div>
+          <div>{#each (months.find(([m]) => m === `${year}-${String(i + 1).padStart(2, "0")}`)?.[1] ?? []).slice(0, 2).reverse() as n (n.id)}<button data-note={n.id} onclick={open}><span dir="auto">{n.title}</span></button>{/each}</div>
         {/each}
       </div>
     {/if}
     <div class="days">
       {#each some as n (n.id)}
-        <button class="short" data-opt data-row data-note={n.id} onclick={open}>
+        <button class="short" data-opt data-note={n.id} onclick={open}>
           <time datetime={n.date}><b>{Number(n.date.slice(8))}</b> {date(n.date, { month: "short" }).slice(0, 3)}</time>
           <span><strong dir="auto">{soft(n.title, long)}</strong>{#if said(n)}<small dir="auto">{said(n)}</small>{/if}{#if more(n)}<small dir="auto" data-more>{more(n)}</small>{/if}</span>
         </button>
@@ -162,20 +160,21 @@
   /* In short: every month has the names of what happened in it. */
   .words { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); margin-bottom: 16px; }
   .words > div + div { border-left: 1px solid var(--line); }
-  .words button { display: block; width: 100%; padding: 3px 3px 3px 5px; font-size: 14px; line-height: 16px; font-weight: 620; font-stretch: 76%; border-radius: 2px; hyphens: manual; }
+  .words button { display: block; width: 100%; padding: 3px 3px 3px 5px; font-size: 14px; line-height: 16px; font-weight: 620; font-stretch: 76%; border-radius: 2px; }
+  .words span, .short strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
   .words button:hover { color: var(--blue); }
   .words button:global([data-lit]) { background: var(--pen); text-decoration: none; }
   .days { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 18px 24px; padding-top: 10px; align-content: start; }
-  .short { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 12px; align-items: start; width: 100%; padding-block: var(--air, 0px); }
+  .short { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 12px; align-items: start; width: 100%; }
   .short time { font-size: 13px; line-height: 16px; color: var(--sub); text-align: center; min-width: 40px; }
   .short time b { display: block; font-size: 36px; line-height: 34px; font-weight: 740; letter-spacing: -.06em; color: var(--ink); }
-  .short strong { display: block; font-size: 18px; line-height: 22px; font-weight: 650; letter-spacing: -.02em; padding-top: 4px; }
+  .short strong { font-size: 18px; line-height: 22px; font-weight: 650; letter-spacing: -.02em; padding-top: 4px; }
   .short small { display: block; color: var(--sub); font-size: 15px; line-height: 21px; margin-top: 3px; }
   .short:hover strong { color: var(--blue); }
   .short:global([data-lit]) { text-decoration: none; }
   .short:global([data-lit]) strong { text-decoration: underline var(--pen) .5em; text-underline-offset: -.3em; text-decoration-skip-ink: none; }
   @container (max-width: 224px) { .short { grid-template-columns: minmax(0, 1fr); } .short time { justify-self: start; text-align: start; } }
-  small:global([hidden]) { display: none; }
+  :is(small, button):global([hidden]) { display: none; }
 
   /* Every day. Never wider than one can read across, with its links in reach. */
   .year { --side: 128px; padding-bottom: 24px; overflow-wrap: anywhere; }
@@ -188,7 +187,7 @@
   time { position: absolute; left: calc(-1 * var(--side)); width: calc(var(--side) - 46px); text-align: right; font-size: 14px; line-height: 18px; color: var(--sub); }
   time b { display: block; font-size: 38px; line-height: 34px; font-weight: 700; letter-spacing: -.04em; color: var(--ink); }
   .short time { position: static; width: auto; }
-  .day::before { content: ""; position: absolute; left: -38px; top: 12px; width: 17px; height: 17px; border-radius: 50%; background: var(--ink); border: 3px solid var(--bg); z-index: 1; }
+  .day::before { content: ""; position: absolute; left: -41px; top: 12px; width: 17px; height: 17px; border-radius: 50%; background: var(--ink); border: 3px solid var(--bg); z-index: 1; }
   .in::after { content: ""; position: absolute; left: -35px; top: 0; bottom: 0; width: 11px; background: var(--blue); }
   h3 { font-size: 22px; line-height: 28px; font-weight: 650; letter-spacing: -.02em; overflow-wrap: anywhere; }
   h3 button:hover { color: var(--blue); }
@@ -219,6 +218,6 @@
   @container (max-width: 700px) {
     .year { --side: 86px; }
     time b { font-size: 31px; line-height: 30px; }
-    .day::before { left: -38px; top: 9px; }
+    .day::before { top: 9px; }
   }
 </style>

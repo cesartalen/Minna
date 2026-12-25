@@ -105,6 +105,14 @@ test("any word can be asked about", async () => {
   }
 });
 
+test("that something was undone is kept at once", async () => {
+  hue(6);
+  await keep();
+  const kept = {};
+  await having("setSetting", () => async (_, key, value) => void (kept[key] = value.length), undo);
+  assert.deepEqual([kept.steps, kept.undone], [app.steps.length, app.undone.length]);
+});
+
 test("of several changes, those that were busy can be undone again, and each says why", async () => {
   const [a, b, c] = notes.all.slice(0, 3).map((n) => n.id);
   await state.together("Three notes", async () => {

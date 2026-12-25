@@ -23,6 +23,8 @@ interface World extends Demo {
   sides: Record<string, [before: Side, after: Side]>;
   /** What `setParts` replaced, by the change's id. */
   oldParts: Record<string, Part[]>;
+  /** The change that last undid another one, by that one's id. */
+  undid?: Record<string, string>;
   settings: Record<string, Record<string, Json>>;
   log: Record<string, LogEntry[]>;
   allowed: Record<string, number>;
@@ -110,7 +112,7 @@ function written(note: Note, text: string): Note {
   const all = body(text);
   const heading = /^# +(.+)/m.exec(all);
   const title = heading?.[1] ?? all.split("\n")[0]!;
-  const start = all.replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const start = (heading ? all : all.slice(Math.min(title.length, 200))).replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
   const date = /^date: (.+)$/m.exec(text)?.[1] ?? note.date;
   return placed({ ...note, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !heading, start, date, words: all.split(/\s+/).length });
 }
@@ -166,6 +168,18 @@ function make(before: Side, after: Side, more: Partial<Change> = {}, on?: string
   world.sides[change.id] = [before, after];
   if (/new|edited/.test(kind) && !("undone" in more)) began[change.id] = change.at;
   return change;
+}
+/** The undo that holds, if this change is undone now. */
+function undone(id: string) {
+  let last = id;
+  let times = 0;
+  for (; world.undid?.[last]; times++) last = world.undid[last]!;
+  return times % 2 ? last : null;
+}
+function undid(change: string, by: string, note: NoteId) {
+  (world.undid ??= {})[change] = by;
+  for (const c of world.changes) c.undone = undone(c.id);
+  return { change, by, note };
 }
 function tell(before: Side, after: Side) {
   const [from, to] = [before?.note.id, after?.note.id];
@@ -408,12 +422,17 @@ export const demo: Core = {
 
   changes: async (since, by) => ({ list: world.changes.filter((c) => c.at >= since && (!by || c.by === by)), more: false }),
   async undo(ids) {
-    const undone: Awaited<ReturnType<Core["undo"]>> = { done: [], refused: [], seq };
+    const answer: Awaited<ReturnType<Core["undo"]>> = { done: [], refused: [], seq };
     for (const id of ids) {
+      const already = undone(id);
+      if (already) {
+        answer.done.push({ change: id, by: already, note: world.changes.find((c) => c.id === id)?.note ?? ".minna/parts" });
+        continue;
+      }
       if (world.oldParts[id]) {
         const { change: by, seq } = replaceParts(world.oldParts[id]);
-        undone.done.push({ change: id, by, note: ".minna/parts" });
-        undone.seq = seq;
+        answer.done.push(undid(id, by, ".minna/parts"));
+        answer.seq = seq;
         continue;
       }
       const c = world.changes.find((c) => c.id === id) ?? fail("missing", id);
@@ -422,19 +441,16 @@ export const demo: Core = {
       // What was done since in other paragraphs stays.
       const kept = before && after && now && now.text !== after.text ? merge(after.text, now.text, before.text) : null;
       if (now?.text !== after?.text && (!kept || kept.clashes.length || kept.text === now!.text)) {
-        undone.refused.push({ change: id, note: c.note, why: "touched", before: before?.text ?? null, now: now?.text ?? null });
+        answer.refused.push({ change: id, note: c.note, why: "touched", before: before?.text ?? null, now: now?.text ?? null });
         continue;
       }
       const old = kept ? { note: written({ ...now!.note, id: before!.note.id }, kept.text), text: kept.text } : before;
       const back = old && { ...old, note: { ...old.note, head: Math.max(old.note.head, now?.note.head ?? 0) + 1 } };
       const { id: by } = make(now, back, { undone: null });
-      const undoes = world.changes.find((x) => x.undone === id);
-      if (undoes) undoes.undone = null;
-      else c.undone = by;
-      undone.done.push({ change: id, by, note: (back ?? now)!.note.id });
-      undone.seq = tell(now, back);
+      answer.done.push(undid(id, by, (back ?? now)!.note.id));
+      answer.seq = tell(now, back);
     }
-    return undone;
+    return answer;
   },
   history: async (id) =>
     world.changes.filter((c) => c.note === id).map((c) => ({ version: Number(c.id), at: c.at, by: c.by, id, gone: c.kind === "removed", size: world.sides[c.id]![1]?.text.length ?? 0 })),

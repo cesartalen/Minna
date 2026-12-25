@@ -42,7 +42,7 @@
     <div class="title"><input id="page-name" bind:this={title} value={name} aria-label="Name of this page" title="Click to rename" spellcheck="false" autocomplete="off" onblur={done} {onkeydown} /></div>
   {:else}<h1>{name}</h1>{/if}
   {#if page.id === "today"}<span class="date">{date(today(), { weekday: "long", day: "numeric", month: "long" })}</span>{/if}
-  {#if !shell.phone}<span class="sheet" {@attach (el) => { stage.bar = el; return () => (stage.bar = null); }}></span>{/if}
+  <span class="sheet" {@attach (el) => { stage.bar = el; return () => (stage.bar = null); }}></span>
   {#if app.pick}<Picked pick={app.pick} />{:else}<div class="jot"><Slot kind="piece" id="jot" /></div>{/if}
   {#if shell.phone}
     <button class="tool sq" aria-label="Find" onclick={() => run("find")}><Icon of="find" /></button>
@@ -62,8 +62,9 @@
   </Menu>
   <Menu title="More for this page" kind="sq">
     {#snippet button()}<Icon of="dots" />{/snippet}
-    {#snippet children(_, line)}
+    {#snippet children(close, line)}
       {#if shell.phone}
+        {#if stage.choices}{@render stage.choices(close)}<hr /><h2>The whole page, {name}</h2>{/if}
         {@render line("undo", "Undo", () => run("undo"), app.steps.at(-1)?.say, !app.steps.length)}
         {@render line("redo", "Redo", () => run("redo"), app.undone.at(-1)?.say, !app.undone.length)}
         <hr />

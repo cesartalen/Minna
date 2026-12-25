@@ -64,6 +64,94 @@ test("undo takes what was just typed first, and presses in a row are taken in tu
   await Promise.all([undo(), undo()]);
 });
 
+/** Undone in the core, and the page does not know. */
+const unknown = {
+  /** The program died before the steps were kept. */
+  async killed() {
+    const { steps, undone } = app;
+    await undo();
+    Object.assign(app, { steps, undone });
+  },
+  /** It was answered with busy, and done later. */
+  async late() {
+    const real = core.undo;
+    core.undo = async (ids) => {
+      const { seq, done } = await real(ids);
+      return { seq, done: [], refused: done.map((d) => ({ change: d.change, note: d.note, why: "busy", before: null, now: null })) };
+    };
+    await undo();
+    core.undo = real;
+  },
+};
+for (const [how, lost] of Object.entries(unknown)) {
+  test(`what was undone without the page knowing comes back only as long as nothing else was written: ${how}`, async () => {
+    const was = await text(boiler);
+    await write(boiler, "ONE");
+    await write(boiler, "TWO");
+    await lost();
+    assert.equal(await text(boiler), `${was}ONE`);
+    await undo();
+    await redo();
+    assert.equal(await text(boiler), `${was}ONETWO`);
+    await lost();
+    await write(boiler, "THREE");
+    await undo();
+    await undo();
+    assert.equal(await text(boiler), was, "a press that finds nothing to undo goes on");
+    await redo();
+    await redo();
+    assert.equal(await text(boiler), `${was}ONETHREE`);
+    await undo();
+    await undo();
+  });
+
+  test(`what was undone earlier is no reason to forget it: ${how}`, async () => {
+    const was = await text(boiler);
+    await write(boiler, "ONE");
+    await jot(`A thought, ${how}`);
+    await write(boiler, "TWO");
+    await undo();
+    await lost();
+    const before = notes.all.length;
+    await redo(); // TWO, before the page has found out about the thought
+    await undo();
+    await undo();
+    await undo();
+    assert.equal(await text(boiler), was);
+    for (let i = 0; i < 3; i++) await redo();
+    assert.equal(await text(boiler), `${was}ONETWO`);
+    assert.equal(notes.all.length, before + 1);
+    for (let i = 0; i < 3; i++) await undo();
+  });
+}
+
+test("what cannot be done again now stays, behind the others", async () => {
+  const was = await text(boiler);
+  await jot("Before it");
+  await write(boiler, "ONE");
+  await undo();
+  await undo();
+  await redo();
+  const count = notes.all.length;
+  await undo();
+  await write(boiler, "MINE");
+  await jot("After it");
+  await undo();
+  await undo();
+  // Somebody else in the same paragraph.
+  const [{ head }] = await core.read([boiler]);
+  const theirs = await core.write(boiler, head, `${was}THEIRS`);
+  await redo();
+  assert.match(app.message.text, /Redo still has it/);
+  await redo();
+  assert.equal(notes.all.length, count, "the thought is back all the same");
+  await core.undo([theirs.change]);
+  await redo();
+  assert.equal(await text(boiler), `${was}MINE`);
+  assert.equal(app.undone.length, 0);
+  while (app.steps.length) await undo();
+});
+
 test("a tick made while reading is a step of its own", async () => {
   const was = await text(boiler);
   const w = writing(boiler);
@@ -94,10 +182,14 @@ for (let seed = 1; seed <= 12; seed++)
     /** The note that is open, and whether nothing else has been done since it was last written in. */
     let open;
     let goes = false;
+    /** Steps that are undone in the core and still on the page: on top, or under what was written since. */
+    let top = 0;
+    let under = 0;
     const did = async (joins = false) => {
+      if (!joins) [top, under] = [0, under + top];
       if (joins) states[at] = await all();
       else states.splice(++at, Infinity, await all());
-      assert.equal(app.steps.length, at, "a step for each");
+      assert.ok(app.steps.length >= at && app.steps.length <= at + under, "a step for each");
     };
     const close = async () => {
       await open?.done();
@@ -107,7 +199,7 @@ for (let seed = 1; seed <= 12; seed++)
     for (let i = 0; i < 60 && at < 90; i++) {
       const some = notes.all.filter((n) => n.id !== THEIRS && n.id !== open?.id()).slice(0, 5);
       const { id } = some[below(some.length)];
-      switch (below(9)) {
+      switch (below(10)) {
         case 0: case 1: case 2: case 3:
           if (!open) open = await edit(id);
           open.more(` ${i}`);
@@ -134,8 +226,21 @@ for (let seed = 1; seed <= 12; seed++)
           await core.write(THEIRS, head, `${text}Theirs.`);
           break;
         }
+        case 8:
+          if (!at || top) break;
+          await unknown[below(2) ? "killed" : "late"]();
+          assert.deepEqual(await all(), states[--at], `${i}, unknown`);
+          top = 1;
+          goes = false;
+          if (open && !notes.get(open.id())) await close();
+          break;
         default: {
           const back = below(2);
+          // The page finds out by a press that changes nothing.
+          for (; top; top--) {
+            await undo();
+            assert.deepEqual(await all(), states[at], `${i}, found out`);
+          }
           for (let n = below(7); n && (back ? at : app.undone.length); n--) {
             await (back ? undo : redo)();
             at += back ? -1 : 1;
@@ -149,7 +254,7 @@ for (let seed = 1; seed <= 12; seed++)
     await close();
     const end = await all();
     const n = at;
-    for (let i = 0; i < n; i++) await undo();
+    for (let i = 0; i < n + top; i++) await undo();
     assert.deepEqual(await all(), states[0]);
     for (let i = 0; i < n; i++) await redo();
     assert.deepEqual(await all(), end, "nothing that was written is out of reach");

@@ -27,7 +27,8 @@ const boiler = "The house/Boiler service";
 const show = async (id) => {
   await page.evaluate((id) => minna.run("open", id), id);
   await page.locator("section.beside .ed").waitFor();
-  await page.waitForTimeout(400); // it has slid in
+  await page.waitForTimeout(400);
+  await page.locator("section.beside").evaluate((e) => Promise.all(e.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})))); // it has slid in
 };
 /** Begins writing at the end of a paragraph, by default the short "A: 1.5 bar". */
 const edit = async (at = "section.beside .ed p >> nth=5") => {
@@ -489,6 +490,27 @@ test("letters that wait for a sheet are let go when the person goes on to someth
   assert.equal(await page.evaluate(() => document.activeElement.value), "nf");
 });
 
+test("in a part with one note one can go on writing when a second note comes", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const id = await page.evaluate(async () => {
+    const { id } = await minna.core.create("Alone", "---\ndate: 2026-12-01\n---\n# The only xylophone\n\nWords.");
+    await minna.notes.setParts("A part", [...minna.notes.parts, { ...minna.notes.parts[0], id: "xylo", title: "Xylophones", about: "", folders: ["Alone"], form: "list" }]);
+    minna.go("part:xylo");
+    return id;
+  });
+  const note = page.locator("main .ed").first();
+  await note.waitFor();
+  assert.equal(await page.evaluate(() => minna.notes.of("xylo").length), 1);
+  await page.locator("main").getByRole("button", { name: "Edit", exact: true }).click();
+  await note.locator("p").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" one");
+  await page.evaluate(() => minna.core.create("Alone", "---\ndate: 2026-12-24\n---\n# A newer xylophone\n\nWords."));
+  await page.waitForFunction(() => minna.notes.of("xylo").length === 2);
+  await page.keyboard.type(" two");
+  await folderHas(id, " one two");
+});
+
 test("a removed note says so, and comes back with one undo", async () => {
   await show(boiler);
   const was = await inFolder();
@@ -578,7 +600,7 @@ test("20,000 words in the app: open, type and save", async () => {
 
 test("the size of text is also that of an open note, with its bar and its menu in place, and of a page to write on", async () => {
   await show(boiler);
-  const line = () => page.locator("section.beside .ed p").nth(1).evaluate((e) => e.getBoundingClientRect().height);
+  const line = () => page.locator("section.beside .ed p").nth(1).evaluate((e) => parseFloat(getComputedStyle(e).lineHeight) * e.currentCSSZoom); // however wide the note is
   const before = await line();
   await page.evaluate(() => (minna.app.arrangement = { ...minna.app.arrangement, look: { ...minna.app.arrangement.look, size: 3 } }));
   await page.waitForTimeout(200);

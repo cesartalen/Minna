@@ -504,7 +504,8 @@ fn nothing_is_lost_whatever_happens() {
     }
 }
 
-/// The page's list of steps, one for each change, against what the folder was after each of them.
+/// The page's list of steps, one for each change, against what the folder was after each of them. As on the page: each has
+/// the change that it was at first, and what was undone without the page knowing is no step once something else is written.
 #[test]
 fn undo_and_redo_go_through_the_same_texts_both_ways() {
     let folder = |core: &Core| -> BTreeSet<(String, Vec<u8>)> {
@@ -519,8 +520,10 @@ fn undo_and_redo_go_through_the_same_texts_both_ways() {
         }
         let mut core = bench.ready();
         let (mut r, mut clock) = (Rng(seed * 7919), 1_766_400_000_000);
-        let mut steps: Vec<String> = vec![];
-        let mut undone: Vec<String> = vec![];
+        let mut steps: Vec<(String, i64)> = vec![];
+        let mut undone: Vec<(String, i64)> = vec![];
+        // Where the folder is in `states`, and if the last step is undone without the page knowing.
+        let (mut at, mut unknown) = (0, false);
         let mut states = vec![folder(&core)];
         // The note that is open for writing, and the change of its last save.
         let mut open: Option<(i64, i64)> = None;
@@ -535,14 +538,16 @@ fn undo_and_redo_go_through_the_same_texts_both_ways() {
                 .collect();
             own.sort();
             let (id, note, head) = r.of(&own).cloned().unwrap_or_default();
-            let change = match r.below(12) {
+            let change = match r.below(13) {
                 0..=4 if note > 0 => {
                     let same = open.filter(|_| r.below(4) > 0);
                     let (id, note, head) = same
                         .and_then(|o| own.iter().find(|n| n.1 == o.0).cloned())
                         .unwrap_or((id, note, head));
                     let on = same.filter(|o| {
-                        o.0 == note && undone.is_empty() && steps.last() == Some(&o.1.to_string())
+                        o.0 == note
+                            && undone.is_empty()
+                            && steps.last().is_some_and(|s| s.0 == o.1.to_string())
                     });
                     let old = text(&core.state(note).unwrap().0);
                     let new = match r.below(5) {
@@ -566,27 +571,49 @@ fn undo_and_redo_go_through_the_same_texts_both_ways() {
                     core.look_now().unwrap();
                     continue;
                 }
+                // The program dies before the page has kept its steps, or an answer never comes.
+                10 if at > 0 && !unknown => {
+                    let last = steps.last().unwrap().0.clone();
+                    assert_eq!(undo(&mut core, &[last]).unwrap().refused, []);
+                    (at, unknown) = (at - 1, true);
+                    assert_eq!(folder(&core), states[at], "seed {seed}, {i}");
+                    continue;
+                }
                 _ => {
-                    let back = r.below(2) == 0;
-                    for _ in 0..r.below(6) {
-                        let (from, to) = match back {
-                            true => (&mut steps, &mut undone),
-                            false => (&mut undone, &mut steps),
+                    let back = unknown || r.below(2) == 0;
+                    let mut presses = r.below(6);
+                    while presses > 0 {
+                        let from = if back { &mut steps } else { &mut undone };
+                        let Some((one, first)) = from.pop() else {
+                            break;
                         };
-                        let Some(one) = from.pop() else { break };
                         let done = undo(&mut core, &[one]).unwrap();
                         assert_eq!(done.refused, [], "seed {seed}, {i}");
-                        to.push(done.done[0].by.clone());
-                        assert_eq!(folder(&core), states[steps.len()], "seed {seed}, {i}");
+                        let by = done.done[0].by.clone();
+                        let id: i64 = by.parse().unwrap();
+                        if undone.iter().any(|u| u.1 > id) {
+                            continue;
+                        }
+                        let to = if back { &mut undone } else { &mut steps };
+                        to.push((by, first));
+                        presses -= 1;
+                        match (std::mem::take(&mut unknown), back) {
+                            (true, _) => {}
+                            (_, true) => at -= 1,
+                            _ => at += 1,
+                        }
+                        assert_eq!(folder(&core), states[at], "seed {seed}, {i}");
                     }
                     continue;
                 }
             };
-            if steps.last() != Some(&change) {
-                assert!(!steps.contains(&change) && !undone.contains(&change));
-                steps.push(change);
+            if steps.last().is_none_or(|s| s.0 != change) {
+                assert!(!steps.iter().chain(&undone).any(|s| s.0 == change));
+                let first = change.parse().unwrap();
+                steps.push((change, first));
                 undone.clear();
-                states.truncate(steps.len());
+                (at, unknown) = (at + 1, false);
+                states.truncate(at);
                 states.push(folder(&core));
             } else {
                 *states.last_mut().unwrap() = folder(&core);

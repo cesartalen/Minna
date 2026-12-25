@@ -38,9 +38,12 @@
       const y = Math.round(clamp(b.top - top + Math.min(b.height / 2, 18), r.y + 6, r.y + r.h - 6));
       if (x - r.x < 52) return { at: [r.x, y], to: [Math.max(x - 5, r.x + 7), y] };
       if (r.x + r.w - X < 40) return { at: [r.x + r.w + 1, y], to: [Math.min(X + 5, r.x + r.w - 7), y] };
-      // From a line of time it goes along the line.
+      // From a line of time it goes straight up or down, since along the line it would look like a time.
       const axis = e!.closest(".axis")?.getBoundingClientRect();
-      if (axis) return { at: [r.x, Math.round(axis.top - top + 1)], to: [Math.round((x + X) / 2), Math.round(axis.top - top + 1)] };
+      if (axis) {
+        const [at, to] = [Math.round((x + X) / 2), Math.round(axis.top - top + 1)];
+        return { at: [at, to < r.y + r.h / 2 ? r.y : r.y + r.h + 1], to: [at, to] };
+      }
       return { at: [r.x, y] };
     };
     if (!source?.isConnected || !own.contains(source)) source = own.querySelector(`[data-note="${CSS.escape(pick.notes[0] ?? "")}"]`);
@@ -56,12 +59,13 @@
     const near = ([x, y]: Point): Point => [clamp(x - 0.5, 1, width - 1), Math.max(1, y - 0.5)];
     if (loose) {
       const a = rects[home];
-      lines = ends.map(({ r: b, at }) => {
+      lines = ends.map((e) => {
+        const b = e.r;
         const right = b.x > a.x + a.w - 30;
         const side = right || b.x + b.w < a.x + 30;
         const below = b.y > a.y;
-        const p: Point = side ? [right ? a.x + a.w : a.x, from.at[1]] : [a.x + a.w / 2, below ? a.y + a.h : a.y];
-        const q: Point = side ? [right ? b.x : b.x + b.w, at[1]] : [b.x + b.w / 2, below ? b.y : b.y + b.h];
+        const end = (r: Rect, { at, to = at }: typeof from, right: boolean, below: boolean): Point => (side ? [right ? r.x + r.w : r.x, to[1]] : [r.x + r.w / 2, below ? r.y + r.h : r.y]);
+        const [p, q] = [end(a, from, right, below), end(b, e, !right, !below)];
         const k = Math.max(30, Math.abs(q[0] - p[0]) / 2) * (right ? 1 : -1);
         return { d: side ? `M${p}C${p[0] + k} ${p[1]} ${q[0] - k} ${q[1]} ${q}` : `M${p}L${q}`, end: q };
       });
