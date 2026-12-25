@@ -530,6 +530,7 @@ test("a removed note says so, and comes back with one undo", async () => {
 
 test("what was done outside: undone and done again, one by one or all, and explained when it cannot be", async () => {
   await page.evaluate(() => minna.go("form:night"));
+  await page.locator(".night section").first().waitFor();
   assert.equal(await page.locator(".night section").count(), 3, "the note whose words moved is not told twice");
   assert.match(await page.locator(".night .intro").first().innerText(), /: (\d (removed|moved|new|changed)(, |\. ))+/);
   assert.equal(await page.locator(".night .sides").count(), 0, "one line each, until it is opened");
