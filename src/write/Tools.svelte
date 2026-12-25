@@ -188,6 +188,7 @@
   .names { width: min(340px, calc(100vw - 16px)); padding: 4px; background: var(--ink); color: var(--bg); border-radius: 8px; box-shadow: 0 6px 24px #0003; }
   .names button { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; }
   .names [aria-selected="true"] { background: color-mix(in oklab, var(--bg) 22%, transparent); }
+  .names b { font-weight: 600; }
   .names span { margin-left: 6px; font-weight: 400; opacity: .75; }
   @keyframes in { from { opacity: 0; translate: 0 4px; } }
   @media (max-width: 760px) { button, input { height: 40px; } button { padding: 0 6px; } }

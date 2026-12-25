@@ -179,9 +179,9 @@
   header + section { margin-top: 20px; }
   .head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
   h2 { flex: 1 1 200px; min-width: 0; font-size: 17px; line-height: 24px; font-weight: 650; letter-spacing: -.01em; }
-  h2 button { display: flex; align-items: baseline; gap: 8px; width: calc(100% + 24px); margin-left: -24px; padding: 5px 0; font: inherit; letter-spacing: inherit; text-align: left; overflow-wrap: anywhere; }
+  h2 button { display: flex; align-items: baseline; gap: 4px; width: calc(100% + 20px); margin-left: -20px; padding: 5px 0; font: inherit; letter-spacing: inherit; text-align: left; overflow-wrap: anywhere; }
   h2 button :global(svg) { flex: none; align-self: center; color: var(--sub); }
-  small { flex: none; margin-left: auto; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--sub); }
+  small { flex: none; padding-left: 8px; margin-left: auto; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--sub); }
   .head p { flex-basis: 100%; font-size: 15px; }
   .head p:empty { display: none; }
   .btn { height: 34px; padding: 0 14px; font-size: 14px; }
@@ -200,7 +200,5 @@
   .earlier { margin-top: 28px; }
   @container (max-width: 600px) {
     .sides { grid-template-columns: 1fr; }
-    .head h2 { flex-basis: 100%; }
-    .head .btn { order: 1; }
   }
 </style>
