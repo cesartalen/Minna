@@ -14,17 +14,26 @@
     const part = more ? undefined : notes.part(one?.part ?? "");
     return part?.folders[0] && !part.folders.includes("*") ? part : undefined;
   });
+  /** Nothing was typed since a note was kept, so undo and redo are about that one. */
+  let fresh = false;
   function keep() {
     if (!text.trim()) return;
     void jot(text.trim(), part);
     set("");
+    fresh = true;
     field.focus(); // for the next one
   }
   function set(now: string) {
     text = now;
+    fresh = false;
     remember("jot", now || null);
   }
   function onkeydown(e: KeyboardEvent) {
+    const back = fresh && (e.ctrlKey || e.metaKey) && { z: "undo", y: "redo", Z: "redo" }[e.key];
+    if (back) {
+      e.preventDefault();
+      run(back);
+    }
     if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
     e.preventDefault();
     e.key === "Enter" ? keep() : field.blur();
