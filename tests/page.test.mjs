@@ -763,10 +763,11 @@ test("two pages are never seen through each other, and a note comes in as solid 
   await rest();
   const seen = await frames(() => minna.run("open", minna.notes.of("house")[0].id), () => {
     const e = document.querySelector("section.beside");
-    return e && [+getComputedStyle(e).opacity, Math.round(e.getBoundingClientRect().left), +getComputedStyle(e.parentElement).opacity];
+    return e && [+getComputedStyle(e).opacity, Math.round(e.querySelector(".paper").getBoundingClientRect().left), +getComputedStyle(e.querySelector(".body")).opacity, e.querySelector("h1")?.innerText, Math.round(e.getBoundingClientRect().left)];
   });
   const there = seen.filter(Boolean);
-  assert.ok(there.length > 3 && there.every(([a, , b]) => a === 1 && b === 1), JSON.stringify(there));
+  assert.ok(there.length > 3 && there.every(([a, , b, name]) => a === 1 && b === 1 && name), JSON.stringify(there));
+  assert.equal(new Set(there.map((f) => f[4])).size, 1, "its panel is there from the start");
   assert.ok(there[0][1] > there.at(-1)[1], "from the side");
 });
 
@@ -852,4 +853,109 @@ test("the ring of a note opened with the keyboard is round its name", async () =
   assert.deepEqual([await ring(".grip"), await ring("h1")], ["none", "solid"]);
   await page.keyboard.press("Tab");
   assert.equal(await ring("h1"), "none");
+});
+
+test("a page that is opened for the first time only ever gets clearer", async () => {
+  for (const to of ["Italian", "Back to Lisbon"]) {
+    await page.evaluate((to) => { window.link = [...document.querySelectorAll("aside button")].find((b) => b.innerText.trim() === to); }, to);
+    const seen = await frames(() => window.link.click(), () => {
+      const b = document.querySelector("main [data-leaf] .body");
+      return b?.querySelector(".slot")?.innerText ? +getComputedStyle(b).opacity : 0;
+    }, 700);
+    assert.equal(seen.at(-1), 1);
+    assert.ok(seen.every((o, i) => !i || o >= seen[i - 1]), `${to}: ${seen.join()}`);
+  }
+});
+
+test("when a note comes or goes all sheets are set anew in the same frame, without gaps", async () => {
+  const look = () => [...document.querySelectorAll('[aria-label="The page"] > [data-leaf]')].map((e) => [e.offsetWidth, e.querySelector(".body").offsetWidth, e.getBoundingClientRect().left]).join(" ");
+  for (const act of [() => minna.run("open", "The house/Boiler service"), () => minna.run("back")]) {
+    const before = await page.evaluate(look);
+    const all = [...new Set(await frames(act, look))].filter((f) => f !== before);
+    assert.equal(all.length, 1, all.join(" | "));
+    assert.ok(all[0].split(" ").every((s) => s.split(",")[0] === s.split(",")[1]), all[0]);
+    await rest();
+  }
+});
+
+test("a note beside the page never cuts a sheet", async () => {
+  for (const [width, size] of [[1024, 1], [1280, 3], [900, 1]]) {
+    await page.setViewportSize({ width, height: 768 });
+    await page.evaluate((size) => minna.change("Size", (d) => void (d.look.size = size)), size);
+    await page.evaluate(() => minna.run("open", "The house/Boiler service"));
+    await rest();
+    const cut = await page.evaluate(() => {
+      const { left } = document.querySelector("section.beside").getBoundingClientRect();
+      return [...document.querySelectorAll('[aria-label="The page"] > [data-leaf]')].map((e) => e.getBoundingClientRect()).filter((r) => r.left < left - 1 && r.right > left + 1).length;
+    });
+    const wide = await page.evaluate(() => document.querySelector("section.beside").offsetWidth === document.querySelector(".around").offsetWidth);
+    assert.ok(wide || !cut, `${width}: ${cut}`);
+    await page.evaluate(() => minna.run("back"));
+    await rest();
+  }
+});
+
+test("a count says how to come to what is not in view, and is right when a form has hidden something", async () => {
+  await page.evaluate(() => minna.choose({ label: "x", notes: [minna.notes.of("italian").at(-1).id, ...minna.notes.of("house").slice(0, 2).map((n) => n.id)], from: "" }));
+  await rest();
+  await page.waitForTimeout(300);
+  const more = (id) => sheet(id).evaluate((e) => {
+    const b = e.querySelector(".fits .link");
+    return b && b.getBoundingClientRect().bottom <= e.querySelector("header").getBoundingClientRect().bottom ? b.innerText : "";
+  });
+  assert.equal(await more("italian"), "Show it");
+  assert.equal(await more("house"), "");
+  await sheet("house").locator("[data-lit]").last().evaluate((e) => (e.hidden = true));
+  await page.waitForTimeout(300);
+  assert.equal(await more("house"), "1 more");
+});
+
+test("the headings follow the size of text", async () => {
+  const high = () => page.evaluate(() => [...document.querySelectorAll("[data-leaf=news] header :is(h2, .tools span)")].map((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().height; }));
+  const before = await high();
+  await page.evaluate(() => minna.change("Size", (d) => void (d.look.size = 3)));
+  await rest();
+  const after = await high();
+  assert.ok(before.length > 1 && after.every((h, i) => h / before[i] > 1.1), JSON.stringify([before, after]));
+});
+
+test("on a phone there is one row above a sheet, and its choices are in the menu above, apart from those of the page", async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await rest();
+  assert.equal(await sheet("news").locator("header h2").count(), 0);
+  assert.ok((await sheet("news").locator(".paper > .body").boundingBox()).y - (await sheet("news").boundingBox()).y < 20);
+  const dots = page.getByRole("button", { name: "More for this page" });
+  await dots.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("dialog", { name: "More for this page" });
+  assert.deepEqual((await menu.getByRole("heading").allInnerTexts()).filter((t) => t !== "Colour"), ["News", "The whole page, Today"]);
+  assert.ok(await menu.evaluate((e) => e.contains(document.activeElement)));
+  await menu.getByRole("button", { name: "Show in another form" }).click();
+  await menu.getByRole("button", { name: "Show as List" }).click();
+  await rest();
+  assert.equal(await page.evaluate(() => minna.openPage().root.kids[0].kids[0].tabs[0].form), "list");
+  await page.getByRole("tab", { name: "Diary" }).click();
+  await rest();
+  await dots.click();
+  await menu.getByRole("button", { name: "Take away Diary" }).click();
+  await rest();
+  assert.ok(!(await shape()).includes("diary"));
+  // A plugin's bar has no such menu.
+  await page.evaluate(() => void minna.add("piece", { id: "bar", mount: (el) => { el.textContent = "Mine"; } }));
+  await sheet("news").locator("header h2").waitFor();
+  assert.ok(await sheet("news").getByRole("button", { name: "More for News" }).isVisible());
+});
+
+test("the thread leaves a month straight up or down, not along the year", async () => {
+  await sheet("diary").getByRole("button", { name: /^Jul/ }).first().click();
+  await page.waitForTimeout(900);
+  const d = await page.locator('[aria-label="The page"] > svg path').first().getAttribute("d");
+  const [x, y, X, Y] = d.match(/-?[\d.]+/g).map(Number);
+  assert.ok(Math.abs(x - X) <= 1 && Math.abs(y - Y) > 10, d);
+});
+
+test("lit rows that touch are one block", async () => {
+  await page.evaluate(() => minna.choose({ label: "x", notes: minna.notes.of("house").slice(0, 2).map((n) => n.id), from: "" }));
+  await rest();
+  assert.deepEqual(await sheet("house").locator(".row[data-lit]").evaluateAll((all) => all.map((e) => getComputedStyle(e).borderRadius)), ["0px", "0px"]);
 });

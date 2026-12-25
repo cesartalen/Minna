@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { flushSync, untrack } from "svelte";
   import Icon from "../Icon.svelte";
   import { drag, pull, target, type Drop, type Held } from "../page/drag.svelte.ts";
   import Empty from "../page/Empty.svelte";
@@ -204,7 +204,7 @@
   /** Too small to use: all of it is a handle, and a click comes closer. */
   const tiny = (id: string) => {
     const { w, h } = rects[id]!;
-    return !shut.has(id) && (drawn < 0.75 ? w < 170 || h < 130 : w < 110 || h < head() + 34);
+    return !shut.has(id) && (afar || w < 110 || h < head() + 34);
   };
   /** So far outside the window that it can wait. */
   const away = (id: string) => {
@@ -373,6 +373,10 @@
     if (view.zoom < 0.75) look.set(wall.zoomed(view, 0.75, [(x - view.x) * view.zoom, (y - view.y) * view.zoom]));
     look.show(at);
   }
+  function writeNear() {
+    const { x, y } = wall.spot(base, NOTE, look.window);
+    write(x, y);
+  }
   /** Nothing lies where the line is said. */
   const clear = $derived.by(() => {
     const line = { x: view.x, y: view.y + (H - 60) / view.zoom, w: 430 / view.zoom, h: 60 / view.zoom };
@@ -381,10 +385,11 @@
   /** Said until somebody has done it once, and on a wall that is nearly empty. */
   const WROTE = "wall wrote";
   const hint = $derived(!app.message && !naming && !placing && W > 700 && (all.length < 3 || !app.remembered[WROTE]) && clear);
-  /** A double click where nothing lies begins a note there. */
+  /** A double click begins a note there, or in the nearest free place when it lands on a sheet. */
   function ondblclick(e: MouseEvent) {
     const on = e.target as HTMLElement;
-    if (e.button || (on !== box && on !== layer && !on.matches(".area") && (!on.closest(".empty") || on.closest("button")))) return;
+    if (e.button || on.closest("button, a, input, [contenteditable], [data-drag], [data-side], .corner, .whole")) return;
+    if (on.closest("[data-leaf]")) return writeNear();
     const { x, y } = look.point(e);
     write(x - 20, y - 20, on.dataset.frame);
   }
@@ -395,11 +400,15 @@
   let lately = "";
 
   function place(e: MouseEvent) {
-    placing = !placing && e.detail > 0;
+    placing = !placing;
     if (!placing) app.message = null;
     else say("Pull a frame around the things that belong together.");
-    if (e.detail) return;
-    // From the keyboard: around the sheet one was in, or in the middle.
+    if (!e.detail) placeHere();
+  }
+  /** From the keyboard: around the sheet one was in, or in the middle. */
+  function placeHere() {
+    placing = false;
+    app.message = null;
     const p = base.at[lately];
     const [w, h] = [720, 460];
     const { x, y } = wall.spot(base, [w, h], look.window);
@@ -473,10 +482,7 @@
     else if (e.key === "+" || e.key === "=") look.closer(1);
     else if (e.key === "-") look.closer(-1);
     else if (e.key === "0") look.zoomTo(1);
-    else if (on === box && e.key === "Enter") {
-      const { x, y } = wall.spot(base, NOTE, look.window);
-      write(x, y);
-    }
+    else if (on === box && e.key === "Enter") writeNear();
     else if (area && (e.key === "Delete" || e.key === "Backspace")) remove(area);
     else if (on === box && (dx || dy)) look.go(look.roll(dx * 6, dy * 6));
     else return;
@@ -490,6 +496,12 @@
     else if (e.key === "Escape" && placing && !letGo) {
       placing = false;
       app.message = null;
+    }
+    else if (placing && !letGo && e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as Element).closest("input, textarea, [contenteditable]")) {
+      // The name is written before there is a frame, so there has to be one, and this letter is the first in it.
+      placeHere();
+      flushSync();
+      return e.stopImmediatePropagation();
     }
     else return;
     e.preventDefault();

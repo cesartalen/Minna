@@ -27,7 +27,8 @@ const boiler = "The house/Boiler service";
 const show = async (id) => {
   await page.evaluate((id) => minna.run("open", id), id);
   await page.locator("section.beside .ed").waitFor();
-  await page.waitForTimeout(400); // it has slid in
+  await page.waitForTimeout(400);
+  await page.locator("section.beside").evaluate((e) => Promise.all(e.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})))); // it has slid in
 };
 /** Begins writing at the end of a paragraph, by default the short "A: 1.5 bar". */
 const edit = async (at = "section.beside .ed p >> nth=5") => {
@@ -569,7 +570,7 @@ test("20,000 words in the app: open, type and save", async () => {
 
 test("the size of text is also that of an open note, with its bar and its menu in place, and of a page to write on", async () => {
   await show(boiler);
-  const line = () => page.locator("section.beside .ed p").nth(1).evaluate((e) => e.getBoundingClientRect().height);
+  const line = () => page.locator("section.beside .ed p").nth(1).evaluate((e) => parseFloat(getComputedStyle(e).lineHeight) * e.currentCSSZoom); // however wide the note is
   const before = await line();
   await page.evaluate(() => (minna.app.arrangement = { ...minna.app.arrangement, look: { ...minna.app.arrangement.look, size: 3 } }));
   await page.waitForTimeout(200);

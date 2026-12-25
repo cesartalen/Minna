@@ -10,6 +10,7 @@
   import { arrive, stands } from "./glide.ts";
   import { besideWidth, calm, focus, frame, narrow, opened, set, stage, undoing } from "./open.svelte.ts";
   import Sheet from "./Sheet.svelte";
+  import SheetMenu from "./SheetMenu.svelte";
   import { belonging, head, itself, least, nameOf, sizeOf } from "./sheets.ts";
   import Thread from "./Thread.svelte";
   import * as tree from "./tree.ts";
@@ -59,19 +60,24 @@
       const size = sizeOf(tree.shown(l), a.w, a.h);
       return a.y === b.y && a.h === b.h && size >= 0 && size === sizeOf(tree.shown(l), b.w, b.h);
     });
-  function whole(n: Node | null, beside: boolean): Laid {
+  /** `from`: where the note beside it begins. */
+  function whole(n: Node | null, beside: boolean): Laid & { from?: number } {
     const full = lay(n, W);
     if (!beside) return full;
-    // Not comfortable: the note lies over the right part of the page, which stays as it is.
-    const less = lay(n, W - besideWidth(W));
-    return comfortable(tree.leaves(n), less, full) ? less : full;
+    const from = W - besideWidth(W);
+    const less = lay(n, from);
+    if (from && comfortable(tree.leaves(n), less, full)) return { ...less, from };
+    // Not comfortable: the note lies over the right part of the page, which stays as it is. It never cuts a sheet.
+    const all = Object.values(full.at);
+    const [seam] = all.map((r) => r.x).filter((x) => x > W * 0.3 && W - x >= 300 && all.every((r) => r.x >= x || r.x + r.w <= x)).sort((a, b) => Math.abs(a - from) - Math.abs(b - from));
+    return { ...(seam || !from ? full : less), from: seam ?? from };
   }
-  const laid = $derived.by((): Laid => {
+  const laid = $derived.by((): ReturnType<typeof whole> => {
     if (narrow.current) return { at: Object.fromEntries(all.map((l, i) => [l.id, { x: i * W, y: 0, w: W, h: H }])), borders: [], w: W, h: H };
     return whole(root, !!open.beside && !open.wide);
   });
   /** What lies under the note, or behind the sheet that fills the page. Nobody sees it, so the keyboard passes it by. */
-  const cover = $derived(open.beside && !open.wide && laid.w === W ? W - besideWidth(W) : Infinity);
+  const cover = $derived(laid.from ?? Infinity);
   const under = (id: string) => !narrow.current && (filled ? filled.id !== id : laid.at[id]!.x >= cover);
   /** A sheet can also lie only partly under the note, which makes way for whoever goes on into there. */
   function onfocusin(e: FocusEvent) {
@@ -80,7 +86,9 @@
   const at = (id: string): Rect & { z?: number } =>
     landing?.id === id ? { ...landing.at, z: 1 } : filled?.id === id && !narrow.current ? { x: 0, y: box?.scrollTop ?? 0, w: W, h: H, z: 2 } : laid.at[id]!;
 
+  const near = $derived(!!open.beside);
   $effect.pre(() => {
+    void near; // the sheets have their new places at once, under the note that comes or goes
     stage.size = [W, H];
     still = true;
     const timer = setTimeout(() => (still = false), 150);
@@ -159,7 +167,7 @@
     const zero = box!.getBoundingClientRect();
     [x, y] = [x - zero.left, y - zero.top];
     // What lies over the page is not the page.
-    if (open.beside && (open.wide || x > W - besideWidth(W))) return null;
+    if (open.beside && (open.wide || x > cover)) return null;
     if (!held.root) return (last?.held === held ? last : (last = { key: "", held, drop: { says: held.what.startsWith("page:") ? "All of it is here already" : "" } })).drop;
     // A long page rolls along near its ends.
     if (laid.h > H + 4) box!.scrollTop += y < 40 ? -9 : y > H - 40 ? 9 : 0;
@@ -209,6 +217,10 @@
 
   let slide = $state(0);
   const now = $derived(all[Math.min(slide, all.length - 1)]);
+  $effect(() => {
+    if (narrow.current && now && !open.beside) stage.choices = choices;
+    return () => (stage.choices = null);
+  });
   const goTo = (i: number, smooth = true) => box?.scrollTo({ left: i * W, behavior: smooth && !calm.current ? "smooth" : "auto" });
   $effect(() => {
     const i = all.findIndex((l) => l.id === stage.flash);
@@ -216,7 +228,9 @@
   });
 </script>
 
-<Around {page}>
+{#snippet choices(close: () => void)}<SheetMenu leaf={now!} {close} />{/snippet}
+
+<Around {page} from={laid.from}>
   <div class="tidy">
     {#if narrow.current && all.length > 1}
       <div class="strip" role="tablist" aria-label="Sheets on this page" {@attach arrows}>
@@ -259,7 +273,7 @@
   @media (max-width: 760px) {
     .stage { overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; background: var(--bg); }
     .stage > :global([data-leaf]) { transition: none; }
-    .strip { display: flex; overflow: auto; scrollbar-width: none; padding: 0 calc(var(--p) - 10px); background: var(--col); border-bottom: 1px solid var(--line); }
+    .strip { zoom: var(--tz); display: flex; overflow: auto; scrollbar-width: none; padding: 0 calc(var(--p) - 10px); background: var(--col); border-bottom: 1px solid var(--line); }
     .strip button { flex: none; height: 44px; padding: 0 10px; border-radius: 0; font-size: 16px; font-weight: 550; color: var(--sub); white-space: nowrap; }
     .strip button:focus-visible { outline-offset: -2px; }
     .strip [aria-selected="true"] { font-weight: 680; color: var(--ink); box-shadow: inset 0 -3px var(--blue); }

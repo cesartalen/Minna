@@ -70,5 +70,5 @@
 
 <style>
   .here { height: 100%; display: flex; flex-direction: column; align-items: start; gap: 10px; padding: 4px var(--p) 16px; }
-  .text { flex: 1; align-self: stretch; min-height: 0; overflow-y: auto; }
+  .text { flex: 1; align-self: stretch; min-height: 0; overflow-y: auto; container-type: size; }
 </style>
