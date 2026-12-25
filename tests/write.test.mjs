@@ -480,6 +480,7 @@ test("letters that wait for a sheet are let go when the person goes on to someth
   await page.locator("section.beside .ed", { hasText: "onetwo" }).waitFor();
   await page.waitForFunction(() => document.activeElement.matches("section.beside .ed"));
   await page.evaluate(() => minna.run("back"));
+  await page.locator("section.beside").waitFor({ state: "detached" });
   await begin();
   await page.keyboard.press("Control+f");
   await page.keyboard.type("nf");

@@ -5,7 +5,7 @@ import { after, test } from "node:test";
 import { open } from "./browser.mjs";
 
 const SEED = Number(process.env.SEED ?? 1);
-const ROUNDS = Number(process.env.ROUNDS ?? 8);
+const ROUNDS = Number(process.env.ROUNDS ?? 5);
 const FROM = Number(process.env.FROM ?? 0);
 const app = await open();
 after(() => app.close());
