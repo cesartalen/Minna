@@ -424,6 +424,7 @@ pub struct Via {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Found {
     pub hits: Vec<Hit>,
+    pub total: usize,
     pub via: Option<Via>,
     pub loose: bool,
 }

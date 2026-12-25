@@ -26,6 +26,8 @@ test("finds by words, by the index and with a typing error", async () => {
   const heating = await demo.search("heating man");
   assert.deepEqual(heating.via.see, ["Lena", "Boiler"]);
   assert.ok(heating.hits.some((h) => h.note === boiler));
+  const walks = await demo.search("walk"); // both in the text: the newest first
+  assert.deepEqual([walks.total, ...walks.hits.map((h) => h.note)], [2, "Sleep and health/Exercises for my back", "Diary/2026-01-11"]);
   const typo = await demo.search("biler");
   assert.equal(typo.loose, true);
   assert.equal(typo.hits[0].note, boiler);
