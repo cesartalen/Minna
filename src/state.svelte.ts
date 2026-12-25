@@ -69,8 +69,7 @@ let ready = false;
 /** The last time failed, and that has been said. */
 let failing = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
-/** Writes what is new at once. Wait for it before another folder is opened. */
-export async function keep() {
+async function write() {
   clearTimeout(timer);
   timer = undefined;
   if (!ready) return;
@@ -89,6 +88,9 @@ export async function keep() {
   failing = fresh.some(([key]) => !(key in kept));
   if (failing) timer ??= setTimeout(keep, 5000);
 }
+let writing = Promise.resolve();
+/** Writes what is new at once, after what is on its way already. Wait for it before the window closes or another folder is opened. */
+export const keep = () => (writing = writing.then(write));
 /** What has to be done before the window closes or another folder is opened. */
 const last = new Set<() => Promise<unknown>>();
 export const atEnd = (run: () => Promise<unknown>) => void last.add(run);
@@ -140,7 +142,7 @@ export async function open(parts: Part[]) {
   const { arrangement, steps, undone } = app;
   kept = { arrangement, remembered: saved.remembered, steps, undone };
   ready = true;
-  addEventListener("pagehide", () => timer && keep());
+  addEventListener("pagehide", () => void write()); // also what waits its turn
 }
 type Saved = { arrangement: Arrangement; remembered: Record<string, Json>; steps: Step[]; undone: Step[] };
 

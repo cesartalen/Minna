@@ -198,3 +198,23 @@ test("nothing of one folder is written into the next", async () => {
     assert.deepEqual(written, []);
   });
 });
+
+test("the window closes after what is on its way, and it lands in order", async () => {
+  await keep();
+  const landed = [];
+  let wait = 60; // the first takes the longest
+  const slow = () => async (_, key, value) => {
+    const ms = (wait -= 25);
+    await new Promise((ok) => setTimeout(ok, ms));
+    if (key === "arrangement") landed.push(value.look.hue);
+  };
+  await having("setSetting", slow, async () => {
+    hue(7);
+    void keep();
+    await new Promise((ok) => setTimeout(ok));
+    hue(8);
+    void keep();
+    await state.end();
+    assert.deepEqual(landed, [7, 8]);
+  });
+});

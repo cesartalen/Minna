@@ -109,7 +109,7 @@ test("notes, others, undo, pictures, plugins and a second start", { timeout: 120
     assert.equal((await call("write", { id: "a:b", base: 0, text: "" })).error.code, "missing");
     assert.equal((await call("rename", { id: "inbox/Tea", to: "../x" })).error.code, "name");
     await call("set_setting", { owner: "app", key: "look", value: { a: 1 } });
-    assert.deepEqual(await call("settings", { owner: "app" }), { look: { a: 1 } });
+    assert.deepEqual((await call("settings", { owner: "app" })).look, { a: 1 }); // the page keeps things there too
     const entry = await call("log_append", { owner: "flashcards", data: [{ grade: 3 }] });
     assert.deepEqual(await call("log_read", { owner: "flashcards" }), entry);
 

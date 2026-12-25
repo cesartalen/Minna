@@ -279,8 +279,7 @@ test("the keyboard moves, sizes, zooms and names, and many presses are one step"
   await page.keyboard.press("Enter");
   const { areas } = await free();
   assert.deepEqual([areas[0].name, areas[0].has.includes("house")], ["Home", true]);
-  await page.waitForTimeout(60);
-  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Home");
+  await page.waitForFunction(() => document.activeElement.textContent === "Home");
   await page.keyboard.press("Delete");
   assert.equal((await free()).areas.length, 0);
 });
