@@ -439,9 +439,11 @@ impl Wanted {
 /// What a person wrote comes before news that says as much.
 fn matching(db: &Connection, words: &Words, text: &str) -> R<Vec<i64>> {
     // Both come in the order of the rows. The titles are asked for by themselves, since a second bm25 takes as long as the first.
+    // One of the words in it is enough.
+    let one = text.replace(" AND ", " OR ");
     let titled: Vec<i64> = db
         .prepare_cached("SELECT rowid FROM find WHERE find MATCH ?")?
-        .query_map([format!("title : ({text})")], |r| r.get(0))?
+        .query_map([format!("title : ({one})")], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     let mut query = db.prepare_cached(
         "SELECT rowid, -rank FROM find WHERE find MATCH ? AND rank MATCH 'bm25(10,8,1)'",
