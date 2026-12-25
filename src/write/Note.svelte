@@ -1,11 +1,10 @@
 <script module lang="ts">
   /** The notes that are shown. One sheet may be made anew, or another go on with its note, while somebody writes. */
   const views = new Set<{ id(): NoteId | undefined; editing(): boolean; hold(yes: boolean): void; page(): HTMLElement | undefined }>();
-  /** Writes in the note where the keyboard is, or in the one that was opened last. */
+  /** Writes in the note where the keyboard is, and in no other: the letter may be the beginning of a word that belongs elsewhere. */
   export function edit() {
-    const all = [...views].filter((v) => v.page()?.checkVisibility() && !v.page()!.closest("[inert]"));
     const sheet = document.activeElement?.closest("[data-leaf]");
-    (all.find((v) => sheet?.contains(v.page()!)) ?? all.at(-1))?.hold(true);
+    [...views].find((v) => sheet?.contains(v.page() ?? null) && v.page()!.checkVisibility())?.hold(true);
   }
 </script>
 

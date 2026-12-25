@@ -866,6 +866,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (isSource(b)) return;
     const rs = read(b, s.f.c);
     const before = letters(cut(rs, 0, s.f.o));
+    // As one is used to from writing the signs of a list.
+    if (typed === " " && b.type === "li" && (b.ordered ? /^\d+[.)] $/ : /^[-*+] $/).test(before)) {
+      lastTyped = 0;
+      return change(s.f.b, 1, [put(b, 0, cut(rs, before.length))], { ...s.f, o: 0 });
+    }
     const free = b.type === "p" || (on.titled && !s.f.b && b.type === "h");
     if (typed === " " && (free || (b.type === "li" && before[0] === "[")))
       for (const [begins, plan] of BEGINNINGS) {
@@ -1023,7 +1028,15 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       return;
     }
     if (!root.isContentEditable) return;
-    if (points()) saw();
+    if (!points()) {
+      // Chosen past the edge of the text, or nothing is.
+      const { anchorNode, anchorOffset, focusNode } = getSelection()!;
+      const from = anchorNode && place(anchorNode, anchorOffset);
+      const end = from && root.compareDocumentPosition(focusNode!) & 2 ? { b: 0, c: 0, o: 0 } : endOf(blocks.length - 1);
+      const [a, f] = from ? [from, end] : (seen ?? [end]);
+      select(a, f);
+    }
+    saw();
     hold(); // where it cannot write, the browser does not even tell of a key
     const s = selection();
     if (!s) return;
@@ -1084,6 +1097,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (!(e.target as Element).closest(".box")) return;
     e.preventDefault(); // the caret stays where it is
     tick(blockAt(e.target as Element));
+  });
+  // Beside a line only its break is chosen, and the next letter would join it with what comes below.
+  listen("dblclick", () => {
+    const s = getSelection()!;
+    if (!/\S/.test(String(s)) && root.contains(s.anchorNode)) s.collapse(s.anchorNode, s.anchorOffset);
   });
   // A choice that ends in a picture has its end beside it, also for what comes without a key, such as dictation.
   listen("mouseup", () => void hold());

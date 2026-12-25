@@ -7,7 +7,7 @@
   import type { Mark } from "./md.ts";
   import type { About, Editor } from "./editor.ts";
   /** What can be done with the words that are chosen, with the table the caret is in, or on an empty line. It never takes the caret away. */
-  let { ed, page }: { ed: Editor; page: HTMLElement } = $props();
+  let { ed, page, note }: { ed: Editor; page: HTMLElement; note?: string | null } = $props();
 
   let about = $state.raw<About | null>(null);
   let at = $state.raw<{ x: number; y: number; by: number } | null>(null);
@@ -72,7 +72,7 @@
   let on = $state(0);
   /** Put away by Escape, until another name is begun. */
   let shut = false;
-  const found = $derived(word === undefined ? [] : titled(word));
+  const found = $derived(word === undefined ? [] : titled(word, note));
   /** In the field only a title that begins so is chosen by itself, since what is written there may be a name for a new note. */
   function write(name: string) {
     word = name;

@@ -18,12 +18,12 @@ export function find(link: string): NoteId | undefined {
 }
 
 const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-/** Notes whose title has all these words, or parts of words. An address is no title. */
-export function titled(words: string) {
+/** Notes whose title has all these words, or parts of words, but not the one that is written in. An address is no title. */
+export function titled(words: string, not?: NoteId | null) {
   if (/^\S+[.:/]\S+$/.test(words)) return [];
   const some = fold(words).split(/\s+/).filter(Boolean);
   const at = (n: Note) => ` ${fold(n.title)}`;
-  const all = notes.all.filter((n) => some.every((w) => at(n).includes(w)));
+  const all = notes.all.filter((n) => n.id !== not && some.every((w) => at(n).includes(w)));
   const first = (n: Note) => (at(n).startsWith(` ${some.join(" ")}`) ? 0 : some.every((w) => at(n).includes(` ${w}`)) ? 1 : 2);
   return all.sort((a, b) => first(a) - first(b)).slice(0, 6);
 }

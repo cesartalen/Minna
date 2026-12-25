@@ -44,12 +44,12 @@ const folderHas = async (id, words) => {
   }
   assert.fail(`“${words}” never reached ${id}: ${await inFolder(id)}`);
 };
-const elsewhere = (id, from, to) =>
-  page.evaluate(async ([id, from, to]) => {
+const elsewhere = (id, from, to, by = "outside") =>
+  page.evaluate(async ([id, from, to, by]) => {
     const [{ head, text }] = await minna.core.read([id]);
     if (!text.includes(from)) throw Error(`no ${from}`);
-    await minna.core.write(id, head, text.replace(from, to));
-  }, [id, from, to]);
+    await minna.core.write(id, head, text.replace(from, to), by);
+  }, [id, from, to, by]);
 const shown = () => page.evaluate(() => document.querySelector("section.beside .ed").textContent);
 const say = (words) => page.getByText(words).first().waitFor();
 const steps = () => page.evaluate(() => minna.app.steps.length);
@@ -89,9 +89,14 @@ test("Edit moves nothing, what is typed is saved by itself as one step, Escape i
   assert.ok(!(await inFolder()).includes("och"));
 });
 
-test("two clicks on a word begin writing there, with a bar for what is chosen", async () => {
+test("two clicks on a word begin writing there, and two more choose it, with a bar for that", async () => {
   await show(boiler);
-  await page.locator("section.beside .ed p").first().dblclick({ position: { x: 60, y: 12 } });
+  const word = page.locator("section.beside .ed p").first();
+  await word.dblclick({ position: { x: 60, y: 12 } });
+  await page.waitForFunction(() => document.activeElement.matches("section.beside .ed"));
+  assert.equal(await page.evaluate(() => String(getSelection())), "", "the next letter takes nothing away");
+  await page.waitForTimeout(600); // or it would be four clicks
+  await word.dblclick({ position: { x: 60, y: 12 } });
   const bar = page.getByRole("toolbar", { name: "What to do with these words" });
   await bar.waitFor();
   const over = await page.evaluate(() => {
@@ -553,7 +558,7 @@ test("what was done outside: undone and done again, one by one or all, and expla
   await page.evaluate(() => minna.undo());
   await page.waitForFunction(() => document.querySelectorAll(".night .off").length === 0);
 
-  await elsewhere(boiler, "Lena at Norr", "Now Lena at Norr");
+  await elsewhere(boiler, "Lena at Norr", "Now Lena at Norr", "app");
   await page.getByRole("button", { name: "Undo the change to Boiler service" }).click();
   await say("This could not be undone.");
   assert.match(await inFolder(), /Now Lena at Norr/);
@@ -620,6 +625,7 @@ test("the size of text is also that of an open note, with its bar and its menu i
   const [x, y] = await near(".menu", ".way .tool");
   assert.ok(Math.abs(x) < 3 && y < 10, `menu ${x} ${y}`);
   await page.keyboard.press("Escape");
+  await page.locator("section.beside").getByRole("button", { name: "Edit" }).click();
   await page.locator("section.beside .ed p").first().dblclick({ position: { x: 60, y: 12 } });
   await page.locator(".tools[popover]").waitFor();
   const [, up] = await near(".tools[popover]", "");
@@ -687,6 +693,7 @@ test("the buttons for a table stand just above it, never over its words, and at 
 
 test("the chosen words become the answer to a question, and the caret waits for it", async () => {
   await show(boiler);
+  await page.locator("section.beside").getByRole("button", { name: "Edit" }).click();
   await page.locator("section.beside .ed p").first().dblclick({ position: { x: 60, y: 12 } });
   await page.getByRole("button", { name: "Question", exact: true }).click();
   await page.keyboard.type("What broke?");
@@ -930,4 +937,97 @@ test("What changed shows what the agent wrote in a new note, also when the perso
   await page.getByRole("button", { name: / new \d/ }).click();
   await say("Start with the one Lena mentioned.");
   assert.doesNotMatch(await page.locator(".night").innerText(), /mine now/);
+});
+
+test("two clicks beside a line put the caret at its end, also after the last one, and nothing is joined", async () => {
+  const text = "# Buns\n\nMakes 40.\n\nWarm the milk.\n\n- one\n- two\n\nLast line here.\n";
+  for (const writes of [false, true])
+    for (const [line, dy] of [["Buns", 0], ["Makes 40.", 0], ["Makes 40.", 26], ["one", 0], ["Last line here.", 0]]) {
+      const id = await page.evaluate(async (text) => (await minna.core.create("The house", text)).id, text);
+      await show(id);
+      if (writes) await page.locator("section.beside").getByRole("button", { name: "Edit" }).click();
+      const [x, y] = await page.locator("section.beside .ed").getByText(line, { exact: true }).last().evaluate((e) => {
+        const range = document.createRange();
+        range.selectNodeContents(e);
+        const r = range.getBoundingClientRect();
+        return [r.right, (r.top + r.bottom) / 2];
+      });
+      await page.mouse.dblclick(x + 120, y + dy);
+      await page.waitForFunction(() => document.activeElement.matches("section.beside .ed"));
+      await page.keyboard.type("XY");
+      const now = await page.evaluate(() => [...document.querySelectorAll("section.beside .ed > :not(ul), section.beside .ed li")].map((e) => e.textContent));
+      const lines = ["Buns", "Makes 40.", "Warm the milk.", "one", "two", "Last line here."];
+      const at = lines.findIndex((l, i) => now[i] === `${l}XY`); // below a line it may be the next one
+      assert.ok(dy ? at >= 0 : lines[at] === line, `${line} ${writes}: ${now.join("|")}`);
+      assert.deepEqual(now.map((t) => t.replace("XY", "")), lines);
+      await page.keyboard.press("Escape");
+    }
+});
+
+test("keys reach the text also when the choice goes past its edge", async () => {
+  await show(boiler);
+  await edit();
+  await page.evaluate(() => {
+    const [text] = [document.querySelector("section.beside .ed").lastElementChild.firstChild];
+    const out = [...document.querySelectorAll("section.beside button")].at(-1);
+    getSelection().setBaseAndExtent(text, 4, out, 0);
+  });
+  await page.keyboard.type("XY");
+  await folderHas(boiler, "\nLenaXY\n");
+});
+
+test("E writes only in the sheet where the keyboard is", async () => {
+  await page.evaluate(() => minna.go("part:house"));
+  await page.waitForTimeout(500);
+  await page.evaluate(() => minna.changePage("", (p) => (p.root = { t: "row", size: [0.5, 0.5], kids: [{ t: "leaf", id: "a", on: 0, tabs: [{ id: "a1", form: "note", note: "The house/Boiler service" }] }, { t: "leaf", id: "b", on: 0, tabs: [{ id: "b1", part: "news" }] }] })));
+  await page.locator('[data-leaf="a"] .ed').waitFor();
+  for (const place of ['[data-drag="part:house"]', '[data-leaf="b"] [data-drag]']) {
+    await page.locator(place).first().focus();
+    await page.keyboard.type("eel");
+    assert.equal(await page.locator(".ed[contenteditable]").count(), 0, place);
+  }
+  // One that was just opened has the keyboard, from a click too.
+  await page.locator('[data-leaf="a"]').getByRole("button", { name: /Paint colours/ }).first().click();
+  await page.locator("section.beside .ed").waitFor();
+  await page.waitForTimeout(400);
+  await page.keyboard.press("e");
+  await page.waitForFunction(() => document.activeElement.matches("section.beside .ed"));
+});
+
+test("writing that was undone is found in What changed, also when Redo has forgotten it", async () => {
+  const at = async (id) => { await show(id); await edit("section.beside .ed p >> nth=0"); };
+  await at(boiler);
+  await page.keyboard.type(" Heron words.");
+  await folderHas(boiler, "Heron words.");
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Escape");
+  await page.evaluate(() => minna.undo());
+  const id = await page.evaluate(async () => { const { id } = await minna.notes.create("# A long thought\n\nAll of what I meant to say."); await minna.undo(); return id; });
+  assert.equal(await inFolder(id), null);
+  await page.evaluate(() => minna.notes.create("# Another"));
+  assert.equal(await page.evaluate(() => minna.app.undone.length), 0, "nothing to redo");
+  await page.evaluate(() => minna.go("form:night"));
+  await page.getByRole("heading", { name: "What you undid" }).waitFor();
+  await say("All of what I meant to say.");
+  await page.waitForFunction(() => [...document.querySelectorAll(".night ins")].some((e) => e.textContent.includes("Heron words.")));
+  await page.getByRole("button", { name: "Bring back what you wrote in A long thought" }).click();
+  await folderHas(id, "All of what I meant to say.");
+  await page.getByRole("button", { name: "Bring back what you wrote in Boiler service" }).click();
+  await folderHas(boiler, "Heron words.");
+  await page.getByRole("heading", { name: "What you undid" }).waitFor({ state: "detached" });
+});
+
+test("the signs of a list, typed in one, are not words, and a note is not proposed to itself", async () => {
+  await line();
+  await page.keyboard.type("- one");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("- two");
+  await folderHas(boiler, "- one\n- two\n");
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Enter");
+  await page.keyboard.type("1. first");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("2. second");
+  await folderHas(boiler, "1. first\n2. second\n");
+  await page.keyboard.type(" [[boiler");
+  await page.waitForTimeout(200);
+  assert.equal(await page.getByRole("option", { name: /^Boiler service/ }).count(), 0);
 });

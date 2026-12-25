@@ -254,8 +254,10 @@
     if (editing && !was && ed && page) {
       const s = getSelection();
       if (w?.caret) resume(ed);
-      else if (s?.rangeCount && page.contains(s.anchorNode)) page.focus({ preventScroll: true });
-      else if (page.getBoundingClientRect().height < innerHeight) ed.focus();
+      else if (s?.rangeCount && page.contains(s.anchorNode)) {
+        s.collapseToEnd(); // the next letter takes nothing away
+        page.focus({ preventScroll: true });
+      } else if (page.getBoundingClientRect().height < innerHeight) ed.focus();
       else page.focus({ preventScroll: true });
     } else if (was && !editing) void w?.done();
     was = editing;
@@ -333,7 +335,7 @@
 
 {#if w && w.text !== undefined}
   {#if flow}{@render body(w)}{:else}<div class="alone">{@render body(w)}</div>{/if}
-  {#if ed && page && editing}<Tools {ed} {page} />{/if}
+  {#if ed && page && editing}<Tools {ed} {page} note={w?.id} />{/if}
 {/if}
 
 <style>
