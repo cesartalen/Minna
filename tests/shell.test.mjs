@@ -65,7 +65,7 @@ test("finding: why it matches, the page answers, nothing typed is lost", async (
   await page.locator("#found .row", { hasText: "Boiler service" }).first().waitFor();
   assert.ok((await page.locator("#found mark").allInnerTexts()).every((t) => /^boiler/i.test(t)));
   assert.ok((await page.locator("#found mark").count()) > 2);
-  assert.ok((await page.locator("main [data-lit]").count()) > 1);
+  await until(() => document.querySelectorAll("main [data-lit]").length > 1);
   await page.waitForTimeout(500);
   await page.reload();
   await page.locator("main").waitFor();

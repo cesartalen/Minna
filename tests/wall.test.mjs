@@ -28,7 +28,15 @@ const layout = (id) => page.evaluate((id) => minna.changePage(`Making it ${id}`,
 const sheet = (id) => page.locator(`[data-leaf="${id}"]`);
 const grip = (id) => page.locator(`[data-drag="leaf:${id}"]`);
 const tool = (name) => page.getByRole("toolbar", { name: "The wall" }).getByRole("button", { name });
-const rest = () => page.waitForTimeout(450);
+/** Until the sheets stand still, however slow the computer is. */
+const rest = async () => {
+  await page.waitForTimeout(450);
+  const where = () => page.evaluate(() => JSON.stringify([...document.querySelectorAll("[data-leaf]")].map((e) => e.getBoundingClientRect())));
+  for (let last, now = await where(), i = 0; last !== now && i < 50; i++) {
+    await page.waitForTimeout(50);
+    [last, now] = [now, await where()];
+  }
+};
 const free = () => page.evaluate(() => minna.openPage().data.free);
 const says = () => page.evaluate(() => minna.app.steps.map((s) => s.say));
 const undo = async () => { await page.evaluate(() => minna.undo()); await rest(); };
