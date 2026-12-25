@@ -49,7 +49,9 @@
   let { note, draft, editing = true, flow = false, under, onleave, onmoved }: Props = $props();
 
   const id = $derived(note && (notes.get(note)?.id ?? note));
-  const w = $derived(draft ?? (id ? untrack(() => writing(id)) : undefined));
+  let last: Writing | undefined;
+  /** Removed by others and just being written there again, it is still the same one, although the folder tells of the new note first. */
+  const w = $derived(draft ?? (id ? untrack(() => (last = editing && last?.id === null && !last.gone ? last : writing(id))) : undefined));
 
   let ed = $state.raw<Editor>();
   let page = $state.raw<HTMLElement>();

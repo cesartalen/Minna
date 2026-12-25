@@ -83,7 +83,7 @@ async function round(seed) {
         async mine() {
           const all = minna.notes.all;
           const texts = await minna.core.read(all.map((n) => n.id));
-          return all.find((_, i) => texts[i]?.text.includes("start"))?.id;
+          return all.find((_, i) => texts[i]?.text.includes("one writes start"))?.id;
         },
         async others(from, to) {
           const id = await mine();
@@ -94,7 +94,7 @@ async function round(seed) {
       });
       addEventListener("keydown", (e) => e.key.length === 1 && !e.ctrlKey && e.defaultPrevented && commands.push(`"${e.key}" at ${e.target.className || e.target.tagName}`));
       // Which text it is, whatever is drawn anew.
-      new MutationObserver(() => { for (const e of document.querySelectorAll(".ed")) e.classList.toggle("hand", e.textContent.includes("start") && e.isContentEditable); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["contenteditable"] });
+      new MutationObserver(() => { for (const e of document.querySelectorAll(".ed")) e.classList.toggle("hand", e.textContent.includes("one writes start") && e.isContentEditable); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["contenteditable"] });
     }, NOTE);
     await page.evaluate(`(${PLACES[where]})(${JSON.stringify(NOTE)})`);
     await page.waitForTimeout(700);
@@ -137,10 +137,10 @@ async function round(seed) {
       const why = `round ${seed}\n${log.join("\n")}\nfocus on ${now.on}\n${now.page}\n${now.texts.filter((t) => /start/.test(t)).join("\n") || now.texts.join("\n---\n").slice(0, 900)}`;
       assert.deepEqual(errors, [], why);
       assert.deepEqual(now.commands, [], `commands ${now.commands}: ${why}`);
-      assert.ok(now.texts.some((t) => words.every((w) => t.includes(w))), `lost ${words.filter((w) => !now.texts.some((t) => t.includes("start") && t.includes(w)))}: ${why}`);
+      assert.ok(now.texts.some((t) => words.every((w) => t.includes(w))), `lost ${words.filter((w) => !now.texts.some((t) => t.includes("one writes start") && t.includes(w)))}: ${why}`);
     }
     await page.waitForTimeout(1500);
-    const kept = await page.evaluate(async () => (await minna.core.read(minna.notes.all.map((n) => n.id))).filter((t) => t.text.includes("start")).map((t) => `${t.id}\n${t.text}`).join("\n=====\n"));
+    const kept = await page.evaluate(async (begun) => (await minna.core.read(minna.notes.all.map((n) => n.id))).filter((t) => t.text.includes("one writes start") && !(begun && t.id.startsWith("The house"))).map((t) => `${t.id}\n${t.text}`).join("\n=====\n"), where === "begun");
     assert.equal(kept.split("\n=====\n").length, 1, `copies: round ${seed}\n${log.join("\n")}\n${kept}`);
     for (const w of words) assert.ok(kept.includes(w), `${w} is not in the folder: round ${seed}\n${log.join("\n")}\n${kept}`);
   } finally {
