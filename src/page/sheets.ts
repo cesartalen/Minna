@@ -1,12 +1,18 @@
 import { notes } from "../notes.svelte.ts";
 import { get } from "../registry.svelte.ts";
-import { app } from "../state.svelte.ts";
+import { app, openPage } from "../state.svelte.ts";
 import type { Entries, Page, Pick, Sheet } from "../types.ts";
 import { leaves, shown, type Least } from "./tree.ts";
 
 type Form = Entries["form"];
 const formNamed = (id?: string) => (id ? get("form", id) : undefined);
 export const partOf = (sheet: Sheet) => (sheet.part ? notes.part(sheet.part) : undefined);
+/** The part that a new note belongs in: the page's, if there is just one and it has a folder. */
+export function openPart() {
+  const [one, more] = leaves(openPage().root).flatMap((l) => l.tabs);
+  const part = one && !more ? partOf(one) : undefined;
+  return part?.folders[0] && !part.folders.includes("*") ? part : undefined;
+}
 
 /** Whether a form has enough of a part to be worth showing. */
 export const fits = (form: Form, part: string) => form.fits?.(notes.of(part)) ?? true;
