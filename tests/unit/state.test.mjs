@@ -170,3 +170,10 @@ test("the notes of a part are those its folders hold, also a new one", async () 
   assert.ok(notes.of("house").some((n) => n.id === id));
   await undo();
 });
+
+test("two notes that lead to each other are neighbours once, also when one was renamed", async () => {
+  const [one, two] = notes.all.flatMap((a) => notes.all.filter((b) => a.near.includes(b.id) && b.near.includes(a.id)).map((b) => [a, b]))[0];
+  await core.rename(two.id, `${two.id} again`);
+  await settled();
+  assert.equal(notes.links(one.id).filter((n) => n.title === two.title).length, 1);
+});

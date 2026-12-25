@@ -138,7 +138,8 @@ class Notes {
   /** The notes it leads to, and those that lead to it. */
   links = (id: NoteId): Note[] => {
     const note = this.get(id);
-    return note ? [...new Set([...note.near, ...(this.#into.get(note.id) ?? [])])].flatMap((x) => this.get(x) ?? []) : [];
+    // Two of them may be one note, by its name now and by the one it had.
+    return note ? [...new Set([...note.near, ...(this.#into.get(note.id) ?? [])].flatMap((x) => this.get(x) ?? []))] : [];
   };
 
   /**
