@@ -169,13 +169,17 @@ test("fifty rounds of starting and stopping leak nothing", async () => {
         await frame();
       }
     }, times);
+  /** When it stands still: what has just gone is still counted for a moment. */
   const read = async () => {
-    for (let i = 0; i < 4; i++) {
+    let now = "", last;
+    for (let i = 0; i < 40 && now !== last; i++) {
+      last = now;
+      await page.waitForTimeout(200);
       await cdp.send("HeapProfiler.collectGarbage");
-      await page.waitForTimeout(40);
+      const { nodes, jsEventListeners } = await cdp.send("Memory.getDOMCounters");
+      now = JSON.stringify({ nodes, jsEventListeners });
     }
-    const { nodes, jsEventListeners } = await cdp.send("Memory.getDOMCounters");
-    return { nodes, jsEventListeners };
+    return JSON.parse(now);
   };
   await round(5);
   const before = await read();
