@@ -736,7 +736,6 @@ test("after [[ and behind Link the notes it may be are shown, for the arrow keys
   await page.keyboard.type("colours paint");
   await list.getByRole("option", { name: "Paint colours" }).click();
   await folderHas(boiler, "[[Paint colours|gasket]]");
-  for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowLeft");
   await page.getByRole("button", { name: "Link to a page or a note" }).click();
   await page.keyboard.type("minna.se");
   assert.equal(await list.count(), 0, "an address is no title");
