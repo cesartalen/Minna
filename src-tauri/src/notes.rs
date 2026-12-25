@@ -156,7 +156,7 @@ impl Core {
             return Err(fail(Code::Folder, "the folder is away"));
         }
         // Somebody removed `.minna`, but the notes are there.
-        fs::create_dir_all(self.root.join(".minna").join("tmp"))?;
+        store::own_folder(&self.root)?;
         store::give_id(&self.root, &self.folder_id, None)
     }
 

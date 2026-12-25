@@ -270,7 +270,7 @@ export function inTurn<T>(run: () => Promise<T>): Promise<T> {
 }
 let hops: Promise<void> = Promise.resolve();
 /** What was just typed is a step first. */
-const travel = (from: "steps" | "undone", to: "steps" | "undone") => (hops = hops.then(settled).then(() => inTurn(() => hop(from, to))));
+const travel = (from: "steps" | "undone", to: "steps" | "undone") => (hops = hops.then(settled).then(() => inTurn(() => hop(from, to))).catch(trouble));
 export const undo = () => travel("steps", "undone");
 export const redo = () => travel("undone", "steps");
 

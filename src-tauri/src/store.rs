@@ -277,8 +277,8 @@ fn open_now(data: &Path, path: &Path) -> R<Core> {
     if !root.is_dir() {
         return Err(fail(Code::Folder, "not a folder"));
     }
-    let tmp = names::inside(&root, ".minna/tmp/x")?;
-    fs::create_dir_all(tmp.parent().unwrap_or(&root)).map_err(away)?;
+    names::inside(&root, ".minna/tmp/x")?;
+    own_folder(&root).map_err(away)?;
     let Choice {
         id,
         seen,
@@ -343,6 +343,15 @@ fn open_now(data: &Path, path: &Path) -> R<Core> {
     core.told_names = core.names.clone();
     core.parts = core.parts_now()?;
     Ok(core)
+}
+
+/// Makes `.minna` and `tmp` in it, but never the notes folder: that would stand in the way of the real one, which has just gone.
+pub fn own_folder(root: &Path) -> std::io::Result<()> {
+    let own = root.join(".minna");
+    for dir in [own.join("tmp"), own].iter().rev() {
+        fs::create_dir(dir).or_else(|e| if dir.is_dir() { Ok(()) } else { Err(e) })?;
+    }
+    Ok(())
 }
 
 pub fn is_id(text: &str) -> bool {
@@ -617,6 +626,17 @@ mod tests {
             give_id(&root, &choice.id, choice.seen.as_ref()).unwrap();
             assert_eq!(read_id(&root).unwrap(), Some(choice.id));
         }
+    }
+
+    #[test]
+    fn a_folder_that_has_gone_is_not_made_again() {
+        let bench = Bench::new("not-again");
+        let gone = bench.base.join("gone");
+        assert!(own_folder(&gone).is_err());
+        assert!(!gone.exists());
+        own_folder(&bench.root()).unwrap();
+        own_folder(&bench.root()).unwrap();
+        assert!(bench.root().join(".minna").join("tmp").is_dir());
     }
 
     #[test]
