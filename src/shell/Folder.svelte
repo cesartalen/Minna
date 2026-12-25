@@ -2,11 +2,12 @@
   import Icon from "../Icon.svelte";
   import { core, type Look } from "../core.ts";
   import { notes } from "../notes.svelte.ts";
+  import { run } from "../registry.svelte.ts";
   import { app, leaving, say, trouble } from "../state.svelte.ts";
   import Name from "./Name.svelte";
   import { count } from "./wishes.ts";
 
-  /** Choosing the notes folder: the `whole` window at the first start and when the folder could not be opened, a few lines in Settings. */
+  /** Choosing the notes folder: the `whole` window at the first start and when the folder could not be opened, the first page while the folder is empty, a few lines in Settings. */
   let { whole = false }: { whole?: boolean } = $props();
   let look = $state.raw<Look | null>(null);
   /** The folder that was to be made was there. */
@@ -68,7 +69,10 @@
   <div class="row2">
     {#if look && !look.refused}<button class="btn" disabled={opening} onclick={() => use(look!.path)}>{opening ? "Opening…" : "Use this folder"}</button>
     {:else if !whole}<button class="btn alt" onclick={() => core.showFolder("notes").catch(trouble)}>Open the folder</button>
-    {:else if !app.halted}<button class="btn" disabled={opening} onclick={make}>Make a folder for me</button>{/if}
+    {:else if !app.halted}
+      {#if notes.folder}<button class="btn" onclick={() => run("write")}>Write the first note</button>
+      {:else}<button class="btn" disabled={opening} onclick={make}>Make a folder for me</button>{/if}
+    {/if}
     <button class="btn alt" disabled={opening} onclick={pick}>{look ? "Choose another" : first}</button>
   </div>
 {/snippet}
@@ -86,6 +90,12 @@
     <p>Nothing has been changed.</p>
     <div class="row2"><button class="btn" onclick={() => location.reload()}>Try again</button></div>
     {@render choice("Use another folder")}
+  </section>
+{:else if notes.folder}
+  <section>
+    <h1>What is on your mind?</h1>
+    <p>A thought, a recipe or a word to learn. One line is enough.</p>
+    {@render choice("Use a folder I have")}
   </section>
 {:else}
   <section>
@@ -112,6 +122,7 @@
   .row2 { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
   section .found { margin-top: 26px; }
   section .row2 { margin-top: 26px; }
+  section .btn { height: 48px; font-size: 17px; }
   ul { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 8px; color: var(--sub); }
   li { display: flex; align-items: center; gap: 12px; }
 </style>

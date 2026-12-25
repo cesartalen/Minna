@@ -554,8 +554,9 @@ pub fn related(app: Now, text: String, count: usize, except: Option<String>) -> 
 }
 
 #[tauri::command(async)]
-pub fn write(app: Now, id: String, base: i64, text: String) -> R<Saved> {
-    app.typed(Some(&id), &text, |c| c.write(&id, base, &text))
+pub fn write(app: Now, id: String, base: i64, text: String, on: Option<String>) -> R<Saved> {
+    let on = on.and_then(|c| c.parse().ok());
+    app.typed(Some(&id), &text, |c| c.write_on(&id, base, &text, on))
 }
 
 #[tauri::command(async)]

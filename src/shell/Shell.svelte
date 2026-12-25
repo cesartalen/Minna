@@ -60,7 +60,8 @@
       <Slot kind="piece" id="bar" />
       <Notice />
       <div class="place" tabindex="-1" bind:this={stage} {onfocusin}>
-        <Slot kind="layout" id={[shell.phone ? "tidy" : page.layout, "tidy"]} props={{ page }} />
+        {#if !notes.all.length && notes.status.phase === "ready" && !page.id.includes(":")}<Folder whole />
+        {:else}<Slot kind="layout" id={[shell.phone ? "tidy" : page.layout, "tidy"]} props={{ page }} />{/if}
       </div>
       {#if shell.phone}<Phone />{/if}
     </main>

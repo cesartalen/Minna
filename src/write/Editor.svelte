@@ -214,7 +214,7 @@
       if (s?.rangeCount && page.contains(s.anchorNode)) page.focus({ preventScroll: true });
       else if (page.getBoundingClientRect().height < innerHeight) ed.focusEnd();
       else page.focus({ preventScroll: true });
-    }
+    } else if (was && !editing) void w?.done();
     was = editing;
   });
 

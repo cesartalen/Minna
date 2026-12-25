@@ -105,7 +105,7 @@
 {:else if size === "poster"}
   <Poster {sheet} {w} {h} text={top.title} press />
 {:else if size === "brief"}
-  <Brief {sheet} {w} {h} of={[rest, top, body]} ready={text !== undefined} poster={top.title} press below={top.picture ? drawing : undefined}>
+  <Brief {sheet} {w} {h} of={[...rest.slice(0, 7), top, body]} ready={text !== undefined} poster={top.title} press below={top.picture ? drawing : undefined}>
     <div class="np brief">
       <div>
         <h2 dir="auto">{@render title(top, 52)}</h2>

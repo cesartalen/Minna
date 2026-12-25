@@ -430,8 +430,7 @@ fn one_sitting_is_one_change() {
     let mut changes = BTreeSet::new();
     for i in 0..5 {
         later(&mut core, 60_000);
-        let h = head(&core, "a");
-        let saved = core.write("a", h, &format!("one {i}")).unwrap();
+        let saved = core.set("a", &format!("one {i}"));
         changes.insert(saved.change.unwrap());
     }
     assert_eq!(changes.len(), 1);

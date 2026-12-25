@@ -60,6 +60,11 @@ impl Core {
     }
 
     pub fn write(&mut self, id: &str, base: i64, text: &str) -> R<Saved> {
+        self.write_on(id, base, text, None)
+    }
+
+    /// `on`: the change this may go on with, when it is the note's last.
+    pub fn write_on(&mut self, id: &str, base: i64, text: &str, on: Option<i64>) -> R<Saved> {
         fits(text.len()).map_err(|e| e.about(id))?;
         let path = names::path(id);
         let row = match self.known(id) {
@@ -86,15 +91,18 @@ impl Core {
         };
         let (now, head) = self.state(row.id)?;
         let (old, how) = encoding::decode(&now.content).unwrap_or((String::new(), Encoding::Utf8));
+        // The page's own text, which was on its way when it was told to try again. It has not heard of that change.
+        let own = base != head && self.page.is_own(row.id, base, head);
+        let (base, on) = match own {
+            true => (head, Some(self.change_of(head)?)),
+            false => (base, on),
+        };
         if old == text && row.head > 0 {
             self.within(|c| c.saved(&row.path, 0, &now.content))?;
-            return self.done(row.id, head, head);
+            return self.done(row.id, head, if own { 0 } else { head });
         }
         let content = encoding::encode(text, how);
         fits(content.len()).map_err(|e| e.about(id))?;
-        // The page's own text, which was on its way when it was told to try again.
-        let own = self.page.is_own(row.id, base, head);
-        let base = if own { head } else { base };
         if head != base || row.head == 0 {
             self.hold(&row.path, Some(&now.content), &content, true)?;
             return self.conflict(id, &row.path);
@@ -103,8 +111,10 @@ impl Core {
             content,
             ..now.clone()
         };
-        let put = Put::new(Some(row.id), base, &to, Author::User);
-        let result = self.put(put);
+        let result = self.put(Put {
+            on,
+            ..Put::new(Some(row.id), base, &to, Author::User)
+        });
         if result.as_ref().is_err_and(CoreError::is_away) {
             // The page has the text too, but it may not be there when the drive is.
             self.hold(&row.path, Some(&now.content), &to.content, false)?;
@@ -382,6 +392,7 @@ impl Core {
             author: Author::User,
             part_of: Some(change),
             undoes: None,
+            on: None,
         };
         let saved = self.put(put)?;
         Ok(Some(matches!(saved, Outcome::Done(_))))

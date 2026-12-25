@@ -2,7 +2,7 @@ import { core, type CoreError, type ErrorCode, type NoteId } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { run } from "../registry.svelte.ts";
 import { app, atEnd, remember, say, uid } from "../state.svelte.ts";
-import type { Json } from "../types.ts";
+import type { Json, Part } from "../types.ts";
 import type { Editor } from "./editor.ts";
 import { parse, source, type Block } from "./md.ts";
 import { merge, pairs, type Clash } from "./versions.ts";
@@ -47,6 +47,10 @@ export class Writing {
   /** The text both sides had last, and its head in the core. */
   #base = "";
   #head = 0;
+  /** The change of this sitting. What is written next may go on with it. */
+  #change = "";
+  /** Something was done while reading, such as a tick in a box: a step of its own. */
+  #apart = false;
   #folder: string;
   #key: string;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -89,14 +93,21 @@ export class Writing {
   async leave(field: Field) {
     if (field.arriving()) await this.rest();
     this.fields.delete(field);
-    await this.save();
+    await this.done();
     if (!this.fields.size && !this.dirty && this.id && open.get(this.id) === this) open.delete(this.id);
+  }
+
+  /** The person has stopped writing here, so what comes next is another step. */
+  async done() {
+    await this.save();
+    this.#change = "";
   }
 
   /** Something was typed in `from`. */
   typed(from: Field) {
     const text = from.text();
     if (text !== this.text) {
+      this.#apart ||= !from.editing();
       this.#show(text, from);
       this.#keep();
       this.#soon();
@@ -173,11 +184,14 @@ export class Writing {
     // It may have been renamed while it was on its way.
     const missing = () => (this.id === id ? this.#removed() : true);
     try {
-      const saved = id ? await notes.save(id, text, this.#head) : await notes.create(text, this.#folder);
+      const apart = this.#apart;
+      const saved = id ? await notes.save(id, text, this.#head, apart ? "" : this.#change) : await notes.create(text, this.#folder);
       this.trouble = "";
       this.#tries = 0;
       if (saved.ok) {
         [this.#base, this.#head] = [text, saved.head];
+        this.#change = apart ? "" : saved.change || this.#change;
+        if (this.text === text) this.#apart = false;
         if (fresh) this.#named(saved.id);
       } else if (saved.text === null) return missing();
       else again = this.#take(saved.text, saved.head);
@@ -339,23 +353,25 @@ class Drafts {
   }
 }
 export const drafts = new Drafts();
-export const kept = (w: Writing) =>
+/** `part`: the page's own part, where the note already shows. */
+export const kept = (w: Writing, part?: Part) =>
   !w.id
     ? say("Kept on this device, and saved to your folder as soon as it can be.")
     : say(
-        w.folder === "inbox" ? "Kept in your inbox." : `Kept in ${w.folder}.`,
-        ...(app.page.startsWith("form:") ? [] : [{ title: "Put it here", run: () => run("put", `note:${w.id}`) }]),
+        w.folder === "inbox" ? "Kept in your inbox." : `Kept in ${part?.title ?? w.folder}.`,
+        ...(part ? [{ title: "Undo", run: () => run("undo") }] : app.page.startsWith("form:") ? [] : [{ title: "Put it here", run: () => run("put", `note:${w.id}`) }]),
         { title: "Open", run: () => run("open", w.id) },
       );
 /** One thought, kept as it is. */
-export async function jot(text: string) {
-  const w = new Writing(null, { text: "" });
+export async function jot(text: string, part?: Part) {
+  const w = new Writing(null, { text: "", folder: part?.folders[0] });
   await w.put(text);
-  kept(w);
+  await w.done();
+  kept(w, part);
 }
 /** A note that was begun and then emptied again is no note. */
 async function tidy(w: Writing) {
-  await w.save();
+  await w.done();
   if (!w.id || w.trouble || !isBlank(w.text ?? "x") || [...w.fields].some((f) => f.arriving())) return;
   await notes.remove(w.id);
   w.gone = true;

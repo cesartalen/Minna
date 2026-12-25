@@ -20,7 +20,7 @@
   async function done(back = true) {
     if (ending) return;
     ending = true;
-    await draft?.save();
+    await draft?.done();
     const leaf = leaves(openPage().root).find((l) => l.tabs.some((s) => s.id === id));
     // What could not be saved yet stays here, and is tried again.
     if (!leaf || (draft && !draft.id && draft.dirty)) return void (ending = false);
