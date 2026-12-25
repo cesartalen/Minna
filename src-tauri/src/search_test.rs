@@ -398,6 +398,33 @@ fn sentences_find_what_their_word_finds() {
     );
 }
 
+/// Nearly the same days, of different length and read in no order.
+#[test]
+fn the_newest_comes_first_among_those_as_good() {
+    let bench = Bench::new("newest");
+    for i in 0..60 {
+        let day = i * 7 % 60; // 0 to 59, mixed
+        let date = format!("2026-{:02}-{:02}", day / 28 + 1, day % 28 + 1);
+        let more = "word ".repeat(20 + i % 3);
+        bench.write(
+            &format!("Days/N{i:02}.md"),
+            format!("---\ndate: {date}\n---\n# A walk\n\nSaw the heron. {more}\n"),
+        );
+    }
+    bench.write(
+        "Heron.md",
+        "---\ndate: 2020-01-01\n---\n# Heron\n\nA grey bird.\n",
+    );
+    let core = bench.ready();
+    let found = search(&core.db, &mut Words::default(), "heron").unwrap();
+    assert_eq!((found.hits.len(), found.total), (50, 61));
+    // The best is still first, however old it is.
+    assert_eq!(found.hits[0].note, "Heron");
+    let day = |id: &str| id[6..].parse::<usize>().unwrap() * 7 % 60;
+    let days: Vec<usize> = ids(&found)[1..].iter().map(|id| day(id)).collect();
+    assert_eq!(days, (11..60).rev().collect::<Vec<_>>());
+}
+
 #[test]
 fn a_note_comes_before_news_that_says_as_much() {
     let bench = Bench::new("weigh");
@@ -756,7 +783,7 @@ fn five_thousand_notes_within_the_budget() {
             }
             n += 1;
             let found = time(&q, &mut words, &mut v);
-            let holds: HashSet<i64> = rows_of(&db, &format!("\"{word}\""), -1)
+            let holds: HashSet<i64> = rows_of(&db, &format!("\"{word}\""))
                 .unwrap()
                 .into_iter()
                 .collect();

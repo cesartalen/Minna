@@ -240,7 +240,7 @@ function snippet(text: string, want: string[], loose: boolean) {
 
 function search(query: string, loose = false): Found {
   const want = wanted(query);
-  if (!want.length) return { hits: [], via: null, loose: false };
+  if (!want.length) return { hits: [], total: 0, via: null, loose: false };
   const when = time(query);
   const dated = (n: Note) => !!when?.(n.date);
   const own = (n: Note) => n.kind === "day" || "date" in n.meta || /^\d{4}-/.test(n.id.split("/").pop()!);
@@ -270,7 +270,7 @@ function search(query: string, loose = false): Found {
       for (const n of some) add(n.id, Math.log(world.notes.length / some.length) * (words(n.title).some((w) => like(w, x, false)) ? 3 : 1));
     }
   const show = via ? via.see.flatMap(words) : want;
-  const hits = [...score].sort((a, b) => b[1] - a[1]).slice(0, 50).map(([note]) => {
+  const hits = [...score].sort((a, b) => b[1] - a[1] || noteOf(b[0])!.date.localeCompare(noteOf(a[0])!.date)).slice(0, 50).map(([note]) => {
     const phrase = world.questions.find((q) => q.note === note && q.kind === "pair" && all(`${q.front} ${q.back}`));
     const at = { note, question: phrase?.id ?? null, at: phrase?.at ?? null };
     const found = snippet(phrase ? `${phrase.front} ${phrase.back}` : body(world.texts[note]!), show, loose);
@@ -280,7 +280,7 @@ function search(query: string, loose = false): Found {
     const why = dated(n) ? said(n.date) : !found.marks.length && !all(n.title) ? indexed : "";
     return { ...at, ...(why ? snippet(`${why}: ${found.text}`, show, loose) : found) };
   });
-  return { hits, via, loose };
+  return { hits, total: loose ? hits.length : score.size, via, loose };
 }
 
 function gather(about: string) {

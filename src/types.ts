@@ -37,7 +37,7 @@ export interface Arrangement {
   column: boolean;
 }
 /** What is chosen, and the notes that belong to it. `from` is the sheet it was chosen in. */
-export interface Pick { label: string; notes: NoteId[]; word?: string; from?: string; only?: boolean }
+export interface Pick { label: string; notes: NoteId[]; /** If there are more than those. */ total?: number; word?: string; from?: string; only?: boolean }
 /** At most two buttons. */
 export interface Message { text: string; actions: { title: string; run(): void }[] }
 

@@ -43,6 +43,8 @@ export const date = (day: Day, options: Intl.DateTimeFormatOptions = { day: "num
   if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat("en-GB", options));
   return formats.get(key)!.format(new Date(`${day}T12:00`)); // noon, so that no time zone moves the day
 };
+/** "22 December", with the year if that is another than this one. */
+export const day = (day: Day) => date(day, { day: "numeric", month: "long", ...(day.slice(0, 4) !== today().slice(0, 4) && { year: "numeric" }) });
 /** "December", with the year if that is another than this one. */
 export const monthName = (day: Day) => date(day, day.slice(0, 4) === today().slice(0, 4) ? { month: "long" } : { month: "long", year: "numeric" });
 

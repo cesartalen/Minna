@@ -240,8 +240,10 @@ export interface Hit {
   at: Range | null;
 }
 export interface Found {
-  /** Best first, at most 50. */
+  /** Best first, and the newest first of those that are about as good. At most 50. */
   hits: Hit[];
+  /** How many notes have the words, also those that are not among the hits. */
+  total: number;
   /** Found only by way of the index: "Heating man" leads to ["Lena", "Boiler"]. */
   via: { term: string; see: string[] } | null;
   /** Nothing matched as written, so spelling was forgiven. */

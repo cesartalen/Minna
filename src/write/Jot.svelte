@@ -1,19 +1,14 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
-  import { notes } from "../notes.svelte.ts";
-  import { leaves } from "../page/tree.ts";
+  import { openPart } from "../page/sheets.ts";
   import { run } from "../registry.svelte.ts";
-  import { app, openPage, remember } from "../state.svelte.ts";
+  import { app, remember } from "../state.svelte.ts";
   import { jot } from "./writing.svelte.ts";
 
-  /** A field for one thought. Enter keeps it as a note, in the page's part if there is just one and it has a folder. */
+  /** A field for one thought. Enter keeps it as a note. */
   let text = $state(String(app.remembered.jot ?? ""));
   let field: HTMLInputElement;
-  const part = $derived.by(() => {
-    const [one, more] = leaves(openPage().root).flatMap((l) => l.tabs);
-    const part = more ? undefined : notes.part(one?.part ?? "");
-    return part?.folders[0] && !part.folders.includes("*") ? part : undefined;
-  });
+  const part = $derived(openPart());
   /** Nothing was typed since a note was kept, so undo and redo are about that one. */
   let fresh = false;
   function keep() {
