@@ -144,7 +144,7 @@ const listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { ch
 /** Keeps everything, and tells the page what is new. */
 function emit(more: Partial<Events["changed"]>, stale: Partial<Events["changed"]["stale"]> = {}) {
   store?.setItem(KEY, JSON.stringify(world));
-  const event = { seq: ++seq, by: "app" as const, renamed: [], removed: [], notes: [], files: [], parts: null, ...more, stale: { questions: false, index: false, changes: true, plugins: false, ...stale } };
+  const event: Events["changed"] = { seq: ++seq, by: "app", renamed: [], removed: [], notes: [], files: [], parts: null, ...more, stale: { questions: false, index: false, changes: true, plugins: false, ...stale } };
   for (const run of listeners.changed) run(event);
   return seq;
 }
@@ -162,7 +162,7 @@ function make(before: Side, after: Side, more: Partial<Change> = {}, on?: string
   }
   const change: Change = {
     id: String(++count), run: count, at: Date.now(), by: "app", note: now.id, title: now.title, kind, from: kind === "moved" ? before!.note.id : null,
-    pieces: kind === "edited" ? [{ before: body(before!.text), after: body(after!.text), at: null, from: null }] : [], cut: false, wrote: "", why: "", undone: null, ...more,
+    pieces: kind === "edited" ? [{ before: body(before!.text), after: body(after!.text), at: null, from: null }] : [], cut: false, wrote: kind === "new" ? after!.note.start || after!.note.title : "", why: "", undone: null, ...more,
   };
   world.changes.unshift(change);
   world.sides[change.id] = [before, after];
@@ -181,9 +181,9 @@ function undid(change: string, by: string, note: NoteId) {
   for (const c of world.changes) c.undone = undone(c.id);
   return { change, by, note };
 }
-function tell(before: Side, after: Side) {
+function tell(before: Side, after: Side, by: Change["by"] = "app") {
   const [from, to] = [before?.note.id, after?.note.id];
-  return emit({ renamed: from && to && from !== to ? [{ from, to }] : [], removed: from && !to ? [from] : [], notes: after ? [after.note] : [] });
+  return emit({ by, renamed: from && to && from !== to ? [{ from, to }] : [], removed: from && !to ? [from] : [], notes: after ? [after.note] : [] });
 }
 
 function replaceParts(list: Part[]) {
@@ -386,8 +386,9 @@ export const demo: Core = {
     if (note.head !== base) return { ok: false, id, head: note.head, text: before!.text };
     if (before!.text === text) return { ok: true, id, head: base, change: "", seq };
     const after = { note: { ...written(note, text), head: base + 1 }, text };
-    const change = make(before, after, {}, on).id;
-    return { ok: true, id, head: base + 1, change, seq: tell(before, after) };
+    const by = on === "outside" ? on : "app"; // a test may write as another program does
+    const change = make(before, after, { by }, on).id;
+    return { ok: true, id, head: base + 1, change, seq: tell(before, after, by) };
   },
   async create(folder, text) {
     const day = new Date().toLocaleDateString("sv-SE"); // 2026-12-22
@@ -420,7 +421,10 @@ export const demo: Core = {
   },
   forget: async () => {},
 
-  changes: async (since, by) => ({ list: world.changes.filter((c) => c.at >= since && (!by || c.by === by)), more: false }),
+  async changes(since, by) {
+    const undos = Object.values(world.undid ?? {});
+    return { list: world.changes.filter((c) => c.at >= since && (!by || c.by === by) && !undos.includes(c.id)), more: false };
+  },
   async undo(ids) {
     const answer: Awaited<ReturnType<Core["undo"]>> = { done: [], refused: [], seq };
     for (const id of ids) {
