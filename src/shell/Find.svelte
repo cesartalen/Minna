@@ -6,7 +6,7 @@
   import { run } from "../registry.svelte.ts";
   import { app, trouble } from "../state.svelte.ts";
   import type { Hit, Note, Range } from "../types.ts";
-  import { marked } from "../ui.ts";
+  import { day, marked } from "../ui.ts";
   import { finder } from "./finder.svelte.ts";
   import { grant, makePart, put, shell, toPage, visit, world } from "./shell.svelte.ts";
   import { acts, cap, named, wish, type Wish } from "./wishes.ts";
@@ -30,8 +30,8 @@
   $effect(() => void (sessionStorage.find = shell.words));
   // The page answers while you search, as it does when something is chosen.
   $effect(() => {
-    const found = shell.finding && !asked && words.length > 2 && answer?.words === words ? answer.hits.slice(0, 8).map((h) => h.note) : [];
-    if (found.length) app.pick = { label: words, word: words, notes: [...new Set(found)], from: "find" };
+    const found = shell.finding && !asked && words.length > 2 && answer?.words === words ? answer.hits.map((h) => h.note) : [];
+    if (found.length) app.pick = { label: words, word: words, notes: [...new Set(found)], total: answer!.total, from: "find" };
     else if (app.pick?.from === "find") app.pick = null;
   });
   $effect(() => {
@@ -97,14 +97,15 @@
   }
   const home = (id: string) => {
     const note = notes.get(id);
-    return note && notes.partOf(note)?.title;
+    return note && [day(note.date), notes.partOf(note)?.title].filter(Boolean).join(", ");
   };
 </script>
 
 {#snippet row(id: string, title: string, text: string, marks: Range[])}
   <button class="row" data-note={id} data-drag="note:{id}" onclick={() => open(id)}>
-    <b>{title}</b><time>{home(id)}</time>
+    <b>{title}</b>
     <span>{#each marked(text, marks) as run}{#if run.on}<mark>{run.text}</mark>{:else}{run.text}{/if}{/each}</span>
+    <time>{home(id)}</time>
   </button>
 {/snippet}
 
@@ -163,7 +164,8 @@
   .find .tool { height: 36px; }
   #found { flex: 1; overflow: auto; padding: 0 8px 24px; }
   .row { touch-action: pan-y; }
-  .row time { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+  .row :is(b, time) { grid-column: 1 / -1; }
+  .row time { overflow: hidden; text-overflow: ellipsis; }
   .via { padding: 2px 12px 10px; color: var(--sub); }
   .row + .via { padding-top: 16px; }
   .wish { margin: 0 4px 12px; padding: 14px; background: var(--soft); border-radius: 6px; }

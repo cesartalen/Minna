@@ -771,6 +771,70 @@ test("a quick note goes into the part whose page is open, and shows there at onc
   }
 });
 
+test("the pen in the field and N write in the part that is open, and the page says so", async () => {
+  await start();
+  const place = (where) => page.locator(".write .quiet", { hasText: `Kept while you write, ${where}` }).waitFor();
+  const pen = button("A whole page to write on");
+  const ways = [["part:diary", () => pen.click(), "in Diary."], ["part:house", () => page.keyboard.press("n"), "in The house."], ["part:lisbon", () => pen.click(), "in your inbox."], ["today", () => page.keyboard.press("n"), "in your inbox."]];
+  for (const [id, write, where] of ways) {
+    await page.evaluate((id) => minna.go(id), id);
+    await until((id) => minna.app.page === id, id);
+    await write();
+    await place(where);
+    await page.locator(".write [contenteditable]").first().click();
+    await page.keyboard.type(`Words from ${id.replace(":", " ")}`);
+    await until((title) => minna.notes.all.some((n) => n.title === title), `Words from ${id.replace(":", " ")}`);
+  }
+  assert.deepEqual(await page.evaluate(() => minna.notes.all.filter((n) => n.title.startsWith("Words from")).map((n) => n.folder).sort()), ["Diary", "The house", "inbox", "inbox"]);
+  await context.close();
+  await start(PHONE);
+  await page.evaluate(() => minna.go("part:diary"));
+  await button("Write").click();
+  await place("in Diary.");
+});
+
+/** So many days with a heron, the newest last. */
+const herons = (count) => page.evaluate((count) => {
+  const ids = Array.from({ length: count }, (_, i) => `Diary/Heron ${i}`);
+  const first = minna.notes.all.find((n) => n.kind === "day");
+  const notes = ids.map((id, i) => ({ ...first, id, title: `A walk by the lake ${i}`, date: new Date(Date.UTC(2025, 11, 1 + i)).toISOString().slice(0, 10) }));
+  minna.notes.apply({ seq: 1e6, by: "outside", renamed: [], removed: [], files: [], notes, parts: null, stale: { questions: false, index: false, changes: false, plugins: false } });
+  const hits = ids.toReversed().slice(0, 50).map((note) => ({ note, question: null, text: "Saw the heron again.", marks: [[8, 13]], at: null }));
+  minna.core.search = async () => ({ hits, total: count, via: null, loose: false });
+}, count);
+
+test("what is found says its day, and the bar says how many there are", async () => {
+  await start();
+  await herons(31);
+  await say("heron");
+  const row = page.locator("#found .row");
+  await row.nth(30).waitFor();
+  assert.equal(await row.first().locator("time").innerText(), "31 December 2025, Diary");
+  await page.locator(".picked .sum", { hasText: /^31 days$/ }).waitFor();
+  assert.ok(await page.evaluate(() => minna.app.pick.notes.includes("Diary/Heron 30")));
+  await context.close();
+  await start();
+  await herons(300);
+  await say("heron");
+  await page.locator(".picked .sum", { hasText: "300 notes, the best 50 marked" }).waitFor();
+});
+
+test("the day of what is found takes nothing from its name or its reason", async () => {
+  for (const options of [PHONE, { viewport: { width: 1024, height: 700 } }]) {
+    await start(options);
+    await page.evaluate(() => (minna.app.look.size = 3));
+    await herons(3);
+    if (options === PHONE) await button("Find").click();
+    else await page.keyboard.press("/");
+    await page.keyboard.insertText("heron");
+    await page.locator("#found .row").nth(2).waitFor();
+    const [row, name, reason, day] = await page.locator("#found .row").first().evaluate((e) => [e, ...["b", "span", "time"].map((s) => e.querySelector(s))].map((x) => ({ width: x.clientWidth || x.getBoundingClientRect().width, cut: x.scrollWidth > x.clientWidth + 1, y: x.getBoundingClientRect().y })));
+    assert.ok(name.width > row.width - 30 && reason.width > row.width - 30, JSON.stringify([row, name, reason]));
+    assert.ok(day.y > reason.y && !day.cut, JSON.stringify(day));
+    if (options === PHONE) await context.close();
+  }
+});
+
 test("a new part gathers by itself, or has notes put in it", async () => {
   await start();
   const make = async (name, kind) => {

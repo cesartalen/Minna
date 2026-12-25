@@ -13,12 +13,13 @@
   let { pick }: { pick: Pick } = $props();
   const others = $derived(pick.notes.flatMap((id) => notes.get(id) ?? []).filter((n) => n.title !== pick.label));
   const KINDS: [kind: string, one: string, many?: string][] = [["note", "note"], ["day", "day"], ["news", "story", "stories"]];
-  const sum = $derived(
+  const kinds = $derived(
     KINDS.flatMap(([kind, one, many]) => {
       const n = others.filter((n) => n.kind === kind).length;
       return n ? count(n, one, many) : [];
     }).join(", ") || "Nothing else belongs to this yet",
   );
+  const sum = $derived(pick.total! > pick.notes.length ? `${count(pick.total!, "note")}, the best ${pick.notes.length} marked` : kinds);
   const months = $derived(
     Array.from({ length: 12 }, (_, i) => {
       const some = others.filter((n) => Number(n.date.slice(5, 7)) === i + 1);
