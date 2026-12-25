@@ -75,7 +75,7 @@
 {:else if size === "brief"}
   <Brief {sheet} {w} {h} of={[some]} poster="A to Z" count={entries.length} what=" words">
     <div class="some">
-      {#each some as e (key(e))}<div class="entry" dir="auto" data-opt data-row><button class="term" onclick={() => word(e)}>{soft(e.term, 10)}</button><button data-note={e.refs[0]!.note} onclick={() => run("open", e.refs[0]!.note)}>{e.refs[0]!.label}</button></div>{/each}
+      {#each some as e (key(e))}<div class="entry" dir="auto" data-opt><button class="term" onclick={() => word(e)}>{soft(e.term, 10)}</button><button data-note={e.refs[0]!.note} onclick={() => run("open", e.refs[0]!.note)}>{e.refs[0]!.label}</button></div>{/each}
     </div>
   </Brief>
 {:else}
@@ -127,7 +127,7 @@
   nav button:disabled { color: var(--sub); font-weight: 400; }
   nav :focus-visible { outline-offset: -2px; }
   .some { columns: 170px; column-gap: 24px; column-fill: auto; height: 100%; }
-  .some .entry { padding-bottom: calc(12px + 2 * var(--air, 0px)); }
+  .some .entry { padding-bottom: 12px; }
   .some .term { font-size: 18px; }
   @container (min-width: 480px) { .columns { columns: 2; } }
   @container (min-width: 760px) { section { grid-template-columns: 104px minmax(0, 1fr); } h2 { font-size: 68px; line-height: 54px; } .columns { columns: 3; } }

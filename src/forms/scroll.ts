@@ -70,10 +70,10 @@ export function evenTop(box: HTMLElement) {
 }
 /** Where to end so that no line is cut. */
 function lastLine(area: HTMLElement, edge: number, not: HTMLElement[]) {
-  const near = edge - 260;
+  const near = edge - 400;
   const lines = linesIn(area, near, edge, not);
   // A heading does not stand alone at the foot: it goes with the first line under it.
-  for (const e of find(area, "[data-heads]")) lines.push([e.getBoundingClientRect().top, e.getBoundingClientRect().bottom + 40]);
+  for (const e of outside(area, "[data-heads]", not)) lines.push([e.getBoundingClientRect().top, e.getBoundingClientRect().bottom + 40]);
   for (const e of find(area, "[data-stretch]")) if (sliver(e, edge - e.getBoundingClientRect().top)) lines.push([e.getBoundingClientRect().top, e.getBoundingClientRect().bottom]);
   let y = edge;
   while (y > near) {
@@ -83,6 +83,7 @@ function lastLine(area: HTMLElement, edge: number, not: HTMLElement[]) {
   }
   return edge; // letters larger than this
 }
+const outside = (area: HTMLElement, what: string, not: HTMLElement[]) => find(area, what).filter((e) => !not.some((n) => n.contains(e)));
 /** The lines of text that are seen between two heights, but not those inside `not`. */
 function linesIn(area: HTMLElement, from: number, till: number, not: HTMLElement[] = []) {
   const lines: [top: number, bottom: number][] = [];
@@ -96,7 +97,7 @@ function linesIn(area: HTMLElement, from: number, till: number, not: HTMLElement
     range.selectNodeContents(text);
     for (const r of range.getClientRects()) add(r, r.height * 0.08); // lines are taller than their letters
   }
-  for (const e of find(area, "[data-whole]")) add(e.getBoundingClientRect(), 0);
+  for (const e of outside(area, "[data-whole]", not)) add(e.getBoundingClientRect(), 0);
   return lines;
 }
 

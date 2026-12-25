@@ -13,7 +13,7 @@
   import Picture from "./Picture.svelte";
   import Poster from "./Poster.svelte";
   import Scroll from "./Scroll.svelte";
-  import { daysBetween, lead, more, opening, pieces, prose, reach, said, soft, tight } from "./words.ts";
+  import { daysBetween, lead, more, opening, pieces, reach, said, soft, tight, told } from "./words.ts";
 
   let { sheet, w, h }: { sheet: Sheet; w: number; h: number } = $props();
   const size = $derived(level("newspaper", w, h));
@@ -28,7 +28,7 @@
 
   const text = $derived(top && notes.text(top.id));
   const body = $derived.by(() => {
-    const whole = prose(text ?? "");
+    const whole = top ? told(top, text) : [];
     return whole.length ? whole : top?.start ? [top.start] : [];
   });
   const start = $derived(opening(body, 260));
@@ -75,7 +75,7 @@
   const back = $derived(paper ? (daysBetween(day, earlier[0]?.date ?? day) < 7 ? "Earlier this week" : "Earlier") : part?.about ? "More about this" : "Further back");
 </script>
 
-{#snippet title(n: Note, many = 60, most = 1)}<button class={reach(n.title)} dir="auto" data-note={n.id} onclick={open} style:--tight={tight(n.title, many, most)}>{soft(n.title, long)}</button>{/snippet}
+{#snippet title(n: Note, many = 60)}<button class={reach(n.title)} dir="auto" data-note={n.id} onclick={open} style:--tight={tight(n.title, many)}>{soft(n.title, long)}</button>{/snippet}
 {#snippet by(n: Note)}
   {#if n.kind === "news"}
     {const own = $derived(notes.links(n.id).find((x) => x.kind !== "news"))}
@@ -87,7 +87,7 @@
 {/snippet}
 {#snippet small(n: Note, saysMore = false)}
   <article data-place={n.id}>
-    <h3 dir="auto">{@render title(n)}</h3>
+    <h3 dir="auto" data-whole>{@render title(n)}</h3>
     {#if said(n)}<p dir="auto" class="gist">{said(n)}</p>{/if}
     {#if saysMore && more(n)}<p dir="auto" class="says">{more(n)}</p>{/if}
     <p class="by">{@render by(n)}</p>
@@ -115,7 +115,7 @@
       </div>
       <div class="two" data-group>
         {#each rest.slice(0, top.picture ? 2 : 7) as n (n.id)}
-          <div data-opt data-row>
+          <div data-opt>
             <h3 dir="auto">{@render title(n)}</h3>
             {#if said(n)}<p dir="auto" class="by" data-opt>{said(n)}</p>{/if}
             {#if more(n)}<p dir="auto" class="by" data-more>{more(n)}</p>{/if}
@@ -133,8 +133,7 @@
       </header>
       <div class={["front", { wide: sides }]} bind:this={front}>
         <div class="lead" data-column>
-          <!-- Alone on its page, it has the page. -->
-          <h2 dir="auto">{@render title(top, 52, rest.length ? 1 : 2)}</h2>
+          <h2 dir="auto">{@render title(top, 52)}</h2>
           {#if top.gist}<p dir="auto" class="gist">{top.gist}</p>{/if}
           <p class="by">{@render by(top)}</p>
           {#if top.picture}<div class="pic"><Picture note={top} words /></div>{/if}
@@ -147,7 +146,7 @@
         {#if sides}
           <div class="side" data-column>
             {#each beside as n (n.id)}
-              {#if old(n)}<h3 class="earlier" data-whole>{back}</h3>{/if}
+              {#if old(n)}<h3 class="earlier" data-heads>{back}</h3>{/if}
               {@render small(n, gap === "say more")}
             {/each}
           </div>
@@ -178,7 +177,7 @@
   .brief h2 { font-size: clamp(38px, min(10.4cqi, 19cqh), 118px); font-weight: 900; }
   .brief .gist { font-size: 18px; }
   .two { display: flex; flex-wrap: wrap; gap: 14px 24px; border-top: 1px solid var(--ink); margin-top: 14px; padding-top: 11px; }
-  .two > div { flex: 1 1 calc(50% - 12px); padding-top: var(--air, 0px); }
+  .two > div { flex: 1 1 calc(50% - 12px); }
   .two h3 { font-size: clamp(23px, 4.4cqi, 34px); font-weight: 800; }
   /* The picture takes whatever room is left, out to the edges. */
   .foot { flex: 1 1 0; min-height: 0; display: flex; container-type: size; margin: 14px calc(-1 * var(--p)) calc(var(--p) * -.7); }
@@ -205,17 +204,20 @@
   .pic { margin-top: 18px; }
   .body { margin-top: 16px; }
   .body p + p { margin-top: .55em; }
+  .body:not(.columns) p { max-width: 680px; }
   .columns { columns: 2; column-gap: 28px; }
   .columns p { break-inside: avoid; }
   .wide { display: grid; grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr); gap: 0 28px; }
-  .side { min-width: 0; border-left: 1px solid var(--ink); padding-left: 28px; }
-  .side article { padding: 16px 0 22px; }
-  .side article + article { border-top: 1px solid var(--ink); }
-  .side article h3 { font-size: 40px; }
+  /* A rule between columns goes all the way, and one above a story comes and goes with its title. */
+  .wide::before { content: ""; grid-area: 1 / 2; border-left: 1px solid var(--ink); }
+  .side { grid-area: 1 / 2; min-width: 0; padding-left: 28px; }
+  .side article { padding-bottom: 22px; }
+  .side article h3 { font-size: 40px; padding-top: 16px; }
+  .side article + article h3 { border-top: 1px solid var(--ink); }
   .side .earlier { border-top: 5px solid var(--ink); }
-  .under { border-top: 1px solid var(--ink); margin-top: 22px; }
-  .under article { padding: 14px 0 0; }
-  .under article h3 { font-size: 46px; }
+  .under { margin-top: 22px; }
+  .under article h3 { font-size: 46px; padding-top: 14px; }
+  .under article:first-child h3 { border-top: 1px solid var(--ink); }
   .earlier { font-size: 26px; padding: 14px 0 0; }
   .more { display: flex; flex-wrap: wrap; gap: 0 32px; }
   .more article { flex: 1 1 260px; min-width: 0; padding: 14px 0 20px; border-bottom: 1px solid var(--line); }

@@ -465,6 +465,27 @@ test("in a list with a note beside it one can go on writing through every save, 
   assert.equal(await page.evaluate(() => minna.notes.all.filter((n) => n.folder === "inbox").length), await page.evaluate(() => minna.notes.all.filter((n) => n.folder === "inbox" && !n.title.includes("four")).length));
 });
 
+test("in a part with one note one can go on writing when a second note comes", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const id = await page.evaluate(async () => {
+    const { id } = await minna.core.create("Alone", "---\ndate: 2026-12-01\n---\n# The only xylophone\n\nWords.");
+    await minna.notes.setParts("A part", [...minna.notes.parts, { ...minna.notes.parts[0], id: "xylo", title: "Xylophones", about: "", folders: ["Alone"], form: "list" }]);
+    minna.go("part:xylo");
+    return id;
+  });
+  const note = page.locator("main .ed").first();
+  await note.waitFor();
+  assert.equal(await page.evaluate(() => minna.notes.of("xylo").length), 1);
+  await page.locator("main").getByRole("button", { name: "Edit", exact: true }).click();
+  await note.locator("p").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" one");
+  await page.evaluate(() => minna.core.create("Alone", "---\ndate: 2026-12-24\n---\n# A newer xylophone\n\nWords."));
+  await page.waitForFunction(() => minna.notes.of("xylo").length === 2);
+  await page.keyboard.type(" two");
+  await folderHas(id, " one two");
+});
+
 test("a removed note says so, and comes back with one undo", async () => {
   await show(boiler);
   const was = await inFolder();

@@ -24,6 +24,13 @@ export function prose(text: string): string[] {
     return (list ? plain : plain.length ? [plain.join(" ")] : []).map((p) => soft(p));
   });
 }
+/** What a note tells besides its title, which is its first line when it has no heading. */
+export function told(n: Note, text = "") {
+  const all = prose(text);
+  const title = soft(n.title);
+  if (n.untitled && all[0]?.startsWith(title)) all[0] = all[0].slice(title.length).trim();
+  return all.filter(Boolean);
+}
 /** A line without marks for links and weight. */
 const bare = (line: string) =>
   line
