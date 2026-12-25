@@ -548,7 +548,7 @@ test("20,000 words in the app: open, type and save", async () => {
 
 test("the size of text is also that of an open note, with its bar and its menu in place, and of a page to write on", async () => {
   await show(boiler);
-  const line = () => page.locator("section.beside .ed p").nth(1).evaluate((e) => e.getBoundingClientRect().height);
+  const line = () => page.locator("section.beside .ed p").nth(1).evaluate((e) => parseFloat(getComputedStyle(e).lineHeight) * e.currentCSSZoom); // however wide the note is
   const before = await line();
   await page.evaluate(() => (minna.app.arrangement = { ...minna.app.arrangement, look: { ...minna.app.arrangement.look, size: 3 } }));
   await page.waitForTimeout(200);

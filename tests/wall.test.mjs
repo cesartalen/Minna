@@ -707,7 +707,7 @@ test("a double click on a sheet begins a note in a free place, and what is typed
     const [h, box] = [e.querySelector("h1"), e.closest(".text")];
     return [box.scrollTop, box.scrollHeight - box.clientHeight, parseFloat(getComputedStyle(h).fontSize)];
   });
-  assert.deepEqual(seen, [0, 0, 26]);
+  assert.deepEqual(seen, [0, 0, 34]);
 });
 
 test("a name typed before the frame is pulled is the name, and no command", async () => {

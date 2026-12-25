@@ -71,6 +71,4 @@
 <style>
   .here { height: 100%; display: flex; flex-direction: column; align-items: start; gap: 10px; padding: 4px var(--p) 16px; }
   .text { flex: 1; align-self: stretch; min-height: 0; overflow-y: auto; container-type: size; }
-  /* As large as it will be when it is a note in this sheet. */
-  .text :global(:is(.ed > h1:first-child, .hint)) { font-size: 26px; }
 </style>
