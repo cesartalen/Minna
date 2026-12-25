@@ -478,8 +478,14 @@ test("a removed note says so, and comes back with one undo", async () => {
 
 test("what was done outside: undone and done again, one by one or all, and explained when it cannot be", async () => {
   await page.evaluate(() => minna.go("form:night"));
-  await say("Merged with a note you wrote on 14 October.");
   assert.equal(await page.locator(".night section").count(), 3, "the note whose words moved is not told twice");
+  assert.match(await page.locator(".night .intro").first().innerText(), /: (\d (removed|moved|new|changed)(, |\. ))+/);
+  assert.equal(await page.locator(".night .sides").count(), 0, "one line each, until it is opened");
+  for (const line of await page.locator(".night h2 button").all()) {
+    assert.match(await line.innerText(), /(removed|moved|new|changed) \d\d:\d\d$/);
+    await line.click();
+  }
+  await say("Merged with a note you wrote on 14 October.");
   assert.equal(await page.locator(".night ins").first().innerText(), "at Norr Heating");
   await page.getByRole("button", { name: "Undo the change to Boiler service" }).click();
   await say("Undone. The earlier text is back.");
@@ -645,11 +651,151 @@ test("a note that was only moved is shown with its words, where it is now, and w
     await minna.core.create("inbox", "Something, so that the list is read again");
     minna.go("form:night");
   });
+  await page.getByRole("button", { name: "Buy milk moved" }).click();
+  await page.getByRole("button", { name: "Costs changed" }).click();
   await say("After, in The house");
   const words = await page.locator(".night").innerText();
   assert.ok(words.includes("Buy milk") && !words.includes("Taken away."), words);
   assert.match(words, /Costs\n☐ order gasket\n☑ pay/);
   assert.doesNotMatch(words, /##|- \[/);
+});
+
+test("a removed note is not shown whole, and one change alone is open", async () => {
+  await page.evaluate(async () => {
+    const { id, head } = await minna.core.create("The house", `# Long\n\nFirst of all. ${"Many words. ".repeat(200)}The end.`);
+    await minna.core.remove(id, minna.notes.get(id)?.head ?? head);
+    const change = { id: "901", run: 900, at: Date.now(), by: "outside", note: id, title: "Long", kind: "removed", from: null, pieces: [], cut: false, why: "", undone: null };
+    minna.core.changes = async () => ({ more: false, list: [change] });
+    await minna.core.create("inbox", "Something, so that the list is read again");
+    minna.go("form:night");
+  });
+  await say("There is more. Undo brings all of it back.");
+  const words = await page.locator(".night").innerText();
+  assert.match(words, /1 removed\./);
+  assert.ok(words.includes("First of all.") && !words.includes("The end.") && words.length < 900, words);
+});
+
+const line = async () => {
+  await show(boiler);
+  await edit();
+  await page.keyboard.press("Enter");
+};
+test("a +, beside an empty line: a table, a line, a heading, and a picture from the computer", async () => {
+  await line();
+  const plus = page.getByRole("button", { name: "Add a table, a picture or something else" });
+  await plus.click();
+  await page.getByRole("button", { name: "Table", exact: true }).click();
+  await page.keyboard.type("Pump");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Cost");
+  await folderHas(boiler, "| Pump | Cost |\n| --- | --- |\n|");
+  assert.equal(await plus.count(), 0);
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await plus.click();
+  await page.getByRole("button", { name: "Line", exact: true }).click();
+  await page.keyboard.type("Below");
+  await folderHas(boiler, "***\n\nBelow");
+  await page.keyboard.press("Enter");
+  await plus.click();
+  await page.getByRole("button", { name: "Heading (Ctrl Alt 2)" }).click();
+  await page.keyboard.type("Pictures");
+  await folderHas(boiler, "## Pictures");
+  await page.keyboard.press("Enter");
+  await plus.click();
+  const asked = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Picture", exact: true }).click();
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await (await asked).setFiles({ name: "pump.png", mimeType: "image/png", buffer: png });
+  await folderHas(boiler, "![pump](");
+});
+
+test("after [[ and behind Link the notes it may be are shown, for the arrow keys and the mouse", async () => {
+  await line();
+  const list = page.getByRole("listbox", { name: "Notes it may lead to" });
+  await page.keyboard.type("See [[paint");
+  assert.match(await list.innerText(), /^Paint colours/);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(" soon");
+  await folderHas(boiler, "See [[Paint colours]] soon");
+  assert.equal(await list.count(), 0);
+  await page.keyboard.type(" [[");
+  await list.waitFor();
+  const titles = await list.getByRole("option").allInnerTexts();
+  assert.ok(titles.length > 2);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await list.getByRole("option").nth(1).getAttribute("aria-selected"), "true");
+  await page.keyboard.press("Escape");
+  await list.waitFor({ state: "detached" });
+  await page.keyboard.type("paint");
+  assert.equal(await list.count(), 0, "put away until the next one");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("gasket");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowLeft");
+  await page.getByRole("button", { name: "Link to a page or a note" }).click();
+  await page.keyboard.type("colours paint");
+  await list.getByRole("option", { name: "Paint colours" }).click();
+  await folderHas(boiler, "[[Paint colours|gasket]]");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowLeft");
+  await page.getByRole("button", { name: "Link to a page or a note" }).click();
+  await page.keyboard.type("minna.se");
+  assert.equal(await list.count(), 0, "an address is no title");
+  await page.keyboard.press("Enter");
+  await folderHas(boiler, "[gasket](https://minna.se)");
+});
+
+test("the first note of one's own part is written below its name, and is none without more words", async () => {
+  const write = () => page.evaluate(async () => {
+    const [part] = minna.notes.parts;
+    await minna.notes.setParts("Choir", [...minna.notes.parts, { ...part, id: "choir", title: "Choir", folders: [], about: "Choir" }]);
+    await minna.run("write", "choir");
+  });
+  await write();
+  await page.locator(".write .ed").waitFor();
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => minna.notes.all.some((n) => n.title === "Choir")), false);
+  await page.evaluate(() => minna.run("write", "choir"));
+  await page.locator(".write .ed").waitFor();
+  await page.waitForTimeout(400);
+  await page.keyboard.type("Rehearsal");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => minna.notes.all.some((n) => n.title === "Choir"));
+  assert.match(await inFolder(await page.evaluate(() => minna.notes.all.find((n) => n.title === "Choir").id)), /# Choir\n\nRehearsal/);
+});
+
+test("a narrow note keeps its Edit, and E writes in the one that is open", async () => {
+  await start({ viewport: { width: 1200, height: 800 } });
+  await page.evaluate((id) => minna.changePage("", (p) => (p.root = { t: "row", size: [0.27, 0.73], kids: [{ t: "leaf", id: "narrow", on: 0, tabs: [{ id: "n1", form: "note", note: id }] }, { t: "leaf", id: "b", on: 0, tabs: [{ id: "b1", part: "news" }] }] })), boiler);
+  const sheet = page.locator('[data-leaf="narrow"]');
+  const [inside, button] = await Promise.all([sheet.boundingBox(), sheet.getByRole("button", { name: "Edit" }).boundingBox()]);
+  assert.ok(inside.width < 300, String(inside.width));
+  assert.ok(button.x + button.width <= inside.x + inside.width, JSON.stringify([inside, button]));
+  await sheet.locator(".grip").focus();
+  await page.keyboard.press("e");
+  await page.waitForFunction(() => document.activeElement.matches("[data-leaf=narrow] .ed"));
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" eels");
+  await folderHas(boiler, " eels");
+  assert.doesNotMatch(await inFolder(), /e eels/);
+});
+
+test("Ctrl Z right after Enter in the quick field takes that note away, and Ctrl Y brings it back", async () => {
+  const field = page.getByRole("textbox", { name: "Write a quick note" });
+  await field.fill("Buy a gasket");
+  await field.press("Enter");
+  const there = (yes) => page.waitForFunction((yes) => minna.notes.all.some((n) => n.title === "Buy a gasket") === yes, yes);
+  await there(true);
+  await say("Kept in your inbox.");
+  await field.press("Control+z");
+  await there(false);
+  await field.press("Control+y");
+  await there(true);
+  await field.pressSequentially("abc");
+  await field.press("Control+z");
+  assert.notEqual(await field.inputValue(), "abc");
+  await there(true);
 });
 
 test("a long title is set smaller", async () => {
