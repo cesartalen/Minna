@@ -140,7 +140,7 @@ async function round(seed) {
       assert.ok(now.texts.some((t) => words.every((w) => t.includes(w))), `lost ${words.filter((w) => !now.texts.some((t) => t.includes("one writes start") && t.includes(w)))}: ${why}`);
     }
     await page.waitForTimeout(1500);
-    const kept = await page.evaluate(async (begun) => (await minna.core.read(minna.notes.all.map((n) => n.id))).filter((t) => t.text.includes("one writes start") && !(begun && t.id.startsWith("The house"))).map((t) => `${t.id}\n${t.text}`).join("\n=====\n"), where === "begun");
+    const kept = await page.evaluate(async (begun) => (await minna.core.read(minna.notes.all.map((n) => n.id))).filter((t) => t.text.includes("one writes start") && !(begun && t.text.includes("# Paint colours"))).map((t) => `${t.id}\n${t.text}`).join("\n=====\n"), where === "begun");
     assert.equal(kept.split("\n=====\n").length, 1, `copies: round ${seed}\n${log.join("\n")}\n${kept}`);
     for (const w of words) assert.ok(kept.includes(w), `${w} is not in the folder: round ${seed}\n${log.join("\n")}\n${kept}`);
   } finally {
