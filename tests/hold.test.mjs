@@ -33,6 +33,14 @@ const ACTIONS = {
   pause: async (page) => page.waitForTimeout(1100),
   elsewhere: () => window.others("Second paragraph", "Second, changed, paragraph"),
   same: () => window.others(/\nLast[^\n]*/, "\nLast one, by somebody else"),
+  /** Another program read the note a while ago, and writes that back when the last words have been saved. */
+  older: async () => {
+    await new Promise((ok) => setTimeout(ok, 1100));
+    const id = await window.mine();
+    const [now] = id ? await minna.core.read([id]) : [];
+    if (now && window.seen) await minna.core.write(id, now.head, window.seen.replace(/\nLast[^\n]*/, `\nLast one, from a copy of ${window.seen.length}`), "outside");
+    window.seen = now?.text;
+  },
   newer: () => minna.core.create("The house", "---\ndate: 2026-12-24\n---\n# Newer than all\n\nWords."),
   renamed: async () => { const id = await window.mine(); if (id) await minna.core.rename(id, `${id} again`); },
   moved: async () => { const id = await window.mine(); if (id) await minna.core.rename(id, `${/^The/.test(id) ? "Diary" : "The house"}/${id.split("/").pop()}`); },
@@ -80,6 +88,7 @@ async function round(seed) {
     await page.evaluate(async (id) => {
       const [{ head }] = await minna.core.read([id]);
       await minna.core.write(id, head, "---\ndate: 2026-12-23\n---\n# Paint colours\n\nHere one writes start.\n\nSecond paragraph.\n\nLast one.\n");
+      window.seen = (await minna.core.read([id]))[0].text;
       Object.assign(window, {
         commands: [],
         text: "start",
@@ -91,7 +100,7 @@ async function round(seed) {
         async others(from, to) {
           const id = await mine();
           const [now] = id ? await minna.core.read([id]) : [];
-          if (now) await minna.core.write(id, now.head, now.text.replace(from, to));
+          if (now) await minna.core.write(id, now.head, now.text.replace(from, to), "outside");
         },
         look: (more) => (minna.app.arrangement = { ...minna.app.arrangement, look: { ...minna.app.arrangement.look, ...more } }),
       });

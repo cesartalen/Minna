@@ -5,7 +5,7 @@ import { app, atEnd, remember, say, uid } from "../state.svelte.ts";
 import type { Json, Part } from "../types.ts";
 import type { Editor } from "./editor.ts";
 import { parse, source, type Block } from "./md.ts";
-import { merge, pairs, type Clash } from "./versions.ts";
+import { apart, lacking, merge, pairs, type Clash } from "./versions.ts";
 
 /**
  * Keeps what somebody writes. The text is saved to the folder when they pause, and until that is done every letter is
@@ -15,6 +15,7 @@ const PAUSE = 900; // ms after the last letter
 const LONGEST = 5000; // ms between saves while somebody never pauses
 const TITLE = 4000; // ms: a file is named after its first line, so a new one waits for that to be finished
 const PATIENCE = 30_000; // ms: the longest wait before trying again
+const MOST = 1e6; // letters of earlier texts, which are looked through in about 50 ms
 
 /** An editor that shows the text. */
 type Field = Pick<Editor, "text" | "outside" | "composing" | "arriving"> & { editing(): boolean; /** The hand comes back, with what was typed meanwhile. */ resume(): void };
@@ -51,6 +52,8 @@ export class Writing {
   /** The text both sides had last, and its head in the core. */
   #base = "";
   #head = 0;
+  /** What was saved here before that, oldest first. Another program may have read any of it, and write it back. */
+  #earlier: string[] = [];
   /** The change of this sitting. What is written next may go on with it. */
   #change = "";
   /** Something was done while reading, such as a tick in a box: a step of its own. */
@@ -85,6 +88,10 @@ export class Writing {
     return this.text !== undefined && (this.id || (this.named && !this.wanted) ? this.text !== this.#base : this.wanted || !isBlank(this.text));
   }
 
+  get #writing() {
+    return [...this.fields].some((f) => f.editing());
+  }
+
   enter(field: Field) {
     this.fields.add(field);
   }
@@ -108,7 +115,7 @@ export class Writing {
   async done() {
     await this.save();
     // Another sheet may have gone on with it.
-    if (gap?.w !== this && ![...this.fields].some((f) => f.editing())) this.#change = "";
+    if (gap?.w !== this && !this.#writing) this.#change = "";
   }
 
   /** Something was typed in `from`. */
@@ -197,6 +204,9 @@ export class Writing {
       this.trouble = "";
       this.#tries = 0;
       if (saved.ok) {
+        if (text !== this.#base) this.#earlier.push(this.#base);
+        // The first one is never too old: with that nothing is lost, only asked about.
+        if (this.#earlier.length * text.length > MOST) this.#earlier.splice(1, 1);
         [this.#base, this.#head] = [text, saved.head];
         this.#change = apart ? "" : saved.change || this.#change;
         if (this.text === text) this.#apart = false;
@@ -213,7 +223,7 @@ export class Writing {
     this.#keep();
     this.#soon();
     // A new note has been given a date, and others may have written while we did.
-    if (!this.trouble && this.id && (fresh || (notes.get(this.id)?.head ?? 0) > this.#head)) await this.#look(fresh);
+    if (!this.trouble && this.id && (fresh || (notes.get(this.id)?.head ?? 0) > this.#head)) await this.#look(fresh, fresh);
     return again;
   }
   #named(id: NoteId) {
@@ -229,11 +239,11 @@ export class Writing {
     return true;
   }
 
-  /** Reads what the folder has now. */
-  async #look(always = false) {
+  /** Reads what the folder has now. `own`: it was changed in Minna, such as by an undo. */
+  async #look(always = false, own = false) {
     try {
       const [now] = await core.read([this.id!]);
-      if (now && (always || this.text === undefined || now.head > this.#head)) this.#take(now.text, now.head);
+      if (now && (always || this.text === undefined || now.head > this.#head)) this.#take(now.text, now.head, own);
       else if (!now) this.lost();
       this.#keep();
       this.#soon(0);
@@ -243,7 +253,7 @@ export class Writing {
     }
   }
   /** Not now, if somebody is in the middle of a composed word. */
-  #take(theirs: string, head: number) {
+  #take(theirs: string, head: number, own = false) {
     if ([...this.fields].some((field) => field.composing())) return !(this.#held = true);
     this.#head = head;
     this.adrift = false;
@@ -252,10 +262,21 @@ export class Writing {
       this.#base = this.text = theirs;
       return true;
     }
-    const { text, clashes } = merge(this.#base, this.text, theirs);
+    // Words written here are not taken away because somebody had not seen them: they began from the text most like theirs.
+    let base = this.#base;
+    let least = apart(base, theirs);
+    if (!own)
+      for (const text of this.#earlier.toReversed()) {
+        const n = apart(text, theirs);
+        if (n <= least) [base, least] = [text, n];
+      }
+    let { text, clashes } = merge(base, this.text, theirs);
+    // Or they had, and took them away. Whoever is writing goes on, and else it is asked.
+    if (base !== this.#base && !this.#writing) clashes = lacking(text, theirs);
+    this.#earlier = this.#earlier.map((text) => merge(base, text, theirs).text);
     this.#base = theirs;
     if (text !== this.text) this.#show(text);
-    if (clashes.length) this.#clashed([...this.clashes, ...clashes]);
+    if (clashes.length) this.#clashed([...this.clashes.filter((c) => !c.mine || !clashes.some((n) => n.mine === c.mine)), ...clashes]);
     return true;
   }
 
@@ -305,12 +326,12 @@ export class Writing {
   /** It is not in the folder any more. */
   lost() {
     if (this.dirty) return void this.save();
-    if ([...this.fields].some((field) => field.editing())) return void (this.adrift = true);
+    if (this.#writing) return void (this.adrift = true);
     if (this.id) open.delete(this.id);
     this.gone = true;
   }
-  changed(head: number) {
-    if (!this.#saving && head !== this.#head) void this.#look();
+  changed(head: number, own: boolean) {
+    if (!this.#saving && head !== this.#head) void this.#look(false, own);
   }
   /** The folder is back. */
   again() {
@@ -322,7 +343,7 @@ export class Writing {
 core.on("changed", (c) => {
   for (const { from, to } of c.renamed) open.get(from)?.moved(to);
   for (const id of c.removed) open.get(id)?.lost();
-  for (const n of c.notes) open.get(n.id)?.changed(n.head);
+  for (const n of c.notes) open.get(n.id)?.changed(n.head, c.by === "app");
 });
 core.on("status", ({ phase }) => phase !== "away" && all().forEach((w) => w.again()));
 const all = () => [...open.values(), ...(drafts.now && !drafts.now.id ? [drafts.now] : [])];

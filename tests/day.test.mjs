@@ -141,6 +141,27 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     await page.locator("main").getByText("Roof tiles").first().waitFor();
   });
 
+  await t.test("another program writes back what it read before the last words were written", async () => {
+    const name = "The house/Gutters.md";
+    put(file(name), "# Gutters\nFull of leaves.\n\nA ladder is needed.\n");
+    await find("gutters");
+    await beside().getByRole("button", { name: "Edit" }).click();
+    await beside().locator(".ed p").first().click();
+    await page.keyboard.press("End");
+    for (const [typed, saved] of [[" Mine.", "leaves. Mine."], ["\nA new line.", "Mine.\n\nA new line."]]) {
+      const older = readFileSync(file(name), "utf8");
+      await page.keyboard.type(typed);
+      await until(() => has(name, saved));
+      await sleep(1500);
+      put(file(name), older.replace(/A.* ladder/, "A long ladder"));
+      await until(() => has(name, saved) && has(name, "A long ladder"));
+    }
+    await page.keyboard.type(" And more.");
+    await until(() => has(name, "Full of leaves. Mine.\n\nA new line. And more.\n\nA long ladder is needed."));
+    await page.keyboard.press("Escape");
+    await home();
+  });
+
   await t.test("a picture that is pasted lies beside the note", async () => {
     await find("paint colours");
     await beside().getByRole("button", { name: "Edit" }).click();

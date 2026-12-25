@@ -80,6 +80,18 @@ export function merge(base: string, mine: string, theirs: string): { text: strin
   return { text: stringify({ ...file, front: other.front, end: other.end, eol: other.eol }), clashes };
 }
 
+/** How many words only one of two texts has, wherever they are. */
+export function apart(a: string, b: string) {
+  const count = new Map<string, number>();
+  for (const [text, by] of [[a, 1], [b, -1]] as const) for (const word of text.match(/\S+/g) ?? []) count.set(word, (count.get(word) ?? 0) + by);
+  return [...count.values()].reduce((n, x) => n + Math.abs(x), 0);
+}
+/** Every paragraph in `mine` that is not in `theirs`, to be asked about. */
+export function lacking(mine: string, theirs: string): Clash[] {
+  const [a, b] = [theirs, mine].map((t) => parse(t).blocks.map(source)) as [string[], string[]];
+  return differences(a, b).flatMap((h) => h.put.map((mine, i) => ({ mine, theirs: i ? "" : a.slice(h.from, h.to).join("\n\n"), at: h.at + i })));
+}
+
 /** Where a place in the old text is in the new one. */
 export function follow(a: string, b: string, at: number) {
   let s = 0;

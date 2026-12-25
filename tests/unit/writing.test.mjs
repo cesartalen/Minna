@@ -45,7 +45,7 @@ const instead = (name, run, times = 1) => {
 const real = core.write;
 const elsewhere = async (id, edit) => {
   const [{ head, text }] = await core.read([id]);
-  await core.write(id, head, edit(text));
+  await core.write(id, head, edit(text), "outside");
 };
 const fails = (code) => async () => {
   throw { code, message: code };
@@ -301,7 +301,7 @@ test("a storm: a core that is late, busy, or was changed first, and no word is l
     if (!random(3)) {
       all.push(`theirs${i}.`);
       const [{ head, text }] = await core.read([id]);
-      await real(id, head, text.replace(/\n# (.*)\n/, `\n# $1\n\ntheirs${i}.\n`));
+      await real(id, head, text.replace(/\n# (.*)\n/, `\n# $1\n\ntheirs${i}.\n`), "outside");
     }
     void w.save();
     await wait(random(12));
@@ -313,4 +313,61 @@ test("a storm: a core that is late, busy, or was changed first, and no word is l
   for (const word of all) assert.ok(now.includes(word), `${word} is gone`);
   assert.equal(w.clashes.length, 0);
   assert.equal(f.text(), now);
+});
+
+/** Writes a sentence of its own in the second paragraph and a new one below it, each saved, and gives the text before and between. */
+const written = async (title, editing) => {
+  const { id } = await core.create("inbox", `# ${title}\n\nFirst.\n\nSecond.\n\nThird.\n`);
+  const [w, f] = await opened(id, editing);
+  const texts = [f.text()];
+  for (const [from, to] of [["Second.", "Second. My own sentence here."], ["\n\nThird.", "\n\nA whole new paragraph.\n\nThird."]]) {
+    f.type(f.text().replace(from, to));
+    await w.save();
+    texts.push(f.text());
+  }
+  return { id, w, f, texts };
+};
+
+test("an older copy is written back: what was written here since stays, and so does what they did", async () => {
+  for (const which of [0, 1, 2]) {
+    const { id, w, f, texts } = await written(`Older ${which}`);
+    const mine = texts[2];
+    f.type(mine.replace("whole new", "whole, new and unsaved")); // on its way
+    await elsewhere(id, () => texts[which].replace("Third.", "Third, improved."));
+    const both = mine.replace("whole new", "whole, new and unsaved").replace("Third.", "Third, improved.");
+    await until(async () => (await inFolder(id)) === both && f.text() === both, `copy ${which}: ${f.text()}`);
+    assert.deepEqual(w.clashes, []);
+    await elsewhere(id, () => texts[which]); // and once more, from the same reading
+    await until(async () => (await inFolder(id)) === mine.replace("whole new", "whole, new and unsaved"), `again: ${f.text()}`);
+    await w.leave(f);
+  }
+});
+
+test("words that are gone when nobody is writing are asked about, once, and undo in Minna is not", async () => {
+  const { id, w, f, texts } = await written("Asked", false);
+  for (let i = 0; i < 2; i++) {
+    await elsewhere(id, () => texts[0].replace("Third.", `Third, ${i}.`));
+    await until(() => w.clashes.length, "not asked");
+    await w.save();
+    assert.deepEqual(w.clashes.map((c) => [c.mine, c.theirs]), [["Second. My own sentence here.", "Second."], ["A whole new paragraph.", ""]]);
+  }
+  assert.ok((await inFolder(id)).includes("My own sentence"));
+  for (const c of w.clashes) w.settle(c, "theirs");
+  await w.save();
+  assert.doesNotMatch(await inFolder(id), /My own|whole new/);
+  // An agent that has seen it all changes a word in it, and is not asked about.
+  f.type(texts[2]);
+  await w.save();
+  await elsewhere(id, (t) => t.replace("whole new", "completely new"));
+  await until(() => f.text().includes("completely new"), "not shown");
+  assert.deepEqual(w.clashes, []);
+  await w.leave(f);
+
+  const second = await written("Undone");
+  await second.w.done();
+  const { undo } = await load("state.svelte.ts");
+  await undo();
+  await until(async () => (await inFolder(second.id)) === null || second.f.text() === second.texts[0], second.f.text());
+  assert.deepEqual(second.w.clashes, []);
+  await second.w.leave(second.f);
 });
