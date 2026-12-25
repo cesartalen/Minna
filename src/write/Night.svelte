@@ -134,7 +134,7 @@
           {:else if c.kind === "removed"}
             {#await removed(c) then text}{@render sides(text, "", ["Before", "After"], false, off)}{/await}
           {:else}
-            {@render sides(c.kind === "moved" ? `Your words, ${place(c.from!)}.` : "", note ? note.gist || said(note.start) || note.title : off ? c.title : "", ["Before", `After, ${now(c.note)}`], false, off)}
+            {@render sides(c.kind === "moved" ? `Your words, ${place(c.from!)}.` : "", c.kind === "new" ? said(c.wrote) : note ? note.gist || said(note.start) || note.title : off ? c.title : "", ["Before", `After, ${now(c.note)}`], false, off)}
           {/if}
         </section>
       {/each}

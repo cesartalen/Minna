@@ -213,6 +213,8 @@ export interface Change {
   /** edited and moved. At most 20, each at most 4,000 letters; `cut` when there is more. Empty for new and removed. */
   pieces: Piece[];
   cut: boolean;
+  /** new: its gist, or how it began, as it was then. Else "". */
+  wrote: string;
   /** From `.minna/runs/`. Only with a reason may the page say "the agent"; otherwise "changed outside Minna". */
   why: string;
   /** The change that undid this one. Undo that one to redo. */
@@ -220,7 +222,7 @@ export interface Change {
 }
 export interface Undone extends Done {
   done: { change: string; /** The new change, for redo. */ by: string; note: NoteId }[];
-  /** Touched since, so left alone. Show both. `before`: what undo would have given, null if that is no note at all. */
+  /** What was done since in other paragraphs stays as it is. In the same one it is `touched`, and all is left alone. Show both. `before`: what undo would have given, null if that is no note at all. */
   refused: { change: string; note: NoteId; why: "touched" | "taken" | "busy"; before: string | null; now: string | null }[];
 }
 export interface Version { version: number; at: Time; by: "app" | "outside" | "undo" | "found"; id: NoteId; gone: boolean; size: number }

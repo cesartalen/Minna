@@ -44,6 +44,8 @@ test("finds by sentences and times, and says why, as the core does", async () =>
   assert.deepEqual(hits.slice(0, 2).map((h) => h.note), ["Diary/2026-07-05", "Diary/2026-07-02"]);
   assert.match(hits[1].text, /^2 July 2026: Took the ferry/);
   assert.equal((await notes("14 october"))[0], "Diary/2026-10-14");
+  const [note] = (await demo.start()).notes.filter((n) => n.kind === "note" && !("date" in n.meta) && !/^\d{4}-/.test(n.id.split("/").pop()));
+  assert.equal((await notes(note.date.slice(0, 7).replace(/(.*)-(.*)/, (_, y, m) => `${new Date(`${y}-${m}-01`).toLocaleDateString("en", { month: "long" })} ${y}`))).includes(note.id), true, "by the day it shows");
   for (const q of ["boiler", "tides", "river", "coffee"]) for (const h of (await demo.search(q)).hits) assert.doesNotMatch(h.text, /\]\(|\[\[|\*\*/);
 });
 
@@ -79,9 +81,20 @@ test("undoes each kind of change, both ways", async () => {
   assert.ok((await demo.changes(0, "outside")).list.every((c) => !c.undone));
 });
 
-test("refuses to undo what has been touched since", async () => {
-  const { refused, done } = await demo.undo(["2"]); // the boiler, written in above
-  assert.deepEqual([done.length, refused[0].why], [0, "touched"]);
+test("undoes what others did beside one's own words, and refuses in the same paragraph", async () => {
+  const change = (await demo.changes(0, "outside")).list.find((c) => c.id === "2"); // the boiler, written in above
+  const { text } = await one(boiler);
+  const { done } = await demo.undo(["2"]);
+  const after = (await one(boiler)).text;
+  assert.match(after, /More again\.\n$/);
+  assert.ok(text.includes(change.pieces[0].after) && !after.includes(change.pieces[0].after));
+  await demo.undo([done[0].by]);
+  const now = await one(boiler);
+  assert.equal(now.text, text);
+  const saved = await demo.write(boiler, now.head, text.replace(change.pieces[0].after, `${change.pieces[0].after} Mine.`));
+  const { refused, done: none } = await demo.undo(["2"]);
+  assert.deepEqual([none.length, refused[0].why], [0, "touched"]);
+  await demo.undo([saved.change]);
 });
 
 test("creates, renames, removes and brings back", async () => {
