@@ -343,8 +343,8 @@ export function between(id: NoteId) {
   setTimeout(() => {
     if (gap === now) {
       const field = [...w.fields].findLast((f) => f.editing());
-      if (field) field.resume();
-      else gap = undefined;
+      if (field && app.page === now.page) field.resume();
+      else leave();
     }
     if (!w.fields.size) void w.done().then(() => w.close());
   }, 2500);
@@ -358,12 +358,18 @@ export function arrived(w: Writing) {
 }
 export const waits = (id: NoteId) => gap?.w === open.get(id) && !!gap;
 export function catches(e: KeyboardEvent) {
-  if (gap?.page !== app.page || e.ctrlKey || e.metaKey || e.altKey || !/^(.|Enter)$/u.test(e.key) || (e.target as Element).closest("input, textarea, select, [contenteditable], [popover], dialog")) return;
+  if (!gap) return;
+  const command = (e.ctrlKey || e.metaKey || e.altKey) && !e.getModifierState("AltGraph");
+  // Whoever goes on to something else is let go at once, and nothing opens or takes the focus after that.
+  if (gap.page !== app.page || (command && e.key.length === 1) || /^(Escape|Tab|F\d+)$/.test(e.key)) return leave();
+  if (command || !/^(.|Enter)$/u.test(e.key) || (e.target as Element).closest("input, textarea, select, [contenteditable], [popover], dialog")) return;
   e.preventDefault();
   e.stopImmediatePropagation();
-  gap!.keys += e.key.length > 1 ? "\n" : e.key;
+  gap.keys += e.key.length > 1 ? "\n" : e.key;
 }
+const leave = () => void (gap = undefined);
 globalThis.addEventListener?.("keydown", catches, true);
+globalThis.addEventListener?.("pointerdown", leave, true);
 
 export const writing = (id: NoteId) => open.get(id) ?? new Writing(id);
 

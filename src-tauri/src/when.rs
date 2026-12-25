@@ -19,6 +19,8 @@ pub struct Asked {
     pub at: Range<usize>,
     /// False for "mar" or "dec", which may be the beginning of something else.
     pub sure: bool,
+    /// Said from today, as "last week" is.
+    pub near: bool,
 }
 
 const MONTHS: [&str; 12] = [
@@ -64,14 +66,18 @@ pub fn said(date: &str) -> Option<String> {
 /// The first time that the words speak of. `open`: the last word may be half typed.
 pub fn asked(db: &Connection, words: &[String], open: bool, today: &str) -> R<Option<Asked>> {
     for from in 0..words.len() {
-        let found = [
-            relative(db, &words[from..], today)?,
-            numbers(&words[from..]),
-            named(words, from, open),
-        ];
-        if let Some((when, count, sure)) = found.into_iter().flatten().next() {
-            let at = from..from + count;
-            return Ok(Some(Asked { when, at, sure }));
+        let near = relative(db, &words[from..], today)?;
+        let is_near = near.is_some();
+        let found = near
+            .or(numbers(&words[from..]))
+            .or(named(words, from, open));
+        if let Some((when, count, sure)) = found {
+            return Ok(Some(Asked {
+                when,
+                at: from..from + count,
+                sure,
+                near: is_near,
+            }));
         }
     }
     Ok(None)

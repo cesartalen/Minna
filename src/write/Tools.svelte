@@ -73,6 +73,11 @@
   /** Put away by Escape, until another name is begun. */
   let shut = false;
   const found = $derived(word === undefined ? [] : titled(word));
+  /** In the field only a title that begins so is chosen by itself, since what is written there may be a name for a new note. */
+  function write(name: string) {
+    word = name;
+    on = name && found[0]?.title.toLowerCase().startsWith(name.toLowerCase()) ? 0 : -1;
+  }
   function take(note: Note) {
     if (asking) {
       asking = false;
@@ -135,7 +140,7 @@
 {:else if about && at && (adding || !about.blank)}
   <div class="tools" popover="manual" {@attach above} role="toolbar" aria-label="What to do with these words" tabindex="-1" onmousedown={(e) => (e.target as Element).tagName !== "INPUT" && e.preventDefault()} style:left="clamp(8px, {at.x - width * at.by}px, calc(100vw - {width + 8}px))" style:top="{at.y}px" bind:offsetWidth={width}>
     {#if asking}
-      <input aria-label="Where the words lead" placeholder="An address or a note's name" value="" oninput={(e) => ([word, on] = [e.currentTarget.value, e.currentTarget.value.trim() ? 0 : -1])} {@attach (el) => el.focus()} onkeydown={keys} onblur={() => ((asking = false), soon())} />
+      <input aria-label="Where the words lead" placeholder="An address or a note's name" value="" oninput={(e) => write(e.currentTarget.value)} {@attach (el) => el.focus()} onkeydown={keys} onblur={() => ((asking = false), soon())} />
       <div class={["at", { up: at.y > innerHeight / 2 }]}>{@render names()}</div>
     {:else}
       {#if !about.empty}

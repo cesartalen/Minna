@@ -72,11 +72,15 @@
 
 <!-- Outside the shell, so that no shell can lose them. -->
 {#if app.dialog}
-  <dialog aria-label={(get("piece", app.dialog) as { title?: string } | undefined)?.title} {@attach (el) => el.showModal()} onclose={() => (app.dialog = null)}>
+  <!-- Each has its own: the last one tells that it is closed when the next may be open already. -->
+  {#key app.dialog}
+  {const id = app.dialog}
+  <dialog aria-label={(get("piece", id) as { title?: string } | undefined)?.title} {@attach (el) => el.showModal()} onclose={() => app.dialog === id && (app.dialog = null)}>
     <button class="tool sq" aria-label="Close" onclick={() => (app.dialog = null)}><Icon of="close" /></button>
-    <Slot kind="piece" id={app.dialog} />
+    <Slot kind="piece" {id} />
     {@render message()}
   </dialog>
+  {/key}
 {:else}{@render message()}{/if}
 
 <!-- In the dialog while there is one, since nothing outside it can be pressed then. Pressing it leaves the focus where one writes. -->

@@ -241,8 +241,14 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             cut: false,
             why: String::new(),
             undone: undone(db, change)?.map(|by| by.to_string()),
+            wrote: String::new(),
             note: id,
         };
+        if what.kind == Did::New {
+            let n = format::parse(names::id(&what.to.after.path), &text(&what.to.after), "").note;
+            let mut told = [n.gist, n.start, n.title].into_iter();
+            one.wrote = told.find(|s| !s.is_empty()).unwrap_or_default();
+        }
         if let Some(before) = what.from {
             let left = left.get(&run);
             let from = |p: &str| {
@@ -540,20 +546,45 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
     Ok(())
 }
 
-/// The parts that are still as the change left them, and those that are not. Without notes that only came and went.
+/// The parts that can be undone, and those that somebody has touched since. Without notes that only came and went.
 fn untouched(core: &Core, parts: Vec<Part>) -> R<(Vec<Part>, Vec<Part>)> {
     let (mut free, mut touched) = (vec![], vec![]);
     for p in parts {
         let now = state(&core.db, p.note)?;
         // Of a note that is gone, only that matters.
         let same = !p.mixed && now.gone == p.after.gone && (now.gone || now == p.after);
-        match same {
-            true => free.push(p),
-            false => touched.push(p),
+        match without(&p, &now).filter(|_| !same) {
+            Some(before) => free.push(Part {
+                before,
+                after: now,
+                ..p
+            }),
+            None if same => free.push(p),
+            None => touched.push(p),
         }
     }
     free.retain(|p| !(p.before.gone && p.after.gone));
     Ok((free, touched))
+}
+
+/// A note without what this change did to it, when what others have done since is in other places. None: it is not.
+fn without(p: &Part, now: &State) -> Option<State> {
+    if p.mixed || p.before.gone || p.after.gone || now.gone {
+        return None;
+    }
+    let path = match () {
+        _ if now.path == p.after.path => &p.before.path,
+        _ if p.before.path == p.after.path => &now.path,
+        _ => return None,
+    };
+    let [before, after] = [&p.before, &p.after].map(|s| Some(encoding::decode(&s.content)?.0));
+    let (text, how) = encoding::decode(&now.content)?;
+    let to = State {
+        path: path.clone(),
+        gone: false,
+        content: encoding::encode(&format::take_back(&before?, &after?, &text)?, how),
+    };
+    Some(to).filter(|to| to != now)
 }
 
 /// Gives a note the state it had before, under another name if its own is taken. Gives the version, or why it cannot be done.

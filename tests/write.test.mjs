@@ -465,6 +465,29 @@ test("in a list with a note beside it one can go on writing through every save, 
   assert.equal(await page.evaluate(() => minna.notes.all.filter((n) => n.folder === "inbox").length), await page.evaluate(() => minna.notes.all.filter((n) => n.folder === "inbox" && !n.title.includes("four")).length));
 });
 
+test("letters that wait for a sheet are let go when the person goes on to something else", async () => {
+  await start({ viewport: { width: 1500, height: 900 } });
+  const begin = async () => {
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await page.evaluate(() => minna.changePage("", (p) => (p.root = { t: "row", size: [0.7, 0.3], kids: [{ t: "leaf", id: "a", on: 0, tabs: [{ id: "a1", part: "house", form: "list" }] }, { t: "leaf", id: "b", on: 0, tabs: [{ id: "b1", part: "news" }] }] })));
+    await page.locator('[data-leaf="a"]').getByRole("button", { name: "Edit" }).click();
+    await page.keyboard.type("one");
+    await page.setViewportSize({ width: 820, height: 600 }); // the half to write in goes away
+    await page.locator('[data-leaf="a"] .ed').waitFor({ state: "detached" });
+  };
+  await begin();
+  await page.keyboard.type("two");
+  await page.locator("section.beside .ed", { hasText: "onetwo" }).waitFor();
+  await page.waitForFunction(() => document.activeElement.matches("section.beside .ed"));
+  await page.evaluate(() => minna.run("back"));
+  await begin();
+  await page.keyboard.press("Control+f");
+  await page.keyboard.type("nf");
+  await page.waitForTimeout(3000);
+  assert.equal(await page.locator("section.beside").count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.value), "nf");
+});
+
 test("a removed note says so, and comes back with one undo", async () => {
   await show(boiler);
   const was = await inFolder();
@@ -488,7 +511,7 @@ test("what was done outside: undone and done again, one by one or all, and expla
   await say("Merged with a note you wrote on 14 October.");
   assert.equal(await page.locator(".night ins").first().innerText(), "at Norr Heating");
   await page.getByRole("button", { name: "Undo the change to Boiler service" }).click();
-  await say("Undone. The earlier text is back.");
+  await say("Undone. That change is taken back.");
   assert.doesNotMatch(await inFolder(), /Norr Heating/);
   await page.getByRole("button", { name: "Redo the change to Boiler service" }).click();
   await folderHas(boiler, "Norr Heating");
@@ -865,4 +888,16 @@ test("written, Done, and written again: Ctrl Z takes the last sitting only, and 
   await press("Control+y", 3);
   await page.waitForFunction(() => minna.app.steps.length === 2);
   assert.match(await inFolder(), /ONE THREE/);
+});
+
+test("What changed shows what the agent wrote in a new note, also when the person has written in it", async () => {
+  await page.evaluate(async () => {
+    const { note } = (await minna.core.changes(0, "outside")).list.find((c) => c.kind === "new");
+    const [{ head }] = await minna.core.read([note]);
+    await minna.core.write(note, head, "# Books people recommended\n\nAll of it is mine now.");
+    minna.go("form:night");
+  });
+  await page.getByRole("button", { name: / new \d/ }).click();
+  await say("Start with the one Lena mentioned.");
+  assert.doesNotMatch(await page.locator(".night").innerText(), /mine now/);
 });

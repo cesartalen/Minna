@@ -74,8 +74,8 @@
   }
 
   const WHY = {
-    touched: "It has been changed again since, so undoing would take those words away. Nothing was done.",
-    taken: "Another note has its old name now. Nothing was done.",
+    touched: "The same paragraph has been written in since, and undoing would take those words away, so nothing was done. You can open the note and change it yourself, or keep the earlier text.",
+    taken: "Another note has its old name now, so nothing was done. Move that one to another part, and try again.",
     busy: "Another program is using the file. Try again in a moment.",
   };
   const place = (id: string) => (id.startsWith("inbox/") ? "in your inbox" : `in ${notes.parts.find((p) => p.folders.includes(id.slice(0, id.lastIndexOf("/"))))?.title ?? (id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : "your folder")}`);
@@ -97,7 +97,7 @@
     const end = text.lastIndexOf(" ", 280);
     return `${text.slice(0, end > 0 ? end : 280)} …`;
   }
-  const back = (c: Change) => ({ edited: "Undone. The earlier text is back.", moved: `Undone. It is ${place(c.from ?? c.note)} again.`, new: "Undone. The note is away.", removed: "Undone. The note is back." })[c.kind];
+  const back = (c: Change) => ({ edited: "Undone. That change is taken back.", moved: `Undone. It is ${place(c.from ?? c.note)} again.`, new: "Undone. The note is away.", removed: "Undone. The note is back." })[c.kind];
 </script>
 
 {#snippet sides(before: string, after: string, titles: [string, string], agent: boolean, same = false)}
@@ -159,7 +159,7 @@
               {#if begins(text) !== text}<p class="quiet more">There is more. Undo brings all of it back.</p>{/if}
             {/await}
           {:else}
-            {@render sides(c.kind === "moved" ? `Your words, ${place(c.from!)}.` : "", note ? note.gist || said(note.start) || note.title : off ? c.title : "", ["Before", `After, ${now(c.note)}`], false)}
+            {@render sides(c.kind === "moved" ? `Your words, ${place(c.from!)}.` : "", c.kind === "new" ? said(c.wrote) : note ? note.gist || said(note.start) || note.title : off ? c.title : "", ["Before", `After, ${now(c.note)}`], false)}
           {/if}
         </section>
       {/each}

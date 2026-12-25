@@ -16,9 +16,18 @@ fn sample_core() -> (Bench, Core, Words) {
     let bench = Bench::new("search");
     for (path, text) in sample::now() {
         bench.write(&path, text);
+        from(&bench, &path, 1_716_000_000);
     }
     let core = bench.ready();
     (bench, core, Words::default())
+}
+/// Gives a file its own date: seconds, 1,716,000,000 is 18 May 2024.
+fn from(bench: &Bench, path: &str, at: u64) {
+    let file = std::fs::File::options()
+        .write(true)
+        .open(bench.root().join(path));
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+    file.unwrap().set_modified(at).unwrap();
 }
 fn ids(found: &Found) -> Vec<&str> {
     found.hits.iter().map(|h| h.note.as_str()).collect()
@@ -446,7 +455,6 @@ fn times_find_their_notes() {
         assert_eq!(found.loose, query == "boiler last week", "{query}");
     }
     assert!(!ids(&find("2025")).iter().any(|n| n.starts_with("Diary")));
-    // Notes without a date of their own came here today, but that is not when they are from.
     assert_eq!(find("today").hits, []);
     // A date follows its note.
     let mut on = |core: &Core| {
@@ -465,6 +473,47 @@ fn times_find_their_notes() {
     b.take_out("When.md");
     core.look_now().unwrap();
     assert_eq!(on(&core), "");
+}
+
+/// A note without a date of its own shows the day of its file, and is found by that too.
+#[test]
+fn notes_are_found_by_the_day_of_their_file() {
+    let b = Bench::new("file-days");
+    let day = 86_400;
+    // 18 May 2024, and a folder that was copied on 24 December 2026.
+    b.write("Old/Boiler.md", "The old boiler.");
+    from(&b, "Old/Boiler.md", 1_716_000_000);
+    b.write("Old/Said.md", "In May 2024 it leaked.");
+    from(&b, "Old/Said.md", 1_716_000_000 - 90 * day);
+    b.write("Old/Dated.md", "---\ndate: 2024-05-02\n---\nBoiler.");
+    for i in 0..=COPIED {
+        b.write(&format!("Copied/{i}.md"), "A boiler.");
+        from(&b, &format!("Copied/{i}.md"), 1_798_100_000);
+    }
+    b.write("Today.md", "Mine.");
+    from(&b, "Today.md", 1_798_100_000 - day);
+    let core = b.ready();
+    let mut words = Words::default();
+    let mut find = |q: &str| {
+        let found = search_on(&core.db, &mut words, q, "2026-12-24").unwrap();
+        found
+            .hits
+            .into_iter()
+            .map(|h| (h.note, h.text))
+            .collect::<Vec<_>>()
+    };
+    let names =
+        |found: &[(String, String)]| -> Vec<String> { found.iter().map(|h| h.0.clone()).collect() };
+    let may = find("may 2024");
+    assert_eq!(names(&may), ["Old/Said", "Old/Dated", "Old/Boiler"]);
+    assert_eq!(may[2].1, "18 May 2024");
+    assert_eq!(names(&find("18 may 2024")), ["Old/Boiler"]);
+    assert_eq!(names(&find("boiler may 2024")), ["Old/Dated", "Old/Boiler"]);
+    // What came with many others is found by the day it shows, and not by "today".
+    assert_eq!(find("24 december 2026").len(), COPIED + 1);
+    assert_eq!(names(&find("today")), [""; 0]);
+    assert_eq!(names(&find("yesterday")), ["Today"]);
+    assert_eq!(names(&find("this week")), ["Today"]);
 }
 
 /// Every answer shows why it is one, in words without Markdown.

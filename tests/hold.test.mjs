@@ -141,6 +141,7 @@ async function round(seed) {
     }
     await page.waitForTimeout(1500);
     const kept = await page.evaluate(async () => (await minna.core.read(minna.notes.all.map((n) => n.id))).filter((t) => t.text.includes("start")).map((t) => `${t.id}\n${t.text}`).join("\n=====\n"));
+    assert.equal(kept.split("\n=====\n").length, 1, `copies: round ${seed}\n${log.join("\n")}\n${kept}`);
     for (const w of words) assert.ok(kept.includes(w), `${w} is not in the folder: round ${seed}\n${log.join("\n")}\n${kept}`);
   } finally {
     await context.close();
