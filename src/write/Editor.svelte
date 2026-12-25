@@ -176,6 +176,7 @@
       const text = w.text!;
       const editor = mount(root, text, {
         titled: !!draft,
+        below: w.named && !w.dirty,
         find,
         picture: (written, img) => picture(w.id ?? "", written, img),
         onchange() {

@@ -17,6 +17,19 @@ export function find(link: string): NoteId | undefined {
   return notes.get(name)?.id ?? names.get(last(name));
 }
 
+const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+/** Notes whose title has all these words, or parts of words. An address is no title. */
+export function titled(words: string) {
+  if (/^\S+[.:/]\S+$/.test(words)) return [];
+  const some = fold(words).split(/\s+/).filter(Boolean);
+  const at = (n: Note) => ` ${fold(n.title)}`;
+  const all = notes.all.filter((n) => some.every((w) => at(n).includes(w)));
+  const first = (n: Note) => (at(n).startsWith(` ${some.join(" ")}`) ? 0 : some.every((w) => at(n).includes(` ${w}`)) ? 1 : 2);
+  return all.sort((a, b) => first(a) - first(b)).slice(0, 6);
+}
+/** How a link to a note is written: by its title when that leads there. */
+export const nameOf = ({ id, title }: Note) => [title, id.split("/").pop()!].find((name) => !/[[\]|#/]/.test(name) && find(name) === id) ?? id;
+
 let wanted: { note: NoteId; link: string; img: HTMLImageElement }[] = [];
 /** Shows a picture of the folder. Those asked for in the same moment are fetched together. */
 export function picture(note: NoteId, written: string, img: HTMLImageElement) {

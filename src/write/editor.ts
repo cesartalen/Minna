@@ -17,6 +17,8 @@ import { differences, follow } from "./versions.ts";
 export interface Options {
   /** A short first line is the title. For a note that is being begun. */
   titled?: boolean;
+  /** Begins with an empty line after the text, and the caret there. */
+  below?: boolean;
   /** The person changed the text. */
   onchange?(): void;
   /** Escape: the way out for those who use the keyboard. */
@@ -32,7 +34,7 @@ export interface Options {
   onpicture?(picture: File): Promise<string | undefined>;
 }
 /** What is selected, for a bar with tools. */
-export interface About { type: Type; level?: number; check?: boolean; empty: boolean; marks: Mark[] }
+export interface About { type: Type; level?: number; check?: boolean; empty: boolean; marks: Mark[]; /** An empty line. */ blank: boolean; /** What stands after [[ before the caret. */ name?: string }
 export interface Editor {
   text(): string;
   /** The text is another one now. The caret stays with its words, and what the person did can still be undone. */
@@ -53,7 +55,13 @@ export interface Editor {
   caret(): Caret;
   about(): About | null;
   mark(kind: Mark): void;
-  link(to: string): void;
+  /** `note`: a note's name, whatever it looks like. */
+  link(to: string, note?: boolean): void;
+  /** The [[ that is being written becomes a link to this note. */
+  name(to: string, title: string): void;
+  /** Instead of an empty line. */
+  add(what: "table" | "hr"): void;
+  pictures(files: File[]): void;
   turn(to: Pick<Plan, "type" | "level" | "check">): void;
   table(what: "row" | "column", add: boolean): void;
   /** The chosen words become an answer, and the caret waits where its question goes. */
@@ -730,7 +738,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     select(s.a, s.f);
   }
   /** The chosen words lead to an address, or to the note with this name. Nothing: to nowhere. */
-  function link(to: string) {
+  function link(to: string, note = false) {
     root.focus({ preventScroll: true });
     hold();
     const s = selection();
@@ -739,8 +747,33 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     // A double click takes the space after the word too.
     const words = from.b === end.b && from.c === end.c ? letters(cut(read(blocks[from.b]!, from.c), from.o, end.o)) : "";
     if (words.trim()) select({ ...from, o: end.o - words.trimStart().length }, { ...end, o: from.o + words.trimEnd().length });
-    const url = safe(to) || (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(to) ? `https://${to}` : "");
+    const url = !note && (safe(to) || (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(to) ? `https://${to}` : ""));
     url ? mark("a", address(url)) : mark("w", to.replace(/[[\]|]/g, " ").trim() || undefined);
+  }
+  /** Where the [[ is that is being written, and what stands after it. */
+  function naming(s: Selected) {
+    const b = blocks[s.f.b]!;
+    if (!s.empty || isSource(b)) return;
+    const rs = cut(read(b, s.f.c), 0, s.f.o);
+    const m = /\[\[([^[\]|\n]*)$/.exec(letters(rs));
+    if (m && !cut(rs, m.index, s.f.o).some((r) => r.c || r.w || r.a || r.e)) return { from: m.index, words: m[1]! };
+  }
+  function name(to: string, title: string) {
+    const s = selection();
+    const now = s && naming(s);
+    if (!now) return;
+    const { b, c, o } = s.f;
+    change(b, 1, [put(blocks[b]!, c, over(read(blocks[b]!, c), now.from, o, [{ t: title, w: to }]))], { b, c, o: now.from + title.length });
+    next = {};
+  }
+  function add(what: "table" | "hr") {
+    const s = selection();
+    if (!s) return;
+    const { b } = s.f;
+    const { sep } = blocks[b]!;
+    const made = make({ type: what, cells: [[[], []], []], eol: file.eol });
+    if (what === "hr") change(b, 1, [made, paragraph([], sep)], { b: b + 1, c: 0, o: 0 });
+    else change(b, 1, [{ ...made, sep }], { b, c: 0, o: 0 });
   }
   /** Something that became an item is as deep as it was. */
   const item = (made: Block, was: Block, above: Block[]) => (made.type === "li" ? placed(made, was.depth ?? 0, above) : made);
@@ -1158,17 +1191,18 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
     kept.delete(at);
   }
+  function bring(pictures: File[], s: Selected) {
+    const all: Promise<unknown> = Promise.all([arriving, show(pictures, s)]).then(() => {
+      if (arriving === all) arriving = undefined;
+    });
+    arriving = all;
+  }
   /** Text and pictures from the clipboard, or that were dropped here. */
   function take(data: DataTransfer, s = selection()) {
     if (!s) return;
     const text = data.getData("text/plain").replace(/\r\n?/g, "\n");
     const pictures = [...data.files].filter((f) => f.type.startsWith("image/"));
-    if (pictures.length && !text.trim() && on.onpicture) {
-      const all: Promise<unknown> = Promise.all([arriving, show(pictures, s)]).then(() => {
-        if (arriving === all) arriving = undefined;
-      });
-      return void (arriving = all);
-    }
+    if (pictures.length && !text.trim() && on.onpicture) return bring(pictures, s);
     const now = blocks[s.from.b]!;
     const own = data.getData("text/x-minna");
     const html = data.getData("text/html");
@@ -1302,6 +1336,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   root.replaceChildren();
   checked(blocks, file.eol);
   if (on.titled) blocks[0] = titled(blocks[0]!);
+  if (on.below) blocks.push(paragraph([]));
   els.push(...blocks.map(draw));
   root.append(together());
   number(0, els.length);
@@ -1348,10 +1383,17 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (!s) return null;
       const { type, level, check } = blocks[s.f.b]!;
       const all = within(s);
-      return { type, level, check, empty: s.empty || !!s.picture, marks: MARKS.filter((k) => all.length && marked(all, k)) };
+      return { type, level, check, blank: type === "p" && s.empty && !letters(read(blocks[s.f.b]!)), name: naming(s)?.words, empty: s.empty || !!s.picture, marks: MARKS.filter((k) => all.length && marked(all, k)) };
     },
     mark: (k) => mark(k),
     link,
+    name,
+    add,
+    pictures(files) {
+      root.focus({ preventScroll: true });
+      const s = selection();
+      if (s) bring(files, s);
+    },
     turn,
     ask,
     table,

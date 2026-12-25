@@ -40,6 +40,8 @@ export class Writing {
   gone = $state.raw(false);
   /** Removed from the folder while somebody has it open to write in. It is a note again with the next letter. */
   adrift = $state.raw(false);
+  /** Its first line is a name it was given, so one writes below that. */
+  named = false;
   /** A note even without a word, for what is to lie beside it. */
   wanted = false;
   fields = new Set<Field>();
@@ -80,7 +82,7 @@ export class Writing {
     return this.id ? folderOf(this.id) : this.#folder;
   }
   get dirty() {
-    return this.text !== undefined && (this.id ? this.text !== this.#base : this.wanted || !isBlank(this.text));
+    return this.text !== undefined && (this.id || (this.named && !this.wanted) ? this.text !== this.#base : this.wanted || !isBlank(this.text));
   }
 
   enter(field: Field) {
@@ -377,11 +379,12 @@ class Drafts {
     const id = notes.get(String(app.remembered.draft ?? ""))?.id;
     return (this.now = id ? writing(id) : new Writing(null, { text: "" }));
   }
-  /** A new one, with the first line if there is one. */
-  async begin(line = "", folder?: string) {
+  /** A new one, with the first line if there is one, or with a name. */
+  async begin(line = "", folder?: string, named = false) {
     const before = this.now;
     const text = line ? `# ${line}` : "";
     this.now = new Writing(null, { base: text, text, folder });
+    this.now.named = named && !!line;
     remember("draft", null);
     if (before) await tidy(before);
   }

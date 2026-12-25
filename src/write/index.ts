@@ -5,7 +5,7 @@ import type { Entry } from "../types.ts";
 import Editor from "./Editor.svelte";
 import Jot from "./Jot.svelte";
 import Night from "./Night.svelte";
-import Note from "./Note.svelte";
+import Note, { edit } from "./Note.svelte";
 import Write from "./Write.svelte";
 import { drafts, recover } from "./writing.svelte.ts";
 
@@ -17,6 +17,7 @@ export default [
   ["form", { ...view("note", "Note", Note), least: [270, 200], sizes: [["The title", 0, 0], ["In short", 190, 130], ["The whole note", 190, 280]] }],
   ["form", { ...view("write", "Write", Write), least: [280, 230] }],
   ["form", { ...view("night", "What changed", Night), least: [320, 260] }],
+  ["command", { id: "edit", title: "Write in the note that is open", key: "e", run: edit }],
   [
     "command",
     {
@@ -27,7 +28,7 @@ export default [
       async run(about) {
         const part = notes.part(String(about ?? ""));
         const folder = part?.folders.find((f) => f !== "*");
-        await drafts.begin(part ? part.about : String(about ?? ""), folder);
+        await drafts.begin(part ? part.about : String(about ?? ""), folder, !!part);
         go(PAGE);
       },
     },

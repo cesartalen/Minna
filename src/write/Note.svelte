@@ -1,6 +1,12 @@
 <script module lang="ts">
   /** The notes that are shown. One sheet may be made anew, or another go on with its note, while somebody writes. */
-  const views = new Set<{ id(): NoteId | undefined; editing(): boolean; hold(yes: boolean): void }>();
+  const views = new Set<{ id(): NoteId | undefined; editing(): boolean; hold(yes: boolean): void; page(): HTMLElement | undefined }>();
+  /** Writes in the note where the keyboard is, or in the one that was opened last. */
+  export function edit() {
+    const all = [...views].filter((v) => v.page()?.checkVisibility() && !v.page()!.closest("[inert]"));
+    const sheet = document.activeElement?.closest("[data-leaf]");
+    (all.find((v) => sheet?.contains(v.page()!)) ?? all.at(-1))?.hold(true);
+  }
 </script>
 
 <script lang="ts">
@@ -38,7 +44,7 @@
   const level = $derived(editing ? "full" : h < 130 * zoom() || w < 190 * zoom() ? "title" : h < 280 * zoom() ? "brief" : "full");
 
   const long = { day: "numeric", month: "long", year: "numeric" } as const;
-  const written = $derived(note ? date(note.date, long) : "");
+  const written = $derived(note ? date(note.date, w < 420 * zoom() ? { ...long, month: "short" } : long) : "");
   const place = $derived(note && (note.folder === "inbox" ? "In your inbox" : (notes.partOf(note)?.title ?? "Your notes")));
   const folder = (p: Part) => p.folders.find((f) => f !== "*");
   const others = $derived(notes.parts.filter((p) => folder(p) && (note!.folder === "inbox" || p !== notes.partOf(note!))));
@@ -112,7 +118,7 @@
   $effect(() =>
     untrack(() => {
       const id = () => last?.id;
-      const me = { id, editing: () => editing, hold: (yes: boolean) => void (editing = yes) };
+      const me = { id, editing: () => editing, hold: (yes: boolean) => void (editing = yes), page: () => (news || note?.problem ? undefined : scroll) };
       const { page } = app;
       const was = [...views].find((v) => v.editing() && v.id() === id());
       const mine = id();
@@ -172,7 +178,7 @@
           <div class={["way", { editing }]}>
             {#if others.length}
               <Menu title="{place}. Move to another part">
-                {#snippet button()}{place}<Icon of="down" />{/snippet}
+                {#snippet button()}<span class="part">{place}</span><Icon of="down" />{/snippet}
                 {#snippet children(close)}
                   <h2>Move to</h2>
                   {#each others as p (p.id)}<button class="mi" onclick={() => (close(), move(p))}><span>{p.title}</span></button>{/each}
@@ -180,7 +186,7 @@
               </Menu>
             {:else}<span>{place}</span>{/if}
             <span>{written}</span>
-            {#if !note.problem}<button class="tool" bind:this={button} onclick={() => (editing ? done() : (editing = true))}>{editing ? "Done" : "Edit"}</button>{/if}
+            {#if !note.problem}<button class="tool" title={editing ? "Done (Escape)" : "Write in this note (E)"} bind:this={button} onclick={() => (editing ? done() : (editing = true))}>{editing ? "Done" : "Edit"}</button>{/if}
           </div>
         {/if}
         {#if note.problem}
@@ -217,9 +223,11 @@
   .paper { max-width: calc(660px + 2 * var(--p)); min-height: 100%; margin: 0 auto; padding: 0 var(--p); display: grid; grid-template: auto auto 1fr / minmax(0, 1fr); }
   .way { display: flex; align-items: center; gap: 6px; height: 40px; margin: 0 -19px 8px; padding: 0 10px; color: var(--sub); }
   .way :global(.menu) { zoom: calc(1 / var(--tz)); }
-  .way > span { font-size: 14px; white-space: nowrap; }
+  .way > span, .part { min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .way > :global(.tool:first-child) { flex: 0 1 auto; min-width: 60px; }
+  .way > span:not(:first-child) { flex-shrink: 9; }
   .way > span:first-child { padding-left: 9px; }
-  .way > .tool { margin-left: auto; color: var(--ink); }
+  .way > .tool:last-child { flex: none; margin-left: auto; color: var(--ink); }
   /* What is written goes under it, whole lines at a time. */
   .editing { position: sticky; top: 0; z-index: 1; background: var(--bg); }
   .editing > .tool { color: var(--blue); font-weight: 650; }
