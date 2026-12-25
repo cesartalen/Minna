@@ -132,7 +132,6 @@
         const next = [...views].findLast((v) => v.id() === now);
         if (next) return next.hold(true);
         between(now);
-        setTimeout(() => app.page === page && waits(now) && run("open", now), 1000);
       };
     }),
   );

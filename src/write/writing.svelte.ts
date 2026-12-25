@@ -17,7 +17,7 @@ const TITLE = 4000; // ms: a file is named after its first line, so a new one wa
 const PATIENCE = 30_000; // ms: the longest wait before trying again
 
 /** An editor that shows the text. */
-type Field = Pick<Editor, "text" | "outside" | "composing" | "arriving"> & { editing(): boolean };
+type Field = Pick<Editor, "text" | "outside" | "composing" | "arriving"> & { editing(): boolean; /** The hand comes back, with what was typed meanwhile. */ resume(): void };
 interface Kept { id: NoteId | null; base: string; text: string; folder: string }
 
 const store = globalThis.localStorage as Storage | undefined; // not in Node
@@ -336,10 +336,16 @@ export function between(id: NoteId) {
   const w = open.get(id);
   if (!w || gap?.w === w) return;
   const now = (gap = { w, page: app.page, keys: "" });
+  // If no sheet goes on with it, it lies open beside the page.
+  setTimeout(() => gap === now && app.page === now.page && run("open", id), 1000);
   setTimeout(() => {
-    if (gap === now) gap = undefined;
+    if (gap === now) {
+      const field = [...w.fields].findLast((f) => f.editing());
+      if (field) field.resume();
+      else gap = undefined;
+    }
     if (!w.fields.size) void w.done().then(() => w.close());
-  }, 4000);
+  }, 2500);
 }
 /** The hand is in the text again. Gives what was typed before that. */
 export function arrived(w: Writing) {
@@ -349,16 +355,13 @@ export function arrived(w: Writing) {
   return keys;
 }
 export const waits = (id: NoteId) => gap?.w === open.get(id) && !!gap;
-globalThis.addEventListener?.(
-  "keydown",
-  (e) => {
-    if (gap?.page !== app.page || e.ctrlKey || e.metaKey || e.altKey || !/^(.|Enter)$/u.test(e.key) || (e.target as Element).closest("input, textarea, select, [contenteditable], [popover], dialog")) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    gap!.keys += e.key.length > 1 ? "\n" : e.key;
-  },
-  true,
-);
+export function catches(e: KeyboardEvent) {
+  if (gap?.page !== app.page || e.ctrlKey || e.metaKey || e.altKey || !/^(.|Enter)$/u.test(e.key) || (e.target as Element).closest("input, textarea, select, [contenteditable], [popover], dialog")) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  gap!.keys += e.key.length > 1 ? "\n" : e.key;
+}
+globalThis.addEventListener?.("keydown", catches, true);
 
 export const writing = (id: NoteId) => open.get(id) ?? new Writing(id);
 

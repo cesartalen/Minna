@@ -5,7 +5,9 @@
   let given: EventTarget | null = null;
   let moves = false;
   let pressed: Node | null = null;
-  addEventListener("pointerdown", (e) => ((moves = false), (pressed = e.target as Node)), true);
+  /** The person has pressed something else since the hand was in the text. */
+  let left = false;
+  addEventListener("pointerdown", (e) => ((moves = false), (left = !hand?.contains(e.target as Node)), (pressed = e.target as Node)), true);
   addEventListener("keydown", (e) => ((moves = /^(Tab|Arrow)/.test(e.key)), (pressed = null)), true);
   addEventListener("focusin", ({ target }) => (given = moves || (target as Node).contains(pressed) ? null : target));
 </script>
@@ -22,7 +24,7 @@
   import { differing, latest, said, when } from "./said.ts";
   import Tools from "./Tools.svelte";
   import Words from "./Words.svelte";
-  import { arrived, writing, type Writing } from "./writing.svelte.ts";
+  import { arrived, between, catches, writing, type Writing } from "./writing.svelte.ts";
 
   /**
    * The text of a note, as it is read and as it is written: only the caret tells them apart. It saves by itself.
@@ -157,7 +159,10 @@
 
   /** Goes on where the hand was, in this sheet or another. */
   function resume(ed: Editor, at = w?.caret?.()) {
+    hand = page; // also if it cannot take the focus just yet
+    left = false;
     ed.focus(at);
+    if (w) w.caret = ed.caret;
     const keys = w && arrived(w);
     if (keys) ed.type(keys);
   }
@@ -198,6 +203,7 @@
         composing: editor.composing,
         arriving: editor.arriving,
         editing: () => editing,
+        resume: () => resume(editor),
         outside(text: string) {
           editor.outside(text);
           changed();
@@ -210,6 +216,7 @@
       const at = w.caret?.();
       root.addEventListener("focus", () => {
         hand = root;
+        left = false;
         w.caret = editor.caret;
       });
       if (draft ? at || app.page === "form:write" : editing) {
@@ -251,7 +258,13 @@
     const lost = at.matches("body, .place");
     if (!lost && at !== given && e.eventPhase === 1) return;
     if (!(lost ? /^(.|Enter|Backspace|Delete|Arrow.*|Home|End)$/u : at === given ? /^(.|Enter|Backspace)$/u : /^\S$/u).test(e.key)) return;
-    if (at.isContentEditable || at.matches("input, textarea, select") || at.closest("[popover], dialog") || app.dialog || page.closest("[inert]") || !page.checkVisibility()) return;
+    if (at.isContentEditable || at.matches("input, textarea, select") || at.closest("[popover], dialog") || app.dialog) return;
+    if (page.closest("[inert]") || !page.checkVisibility()) {
+      // Covered or fading away while somebody writes.
+      if (hand !== page || left || !w?.id) return;
+      between(w.id);
+      return catches(e);
+    }
     e.stopPropagation();
     if (page.contains(getSelection()?.anchorNode ?? null)) page.focus({ preventScroll: true });
     else ed.focus(ed.caret());
