@@ -15,7 +15,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use std::{
     cmp::Reverse,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 /// Run by `store::connect` when a database is made. `find` has the note's row id as rowid, `indexed` what the index says about it.
@@ -130,7 +130,7 @@ pub struct Words {
     index: Vec<Entry>,
     /// When notes are from, and if they say so themselves. Without a date of its own a note has the day of its file.
     /// Last whether it is news.
-    dates: HashMap<i64, (Order, String, bool)>,
+    dates: BTreeMap<i64, (Order, String, bool)>,
     /// What the index says about each note, and the words it quotes there.
     said: HashMap<String, Vec<(String, String)>>,
 }
@@ -438,20 +438,23 @@ impl Wanted {
 /// The best first, and the newest of those that are about as good, since how long a note is changes its points a little.
 /// What a person wrote comes before news that says as much.
 fn matching(db: &Connection, words: &Words, text: &str) -> R<Vec<i64>> {
-    // Asked for by itself: a second bm25 for every row would take twice as long.
-    let titled: HashSet<i64> = db
+    // Both come in the order of the rows. The titles are asked for by themselves, since a second bm25 takes as long as the first.
+    let titled: Vec<i64> = db
         .prepare_cached("SELECT rowid FROM find WHERE find MATCH ?")?
         .query_map([format!("title : ({text})")], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
-    let mut query =
-        db.prepare_cached("SELECT rowid, -bm25(find,10,8,1) FROM find WHERE find MATCH ?")?;
+    let mut query = db.prepare_cached(
+        "SELECT rowid, -rank FROM find WHERE find MATCH ? AND rank MATCH 'bm25(10,8,1)'",
+    )?;
     let mut rows = query.query([text])?;
-    let mut found: Vec<(f64, bool, &str, i64)> = vec![];
+    let mut found: Vec<(f64, bool, u32, i64)> = vec![];
     while let Some(row) = rows.next()? {
         let (note, points): (i64, f64) = (row.get(0)?, row.get(1)?);
         if let Some((_, date, news)) = words.dates.get(&note) {
             let points = if *news { points * 0.7 } else { points };
-            found.push((points, titled.contains(&note), date, note));
+            let digits = date.bytes().filter(u8::is_ascii_digit);
+            let date = digits.fold(0, |all, d| all * 10 + u32::from(d - b'0'));
+            found.push((points, titled.binary_search(&note).is_ok(), date, note));
         }
     }
     found.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
