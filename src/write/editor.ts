@@ -558,6 +558,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (wrong.length && s) select(s.a, s.f);
     }
     if (b === old) return;
+    seen = caret(s) ?? seen; // before the browser tells, since the page may be another one by then
     if (blocks[i] === old) keep(i, [old], [b]); // or it was done when it was drawn again
     blocks[i] = b;
     const to = nest(i, i + 1);
