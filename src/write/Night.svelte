@@ -34,6 +34,16 @@
     return { shown: list.slice(0, some + count - 1), more: list.length - some - count + 1 };
   });
 
+  /** What the person wrote and then undid. Redo may have forgotten it long ago. */
+  let own = $state.raw<Change[]>([]);
+  $effect(() => {
+    void changes.all; // fetched anew after every change
+    void core.changes(0, "app").then(({ list }) => (own = list.filter((c) => c.undone && /new|edited/.test(c.kind))), trouble);
+  });
+  async function bring(c: Change) {
+    if (await flip([{ change: c, with: [] }], true)) say(`“${c.title}” is as you wrote it again.`, { title: "Open", run: () => run("open", c.note) });
+  }
+
   const KINDS = { removed: "removed", moved: "moved", new: "new", edited: "changed" } as const;
   const sum = (items: Item[]) =>
     Object.entries(KINDS)
@@ -55,17 +65,19 @@
       const { refused: no } = await changes.undo(back ? all.flatMap((c) => c.undone ?? []).reverse() : all.map((c) => c.id));
       const byUndo = new Map(all.map((c) => [back ? c.undone : c.id, c.id]));
       refused = { ...Object.fromEntries(Object.entries(refused).filter(([id]) => !all.some((c) => c.id === id))), ...Object.fromEntries(no.map((r) => [byUndo.get(r.change)!, r])) };
+      return !no.length;
     } catch (e) {
       trouble(e);
+    } finally {
+      busy = false;
     }
-    busy = false;
   }
   const no = (item: Item) => [item.change, ...item.with].map((c) => refused[c.id]).find(Boolean);
-  async function keepEarlier(item: Item, text: string) {
+  async function keepEarlier(c: Change, text: string) {
     try {
       const saved = await notes.create(text);
       if (!saved.ok) return;
-      const { [item.change.id]: _, ...others } = refused;
+      const { [c.id]: _, ...others } = refused;
       refused = others;
       say("The earlier text is a note of its own, in your inbox.", { title: "Open", run: () => run("open", saved.id) });
     } catch (e) {
@@ -74,15 +86,13 @@
   }
 
   const WHY = {
-    touched: "The same paragraph has been written in since, and undoing would take those words away, so nothing was done. You can open the note and change it yourself, or keep the earlier text.",
+    touched: "The same paragraph has been written in since, so nothing was done. Change the note yourself, or keep the earlier text.",
     taken: "Another note has its old name now, so nothing was done. Move that one to another part, and try again.",
     busy: "Another program is using the file. Try again in a moment.",
   };
-  const place = (id: string) => (id.startsWith("inbox/") ? "in your inbox" : `in ${notes.parts.find((p) => p.folders.includes(id.slice(0, id.lastIndexOf("/"))))?.title ?? (id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : "your folder")}`);
-  const now = (id: string) => {
-    const note = notes.get(id);
-    return note ? `in ${note.folder === "inbox" ? "your inbox" : (notes.partOf(note)?.title ?? "your folder")}` : place(id);
-  };
+  const place = (id: string, folder = id.slice(0, Math.max(0, id.lastIndexOf("/")))) =>
+    `in ${folder === "inbox" ? "your inbox" : (notes.parts.find((p) => p.folders.includes(folder))?.title ?? (folder || "your folder"))}`;
+  const now = (id: string) => place(id, notes.get(id)?.folder);
   const plain = (text: string) => text.replace(/^---\n[^]*?\n---\n/, "").trim().split(/\n{2,}/).map(said).join("\n");
 
   /** The text of a note that is removed, which only its history has. */
@@ -108,11 +118,21 @@
   </div>
 {/snippet}
 
+{#snippet not(problem: Refused, c: Change, done: string)}
+  <div class="refused">
+    <p><b>This could not be {done}.</b> {WHY[problem.why]}</p>
+    {#if problem.why === "touched" && problem.before !== null && problem.now !== null}
+      {@render sides(plain(problem.before), plain(problem.now), ["Before, what undo would bring back", "Now"], false, true)}
+      <button class="link" onclick={() => keepEarlier(c, problem.before!)}>Keep the earlier text as a note of its own</button>
+    {/if}
+  </div>
+{/snippet}
+
 <div class="scroll">
   <div class="night">
-    {#if !changes.all.length}
+    {#if !changes.all.length && !own.length}
       <h1>Nothing yet</h1>
-      <p class="intro">When an agent or another program changes your notes, this is where you see what was done, and undo what you do not like.</p>
+      <p class="intro">What an agent or another program does to your notes is seen here, and can be undone.</p>
     {/if}
     {#each runs.shown as r (r.id)}
       {const open = $derived(r.items.filter((i) => !undone(i)))}
@@ -138,14 +158,7 @@
             <button class="btn alt" disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>
             <p class="quiet" role="status">{off ? back(c) : out ? c.why : ""}</p>
           </div>
-          {#if problem}
-            <div class="refused">
-              <p><b>This could not be undone.</b> {WHY[problem.why]}</p>
-              {#if problem.why === "touched" && problem.before !== null && problem.now !== null}
-                {@render sides(plain(problem.before), plain(problem.now), ["Before, what undo would bring back", "Now"], false, true)}
-                <button class="link" onclick={() => keepEarlier(item, problem.before!)}>Keep the earlier text as a note of its own</button>
-              {/if}
-            </div>
+          {#if problem}{@render not(problem, c, "undone")}
           {:else if !out}<!-- one line -->
           {:else if c.kind === "edited" || (c.kind === "moved" && c.pieces.length)}
             {#each c.pieces as p, i (i)}
@@ -164,7 +177,31 @@
         </section>
       {/each}
     {/each}
-    {#if runs.more > 0}<button class="link earlier" onclick={() => count++}>Earlier changes</button>{/if}
+    {#if own.length}
+      <header>
+        <div>
+          <h1>What you undid</h1>
+          <p class="intro">Words you took back with Undo are kept here.</p>
+        </div>
+      </header>
+      {#each own.slice(0, 5 * count) as c (c.id)}
+        <section>
+          <div class="head">
+            <h2>{c.title}</h2>
+            <small>{when(c.at)}</small>
+            <button class="btn alt" disabled={busy} aria-label="Bring back what you wrote in {c.title}" onclick={() => bring(c)}>Bring it back</button>
+          </div>
+          {#if refused[c.id]}{@render not(refused[c.id]!, c, "brought back")}
+          {:else}
+            {#each c.pieces as p, i (i)}
+              {const after = $derived(plain(p.after ?? ""))}
+              <Words text={after} only={differing(plain(p.before ?? ""), after)[1]} />
+            {:else}<Words text={said(c.wrote)} />{/each}
+          {/if}
+        </section>
+      {/each}
+    {/if}
+    {#if runs.more > 0 || own.length > 5 * count}<button class="link earlier" onclick={() => count++}>Earlier changes</button>{/if}
   </div>
 </div>
 
