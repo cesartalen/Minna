@@ -1,5 +1,6 @@
 // Somebody writes, and everything around the text changes. Whatever happens, the next letters are words in it and no commands.
 //   SEED=5 ROUNDS=40 node --test tests/hold.test.mjs
+//   SLOW=6 is a computer that slow, PLACE and ONLY choose where and what.
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { open } from "./browser.mjs";
@@ -7,6 +8,7 @@ import { open } from "./browser.mjs";
 const SEED = Number(process.env.SEED ?? 1);
 const ROUNDS = Number(process.env.ROUNDS ?? 5);
 const FROM = Number(process.env.FROM ?? 0);
+const SLOW = Number(process.env.SLOW ?? 1);
 const app = await open();
 after(() => app.close());
 
@@ -68,7 +70,8 @@ async function round(seed) {
   const context = await app.context({ viewport: { width: 1500, height: 900 } });
   try {
     const page = await context.newPage();
-    page.setDefaultTimeout(8000);
+    page.setDefaultTimeout(8000 * SLOW);
+    if (SLOW > 1) await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: SLOW });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(app.url);
@@ -132,14 +135,14 @@ async function round(seed) {
       await type();
       await page.waitForTimeout(60);
       // While the sheet is made anew the letters wait.
-      await page.waitForFunction((words) => commands.length || [...document.querySelectorAll(".ed")].some((e) => words.every((w) => e.textContent.includes(w))), words, { timeout: 4000 }).catch(() => {});
+      await page.waitForFunction((words) => commands.length || [...document.querySelectorAll(".ed")].some((e) => words.every((w) => e.textContent.includes(w))), words, { timeout: 4000 * SLOW }).catch(() => {});
       const now = await page.evaluate(() => ({ commands, texts: [...document.querySelectorAll(".ed")].map((e) => e.textContent), on: document.activeElement.className || document.activeElement.tagName, page: `${minna.app.page} ${minna.openPage().layout} ${JSON.stringify(minna.openPage().root)} ${JSON.stringify(minna.app.remembered.open)} ${minna.app.message?.text}` }));
       const why = `round ${seed}\n${log.join("\n")}\nfocus on ${now.on}\n${now.page}\n${now.texts.filter((t) => /start/.test(t)).join("\n") || now.texts.join("\n---\n").slice(0, 900)}`;
       assert.deepEqual(errors, [], why);
       assert.deepEqual(now.commands, [], `commands ${now.commands}: ${why}`);
       assert.ok(now.texts.some((t) => words.every((w) => t.includes(w))), `lost ${words.filter((w) => !now.texts.some((t) => t.includes("one writes start") && t.includes(w)))}: ${why}`);
     }
-    await page.waitForTimeout(1500);
+    await page.waitForTimeout(1500 * SLOW);
     const kept = await page.evaluate(async (begun) => (await minna.core.read(minna.notes.all.map((n) => n.id))).filter((t) => t.text.includes("one writes start") && !(begun && t.text.includes("# Paint colours"))).map((t) => `${t.id}\n${t.text}`).join("\n=====\n"), where === "begun");
     assert.equal(kept.split("\n=====\n").length, 1, `copies: round ${seed}\n${log.join("\n")}\n${kept}`);
     for (const w of words) assert.ok(kept.includes(w), `${w} is not in the folder: round ${seed}\n${log.join("\n")}\n${kept}`);
