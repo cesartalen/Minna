@@ -81,7 +81,7 @@ export const enlarged = (el: HTMLElement) => el.getBoundingClientRect().height /
  * `none` runs when not even the first fits: then one line says it better.
  */
 export const trim =
-  (deps: unknown[], none: () => void, scales = [0.92, 1.06, 1.14, 1.24, 1.38, 1.52, 1.68], air = 40): Attachment<HTMLElement> =>
+  (deps: unknown[], none: () => void, scales = [0.92, 1.06, 1.14, 1.24, 1.38, 1.52, 1.68]): Attachment<HTMLElement> =>
   (box) => {
     const all = find(box, "[data-opt]");
     const outer = all.filter((e) => e.querySelector("[data-opt]"));
@@ -98,7 +98,10 @@ export const trim =
       for (const e of [...some, ...groups]) e.hidden = false;
       for (const e of extra) e.hidden = true;
       if (yields && alone) yields.hidden = true;
-      const wide = find(box, "h2, h3, p, b, strong, small, [data-yield] button").filter((e) => e.clientWidth && (e.scrollWidth > e.clientWidth || (scale > 1 && e.localName === "b" && e.scrollHeight > e.clientHeight + 2))); // nor is a title cut to make it larger
+      const wider = (what: string) => find(box, what).filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth);
+      for (const e of find(box, "[data-yield] button")) e.hidden = false;
+      for (const e of wider("[data-yield] span")) e.parentElement!.hidden = true;
+      const wide = wider("h2, h3, p, b, strong, small");
       if (wide.length) {
         if (scale > 1) return -1;
         if (yields && !alone) return cut(scale, true);
@@ -121,7 +124,6 @@ export const trim =
     return settle(box, deps, (quick) => {
       // One more at a time while there gets more room, since all of them would take too long.
       if (quick) return void cut(Number(box.style.getPropertyValue("--g")) || 1, false, all.filter((e) => e.hidden && !e.parentElement!.closest("[data-opt][hidden]")).slice(0, 1));
-      box.style.setProperty("--air", "0px");
       if (foot) foot.hidden = false;
       if (above) delete above.dataset.bare;
       for (const e of find(box, "[style*=overflow-wrap]")) e.style.overflowWrap = "";
@@ -129,7 +131,15 @@ export const trim =
       const known = fitted.get(key);
       let scale = known?.scale;
       if (known?.bare && above) above.dataset.bare = "";
-      if (scale) put(scale, cut(scale));
+      if (!scales.length) {
+        // All letters have one size. As many as fit with one line for each title, and then the first ones have more.
+        for (const e of all) e.dataset.tight = "";
+        put(1, cut(1));
+        for (const e of seen()) {
+          delete e.dataset.tight;
+          if (overflows(box)) e.dataset.tight = "";
+        }
+      } else if (scale) put(scale, cut(scale));
       else {
         scale = largest();
         if (above && yields?.hidden) {
@@ -143,7 +153,6 @@ export const trim =
       if (all.length && !seen().length) return here ? none() : undefined;
       if (foot) foot.hidden = seen().length >= Number(foot.dataset.count);
       reveal(box, extra);
-      share(box, seen(), air);
     });
     function largest() {
       let [best, most, tried] = [1, cut(1), 1];
@@ -173,17 +182,6 @@ export function reveal(box: HTMLElement, extra: HTMLElement[]) {
     }
   // For the style. A rule with :has() and [hidden] is worked out again at every step of a fitting, which made a search five times slower.
   for (const e of extra) e.parentElement!.toggleAttribute("data-says", !e.hidden);
-}
-
-/** Rows share what is left below them. */
-function share(box: HTMLElement, all: HTMLElement[], most: number) {
-  const rows = all.filter((e) => e.matches("[data-row]"));
-  if (!rows.length) return;
-  const tops = new Set(rows.map((e) => Math.round(e.getBoundingClientRect().top))).size;
-  const { bottom } = box.getBoundingClientRect();
-  const left = (bottom - Math.max(...rows.map((e) => e.getBoundingClientRect().bottom))) / enlarged(box);
-  box.style.setProperty("--air", `${clamp(left / 2 / tops - 0.5, 0, most)}px`);
-  if (rows.some((e) => e.getBoundingClientRect().bottom > bottom + 1)) box.style.setProperty("--air", "0px");
 }
 
 /** The largest letters that fit. They get smaller before a long word is broken, but not so small that the sheet looks empty. */

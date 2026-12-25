@@ -334,6 +334,62 @@ fn refused_when_somebody_was_there_since() {
     assert!(b.read("n.md").is_some());
 }
 
+/// The agent reworded one paragraph, and the person wrote in another. What the agent did can be undone, and redone.
+#[test]
+fn only_the_agents_part_is_undone() {
+    let one = "# Boiler\n\nServiced in October.\n\nLena knows.\n";
+    let (b, mut core) = bench("beside", &[("a.md", one)]);
+    let agents = one.replace("October", "October 2026, says the agent");
+    b.write("a.md", &agents);
+    core.look_now().unwrap();
+    let id = list(&core)[0].id.clone();
+    let both = format!("{agents}\nMine.\n");
+    let mine = core.set("a", &both).change.unwrap();
+    let undone = undo_all(&mut core, &[&id]);
+    assert_eq!((undone.done.len(), undone.refused.len()), (1, 0));
+    assert_eq!(b.read("a.md").unwrap(), format!("{one}\nMine.\n"));
+    assert_eq!(
+        about(&core, "a").undone,
+        None,
+        "the person's change is not undone"
+    );
+    let agent = list(&core).into_iter().find(|c| c.id == id).unwrap();
+    assert_eq!(agent.undone.as_ref(), Some(&undone.done[0].by));
+    // Redone after the person has written once more, elsewhere again.
+    core.set("a", &format!("{one}\nMine, and more.\n"));
+    assert_eq!(undo_all(&mut core, &[&undone.done[0].by]).refused, []);
+    let now = format!("{agents}\nMine, and more.\n");
+    assert_eq!(b.read("a.md").unwrap(), now);
+    // The person's own words are under more of their own by now.
+    assert_eq!(undo_all(&mut core, &[&mine]).refused[0].why, "touched");
+    assert_eq!(b.read("a.md").unwrap(), now);
+
+    // Moved by the agent, and written in since: back in its place with all the words.
+    let (b, mut core) = bench("moved-beside", &[("a.md", one)]);
+    core.look_now().unwrap();
+    b.rename("a.md", "x/a.md");
+    core.look_now().unwrap();
+    let id = list(&core)[0].id.clone();
+    core.set("x/a", &format!("{one}\nMine.\n"));
+    assert_eq!(undo_all(&mut core, &[&id]).refused, []);
+    assert_eq!(b.read("a.md").unwrap(), format!("{one}\nMine.\n"));
+    assert_eq!(b.read("x/a.md"), None);
+    core.check_all();
+}
+
+/// Of a new note the list tells what was written then, and not what the person has made of it.
+#[test]
+fn a_new_note_shows_what_the_agent_wrote() {
+    let (b, mut core) = bench("wrote", &[]);
+    b.write("n.md", "# Tea\n\nThe agent's **words**.\n");
+    core.look_now().unwrap();
+    core.set("n", "# Tea\n\nMine.\n");
+    let all = list(&core);
+    let new = all.iter().find(|c| c.kind == Did::New).unwrap();
+    assert_eq!(new.wrote, "The agent's words.");
+    assert!(all.iter().all(|c| c.kind == Did::New || c.wrote.is_empty()));
+}
+
 #[test]
 fn names_that_are_taken() {
     // A removed note comes back beside the one that has its name now.

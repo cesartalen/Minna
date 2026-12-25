@@ -1,4 +1,5 @@
 import type { Change, Core, CoreError, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
+import { merge } from "./write/versions.ts";
 import json from "../tests/demo.json"; // what the Rust core makes of tests/folder.txt
 
 /**
@@ -109,7 +110,7 @@ function written(note: Note, text: string): Note {
   const all = body(text);
   const heading = /^# +(.+)/m.exec(all);
   const title = heading?.[1] ?? all.split("\n")[0]!;
-  const start = all.replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const start = (heading ? all : all.slice(Math.min(title.length, 200))).replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
   const date = /^date: (.+)$/m.exec(text)?.[1] ?? note.date;
   return placed({ ...note, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !heading, start, date, words: all.split(/\s+/).length });
 }
@@ -159,7 +160,7 @@ function make(before: Side, after: Side, more: Partial<Change> = {}, on?: string
   }
   const change: Change = {
     id: String(++count), run: count, at: Date.now(), by: "app", note: now.id, title: now.title, kind, from: kind === "moved" ? before!.note.id : null,
-    pieces: kind === "edited" ? [{ before: body(before!.text), after: body(after!.text), at: null, from: null }] : [], cut: false, why: "", undone: null, ...more,
+    pieces: kind === "edited" ? [{ before: body(before!.text), after: body(after!.text), at: null, from: null }] : [], cut: false, wrote: "", why: "", undone: null, ...more,
   };
   world.changes.unshift(change);
   world.sides[change.id] = [before, after];
@@ -227,7 +228,8 @@ function search(query: string, loose = false): Found {
   const want = wanted(query);
   if (!want.length) return { hits: [], via: null, loose: false };
   const when = time(query);
-  const dated = (n: Note) => !!when?.(n.date) && (n.kind === "day" || "date" in n.meta || /^\d{4}-/.test(n.id.split("/").pop()!));
+  const dated = (n: Note) => !!when?.(n.date);
+  const own = (n: Note) => n.kind === "day" || "date" in n.meta || /^\d{4}-/.test(n.id.split("/").pop()!);
   const all = (s: string) => want.every((x) => words(s).some((w) => like(w, x, loose)));
   const score = new Map<NoteId, number>();
   const add = (id: NoteId, n: number) => score.set(id, (score.get(id) ?? 0) + n);
@@ -236,7 +238,7 @@ function search(query: string, loose = false): Found {
     if (all(n.title)) add(n.id, 10);
     if (all(`${n.question} ${n.gist}`)) add(n.id, 5);
     if (all(`${n.title} ${n.question} ${n.gist} ${text}`)) add(n.id, 3);
-    if (dated(n)) add(n.id, n.kind === "day" ? 40 + +n.date.replaceAll("-", "") / 1e8 : 2);
+    if (dated(n)) add(n.id, n.kind === "day" ? 40 + +n.date.replaceAll("-", "") / 1e8 : own(n) ? 2 : 0.1);
   }
   const refs = (t: Term, n: number) => t.refs.forEach((r) => noteOf(r.note) && add(r.note, n));
   let via: Found["via"] = null;
@@ -417,11 +419,14 @@ export const demo: Core = {
       const c = world.changes.find((c) => c.id === id) ?? fail("missing", id);
       const [before, after] = world.sides[id]!;
       const now = sideOf(c.note);
-      if (now?.text !== after?.text) {
+      // What was done since in other paragraphs stays.
+      const kept = before && after && now && now.text !== after.text ? merge(after.text, now.text, before.text) : null;
+      if (now?.text !== after?.text && (!kept || kept.clashes.length || kept.text === now!.text)) {
         undone.refused.push({ change: id, note: c.note, why: "touched", before: before?.text ?? null, now: now?.text ?? null });
         continue;
       }
-      const back = before && { ...before, note: { ...before.note, head: Math.max(before.note.head, now?.note.head ?? 0) + 1 } };
+      const old = kept ? { note: written({ ...now!.note, id: before!.note.id }, kept.text), text: kept.text } : before;
+      const back = old && { ...old, note: { ...old.note, head: Math.max(old.note.head, now?.note.head ?? 0) + 1 } };
       const { id: by } = make(now, back, { undone: null });
       const undoes = world.changes.find((x) => x.undone === id);
       if (undoes) undoes.undone = null;

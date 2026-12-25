@@ -11,7 +11,6 @@
   import Empty from "./Empty.svelte";
   import { level } from "./fit.ts";
   import Later from "./Later.svelte";
-  import Newspaper from "./Newspaper.svelte";
   import Poster from "./Poster.svelte";
   import Scroll from "./Scroll.svelte";
   import { group, more, pieces, said, soft } from "./words.ts";
@@ -61,19 +60,16 @@
 
 {#if !all.length}
   <Empty {sheet} {w} {h} />
-{:else if size === "full" && all.length === 1 && !app.pick?.only}
-  <!-- One note is no list. It has the page, as a paper with one story. -->
-  <Newspaper {sheet} {w} {h} />
 {:else if size === "poster"}
   <Poster {sheet} {w} {h} text={lift(all)[0]!.title} />
 {:else if size === "brief"}
   {const some = $derived(lift(all.toSorted((a, b) => Number(placed(a)) - Number(placed(b)))).slice(0, 12))}
-  <Brief {sheet} {w} {h} of={some} poster={some[0]!.title} scales={[0.92, 1.06, 1.14]} air={12} wide count={all.length}>
-    <div class="rows">{#each some as n (n.id)}<button class="row" data-opt data-row data-note={n.id} onclick={() => run("open", n.id)}>{@render inside(n)}</button>{/each}</div>
+  <Brief {sheet} {w} {h} of={some} poster={some[0]!.title} scales={[]} wide count={all.length}>
+    <div class="rows">{#each some as n (n.id)}<button class="row" data-opt data-note={n.id} onclick={() => run("open", n.id)}>{@render inside(n)}</button>{/each}</div>
   </Brief>
 {:else}
   <div class={["both", { reads }]} style:--half="{half}px">
-    <Scroll {sheet} name="list" w={reads ? half : w} {h} of={[groups, reads]} scales={reads ? [] : [1.15, 1.07]}>
+    <Scroll {sheet} name="list" w={reads ? half : w} {h} of={[groups, reads]} scales={[]}>
       <div class="list" {@attach arrows}>
         {#each groups as [name, list], g (name)}
           {#if name}<h2>{name}</h2>{/if}
@@ -96,8 +92,10 @@
 {/if}
 
 <style>
-  .rows .row { padding-block: calc(6px + var(--air, 0px)) calc(7px + var(--air, 0px)); }
-  .rows b { -webkit-line-clamp: 2; line-clamp: 2; font-size: 17px; overflow-wrap: normal; }
+  .row { padding-block: 7px 8px; }
+  .row b { font-size: 17px; }
+  .rows b { -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: normal; }
+  .row:global([data-tight]) :is(b, span) { -webkit-line-clamp: 1; line-clamp: 1; }
   @container (max-width: 224px) { .rows .row { grid-template-columns: minmax(0, 1fr); } }
   .both { height: 100%; }
   .reads { display: grid; grid-template-columns: var(--half) minmax(0, 1fr); }

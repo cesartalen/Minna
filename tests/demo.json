@@ -22,7 +22,8 @@
       "run": 1,
       "title": "False friends",
       "undone": null,
-      "why": "Moved here from your inbox."
+      "why": "Moved here from your inbox.",
+      "wrote": ""
     },
     {
       "at": 1797905400000,
@@ -36,7 +37,8 @@
       "run": 1,
       "title": "Books people recommended",
       "undone": null,
-      "why": "New note, placed next to Giulia because she recommended one of them."
+      "why": "New note, placed next to Giulia because she recommended one of them.",
+      "wrote": "Start with the one Lena mentioned."
     },
     {
       "at": 1797905400000,
@@ -60,7 +62,8 @@
       "run": 1,
       "title": "Boiler service",
       "undone": null,
-      "why": "Merged with a note you wrote on 14 October."
+      "why": "Merged with a note you wrote on 14 October.",
+      "wrote": ""
     },
     {
       "at": 1797905400000,
@@ -74,7 +77,8 @@
       "run": 1,
       "title": "Burro is butter, which is confusing if you know Spanish, where it is a donkey.",
       "undone": null,
-      "why": ""
+      "why": "",
+      "wrote": ""
     }
   ],
   "index": [

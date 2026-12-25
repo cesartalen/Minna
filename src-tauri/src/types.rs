@@ -361,6 +361,7 @@ pub struct Change {
     pub from: Option<String>,
     pub pieces: Vec<Piece>,
     pub cut: bool,
+    pub wrote: String,
     pub why: String,
     pub undone: Option<String>,
 }
