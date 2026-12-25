@@ -438,16 +438,20 @@ impl Wanted {
 /// The best first, and the newest of those that are about as good, since how long a note is changes its points a little.
 /// What a person wrote comes before news that says as much.
 fn matching(db: &Connection, words: &Words, text: &str) -> R<Vec<i64>> {
-    let mut query = db.prepare_cached(
-        "SELECT rowid, -bm25(find,10,8,1), bm25(find,1,0,0)<0 FROM find WHERE find MATCH ?",
-    )?;
+    // Asked for by itself: a second bm25 for every row would take twice as long.
+    let titled: HashSet<i64> = db
+        .prepare_cached("SELECT rowid FROM find WHERE find MATCH ?")?
+        .query_map([format!("title : ({text})")], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut query =
+        db.prepare_cached("SELECT rowid, -bm25(find,10,8,1) FROM find WHERE find MATCH ?")?;
     let mut rows = query.query([text])?;
     let mut found: Vec<(f64, bool, &str, i64)> = vec![];
     while let Some(row) = rows.next()? {
         let (note, points): (i64, f64) = (row.get(0)?, row.get(1)?);
         if let Some((_, date, news)) = words.dates.get(&note) {
             let points = if *news { points * 0.7 } else { points };
-            found.push((points, row.get(2)?, date, note));
+            found.push((points, titled.contains(&note), date, note));
         }
     }
     found.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
