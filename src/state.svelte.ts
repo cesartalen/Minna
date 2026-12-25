@@ -2,7 +2,14 @@ import { core, type CoreError, type Json, type Part } from "./core.ts";
 import type { Arrangement, Leaf, Message, Node, Page, Pick, Sheet } from "./types.ts";
 
 /** One thing that can be undone: the arrangement as it was, or the core's own changes to files. */
-interface Step { say: string; page?: string; was?: Arrangement; changes?: string[] }
+interface Step {
+  say: string;
+  page?: string;
+  was?: Arrangement;
+  changes?: string[];
+  /** The change it was at first, before undo and redo made new ones. */
+  first?: number;
+}
 
 export const look: Arrangement["look"] = { id: "clear", mode: "auto", hue: 262, ink: false, face: "plain", read: "book", paint: false, size: 1, dense: 1 };
 
@@ -217,17 +224,22 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   const s = app[from].at(-1);
   if (!s) return;
   app.message = null;
-  const back: Step = { say: s.say, page: app.page };
+  const back: Step = { say: s.say, page: app.page, first: s.first ?? Math.max(...(s.changes ?? []).map(Number)) };
   let busy: string[] = [];
+  let held: string[] = [];
   let gone = "";
   // The files first: if they cannot be changed now, nothing else is either, and the step is still there to try again.
   if (s.changes) {
     try {
       const { done, refused } = await core.undo(s.changes);
-      if (refused.length) say(refused.map((r) => `“${r.note.split("/").pop()}” ${WHY[r.why]}`).join(" "));
       busy = refused.flatMap((r) => (r.why === "busy" ? r.change : []));
+      // Its words are in no note, so it stays, behind the others.
+      if (to === "steps") held = refused.flatMap((r) => (r.why === "busy" ? [] : r.change));
+      if (refused.length) say(refused.map((r) => `“${r.note.split("/").pop()}” ${WHY[r.why]}`).join(" ") + (held.length ? " Redo still has it." : ""));
       if (busy.length && !done.length) return;
-      if (done.length) back.changes = done.map((d) => d.by);
+      // It may have been undone before without our knowing. If something was written after that, there is nothing to redo.
+      const real = done.filter((d) => !app.undone.some((x) => x.first! > Number(d.by)));
+      if (real.length) back.changes = real.map((d) => d.by);
       // What was undone may be the whole note, which should not leave unseen.
       const [one] = done;
       if (to === "undone" && one && !one.note.startsWith(".minna/") && (await core.read([one.note]).catch(() => []))[0] === null) gone = ". The note is not in your folder now.";
@@ -236,7 +248,8 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
     }
   }
   // What was busy is a step of its own, to try again.
-  app[from] = app[from].flatMap((x) => (x !== s ? x : busy.length ? { say: s.say, page: s.page, changes: busy } : []));
+  const part = (changes: string[]): Step[] => (changes.length ? [{ ...s, was: undefined, changes }] : []);
+  app[from] = [...part(held), ...app[from].flatMap((x) => (x !== s ? x : part(busy)))];
   if (s.was) {
     back.was = app.arrangement;
     app.arrangement = s.was;
@@ -245,8 +258,8 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   if (back.was || back.changes) {
     app[to] = [...app[to], back];
     if (!app.message) say(`${to === "undone" ? "Undone" : "Done again"}: ${s.say}${gone}`, ...(to === "undone" ? [{ title: "Redo", run: redo }] : []));
-  }
-  keepSoon();
+  } else if (!app.message) return hop(from, to);
+  void keep(); // at once: the core has it already
 }
 let turn: Promise<unknown> = Promise.resolve();
 /** What changes files is done one at a time, so that the steps lie in the order of the core's changes. */
