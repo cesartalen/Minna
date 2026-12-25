@@ -88,7 +88,6 @@ async function round(seed) {
     await page.evaluate(async (id) => {
       const [{ head }] = await minna.core.read([id]);
       await minna.core.write(id, head, "---\ndate: 2026-12-23\n---\n# Paint colours\n\nHere one writes start.\n\nSecond paragraph.\n\nLast one.\n");
-      window.seen = (await minna.core.read([id]))[0].text;
       Object.assign(window, {
         commands: [],
         text: "start",
@@ -108,6 +107,7 @@ async function round(seed) {
       // Which text it is, whatever is drawn anew.
       new MutationObserver(() => { for (const e of document.querySelectorAll(".ed")) e.classList.toggle("hand", e.textContent.includes("one writes start") && e.isContentEditable); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["contenteditable"] });
     }, NOTE);
+    if (where !== "begun") await page.evaluate(async (id) => (window.seen = (await minna.core.read([id]))[0].text), NOTE);
     await page.evaluate(`(${PLACES[where]})(${JSON.stringify(NOTE)})`);
     await page.waitForTimeout(700);
     if (where === "begun") await page.keyboard.type("\nHere one writes start");
