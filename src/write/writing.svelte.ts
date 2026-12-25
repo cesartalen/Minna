@@ -334,12 +334,11 @@ atEnd(() => Promise.all(all().map((w) => w.rest())));
 /** What somebody writes in while the sheet for it is made anew, and what was typed since. */
 let gap: { w: Writing; page: string; keys: string } | undefined;
 /** Letters are kept until a sheet goes on with them. */
-export function between(id: NoteId) {
-  const w = open.get(id);
-  if (!w || gap?.w === w) return;
+export function between(w: Writing) {
+  if (gap?.w === w) return;
   const now = (gap = { w, page: app.page, keys: "" });
   // If no sheet goes on with it, it lies open beside the page.
-  setTimeout(() => gap === now && app.page === now.page && run("open", id), 1000);
+  setTimeout(() => gap === now && app.page === now.page && w.id && run("open", w.id), 1000);
   setTimeout(() => {
     if (gap === now) {
       const field = [...w.fields].findLast((f) => f.editing());

@@ -7,7 +7,7 @@ import Jot from "./Jot.svelte";
 import Night from "./Night.svelte";
 import Note, { edit } from "./Note.svelte";
 import Write from "./Write.svelte";
-import { drafts, recover } from "./writing.svelte.ts";
+import { between, drafts, recover } from "./writing.svelte.ts";
 
 const PAGE = "form:write";
 
@@ -30,6 +30,7 @@ export default [
         const folder = part?.folders.find((f) => f !== "*");
         await drafts.begin(part ? part.about : String(about ?? ""), folder, !!part);
         go(PAGE);
+        between(drafts.current()); // what is typed before the page is there
       },
     },
   ],

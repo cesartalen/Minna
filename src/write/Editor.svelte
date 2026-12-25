@@ -9,7 +9,13 @@
   let left = false;
   addEventListener("pointerdown", (e) => ((moves = false), (left = !hand?.contains(e.target as Node)), (pressed = e.target as Node)), true);
   addEventListener("keydown", (e) => ((moves = /^(Tab|Arrow)/.test(e.key)), (pressed = null)), true);
-  addEventListener("focusin", ({ target }) => (given = new WeakSet(moves || (target as Node).contains(pressed) ? [] : [target!])));
+  addEventListener("focusin", (e) => {
+    const target = e.target as HTMLElement;
+    const own = moves || target.contains(pressed);
+    given = new WeakSet(own ? [] : [target]);
+    // The page goes to the heading of a sheet it has opened, but the hand was in its text already.
+    if (!own && !left && target.matches("[data-drag]") && hand?.isContentEditable && target.closest("section")?.contains(hand)) hand.focus({ preventScroll: true });
+  });
 </script>
 
 <script lang="ts">
@@ -160,10 +166,14 @@
   // ---------------------------------------------------------------- the text
 
   /** Goes on where the hand was, in this sheet or another. */
-  function resume(ed: Editor, at = w?.caret?.()) {
-    hand = page; // also if it cannot take the focus just yet
+  function resume(ed: Editor, at = w?.caret?.(), tries = 90) {
+    hand = page;
     left = false;
     ed.focus(at);
+    const on = document.activeElement!;
+    // A page that comes or goes takes no focus before it is seen. Letters wait until then.
+    if (on !== page && tries && (on.matches("body, .place") || given.has(on)))
+      return void requestAnimationFrame(() => page?.isConnected && editing && hand === page && !left && resume(ed, at, tries - 1));
     if (w) w.caret = ed.caret;
     const keys = w && arrived(w);
     if (keys) ed.type(keys);
@@ -224,8 +234,6 @@
       });
       if (draft ? at || app.page === "form:write" : editing) {
         resume(editor);
-        // A page that was just on its way out takes no focus before the next frame.
-        if (document.activeElement !== root) requestAnimationFrame(() => root.isConnected && editor.focus(editor.caret()));
       }
       return () => {
         clear();
@@ -263,10 +271,10 @@
     if (!lost && !put && e.eventPhase === 1) return;
     if (!(lost ? /^(.|Enter|Backspace|Delete|Arrow.*|Home|End)$/u : put ? /^(.|Enter|Backspace)$/u : /^\S$/u).test(e.key)) return;
     if (at.isContentEditable || at.matches("input, textarea, select") || at.closest("[popover], dialog") || app.dialog) return;
-    if (page.closest("[inert]") || !page.checkVisibility()) {
-      // Covered or fading away while somebody writes.
-      if (hand !== page || left || !w?.id) return;
-      between(w.id);
+    if (page.closest("[inert]") || !page.checkVisibility({ visibilityProperty: true })) {
+      // Covered, or coming or going, while somebody writes.
+      if (hand !== page || left || !w) return;
+      between(w);
       return catches(e);
     }
     e.stopPropagation();

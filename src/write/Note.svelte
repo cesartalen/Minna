@@ -123,7 +123,7 @@
       const was = [...views].find((v) => v.editing() && v.id() === id());
       const mine = id();
       if (mine && (was || waits(mine))) {
-        between(mine);
+        between(writing(mine));
         was?.hold(false);
         editing = true;
       }
@@ -135,7 +135,7 @@
         const there = [...leaves(openPage().root), ...(beside ? [beside] : [])].some((l) => `${sheet.id}:`.startsWith(`${shown(l).id}:`));
         const now = id();
         if (!editing || !now || app.page !== page || !there) return;
-        between(now); // also if another goes on with it, which may be on its way out too
+        between(writing(now)); // also if another goes on with it, which may be on its way out too
         [...views].findLast((v) => v.id() === now)?.hold(true);
       };
     }),

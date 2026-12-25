@@ -466,6 +466,12 @@ test("in a list with a note beside it one can go on writing through every save, 
   assert.equal(await page.evaluate(() => minna.notes.all.filter((n) => n.folder === "inbox").length), await page.evaluate(() => minna.notes.all.filter((n) => n.folder === "inbox" && !n.title.includes("four")).length));
 });
 
+test("N, and then letters at once: all of them are in the new note", async () => {
+  await page.locator(".place").first().focus();
+  await page.keyboard.type("nfun begins");
+  await page.waitForFunction(() => document.querySelector(".write .ed")?.textContent === "fun begins");
+});
+
 test("letters that wait for a sheet are let go when the person goes on to something else", async () => {
   await start({ viewport: { width: 1500, height: 900 } });
   const begin = async () => {
