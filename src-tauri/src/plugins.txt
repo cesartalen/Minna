@@ -35,7 +35,7 @@ export function start(minna) {
         box.replaceChildren(...notes.map((note) => {
           const row = document.createElement("button");
           row.className = "row";
-          row.dataset.note = note.id;        // can be pulled, and is marked when it belongs to what is chosen
+          row.dataset.note = note.id;        // can be pulled, and gets data-lit when it belongs to what is chosen
           row.textContent = note.title;
           row.onclick = () => minna.run("open", note.id);
           return row;
@@ -62,7 +62,7 @@ export function start(minna) {
 
 `minna.add(kind, entry)`. A new id adds, and an id that exists replaces. A person can choose between them in Settings.
 
-- **form**: a way to show notes, in a sheet of any size on a page. `mount(el, { sheet, w, h, opened })`. `sheet.part` is the part to show, or nothing for all notes. Draw less when `w` and `h` are small, and scroll inside your own element. When `opened` is true, a person has just come here: take the focus then and at no other time. `update` is called often, so keep what somebody has written. Optional:
+- **form**: a way to show notes, in a sheet of any size on a page. `mount(el, { sheet, w, h, opened })`. `sheet.part` is the part to show, or nothing for all notes. Draw less when `w` and `h` are small, and scroll inside your own element. When `opened` is true, a person has just come here: take the focus once, when you have drawn, and at no other time. `update` is called often, so keep what somebody has written. Optional:
   - `fits(notes)`: false if it has nothing to show for these.
   - `least: [w, h]` and `sizes: [["Headline", 0, 0], ["Front page", 480, 458]]`: what it shows from which size, smallest first.
   - `panel(sheet, w, h)`: true if your outermost element has `data-panel`, which gives the sheet a strong colour with white text.
@@ -75,7 +75,7 @@ export function start(minna) {
 
 Forms that exist: `list`, `newspaper`, `phrasebook`, `year`, `index`, `note` (one note, `sheet.note`), `write`, `night` (what changed), `quiz`.
 
-Commands that exist: `open` (a note's id), `back`, `close-note`, `edit`, `write` (a part's id, or a first line), `find`, `settings`, `help`, `column`, `yours`, `add`, `quiz` (a part's id). Run them with `minna.run("open", note.id)`.
+Commands that exist: `open` (a note's id), `back`, `close-note`, `edit` (a note's id: opens it for writing), `put` ("form:titles" or "part:italian": adds a sheet to the page), `write` (a part's id, or a first line), `find`, `settings`, `help`, `column`, `yours`, `add`, `quiz` (a part's id). Run them with `minna.run("open", note.id)`.
 
 ## Show something of Minna's inside your own
 
@@ -100,14 +100,14 @@ Everything here is plain data. Read it, and never edit it.
 - `await minna.notes.search("boiler")`: `{ hits: [{ note, title, text }] }`.
 - `minna.questions.all`: `{ id, note, front, back, when }`. `minna.questions.known[id]` is 0 to 1.
 - `minna.state`: `page` (the open page's id), `pick` (what is chosen), `arrangement`, `remembered`.
-- `minna.watch(read, run)`: runs at once, and again when any of the above that was read in `read` changes. It gives a function that stops it. Your own variables are not followed.
+- `minna.watch(read, run)`: runs once at the start, and again when any of the above that was read in `read` changes. It gives a function that stops it. Inside `mount` the first run comes just after `mount` has returned. Your own variables are not followed.
 - `minna.choose({ label: "Lisbon", notes: [ids] })` marks these notes everywhere. `null` ends it.
 - `minna.go(page)`, `minna.run(command, arg)`, `minna.say("Kept.")`.
 - `await minna.core.pictures([{ note: note.id, link: note.picture.link }])`: addresses for `<img src>`.
 
 Changing notes:
 
-- `await minna.core.create("Diary", "# A walk\n\nIt snowed.")` makes a note in a folder and answers `{ ok, id }`. Its date is today. For another day, begin the text with `---\ndate: 2026-10-14\n---\n`.
+- `await minna.core.create("Diary", "# A walk\n\nIt snowed.")` makes a note in a folder and answers `{ ok, id }`. Its date is today. For another day, begin the text with `---\ndate: 2026-10-14\n---\n`. The first line names the file, or `title:` between the `---` lines. For a day in the diary, let the title be the date: `---\ntitle: 2026-10-14\n---\n`.
 - `await minna.notes.save(id, wholeText)`. If the answer has `ok: false`, somebody else was first: read again and do it over.
 - Change notes only when the person asked for it by pressing something. They can undo it with Ctrl Z.
 
@@ -126,8 +126,9 @@ Keeping things:
 Use these and the plugin follows every look, light and dark, by itself:
 
 - **Colours:** `--bg` paper, `--ink` text, `--sub` quieter text, `--line` thin lines, `--hover`, `--blue` the accent, `--soft` a light accent behind things, `--pen` a marking pen, `--del` for removing.
-- **Letters:** `--face` in sheets, `--read` in notes. `--p` is the room at the sides.
-- **Classes:** `.btn`, `.btn.alt`, `.link`, `.tool` (a small button), `.row` (a line in a list: a `<b>`, a `<time>` and a `<span>` below).
+- **Letters:** `--face` in sheets, `--read` in notes. `--p` is the room at the sides. Text is 15px on 22px. The person chooses its size: put `zoom: var(--tz)` on your outermost element, and then measure with `clientWidth` and `clientHeight` instead of `w` and `h`.
+- **Classes:** `.btn`, `.btn.alt`, `.link`, `.tool` (a small button), `.tool.sq` (a square one), `.row` (a line in a list: a `<b>`, a `<time>` and a `<span>` below).
+- **What is chosen:** a `.row` with `data-lit` is marked by Minna. For other elements write a rule of your own, such as `.titles [data-lit] { background: var(--pen); }`.
 
 Begin your own class names with the plugin's id. Your CSS wins over Minna's, so a rule for `button` or `h1` alone would change the whole app: do that only if you mean to.
 
