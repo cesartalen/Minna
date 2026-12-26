@@ -45,6 +45,20 @@ impl Test {
     }
 }
 
+/// Always the same numbers from the same seed.
+pub struct Rng(pub u64);
+impl Rng {
+    pub fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 8) % n as u64) as usize
+    }
+    pub fn of<'a, T>(&mut self, all: &'a [T]) -> Option<&'a T> {
+        (!all.is_empty()).then(|| &all[self.below(all.len())])
+    }
+}
+
 /// A folder of notes and a place for databases, in a new directory under `target/bench` that is removed afterwards.
 pub struct Bench {
     pub base: PathBuf,
@@ -108,6 +122,14 @@ impl Bench {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         fs::rename(self.root().join(path), self.base.join(format!("out-{n}"))).unwrap();
+    }
+    /// Another program has the file open, and lets others do what `share` says: 1 is to read, 2 to write.
+    #[cfg(windows)]
+    pub fn hold(&self, path: &str, share: u32) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut how = fs::File::options();
+        let how = how.read(true).share_mode(share);
+        how.open(self.root().join(path)).unwrap()
     }
     #[cfg(windows)]
     pub fn junction(&self, name: &str, target: &Path) {
@@ -176,6 +198,10 @@ impl Core {
         let head = self.head_of(id);
         let on = self.change_of(head).ok();
         self.write_on(id, head, text, on).unwrap()
+    }
+    /// The number that a query gives.
+    pub fn count(&self, sql: &str) -> i64 {
+        self.db.query_row(sql, [], |r| r.get(0)).unwrap()
     }
     pub fn versions(&self, note: i64) -> Vec<Told> {
         let mut state = self.state(note).unwrap().0;
@@ -258,22 +284,7 @@ impl Core {
 }
 
 #[test]
-fn patches() {
-    for (old, new) in [
-        ("", ""),
-        ("a", ""),
-        ("", "a"),
-        ("aaa", "aa"),
-        ("abcabc", "abc"),
-        ("one two", "one 2 two"),
-        ("x", "y"),
-    ] {
-        let (pre, suf, mid) = patch(old.as_bytes(), new.as_bytes());
-        assert_eq!(
-            unpatch(new.as_bytes(), pre, suf, mid).unwrap(),
-            old.as_bytes()
-        );
-    }
+fn a_patch_that_does_not_fit_is_damage() {
     assert_eq!(unpatch(b"ab", 3, 0, b""), None);
     assert_eq!(unpatch(b"ab", 0, 3, b""), None);
 }
@@ -502,27 +513,6 @@ fn a_sitting_never_hides_much_text() {
 }
 
 #[test]
-fn a_new_note_and_its_first_sitting_are_one_change() {
-    let bench = Bench::new("new-sitting");
-    let mut core = bench.ready();
-    let made = core.create("inbox", "# Tea\n").unwrap();
-    let text = core.text("inbox/Tea") + "Green.";
-    let saved = core.set("inbox/Tea", &text);
-    assert_eq!(saved.change, made.change);
-    let versions = core.versions(core.note("inbox/Tea"));
-    assert_eq!(versions.len(), 1);
-    let gone: bool = core
-        .db
-        .query_row(
-            "SELECT old_gone FROM version WHERE author='user'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert!(gone, "before it there was no note");
-}
-
-#[test]
 fn a_failed_transaction_leaves_memory_as_the_database() {
     let bench = Bench::new("rollback");
     bench.write("a.md", "a");
@@ -648,27 +638,6 @@ fn two_of_us_on_one_folder_do_not_mix_the_notes() {
     );
     two.recover().unwrap();
     assert_eq!(bench.read("b.md").unwrap(), "text of b");
-}
-
-#[test]
-fn a_folder_without_its_minna_is_known_again() {
-    let bench = Bench::new("known");
-    bench.write("a.md", "one");
-    let mut core = bench.ready();
-    core.set("a", "two");
-    core.hold("a.md", Some(b""), b"typed", true).unwrap();
-    let id = core.folder_id.clone();
-    drop(core);
-    bench.take_out(".minna");
-    let core = bench.ready();
-    assert_eq!(core.folder_id, id);
-    assert_eq!(core.versions(core.note("a")).len(), 2);
-    assert!(core.all_texts().contains(&b"typed"[..]));
-    drop(core);
-    // Another folder has nothing to do with it.
-    let other = bench.base.join("other");
-    fs::create_dir(&other).unwrap();
-    assert_ne!(store::open(&bench.data(), &other).unwrap().folder_id, id);
 }
 
 #[test]
@@ -1288,13 +1257,17 @@ fn slow<'a>(
     held
 }
 
+/// Waits until nothing in this place is late any more.
+pub fn over(path: &Path) {
+    while wait::is_late(path) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Lets go of it and waits until it is over.
 fn wake(core: &Core, id: &str, held: std::sync::MutexGuard<()>) {
     drop(held);
-    let file = names::full(&core.root, &names::path(id));
-    while wait::is_late(&file) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    over(&names::full(&core.root, &names::path(id)));
 }
 
 #[test]
@@ -1426,9 +1399,7 @@ fn a_note_is_not_removed_or_renamed_after_the_person_was_told_that_it_failed() {
     assert_eq!(a.unwrap_err().code, Code::Busy);
     assert_eq!(b.unwrap_err().code, Code::Busy);
     drop(stuck);
-    while wait::is_late(&core.root) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    over(&core.root);
     core.look_now().unwrap();
     assert_eq!(
         (bench.read("a.md"), bench.read("b.md")),

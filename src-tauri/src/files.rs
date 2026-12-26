@@ -648,52 +648,26 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_held_file_is_tried_for_two_seconds() {
-        use std::os::windows::fs::OpenOptionsExt;
         let bench = Bench::new("held");
         bench.write("a", "old");
         bench.write("new", "new");
         let at = |n: &str| bench.root().join(n);
-        let hold = || {
-            fs::OpenOptions::new()
-                .read(true)
-                .share_mode(1)
-                .open(at("a"))
-                .unwrap()
-        };
-        let held = hold();
+        let (a, new, old) = (at("a"), at("new"), at("old"));
+        let save = || patiently(|| swap(&a, &new, &old, b"old", &Go::default(), || Ok(())));
+        let held = bench.hold("a", 1);
         let start = Instant::now();
-        let error = patiently(|| {
-            swap(
-                &at("a"),
-                &at("new"),
-                &at("old"),
-                b"old",
-                &Go::default(),
-                || Ok(()),
-            )
-        })
-        .unwrap_err();
+        let error = save().unwrap_err();
         assert_eq!(crate::types::CoreError::from(error).code, Code::Busy);
         assert!(start.elapsed() >= Duration::from_secs(2));
         assert_eq!(bench.read("a").unwrap(), "old");
         drop(held);
 
-        let held = hold();
+        let held = bench.hold("a", 1);
         let letting_go = thread::spawn(move || {
             thread::sleep(Duration::from_millis(300));
             drop(held);
         });
-        patiently(|| {
-            swap(
-                &at("a"),
-                &at("new"),
-                &at("old"),
-                b"old",
-                &Go::default(),
-                || Ok(()),
-            )
-        })
-        .unwrap();
+        save().unwrap();
         letting_go.join().unwrap();
         assert_eq!(bench.read("a").unwrap(), "new");
     }

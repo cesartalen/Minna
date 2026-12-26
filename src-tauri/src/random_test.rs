@@ -2,26 +2,17 @@
 //! or sent by the person may be gone: it is in a file, in the history or among the texts that were kept.
 
 use super::*;
-use crate::{edit, notes::tests::Bench, underway};
+use crate::{
+    edit,
+    notes::tests::{Bench, Rng},
+    underway,
+};
 use std::{
     fmt::Write,
     fs, io,
     path::PathBuf,
     time::{Duration, Instant},
 };
-
-struct Rng(u64);
-impl Rng {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        ((self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 8) % n as u64) as usize
-    }
-    fn of<'a, T>(&mut self, all: &'a [T]) -> Option<&'a T> {
-        (!all.is_empty()).then(|| &all[self.below(all.len())])
-    }
-}
 
 const NAMES: [&str; 12] = [
     "a",

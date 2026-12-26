@@ -1,16 +1,9 @@
 use super::*;
-use crate::{folder::sample, notes::tests::Bench};
+use crate::{
+    folder::sample,
+    notes::tests::{Bench, Rng},
+};
 use std::time::Instant;
-
-struct Rng(u64);
-impl Rng {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        ((self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 8) % n as u64) as usize
-    }
-}
 
 fn sample_core() -> (Bench, Core, Words) {
     let bench = Bench::new("search");
@@ -352,11 +345,7 @@ fn new_words_are_found_at_once() {
     assert_eq!(find(&core, "quokka").hits, []);
     b.take_out("Diary/2026-12-23.md");
     core.look_now().unwrap();
-    let live: i64 = core
-        .db
-        .query_row("SELECT count(*) FROM find", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(live, 45);
+    assert_eq!(core.count("SELECT count(*) FROM find"), 45);
 }
 
 #[test]

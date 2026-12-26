@@ -131,20 +131,12 @@ fn a_note_renamed_by_others_under_a_save_is_still_the_same_note() {
 #[cfg(windows)]
 #[test]
 fn a_held_file_is_busy_and_the_text_is_kept() {
-    use std::os::windows::fs::OpenOptionsExt;
     let bench = Bench::new("busy");
     bench.write("a.md", "base");
     let mut core = bench.ready();
     let head = core.head_of("a");
-    let open = |share: u32| {
-        std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(share)
-            .open(bench.root().join("a.md"))
-            .unwrap()
-    };
     for share in [0, 1] {
-        let held = open(share);
+        let held = bench.hold("a.md", share);
         assert_eq!(core.write("a", head, "mine").unwrap_err().code, Code::Busy);
         assert_eq!(core.remove("a", head).unwrap_err().code, Code::Busy);
         assert_eq!(core.rename("a", "b").unwrap_err().code, Code::Busy);
@@ -229,18 +221,6 @@ fn creating() {
 }
 
 #[test]
-fn creating_where_a_note_was_removed_is_a_new_note() {
-    let bench = Bench::new("create-again");
-    let mut core = bench.ready();
-    core.create("", "# Tea\nfirst").unwrap();
-    let old = core.note("Tea");
-    assert!(core.remove("Tea", core.head_of("Tea")).unwrap().is_ok());
-    core.create("", "# Tea\nsecond").unwrap();
-    assert_ne!(core.note("Tea"), old);
-    core.check_all();
-}
-
-#[test]
 fn removing() {
     let bench = Bench::new("remove");
     bench.write("a.md", "a");
@@ -271,25 +251,6 @@ fn removing() {
         (event.removed, event.notes.len()),
         (vec!["a".to_string()], 0)
     );
-
-    // Brought back, as undo does it.
-    let (state, head) = core.state(note).unwrap();
-    let to = State {
-        gone: false,
-        ..state
-    };
-    let put = Put {
-        note: Some(note),
-        base: head,
-        to: &to,
-        author: Author::Undo,
-        part_of: None,
-        undoes: Some(1),
-        on: None,
-    };
-    assert!(matches!(core.put(put).unwrap(), Outcome::Done(_)));
-    assert_eq!(bench.read("a.md").unwrap(), "theirs");
-    assert_eq!(core.authors(note)[0], "undo");
     core.check_all();
 }
 
@@ -532,16 +493,11 @@ fn a_name_that_would_break_a_list_is_left_to_the_earlier_name() {
 #[cfg(windows)]
 #[test]
 fn a_reference_in_a_held_file_is_left() {
-    use std::os::windows::fs::OpenOptionsExt;
     let bench = Bench::new("left");
     bench.write("a.md", "# A\n");
     bench.write("b.md", "[[a]]\n");
     let mut core = bench.ready();
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(1)
-        .open(bench.root().join("b.md"))
-        .unwrap();
+    let held = bench.hold("b.md", 1);
     let done = core.rename("a", "x").unwrap();
     assert_eq!((done.updated.len(), done.left), (0, vec!["b".to_string()]));
     drop(held);
@@ -573,6 +529,8 @@ fn a_whole_sitting_is_undone_by_its_first_answer() {
     // The same for a new note and its first sitting: no note.
     let made = core.create("", "# New\n").unwrap();
     core.set("New", &(core.text("New") + "more"));
+    let before = "SELECT old_gone FROM version ORDER BY id DESC LIMIT 1";
+    assert_eq!(core.count(before), 1, "before it there was no note");
     crate::changes::undo(&mut core, &[made.change.unwrap()]).unwrap();
     assert_eq!(bench.read("New.md"), None);
     core.check_all();

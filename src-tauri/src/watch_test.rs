@@ -104,14 +104,7 @@ fn five_hundred_files_from_another_process() {
         start.elapsed() - wrote
     );
     let mut core = folder.core().unwrap();
-    let runs: i64 = core
-        .db
-        .query_row(
-            "SELECT count(DISTINCT run) FROM version WHERE author='outside'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let runs = core.count("SELECT count(DISTINCT run) FROM version WHERE author='outside'");
     // `write` empties the file and then writes. On a computer so busy that more than 100 ms go by in between, the
     // empty file is a version of its own, since that is what was there. Nothing else may be.
     let mut half = 0;
@@ -152,15 +145,8 @@ fn own_saves_are_never_taken_for_others() {
     }
     thread::sleep(Duration::from_millis(1500));
     let core = folder.core().unwrap();
-    let outside: i64 = core
-        .db
-        .query_row(
-            "SELECT count(*) FROM version WHERE author='outside'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(outside, 0);
+    let outside = "SELECT count(*) FROM version WHERE author='outside'";
+    assert_eq!(core.count(outside), 0);
 }
 
 #[test]
@@ -204,15 +190,8 @@ fn saving_during_the_first_reading() {
     }
     core.look_now().unwrap();
     core.check_all();
-    let outside: i64 = core
-        .db
-        .query_row(
-            "SELECT count(*) FROM version WHERE author='outside'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(outside, 0);
+    let outside = "SELECT count(*) FROM version WHERE author='outside'";
+    assert_eq!(core.count(outside), 0);
 }
 
 #[test]
@@ -375,7 +354,6 @@ fn ready_means_that_every_note_was_read_and_none_is_a_change() {
 #[cfg(windows)]
 #[test]
 fn a_held_file_does_not_make_its_note_look_removed() {
-    use std::os::windows::fs::OpenOptionsExt;
     let bench = Bench::new("held-at-start");
     bench.write("n.md", "first");
     let mut core = bench.ready();
@@ -387,13 +365,7 @@ fn a_held_file_does_not_make_its_note_look_removed() {
     let tmp = fs::read_dir(bench.root().join(".minna/tmp")).unwrap();
     let mut left = tmp.flatten().map(|e| e.path());
     let old = left.find(|p| p.to_string_lossy().ends_with(".old.tmp"));
-    const READ_AND_WRITE: u32 = 3;
-    let mut how = fs::File::options();
-    let holds = how
-        .read(true)
-        .share_mode(READ_AND_WRITE)
-        .open(old.unwrap())
-        .unwrap();
+    let holds = bench.hold(&old.unwrap().to_string_lossy(), 3);
     let (page, _) = Page::new(commands::App::new(bench.data(), false));
     page.app.open(&bench.root()).unwrap();
     let folder = folder(&page);

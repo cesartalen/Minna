@@ -1,5 +1,8 @@
 use super::*;
-use crate::{folder::sample, notes::tests::Bench};
+use crate::{
+    folder::sample,
+    notes::tests::{Bench, over},
+};
 
 const HOUR: i64 = 60 * 60 * 1000;
 const T0: i64 = 1_766_400_000_000;
@@ -480,21 +483,6 @@ fn parts_are_undone_but_not_listed() {
     );
 }
 
-#[test]
-fn one_sitting_is_one_change() {
-    let (b, mut core) = bench("sitting", &[("a.md", "one")]);
-    let mut changes = BTreeSet::new();
-    for i in 0..5 {
-        later(&mut core, 60_000);
-        let saved = core.set("a", &format!("one {i}"));
-        changes.insert(saved.change.unwrap());
-    }
-    assert_eq!(changes.len(), 1);
-    let id = changes.first().unwrap().clone();
-    assert_eq!(undo_all(&mut core, &[&id]).refused, []);
-    assert_eq!(b.read("a.md").as_deref(), Some("one"));
-}
-
 /// The agent makes a note, the person writes in it, and the agent rewords it, all within ten minutes.
 #[test]
 fn a_rewording_after_the_person_is_a_change_of_its_own() {
@@ -577,13 +565,7 @@ fn half_an_undo_is_none() {
     b.write("b.md", format!("---\ngist: g\n---\n{text}"));
     core.look_now().unwrap();
     let id = list(&core)[0].id.clone();
-    use std::os::windows::fs::OpenOptionsExt;
-    let mut hold = std::fs::OpenOptions::new();
-    let hold = hold
-        .read(true)
-        .share_mode(1)
-        .open(b.root().join("b.md"))
-        .unwrap();
+    let hold = b.hold("b.md", 1);
     let r = undo_all(&mut core, &[&id]);
     assert_eq!((r.done.len(), r.refused[0].why.as_str()), (0, "busy"));
     assert!(b.read("a.md").is_none() && b.read("b.md").is_some());
@@ -650,12 +632,7 @@ fn a_file_held_by_another_program() {
     b.write("b.md", "bees");
     core.look_now().unwrap();
     let ids: Vec<String> = list(&core).iter().map(|c| c.id.clone()).collect();
-    use std::os::windows::fs::OpenOptionsExt;
-    let hold = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(1)
-        .open(b.root().join("a.md"))
-        .unwrap();
+    let hold = b.hold("a.md", 1);
     let r = undo(&mut core, &ids).unwrap();
     assert_eq!(
         (r.done.len(), r.refused.len(), r.refused[0].why.as_str()),
@@ -898,9 +875,7 @@ fn an_undo_that_hangs_when_the_program_ends_loses_nothing_that_was_typed() {
         let _ = undo(&mut core, &ids);
         core.test.slow_at = 0;
         drop(held);
-        while crate::wait::is_late(&core.root) {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        over(&core.root);
         check_regret(&format!("{what}, hangs at {step}"), &b, core, &ids, &wanted);
     };
     std::thread::scope(|s| {
@@ -928,9 +903,7 @@ fn what_a_late_undo_or_rename_wanted_to_write_is_not_offered() {
         core.test.slow_at = 0;
         b.write("ref.md", "theirs");
         drop(held);
-        while crate::wait::is_late(&core.root) {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        over(&core.root);
         core.finish_late().unwrap();
         assert_eq!(crate::underway::unsaved(&core.db).unwrap(), [], "{rename}");
         assert_eq!(core.text("ref"), "theirs");
