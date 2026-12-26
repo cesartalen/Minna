@@ -267,10 +267,12 @@ fn commas(s: &str) -> Vec<Value<'_>> {
     let mut rest = s;
     // Once an end is missing it is missing for everything after it too.
     let mut open = HashSet::from(['"', '\'', '[']);
-    while !rest.trim().is_empty() {
+    loop {
         at += rest.len() - rest.trim_start().len();
         rest = rest.trim_start();
-        let first = rest.chars().next().unwrap_or(' ');
+        let Some(first) = rest.chars().next() else {
+            return out;
+        };
         let mut end = None;
         if matches!(first, '"' | '\'') && open.contains(&first) {
             end = rest[1..]
@@ -291,7 +293,6 @@ fn commas(s: &str) -> Vec<Value<'_>> {
         at += comma + 1;
         rest = rest.get(comma + 1..).unwrap_or("");
     }
-    out
 }
 
 /// "2026-12-22" first in the text, if there is such a day.
@@ -962,7 +963,8 @@ fn others(rest: &str) -> Vec<String> {
 
 fn places(rest: &str, line: usize) -> Vec<Place> {
     let mut out: Vec<Place> = vec![];
-    let label = rest.split("[[").next().unwrap_or("").trim();
+    // Every link has a copy, so a long one would fill the memory.
+    let label = cut(rest.split("[[").next().unwrap_or("").trim(), 200).trim_end();
     for l in marked(rest).iter().filter(|l| l.wiki) {
         let after = rest[l.end..].trim();
         // Only looked for when it is there: to the end of the line for every link takes seconds.
@@ -1062,7 +1064,7 @@ fn written_parts(t: &str) -> (Vec<Part>, Vec<usize>) {
             bad.push(i + 1);
         }
     }
-    let mut ids = HashSet::new();
+    let mut ids = HashMap::new();
     let list = out.into_iter().map(|(mut p, f)| {
         let id = f.one("id");
         let id = if id.is_empty() {
@@ -1070,8 +1072,7 @@ fn written_parts(t: &str) -> (Vec<Part>, Vec<usize>) {
         } else {
             id
         };
-        p.id = free(&id, &ids);
-        ids.insert(p.id.clone());
+        p.id = free(&id, &mut ids);
         p.folders = f.list("folders");
         for folder in &mut p.folders {
             *folder = folder.trim_matches('/').to_string();
@@ -1085,13 +1086,16 @@ fn written_parts(t: &str) -> (Vec<Part>, Vec<usize>) {
     (list.collect(), bad)
 }
 
-fn free(id: &str, taken: &HashSet<String>) -> String {
+/// `taken`: the ids so far, each with the number to try next. From 2 every time, thousands of the same take minutes.
+fn free(id: &str, taken: &mut HashMap<String, usize>) -> String {
     let mut out = id.to_string();
-    let mut n = 2;
-    while taken.contains(&out) {
+    let mut n = taken.get(id).copied().unwrap_or(2);
+    while taken.contains_key(&out) {
         out = format!("{id}-{n}");
         n += 1;
     }
+    taken.insert(out.clone(), 2);
+    taken.insert(id.to_string(), n);
     out
 }
 
@@ -1115,8 +1119,8 @@ pub fn parts(text: Option<&str>, top: &[String]) -> Parts {
     let named: HashSet<String> = folders.map(|f| f.to_lowercase()).collect();
     let left = top.iter().any(|f| !named.contains(&f.to_lowercase()));
     if !named.contains("*") && (left || list.is_empty()) {
-        let ids = list.iter().map(|p| p.id.clone()).collect();
-        list.push(part(free("rest", &ids), "Everything else", "*"));
+        let mut ids = list.iter().map(|p| (p.id.clone(), 2)).collect();
+        list.push(part(free("rest", &mut ids), "Everything else", "*"));
     }
     Parts { head: 0, list, bad }
 }
@@ -1504,7 +1508,6 @@ fn by_name(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     fn note(t: &str) -> Note {
         parse("Folder/file", t, "2026-01-01").note
@@ -1862,6 +1865,8 @@ mod tests {
             (w[2].refs[0].label.as_str(), w[2].refs[0].quote.as_str()),
             ("“z”", "curly")
         );
+        let long = index(&format!("- x: {} [[a]]", "å".repeat(300))).0;
+        assert_eq!(long[0].refs[0].label, "å".repeat(200));
         let t = "---\ngist: the boiler\n---\n😀 The   BOILER\n showed İ E4.";
         assert_eq!(
             js(t, Finder::new(t).find("the boiler showed").unwrap()),
@@ -1904,10 +1909,10 @@ mod tests {
         assert_eq!(parts(None, &[]).list[0].folders, ["*"]);
         assert_eq!(parts(None, &["".into(), "B".into()]).list[1].folders, ["*"]);
         assert_eq!(parts(Some(&write_parts("", &list)), &[]).list, list);
-        let twice = parts(Some("## A\n## a\n## A"), &[]).list;
+        let twice = parts(Some("## A\n## A-2\n## a\n## A\n## a-2"), &[]).list;
         assert_eq!(
             twice.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
-            ["a", "a-2", "a-3"]
+            ["a", "a-2", "a-3", "a-4", "a-2-2"]
         );
     }
 
@@ -1959,82 +1964,122 @@ mod tests {
         assert!(all.iter().map(|q| q.from.len()).sum::<usize>() <= 50_000);
     }
 
+    /// What this thread itself has done, whatever else the computer does: in cycles of the processor, elsewhere in nanoseconds.
+    #[cfg(windows)]
+    fn work_done() -> u64 {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThread() -> *mut std::ffi::c_void;
+            fn QueryThreadCycleTime(thread: *mut std::ffi::c_void, cycles: *mut u64) -> i32;
+        }
+        let mut cycles = 0;
+        // SAFETY: the thread is this one, and the number is there to be written.
+        assert_ne!(
+            unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut cycles) },
+            0
+        );
+        cycles
+    }
+    #[cfg(not(windows))]
+    fn work_done() -> u64 {
+        static START: std::sync::LazyLock<std::time::Instant> =
+            std::sync::LazyLock::new(std::time::Instant::now);
+        START.elapsed().as_nanos() as u64
+    }
+
+    /// A text that takes much is read again beside one an eighth as long. A parser that goes back over what it has passed
+    /// needs 64 times as much for the long one, and others about 8.
     #[test]
     fn hostile_lines_are_quick() {
-        // Unoptimised code is only asked to finish.
-        let (n, most) = if cfg!(debug_assertions) {
-            (2_000, 5_000)
+        // Unoptimised code is only asked to finish. 100 million cycles are 30 to 50 ms.
+        let n = if cfg!(debug_assertions) {
+            2_000
         } else {
-            (20_000, 50)
+            20_000
         };
-        let texts = [
-            " ".repeat(4 * n) + "x",
-            "a: ".repeat(n),
-            "[[".repeat(n),
-            "[[a".repeat(n),
-            "[[a]]".repeat(n),
-            "a :: ".repeat(n),
-            "[x](".repeat(n),
-            "[x](a".repeat(n) + "))",
-            "![".repeat(n),
-            "[]".repeat(n),
-            "](".repeat(n),
-            "*".repeat(4 * n),
-            "* ".repeat(n),
-            "> ".repeat(n),
-            "1. ".repeat(n),
-            "- [ ] ".repeat(n),
-            "`".repeat(4 * n),
-            "\\".repeat(4 * n),
-            "'a, ".repeat(n),
-            "\"a,".repeat(n),
-            "\"a\",".repeat(n),
-            "[a, ".repeat(n),
-            "x\n\n".repeat(n),
-            "Q: a\n".repeat(n),
-            "Q: a\nA: b\n".repeat(n),
-            "```\n".repeat(n),
-            "# a\n".repeat(n),
-            "%41".repeat(n),
-            "#a".repeat(n),
-            "\"".repeat(4 * n),
-            "((".repeat(n),
-            "å".repeat(n),
-            "|a".repeat(n),
-            (0..n).map(|i| format!("k{i}: v\n")).collect(),
+        const MUCH: u64 = 100_000_000;
+        let texts = |n: usize| -> Vec<String> {
+            let texts = [
+                " ".repeat(4 * n) + "x",
+                "a: ".repeat(n),
+                "[[".repeat(n),
+                "[[a".repeat(n),
+                "[[a]]".repeat(n),
+                "a :: ".repeat(n),
+                "[x](".repeat(n),
+                "[x](a".repeat(n) + "))",
+                "![".repeat(n),
+                "[]".repeat(n),
+                "](".repeat(n),
+                "*".repeat(4 * n),
+                "* ".repeat(n),
+                "> ".repeat(n),
+                "1. ".repeat(n),
+                "- [ ] ".repeat(n),
+                "`".repeat(4 * n),
+                "\\".repeat(4 * n),
+                "'a, ".repeat(n),
+                "\"a,".repeat(n),
+                "\"a\",".repeat(n),
+                "[a, ".repeat(n),
+                "x\n\n".repeat(n),
+                "Q: a\n".repeat(n),
+                "Q: a\nA: b\n".repeat(n),
+                "```\n".repeat(n),
+                "# a\n".repeat(n),
+                "%41".repeat(n),
+                "#a".repeat(n),
+                "\"".repeat(4 * n),
+                "((".repeat(n),
+                "å".repeat(n),
+                "|a".repeat(n),
+                (0..n).map(|i| format!("k{i}: v\n")).collect(),
+                "## a\n".repeat(n),
+                "a".repeat(4 * n) + &"[[a]]".repeat(n),
+                format!("[{}{}]", "a,".repeat(n), " ".repeat(4 * n)),
+            ];
+            let inside = |t: &String| {
+                [
+                    t.clone(),
+                    format!("- {t}"),
+                    format!("- x: {t}"),
+                    format!("- [[a]] {t}"),
+                    format!("---\nnear: {t}\n---\n"),
+                    format!("## {t}"),
+                    format!("---\n{t}"),
+                    format!("[a]({t})"),
+                ]
+            };
+            texts.iter().flat_map(inside).collect()
+        };
+        type Step = (&'static str, fn(&str));
+        let steps: [Step; 6] = [
+            ("parse", |t| drop(parse("a", t, ""))),
+            ("links", |t| drop(links("a", t))),
+            ("index", |t| drop(index(t))),
+            ("parts", |t| drop(parts(Some(t), &[]))),
+            ("reasons", |t| drop(reasons(t))),
+            ("pieces", |t| {
+                drop(pieces(t, &format!("{t}\n\nb"), &HashSet::new()))
+            }),
         ];
-        for t in &texts {
-            for t in [
-                t.clone(),
-                format!("- {t}"),
-                format!("- x: {t}"),
-                format!("- [[a]] {t}"),
-                format!("---\nnear: {t}\n---\n"),
-                format!("## {t}"),
-                format!("---\n{t}"),
-                format!("[a]({t})"),
-            ] {
-                let other = format!("{t}\n\nb");
-                let steps: [(&str, &dyn Fn()); 6] = [
-                    ("parse", &|| drop(parse("a", &t, ""))),
-                    ("links", &|| drop(links("a", &t))),
-                    ("index", &|| drop(index(&t))),
-                    ("parts", &|| drop(parts(Some(&t), &[]))),
-                    ("reasons", &|| drop(reasons(&t))),
-                    ("pieces", &|| drop(pieces(&t, &other, &HashSet::new()))),
-                ];
-                for (name, step) in steps {
-                    let time = || {
-                        let at = Instant::now();
-                        step();
-                        at.elapsed()
-                    };
-                    // Again if it was slow: other programs may have been busy.
-                    let most = Duration::from_millis(most);
-                    let took = (0..10).map(|_| time()).find(|t| *t < most);
-                    let start: String = t.chars().take(20).collect();
-                    assert!(took.is_some(), "{name} is slow: {start:?}");
+        for (long, short) in texts(n).iter().zip(texts(n / 8)) {
+            for (name, step) in steps {
+                let cost = |t: &str| {
+                    let before = work_done();
+                    step(t);
+                    work_done() - before
+                };
+                if cost(long) < MUCH || cfg!(debug_assertions) {
+                    continue;
                 }
+                let least = |t: &str| (0..5).map(|_| cost(t)).min().unwrap();
+                let (much, little) = (least(long), least(&short));
+                let start: String = long.chars().take(20).collect();
+                assert!(
+                    much < MUCH || (much < little * 30 && much < MUCH * 10),
+                    "{name} is slow: {start:?}, {much} and {little}"
+                );
             }
         }
     }
