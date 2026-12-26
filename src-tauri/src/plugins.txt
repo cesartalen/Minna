@@ -68,9 +68,9 @@ export function start(minna) {
   - `panel(sheet, w, h)`: true if your outermost element has `data-panel`, which gives the sheet a strong colour with white text.
   - `waits()`: how much waits for the person, shown as a number. It must be quick.
   - Every form also has a page of its own: `minna.go("form:titles", { any: "data" })`. The data is in `sheet.data`.
-- **command**: `{ id, title, key?, run(arg) }`. Keys are written `Ctrl Shift t`, `Alt ArrowLeft`, `/ or Ctrl f`.
+- **command**: `{ id, title, key?, run(arg) }`. Keys are written `Ctrl Shift t`, `Alt ArrowLeft`, `/ or Ctrl f`. While somebody writes, only keys with Ctrl reach commands.
 - **look**: colours and letters, chosen under "Make it yours". `{ id, title, vars, dark, values }`. `vars` sets CSS variables, and `dark` those that differ in the dark. `values` sets the person's choices: `mode` auto, light or dark; `hue` 0 to 360; `ink` true for no colour; `face` plain, book or narrow; `read` book or plain; `paint` true for a colour for each part; `size` 0 to 3; `dense` 0 to 2, where 2 is airy.
-- **piece**: a part of the window. Replace one of these: `shell` (the whole window), `column` (the left column), `bar` (the top), `find`, `settings`, `help`, `yours` (the panel for looks), `layouts`, `jot` (the field for a quick note), `editor`.
+- **piece**: a part of the window, `{ id, title, mount(el, props) }`. Replace one of these: `shell` (the whole window), `column` (the left column), `bar` (the top), `find`, `settings`, `help`, `yours` (the panel for looks), `layouts`, `jot` (the field for a quick note), `editor`. To add something to a piece and keep the rest, take the old one first and show it inside yours: `const old = minna.get("piece", "editor")`, then `old.mount(el, props)` in your `mount`. Pass on `update` and `stop` too. `examples/word-count` does this.
 - **layout**: how the sheets of a page lie. `mount(el, { page })`. There are `tidy` and `free`.
 
 Forms that exist: `list`, `newspaper`, `phrasebook`, `year`, `index`, `note` (one note, `sheet.note`), `write`, `night` (what changed), `quiz`.
@@ -86,16 +86,16 @@ list.update({ sheet: { id: "mine", part: "diary" }, w: 400, h: 600 });      // a
 list.stop();
 ```
 
-It fills `el`, so give `el` a size. With `flow: true` the editor takes the height it needs. With `editing: false` it only reads. Always use this editor for a person's text. Never write your own field for a whole note.
+It fills `el`, so give `el` a size. With `flow: true` the editor takes the height it needs. With `editing: false` it only reads. `onleave()` is called when the person presses Escape, and `onmoved(id)` when the note has got another id. It takes the focus when it opens. Always use this editor for a person's text. Never write your own field for a whole note.
 
-A plugin that replaces `shell` draws everything itself: a way to every part, to `find`, to `settings` and to new notes, a place where a note opens, and the page that `minna.go` asks for (`minna.state.page`, such as `form:write` or `form:quiz`). Add an `open` command of your own if notes should open in your window. Dialogs and messages are shown by Minna whatever the shell is. Leave room for a narrow window: it can be 360 wide.
+A plugin that replaces `shell` draws everything itself: a way to every part, to `find`, to `settings` and to new notes, a place where a note opens, and the page that `minna.go` asks for. That is `minna.state.page`: `today` at the start, `part:italian`, `form:write`, `form:quiz`, or a name of your own such as `note:Diary/2026-12-20`. What `go` was given with it is in `minna.state.remembered.given`. `minna.go(null)` goes back. Add `open`, `edit`, `back` and `yours` commands of your own, since those of Minna work in its own window. `yours` is a piece you show yourself, with `{ onclose() {} }`. Find, settings, help and messages are shown by Minna whatever the shell is. Set your colours on your own classes, and never on `button` alone, or Minna's buttons inside your window lose theirs. `examples/reading-room` does all this. Leave room for a narrow window: it can be 360 wide.
 
 ## What `minna` has
 
 Everything here is plain data. Read it, and never edit it.
 
-- `minna.notes.all`, newest first. A note has `id`, `title`, `folder`, `date` ("2026-12-22"), `kind` ("note", "day" or "news"), `gist`, `question`, `start` (how it begins), `words` (how many), `near` (ids it leads to), `picture` ({ link, text } or null), `source`, `because`, `span` ({ from, to }), and `meta` with all the front matter.
-- `minna.notes.parts`: `{ id, title, folders, form, lang }`. `notes.of(partId)`, `notes.partOf(note)`, `notes.get(id)`, `notes.links(id)`.
+- `minna.notes.all`, newest first. A note has `id`, `title`, `folder`, `date` ("2026-12-22"), `kind` ("note", "day" or "news"), `gist`, `question`, `start` (how it begins), `words` (how many, when it was last saved), `near` (ids it leads to), `picture` ({ link, text } or null), `source`, `because`, `span` ({ from, to }), and `meta` with all the front matter.
+- `minna.notes.parts`: `{ id, title, folders, form, lang }`. `notes.of(partId)`, `notes.partOf(note)` (the first part, though a note can be in several), `notes.get(id)`, `notes.links(id)`.
 - `minna.notes.text(id)`: the whole text of the file. It is undefined while it is fetched, so ask inside `watch`.
 - `await minna.notes.search("boiler")`: `{ hits: [{ note, title, text }] }`.
 - `minna.questions.all`: `{ id, note, front, back, when }`. `minna.questions.known[id]` is 0 to 1.
