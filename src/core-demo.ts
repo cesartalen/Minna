@@ -107,14 +107,17 @@ const blank = (id: NoteId): Note => ({
   source: "", because: "", near: [], meta: {}, start: "", words: 0, picture: null, problem: "",
 });
 const placed = (note: Note): Note => ({ ...note, folder: note.id.includes("/") ? note.id.slice(0, note.id.lastIndexOf("/")) : "" });
+const titled = (text: string) => /^---\n(?:[^]*\n)?title: (.+)\n[^]*?---\n/.exec(text)?.[1];
 const body = (text: string) => text.replace(/^---\n[^]*?\n---\n/, "").trim();
 function written(note: Note, text: string): Note {
   const all = body(text);
   const heading = /^# +(.+)/m.exec(all);
-  const title = heading?.[1] ?? all.split("\n")[0]!;
-  const start = (heading ? all : all.slice(Math.min(title.length, 200))).replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
-  const date = /^date: (.+)$/m.exec(text)?.[1] ?? note.date;
-  return placed({ ...note, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !heading, start, date, words: all.split(/\s+/).length });
+  const named = titled(text) ?? heading?.[1];
+  const title = named ?? all.split("\n")[0]!;
+  const start = (named ? all : all.slice(Math.min(title.length, 200))).replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const day = /^\d{4}-\d\d-\d\d/.exec(note.id.split("/").pop()!)?.[0];
+  const date = /^date: (.+)$/m.exec(text)?.[1] ?? day ?? note.date;
+  return placed({ ...note, kind: day && note.kind === "note" ? "day" : note.kind, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !named, start, date, words: all.split(/\s+/).length });
 }
 
 /** Until the page is loaded again. */
@@ -295,13 +298,13 @@ function gather(about: string) {
 // ------------------------------------------------------------------ plugins
 
 // Those of the app, then the examples that the tests use.
-const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number; css?: boolean }>(["./plugins/*/plugin.json", "../examples/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
+const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number }>(["./plugins/*/plugin.json", "../examples/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
 const plugins = (): PluginInfo[] =>
   files.map(([path, p]) => {
     const bundled = path.startsWith("./");
     const since = world.allowed[p.id] ?? (bundled ? 0 : -1); // -1: off
     const on = since >= 0;
-    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled && !!p.css, since: on ? since : null };
+    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null };
   });
 function allow(id: string, since: number) {
   world.allowed[id] = since;
@@ -392,7 +395,7 @@ export const demo: Core = {
   },
   async create(folder, text) {
     const day = new Date().toLocaleDateString("sv-SE"); // 2026-12-22
-    const line = body(text).split("\n")[0]!.replace(/^#+ /, "").replace(/[<>:"/\\|?*]/g, "").slice(0, 80).replace(/[. ]+$/, "") || "Note";
+    const line = (titled(text) ?? body(text).split("\n")[0]!).replace(/^#+ /, "").replace(/[<>:"/\\|?*]/g, "").slice(0, 80).replace(/[. ]+$/, "") || "Note";
     let id = `${folder}/${line}`;
     for (let i = 2; noteOf(id); i++) id = `${folder}/${line} ${i}`;
     const whole = text.startsWith("---\n") ? text : `---\ndate: ${day}\n---\n${text}`;

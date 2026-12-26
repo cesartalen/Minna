@@ -17,7 +17,8 @@ const serve: Connect.NextHandleFunction = async (req, res, next) => {
     const code = await readFile(`${existsSync(`examples/${id}`) ? "examples" : "tests/plugins"}/${id}/${file}`);
     res.setHeader("content-type", { js: "text/javascript", css: "text/css", svg: "image/svg+xml" }[kind]!).end(code);
   } catch {
-    next();
+    if (kind === "css") res.setHeader("content-type", "text/css").end(); // the core knows if there is one, the page in a browser does not
+    else next();
   }
 };
 const plugins: Plugin = {
