@@ -6,7 +6,8 @@
   import type { Entries, LookValues } from "../types.ts";
   import { shell, toPage } from "./shell.svelte.ts";
 
-  /** The panel for how everything looks. Each choice shows at once and can be undone. */
+  /** The panel for how everything looks. Each choice shows at once and can be undone. `onclose`: in another window than ours. */
+  let { onclose = () => void (shell.yours = false) }: { onclose?(): void } = $props();
   const now = $derived(app.arrangement.look);
   const with_ = (l: Entries["look"]): LookValues => ({ ...usual, ...l.values });
   const chosen = (l: Entries["look"]) => now.id === l.id && Object.entries(with_(l)).every(([k, v]) => k === "id" || now[k as keyof LookValues] === v);
@@ -42,7 +43,7 @@
 {/snippet}
 
 <aside aria-label="Make it yours" {@attach () => () => void toPage()}>
-  <header><h2>Make it yours</h2><button class="tool sq" aria-label="Close" onclick={() => (shell.yours = false)}><Icon of="close" /></button></header>
+  <header><h2>Make it yours</h2><button class="tool sq" aria-label="Close" onclick={onclose}><Icon of="close" /></button></header>
   <div class="looks" role="group" aria-label="Looks" {@attach arrows}>
     {#each list("look") as l (l.id)}
       {const v = $derived(with_(l))}
