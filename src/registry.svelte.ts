@@ -27,6 +27,9 @@ export const run = (command: string, arg?: unknown) => get("command", command)?.
 /** Where more than one has added the same thing: { "piece:shell": ["minna", "atlas"] }. */
 export const rivals = () => Object.fromEntries(Object.entries(stacks).map(([key, stack]) => [key, [...new Set(stack.map((x) => x.by))]] as const).filter(([, by]) => by.length > 1));
 
+/** The ids of what plugins have added, not of what they do in another way. */
+export const extra = (kind: Kind) => Object.entries(stacks).flatMap(([key, stack]) => (key.startsWith(`${kind}:`) && stack[0] && stack[0].by !== "minna" ? key.slice(kind.length + 1) : []));
+
 /** What the thing is called by whoever had it first, so that it is called the same whoever has it now. */
 export const titleOf = (key: string): string | undefined => stacks[key]?.find((x) => x.entry.title)?.entry.title;
 

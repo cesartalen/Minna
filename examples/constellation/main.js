@@ -201,5 +201,5 @@ function mount(el, props, minna) {
 }
 
 export function start(minna) {
-  minna.add("form", { id: "constellation", title: "Constellation", least: [160, 120], mount: (el, props) => mount(el, props, minna) });
+  minna.add("form", { id: "constellation", title: "Constellation", least: [160, 120], fits: (notes) => notes.length > 2, mount: (el, props) => mount(el, props, minna) });
 }

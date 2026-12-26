@@ -40,6 +40,19 @@ test("the plugin in the guide works as it is written there", async () => {
   await until(() => document.querySelector(".ed")?.textContent.includes("E4"));
 });
 
+test("the forms of plugins are found in the column, under Add, by their name, and for a part", async () => {
+  await allow("constellation");
+  await page.locator("aside").getByRole("button", { name: "Constellation" }).click();
+  await page.locator(".constellation button").first().waitFor();
+  await go("part:italian");
+  await page.getByRole("button", { name: "Add to this page" }).click();
+  await page.getByRole("button", { name: "Constellation" }).last().waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /Phrasebook/ }).first().click();
+  await page.getByRole("button", { name: "Show as Constellation" }).click();
+  await until(() => document.querySelectorAll("main .constellation button").length === minna.notes.of("italian").length);
+});
+
 test("constellation: the same sky each time, and the keyboard goes from star to star", async () => {
   await allow("constellation");
   await go("form:constellation");

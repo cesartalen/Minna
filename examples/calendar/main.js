@@ -135,6 +135,7 @@ export function start(minna) {
     id: "calendar",
     title: "Calendar",
     least: [140, 100],
+    fits: (notes) => notes.length > 0,
     sizes: [["Today", 0, 0], ["This week", 230, 100], ["Month", 230, 280], ["Month with titles", 640, 420]],
     mount: (el, props) => mount(el, props, minna),
   });

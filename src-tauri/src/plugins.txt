@@ -24,6 +24,7 @@ export function start(minna) {
   minna.add("form", {
     id: "titles",
     title: "Titles",
+    fits: (notes) => notes.length > 0,       // offered for every part that has notes
     least: [240, 160],                       // the smallest comfortable size
     mount(el, props) {
       const box = el.appendChild(document.createElement("div"));
@@ -63,7 +64,8 @@ export function start(minna) {
 `minna.add(kind, entry)`. A new id adds, and an id that exists replaces. A person can choose between them in Settings.
 
 - **form**: a way to show notes, in a sheet of any size on a page. `mount(el, { sheet, w, h, opened })`. `sheet.part` is the part to show, or nothing for all notes. Draw less when `w` and `h` are small, and scroll inside your own element. When `opened` is true, a person has just come here: take the focus once, when you have drawn, and at no other time. `update` is called often, so keep what somebody has written. Optional:
-  - `fits(notes)`: false if it has nothing to show for these.
+  - `title`: with it, the form is listed in the left column, under "Add" and in Find.
+  - `fits(notes)`: with it, the form is also offered as another way to show a part, when it answers true for the part's notes.
   - `least: [w, h]` and `sizes: [["Headline", 0, 0], ["Front page", 480, 458]]`: what it shows from which size, smallest first.
   - `panel(sheet, w, h)`: true if your outermost element has `data-panel`, which gives the sheet a strong colour with white text.
   - `waits()`: how much waits for the person, shown as a number. It must be quick.

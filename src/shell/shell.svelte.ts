@@ -4,7 +4,7 @@ import { notes } from "../notes.svelte.ts";
 import { flash, narrow, stage, undoing } from "../page/open.svelte.ts";
 import { fits, least, pageName } from "../page/sheets.ts";
 import { bestSpot, copy, drop, leaves, neat, type Side } from "../page/tree.ts";
-import { get, list, run } from "../registry.svelte.ts";
+import { extra, get, list, run } from "../registry.svelte.ts";
 import { app, change, changePage, go, openPage, remember, say, together, trouble, uid } from "../state.svelte.ts";
 import type { Node, Page, Part, Sheet } from "../types.ts";
 import { acts, cap, emptyPage, fold, named, newPage, newPart, plain, removePage, removePart, renamePart, type Wish, type World } from "./wishes.ts";
@@ -32,11 +32,11 @@ class Shell {
 }
 export const shell = new Shell();
 
-/** What is neither a part nor a note. Those whose form is not there are left out. */
+/** What is neither a part nor a note, then what plugins have. Those whose form is not there, or has no name, are left out. */
 export const asides = () =>
-  ["quiz", "night", "index"].flatMap((id) => {
+  [...new Set(["quiz", "night", "index", ...extra("form")])].flatMap((id) => {
     const form = get("form", id);
-    return form ? { id, title: form.title ?? id, waits: form.waits } : [];
+    return form?.title ? { id, title: form.title, waits: form.waits } : [];
   });
 
 export const pages = () => app.arrangement.pages.filter((p) => !p.id.includes(":"));
