@@ -827,10 +827,10 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const f = selection()?.f;
     if (!f || blocks[f.b]!.type !== "table") return;
     const { row, column, rows } = spot(f);
-    const made = reshape(blocks[f.b]!, what, (what === "row" ? row : column) + (add ? 1 : 0), add);
+    const step = Number(add);
+    const made = reshape(blocks[f.b]!, what, (what === "row" ? row : column) + step, add);
     if (!made) return;
     change(f.b, 1, [made], null);
-    const step = add ? 1 : 0;
     const count = what === "row" ? rows.length - 2 : rows[0]!.cells.length - 2;
     const to = what === "row" ? cellAt(f.b, add ? row + 1 : Math.min(row, count), column) : cellAt(f.b, row, add ? column + step : Math.min(column, count));
     past.at(-1)!.after = [to, to];
