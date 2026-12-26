@@ -61,9 +61,8 @@
       else if (left - right > 260) last = { ...laid, gap: "below" };
     } else if (right - left > 170 && next && (!paper || next.date === day)) last = { ...laid, places: [...places, "under"] };
   });
-  const at = (n: Note) => places[rest.indexOf(n)];
-  const beside = $derived(rest.filter((n) => at(n) === "beside"));
-  const under = $derived(rest.filter((n) => at(n) === "under"));
+  const beside = $derived(rest.filter((_, i) => places[i] === "beside"));
+  const under = $derived(rest.filter((_, i) => places[i] === "under"));
   const left = $derived(sides ? rest.slice(places.length) : rest);
   const earlier = $derived(paper ? left.filter((n) => n.date !== day) : left);
   const old = (n: Note) => paper && n.date !== day && rest[rest.indexOf(n) - 1]?.date === day;
@@ -152,7 +151,7 @@
           </div>
         {/if}
       </div>
-      {@render rows(left.filter((n) => !earlier.includes(n)))}
+      {@render rows(paper ? left.filter((n) => n.date === day) : [])}
       {#if earlier.length && (!paper || !sides || !beside.some(old))}<h3 class="earlier" data-heads>{back}</h3>{/if}
       {@render rows(earlier)}
       <footer><h2>The end</h2><p>{paper && day === today() ? "That is all for today." : `That is everything in ${part?.title ?? "your notes"}.`}</p></footer>
