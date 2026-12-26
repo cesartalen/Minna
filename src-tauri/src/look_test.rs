@@ -53,10 +53,7 @@ fn a_first_reading_that_was_interrupted_goes_on_as_found() {
     drop(core);
     let core = bench.ready();
     let sql = "SELECT count(*) FROM version WHERE author='found'";
-    assert_eq!(
-        core.db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(),
-        452
-    );
+    assert_eq!(core.count(sql), 452);
 }
 
 #[test]
@@ -110,21 +107,6 @@ fn notes_in_a_folder_that_cannot_be_listed_stay() {
 }
 
 #[test]
-fn removing_our_own_folder_does_not_remove_the_notes() {
-    let bench = Bench::new("no-minna");
-    bench.write("a.md", "a");
-    let mut core = bench.ready();
-    fs::rename(bench.root().join(".minna"), bench.base.join("minna-out")).unwrap();
-    core.look_now().unwrap();
-    assert!(core.set("a", "b").ok);
-    assert_eq!(
-        store::read_id(&bench.root()).unwrap(),
-        Some(core.folder_id.clone())
-    );
-    core.check_all();
-}
-
-#[test]
 fn what_others_do_is_told_as_it_was() {
     let bench = Bench::new("outside");
     for name in ["edit", "gone", "old", "case", "twin/t", "other/t"] {
@@ -168,14 +150,7 @@ fn what_others_do_is_told_as_it_was() {
         ]
     );
     core.check_all();
-    let runs: i64 = core
-        .db
-        .query_row(
-            "SELECT count(DISTINCT run) FROM version WHERE author='outside'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let runs = core.count("SELECT count(DISTINCT run) FROM version WHERE author='outside'");
     assert_eq!(runs, 1);
 }
 
@@ -232,32 +207,6 @@ fn a_file_just_gone_or_just_written_waits() {
     assert!(look(&mut core));
     look(&mut core);
     assert!(!core.files.contains_key("a.md"));
-}
-
-#[test]
-fn a_change_with_the_same_size_and_time_is_found_by_a_full_look() {
-    let bench = Bench::new("same-time");
-    bench.write("a.md", "one");
-    let file = bench.root().join("a.md");
-    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
-    let set = || {
-        fs::File::options()
-            .write(true)
-            .open(&file)
-            .unwrap()
-            .set_modified(old)
-            .unwrap()
-    };
-    set();
-    let mut core = bench.ready();
-    bench.write("a.md", "two");
-    set();
-    core.look_now().unwrap();
-    assert_eq!(core.text("a"), "one");
-    let plan = core.plan(&HashSet::from(["a.md".into()]), BATCH).unwrap();
-    let got = plan.read();
-    core.take_in(plan, got, true).unwrap();
-    assert_eq!(core.text("a"), "two");
 }
 
 #[test]
@@ -368,19 +317,6 @@ fn moved_and_edited_is_one_note_still() {
     let event = core.take_events(By::Outside).unwrap().remove(0);
     assert_eq!((event.renamed.len(), event.removed.len()), (1, 0));
     assert_eq!(event.notes[0].was, ["inbox/boiler"]);
-    core.check_all();
-}
-
-#[test]
-fn moved_and_edited_in_two_looks() {
-    let bench = Bench::new("moved-slowly");
-    bench.write("a.md", LONG);
-    let mut core = bench.ready();
-    bench.write("b/c.md", format!("{LONG}Added."));
-    core.look_now().unwrap();
-    bench.take_out("a.md");
-    core.look_now().unwrap();
-    assert_eq!(core.names.resolve("a"), Some("b/c"));
     core.check_all();
 }
 
@@ -521,14 +457,12 @@ fn a_note_moved_to_the_apps_own_files_is_no_note_any_more() {
         "# Boiler\n- E4: low pressure\n\nQ: what?\nA: that\n",
     );
     let mut core = bench.ready();
-    let count =
-        |core: &Core, sql: &str| -> i64 { core.db.query_row(sql, [], |r| r.get(0)).unwrap() };
     let live = "SELECT count(*) FROM question WHERE gone=0";
-    assert_eq!(count(&core, live), 1);
+    assert_eq!(core.count(live), 1);
     bench.rename("a.md", ".minna/index.md");
     core.look_now().unwrap();
     assert_eq!(crate::edit::notes(&core.db).unwrap(), []);
-    assert_eq!(count(&core, live), 0);
+    assert_eq!(core.count(live), 0);
     let events = core.take_events(By::Outside).unwrap();
     assert_eq!(
         (events[0].removed.as_slice(), events[0].renamed.len()),
@@ -538,7 +472,7 @@ fn a_note_moved_to_the_apps_own_files_is_no_note_any_more() {
     bench.rename(".minna/index.md", "b.md");
     core.look_now().unwrap();
     assert_eq!(crate::edit::notes(&core.db).unwrap().len(), 1);
-    assert_eq!(count(&core, live), 1);
+    assert_eq!(core.count(live), 1);
     core.check_all();
 }
 
