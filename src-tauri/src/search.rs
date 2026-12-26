@@ -61,7 +61,7 @@ pub fn drop_note(core: &Core, note: i64) -> R<()> {
 pub fn reindex(core: &Core) -> R<()> {
     let db = &core.db;
     let mut new: HashMap<i64, String> = HashMap::new();
-    for (_, text) in index_files(db)? {
+    for text in index_files(db)? {
         for word in format::index(&text).0 {
             for place in word.refs {
                 let id = core.names.resolve(&place.to);
@@ -102,17 +102,13 @@ pub fn reindex(core: &Core) -> R<()> {
 }
 
 /// `.minna/index.md` first, then `index-a.md` and so on.
-fn index_files(db: &Connection) -> R<Vec<(String, String)>> {
+fn index_files(db: &Connection) -> R<Vec<String>> {
     let mut query = db.prepare_cached(
-        "SELECT key,content FROM note WHERE gone=0 AND key LIKE '.minna/index%.md' AND key NOT LIKE '.minna/%/%'
+        "SELECT content FROM note WHERE gone=0 AND key LIKE '.minna/index%.md' AND key NOT LIKE '.minna/%/%'
          ORDER BY key<>'.minna/index.md', key",
     )?;
-    let all = query.query_map([], |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)))?;
-    let read = |file: rusqlite::Result<(String, Vec<u8>)>| {
-        let (key, content) = file?;
-        Ok((key, encoding::text(&content)))
-    };
-    all.map(read).collect()
+    let all = query.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+    all.map(|content| Ok(encoding::text(&content?))).collect()
 }
 
 // ---------------------------------------------------------------- words
@@ -195,7 +191,7 @@ impl Words {
         self.names = Names::load(db)?;
         self.index.clear();
         self.said.clear();
-        for (_, text) in index_files(db)? {
+        for text in index_files(db)? {
             for word in format::index(&text).0 {
                 let tokens = told(self.tokens(db, &word.term)?);
                 for r in word.refs.iter().filter(|r| !r.quote.is_empty()) {
@@ -441,10 +437,7 @@ fn matching(db: &Connection, words: &Words, text: &str) -> R<Vec<i64>> {
     // Both come in the order of the rows. The titles are asked for by themselves, since a second bm25 takes as long as the first.
     // One of the words in it is enough.
     let one = text.replace(" AND ", " OR ");
-    let titled: Vec<i64> = db
-        .prepare_cached("SELECT rowid FROM find WHERE find MATCH ?")?
-        .query_map([format!("title : ({one})")], |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
+    let titled = rows_of(db, &format!("title : ({one})"))?;
     let mut query = db.prepare_cached(
         "SELECT rowid, -rank FROM find WHERE find MATCH ? AND rank MATCH 'bm25(10,8,1)'",
     )?;
@@ -960,41 +953,41 @@ fn shown(
 pub fn index(db: &Connection) -> R<Index> {
     let now = db.unchecked_transaction()?;
     let names = Names::load(&now)?;
-    let mut words = vec![];
     let mut out = Index::default();
-    for (n, (_, text)) in index_files(&now)?.into_iter().enumerate() {
+    let mut places: HashMap<String, usize> = HashMap::new();
+    let mut quotes: Vec<(String, String, usize, usize)> = vec![];
+    for (n, text) in index_files(&now)?.into_iter().enumerate() {
         let (list, bad) = format::index(&text);
         if n == 0 {
             out.bad = bad;
         }
-        words.extend(list.into_iter().map(|w| (n, w)));
-    }
-    let mut places: HashMap<String, usize> = HashMap::new();
-    let mut quotes: Vec<(String, String, usize, usize)> = vec![];
-    for (n, word) in words {
-        let i = *places.entry(names::key(&word.term)).or_insert_with(|| {
-            out.list.push(Term {
-                term: word.term.clone(),
-                ..Term::default()
+        for word in list {
+            let i = *places.entry(names::key(&word.term)).or_insert_with(|| {
+                out.list.push(Term {
+                    term: word.term.clone(),
+                    ..Term::default()
+                });
+                out.list.len() - 1
             });
-            out.list.len() - 1
-        });
-        for r in word.refs {
-            let Some(id) = names.resolve(&r.to) else {
-                if n == 0 {
-                    out.bad.push(r.line);
+            for r in word.refs {
+                let Some(id) = names.resolve(&r.to) else {
+                    if n == 0 {
+                        out.bad.push(r.line);
+                    }
+                    continue;
+                };
+                let refs = &mut out.list[i].refs;
+                refs.push(Ref {
+                    note: id.to_string(),
+                    label: r.label,
+                    at: None,
+                });
+                if !r.quote.is_empty() {
+                    quotes.push((id.to_string(), r.quote, i, refs.len() - 1));
                 }
-                continue;
-            };
-            let refs = &mut out.list[i].refs;
-            refs.push(Ref {
-                note: id.to_string(),
-                label: r.label,
-                at: None,
-            });
-            quotes.push((id.to_string(), r.quote, i, refs.len() - 1));
+            }
+            out.list[i].see.extend(word.see);
         }
-        out.list[i].see.extend(word.see);
     }
     out.bad.sort_unstable();
     out.bad.dedup();
@@ -1073,7 +1066,13 @@ pub fn gather(db: &Connection, words: &mut Words, about: &[String]) -> R<Vec<Gat
             continue;
         }
         let query = Wanted::together(&all, " AND ");
-        let titled = rows_of(db, &format!("title : ({query})"))?;
+        // The best first.
+        let titled: Vec<i64> = db
+            .prepare_cached(
+                "SELECT rowid FROM find WHERE find MATCH ? ORDER BY bm25(find,10,8,1), rowid",
+            )?
+            .query_map([format!("title : ({query})")], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
         let core: Vec<i64> = titled
             .into_iter()
             .filter(|n| notes.get(n).is_some_and(|n| n.kind == Kind::Note))
@@ -1130,11 +1129,9 @@ fn led_to(words: &Words, all: &[Wanted]) -> Vec<String> {
     out
 }
 
-/// The best first.
+/// In the order of the rows.
 fn rows_of(db: &Connection, query: &str) -> R<Vec<i64>> {
-    let mut found = db.prepare_cached(
-        "SELECT rowid FROM find WHERE find MATCH ? ORDER BY bm25(find,10,8,1), rowid",
-    )?;
+    let mut found = db.prepare_cached("SELECT rowid FROM find WHERE find MATCH ?")?;
     let rows = found.query_map([query], |r| r.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
