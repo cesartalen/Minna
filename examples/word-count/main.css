@@ -1,0 +1,35 @@
+.word-count-fill { height: 100%; display: flex; flex-direction: column; }
+.word-count-fill > .word-count-page { flex: 1; min-height: 0; }
+.word-count-line { margin: 0; padding: 8px var(--p); color: var(--sub); font-size: 13px; }
+.word-count-flow .word-count-line { padding: 8px 0; }
+.word-count-line:empty { display: none; }
+
+/* zoom: the size of text the person chose. The room at the sides is not to grow with it. */
+.word-count-form { zoom: var(--tz); height: 100%; box-sizing: border-box; overflow: auto; padding: 4px calc(var(--p) / var(--tz)) 24px; font-size: 15px; }
+.word-count-form.word-count-wide { display: grid; grid-template-columns: 1fr 1fr; gap: 36px 48px; align-content: start; max-width: 960px; padding-top: 24px; }
+.word-count-form section + section { margin-top: 32px; }
+.word-count-wide section + section { margin: 0; }
+.word-count-wide section:nth-child(2) { grid-row: 2; }
+.word-count-wide section:nth-child(3) { grid-area: 1 / 2 / 3 / 2; }
+.word-count-form h3 { margin: 0 0 14px; font: 600 1em / 1.3 var(--face); }
+.word-count-form p { margin: 0; }
+.word-count-form i { display: block; background: var(--blue); }
+.word-count-form small { font-size: .85em; color: var(--sub); }
+.word-count-big { display: block; font: 700 4em / 1 var(--face); letter-spacing: -.03em; }
+.word-count-said { color: var(--sub); }
+
+.word-count-track { height: 6px; margin: 12px 0; background: var(--soft); border-radius: 3px; overflow: hidden; }
+.word-count-track i { height: 100%; border-radius: 3px; transition: width .4s ease-out; }
+.word-count-form label { color: var(--sub); }
+.word-count-goal { width: 5.5em; margin-left: 4px; padding: 4px 8px; font: inherit; color: var(--ink); background: none; border: 1px solid var(--line); border-radius: 4px; }
+
+.word-count-months { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; height: 150px; }
+.word-count-month { display: flex; flex-direction: column; min-width: 0; text-align: center; }
+.word-count-bar { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; margin-bottom: 5px; border-bottom: 1px solid var(--line); }
+.word-count-bar i { border-radius: 2px 2px 0 0; }
+.word-count-bar small { white-space: nowrap; }
+
+.word-count-parts { margin: 0; padding: 0; list-style: none; }
+.word-count-part { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+.word-count-part span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.word-count-part .word-count-track { flex-basis: 100%; margin: 5px 0 14px; }

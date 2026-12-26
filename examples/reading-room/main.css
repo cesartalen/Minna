@@ -1,0 +1,97 @@
+/* The room has colours of its own. The paper follows the person's look, warmed a little by the lamp. */
+.reading-room-room {
+  --wall: #101a17; --wood: #3b281a; --gilt: #e6cd97; --quiet: #a8b0a0;
+  --paper: color-mix(in oklab, var(--bg) 93%, #d99a3c);
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  background: radial-gradient(75% 60% at 50% 0, #2b3a30, transparent), var(--wall);
+  color: var(--gilt); font: 16px / 1.4 var(--read);
+  zoom: var(--tz); /* the size of text the person chose */
+  --pitch: clamp(260px, 58vh / var(--tz), 520px);
+}
+.reading-room-room > * { --tz: 1; --ui: 1; } /* so that what Minna shows in here is not made larger twice */
+.reading-room-room button[class^="reading-room"] { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.reading-room-room button.reading-room-turn:disabled { opacity: .35; cursor: default; }
+.reading-room-room button[class^="reading-room"]:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 2px; }
+.reading-room-stage { flex: 1; min-height: 0; position: relative; }
+.reading-room-view { position: absolute; inset: 0; animation: reading-room-in .35s ease-out; }
+@keyframes reading-room-in { from { opacity: 0; transform: translateY(12px); } }
+@media (prefers-reduced-motion: reduce) { .reading-room-view { animation: none; } }
+
+.reading-room-desk {
+  display: flex; justify-content: safe center; gap: 4px; padding: 6px 12px; overflow-x: auto; scrollbar-width: none;
+  background: linear-gradient(#4a3322, var(--wood) 5px, #2a1c12); box-shadow: 0 -8px 24px #0006;
+}
+.reading-room-room .reading-room-desk button { flex: none; padding: 9px 13px; opacity: .85; }
+.reading-room-room .reading-room-desk button:hover { opacity: 1; text-decoration: underline; text-underline-offset: 5px; }
+
+/* The shelf */
+.reading-room-room:has(.reading-room-books) .reading-room-view { display: flex; flex-direction: column; overflow: auto; }
+.reading-room-hello { margin: auto; padding: 32px 24px; text-align: center; }
+.reading-room-hello h1 { margin: 0; font: 400 2.6em / 1.1 var(--read); letter-spacing: -.02em; }
+.reading-room-hello p { margin: 8px 0 0; color: var(--quiet); }
+.reading-room-books {
+  flex: none; display: flex; flex-wrap: wrap; justify-content: safe center; column-gap: 5px; padding: 0 5vw;
+  background: repeating-linear-gradient(transparent 0 calc(var(--pitch) - 18px), #563b26 0 calc(var(--pitch) - 15px), var(--wood) 0 calc(var(--pitch) - 3px), #0008 0 var(--pitch));
+}
+.reading-room-room button.reading-room-book {
+  --height: calc((var(--pitch) - 40px) * var(--tall));
+  box-sizing: border-box; width: var(--thick); height: var(--height); margin: calc(var(--pitch) - 18px - var(--height)) 0 18px;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 10px; padding: 34px 0 30px;
+  /* the round of the spine, and two pairs of gilt bands */
+  background: linear-gradient(90deg, #0008, #fff2 24%, #fff0 50%, #0007),
+    linear-gradient(transparent 16px, var(--gilt) 0 17px, transparent 0 20px, var(--gilt) 0 22px, transparent 0 calc(100% - 22px), var(--gilt) 0 calc(100% - 20px), transparent 0 calc(100% - 17px), var(--gilt) 0 calc(100% - 16px), transparent 0),
+    var(--cloth);
+  border-radius: 4px 4px 1px 1px; transition: transform .2s ease-out;
+}
+.reading-room-room button.reading-room-book:is(:hover, :focus-visible) { transform: translateY(-12px); }
+.reading-room-book b { min-height: 0; writing-mode: vertical-rl; font-weight: 500; font-size: 1.25em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reading-room-book small { font-size: .85em; }
+.reading-room-room [data-cloth="0"] { --cloth: #6d2a2b; }
+.reading-room-room [data-cloth="1"] { --cloth: #24425f; }
+.reading-room-room [data-cloth="2"] { --cloth: #4b5a34; }
+.reading-room-room [data-cloth="3"] { --cloth: #7d5620; }
+.reading-room-room [data-cloth="4"] { --cloth: #523250; }
+.reading-room-room [data-cloth="5"] { --cloth: #1f5653; }
+.reading-room-room [data-cloth="6"] { --cloth: #5b4636; }
+
+/* The open book, and a loose leaf */
+.reading-room-open, .reading-room-loose { --bg: var(--paper); --face: var(--read); --p: 44px; background: var(--paper); color: var(--ink); }
+.reading-room-open {
+  position: absolute; inset: 28px max(28px, 50% - 660px); display: grid; grid-template-columns: 5fr 6fr;
+  border-radius: 3px; box-shadow: 0 0 0 9px var(--cloth), 0 0 0 10px #0006, 0 24px 60px #000a;
+}
+.reading-room-leaf { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.reading-room-leaf:first-child { background: linear-gradient(270deg, #1a0e0040, #1a0e0010 3%, #0000 9%); }
+.reading-room-leaf:last-child { background: linear-gradient(90deg, #1a0e0040, #1a0e0010 3%, #0000 8%); }
+.reading-room-loose { --p: 28px; position: absolute; inset: 28px max(28px, 50% - 460px); overflow: auto; border-radius: 2px; box-shadow: 0 24px 60px #000a; }
+
+.reading-room-loose.reading-room-slip { inset: 28px max(14px, 50% - 160px); }
+
+.reading-room-contents { flex: 1; min-height: 0; overflow: auto; padding: 44px 44px 36px; scrollbar-width: thin; }
+.reading-room-contents h1 { margin: 0 0 6px; font: 400 2.5em / 1.05 var(--read); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.reading-room-contents h2 { margin: 26px 0 6px; font: 400 1em / 1.4 var(--read); color: var(--sub); }
+.reading-room-room button.reading-room-line { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 0; text-align: left; }
+.reading-room-line span { min-width: 0; overflow-wrap: anywhere; }
+.reading-room-line i { flex: 1; min-width: 20px; border-bottom: 2px dotted var(--line); }
+.reading-room-line time { flex: none; color: var(--sub); }
+.reading-room-room button.reading-room-line:is(:hover, [aria-current]), .reading-room-room button:is(.reading-room-new, .reading-room-more, .reading-room-back) { color: var(--blue); }
+.reading-room-room button:is(.reading-room-new, .reading-room-more) { padding: 6px 0; text-decoration: underline; text-underline-offset: 4px; }
+
+.reading-room-text { flex: 1; min-height: 0; margin-top: 36px; }
+.reading-room-foot { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 16px 10px; color: var(--sub); }
+.reading-room-room button.reading-room-turn { width: 40px; height: 36px; padding: 0; text-align: center; font-size: 1.5em; line-height: 1; color: var(--ink); }
+.reading-room-room button.reading-room-back { display: none; margin-right: auto; padding: 6px 12px; }
+.reading-room-plate { margin: auto; width: min(70%, 340px); box-sizing: border-box; padding: 56px 28px; text-align: center; border: 1px solid var(--sub); outline: 1px solid var(--line); outline-offset: 5px; }
+.reading-room-plate h2 { margin: 0 0 14px; font: 400 2em / 1.1 var(--read); overflow-wrap: anywhere; }
+.reading-room-plate p { margin: 6px 0; color: var(--sub); }
+
+/* In a narrow window one page is seen at a time. */
+@media (max-width: 820px) {
+  .reading-room-open { inset: 14px; grid-template-columns: 1fr; box-shadow: 0 0 0 6px var(--cloth), 0 12px 30px #000a; }
+  .reading-room-loose { inset: 10px; }
+  .reading-room-contents { padding: 28px 24px; }
+  .reading-room-open:not(.reading-room-reading) .reading-room-leaf:last-child, .reading-room-reading .reading-room-leaf:first-child { display: none; }
+  .reading-room-room button.reading-room-back { display: block; }
+  .reading-room-desk { justify-content: flex-start; padding: 6px; }
+  .reading-room-room .reading-room-desk button { padding: 9px; }
+}
