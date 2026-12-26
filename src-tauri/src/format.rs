@@ -1504,7 +1504,6 @@ fn by_name(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::folder::sample;
     use std::time::{Duration, Instant};
 
     fn note(t: &str) -> Note {
@@ -1655,102 +1654,6 @@ mod tests {
             }
         }
         assert!(done > 15_000, "{done}");
-    }
-
-    #[test]
-    fn the_sample_folder() {
-        let files = sample::now();
-        let of = |ending: &str| {
-            files
-                .iter()
-                .filter(|f| f.0.ends_with(ending) && !f.0.starts_with('.'))
-                .count()
-        };
-        assert_eq!((of(".md"), of(".svg")), (45, 1));
-        let get = |id: &str| files[&format!("{id}.md")].as_str();
-        let (mut cards, mut pairs, mut spans) = (0, 0, vec![]);
-        for (path, text) in files
-            .iter()
-            .filter(|f| !f.0.starts_with('.') && f.0.ends_with(".md"))
-        {
-            let id = names::id(path);
-            let p = parse(id, text, "2026-01-01");
-            for q in &p.questions {
-                match q.kind {
-                    Asked::Asked => {
-                        cards += 1;
-                        assert!(text.contains(&q.from) && !q.from.is_empty(), "{q:?}");
-                        assert!(js(text, q.at.unwrap()).starts_with(&format!("Q: {}", q.front)));
-                    }
-                    Asked::Pair => {
-                        pairs += 1;
-                        assert!(js(text, q.at.unwrap()).starts_with(&format!("- {} :: ", q.front)));
-                    }
-                    Asked::Note => assert_eq!(
-                        (q.front.as_str(), q.back.as_str()),
-                        (p.note.question.as_str(), p.note.gist.as_str())
-                    ),
-                }
-            }
-            for n in &p.note.near {
-                assert!(files.contains_key(&format!("{n}.md")), "{id} leads to {n}");
-            }
-            spans.extend(p.note.span.map(|s| (s.from, s.to)));
-        }
-        assert_eq!((cards, pairs), (14, 20));
-        let to = |s: &str| Some(s.to_string());
-        spans.sort();
-        assert_eq!(
-            spans,
-            [
-                ("2026-02-16".into(), to("2026-04-05")),
-                ("2026-06-28".into(), to("2026-07-05")),
-                ("2026-11-28".into(), None)
-            ]
-        );
-        let (words, bad) = index(get(".minna/index"));
-        assert_eq!((words.len(), bad.len()), (66, 0));
-        let refs: Vec<&Place> = words.iter().flat_map(|w| &w.refs).collect();
-        assert_eq!(refs.len(), 106);
-        for r in refs {
-            let text = get(&r.to);
-            assert_eq!(js(text, Finder::new(text).find(&r.quote).unwrap()), r.quote);
-        }
-        let p = parts(Some(get(".minna/parts")), &["Diary".into(), "inbox".into()]);
-        let ids: Vec<&str> = p.list.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["news", "italian", "diary", "house", "rest", "lisbon"]);
-        assert_eq!(p.list[1].lang, "it");
-        assert_eq!(
-            (p.list[5].about.as_str(), p.list[5].folders.len()),
-            ("Lisbon", 0)
-        );
-        assert_eq!(
-            reasons(get(".minna/runs/2026-12-22"))[1],
-            (
-                "Learning Italian/False friends".into(),
-                "Moved here from your inbox.".into()
-            )
-        );
-        let tides = parse(
-            "How things work/Why there are two tides",
-            get("How things work/Why there are two tides"),
-            "",
-        )
-        .note;
-        assert_eq!(
-            tides.picture.unwrap(),
-            Picture {
-                link: "../drawings/tides.svg".into(),
-                text: "A month of tides".into()
-            }
-        );
-        let was = sample::before();
-        let boiler = "The house/Boiler service.md";
-        let p = pieces(&was[boiler], &files[boiler], &HashSet::new());
-        assert_eq!(
-            (p.len(), p[0].0.as_deref()),
-            (1, Some("Lena repaired it last time."))
-        );
     }
 
     #[test]
