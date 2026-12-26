@@ -207,10 +207,7 @@
     return !shut.has(id) && (afar || w < 110 || h < head() + 34);
   };
   /** So far outside the window that it can wait. */
-  const away = (id: string) => {
-    const { x, y, w, h } = look.window;
-    return !!free.at[id] && wall.apart(free.at[id]!, { x, y, w, h }, 160 / view.zoom);
-  };
+  const away = (id: string) => !!free.at[id] && wall.apart(free.at[id]!, look.window, 160 / view.zoom);
   /** From afar the wall is a map: papers with their names, and the places as signs over them. */
   const afar = $derived(drawn < 0.45);
   /** How large a name can be there, and in how many lines. None at all rather than a piece of one. */
@@ -325,7 +322,7 @@
         },
       );
     } else if (placing && !e.button) pullFrame(e);
-    else if (!e.button && e.isPrimary) {
+    else if (!e.button) {
       const id = on.closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
       const side = on.closest<HTMLElement>("[data-side]")?.dataset.side;
       const grip = on.closest<HTMLElement>("[data-drag]");
