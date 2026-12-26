@@ -560,8 +560,14 @@ mod tests {
         let first = bench.open();
         let again = open(&bench.data(), &bench.root()).err();
         assert_eq!(again.unwrap().code, Code::Running);
+        let id = first.folder_id.clone();
         drop(first);
         bench.open();
+        // Nor does a copy share its history, also when nothing has happened in it yet.
+        let copy = bench.base.join("copy");
+        fs::create_dir_all(copy.join(".minna")).unwrap();
+        fs::copy(id_file(&bench.root()), id_file(&copy)).unwrap();
+        assert_ne!(open(&bench.data(), &copy).unwrap().folder_id, id);
     }
 
     #[test]

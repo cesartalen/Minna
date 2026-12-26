@@ -284,9 +284,12 @@ impl Core {
 }
 
 #[test]
-fn a_patch_that_does_not_fit_is_damage() {
+fn a_patch_gives_an_emptied_note_back_and_one_that_does_not_fit_is_damage() {
     assert_eq!(unpatch(b"ab", 3, 0, b""), None);
     assert_eq!(unpatch(b"ab", 0, 3, b""), None);
+    // A note that was emptied has its whole text in the patch.
+    let (pre, suf, mid) = patch(b"text", b"");
+    assert_eq!(unpatch(b"", pre, suf, mid).unwrap(), b"text");
 }
 
 const MINE: &str = "MY NEW WORDS";
@@ -924,6 +927,7 @@ fn a_stranger_with_one_name_in_common_is_not_ours() {
     core.here().unwrap();
     let id = store::read_id(&core.root).unwrap();
     assert_eq!(id.as_ref(), Some(&core.folder_id));
+    assert!(core.set("9", "more").ok, "and can be written in at once");
 }
 
 #[test]
