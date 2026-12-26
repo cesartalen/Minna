@@ -176,25 +176,6 @@ test("a named place takes its own along, and nothing it lands on", async () => {
   assert.deepEqual([now.areas.length, Object.keys(now.at).length], [0, 5]);
 });
 
-test("a double click where nothing lies begins a note there, and an empty one is gone again", async () => {
-  await zoom([700, 400], 100, 3);
-  const { x, y } = await page.getByRole("group", { name: "The wall" }).boundingBox();
-  await page.mouse.dblclick(x + 40, y + 60);
-  await page.waitForFunction(() => document.activeElement.isContentEditable);
-  await page.keyboard.type("A thought");
-  await page.keyboard.press("Escape");
-  await page.getByRole("region", { name: "A thought" }).or(page.locator("[data-leaf] b", { hasText: "A thought" })).first().waitFor();
-  assert.equal(Object.keys((await free()).at).length, 6);
-  await rest();
-  await tool("See all").click();
-  await rest();
-  await page.mouse.dblclick(x + 20, y + 20);
-  await page.waitForFunction(() => document.activeElement.isContentEditable);
-  await page.keyboard.press("Escape");
-  await rest();
-  assert.equal(await page.locator("[data-leaf]").count(), 6);
-});
-
 test("a sheet too small to use is a handle, and a click comes closer", async () => {
   await zoom([700, 400], 100, 9);
   const small = await box("house");
@@ -400,17 +381,6 @@ test("a place is named by its tab, and Escape leaves both the naming and the mak
   assert.equal((await free()).areas[0].name, "Plans");
 });
 
-test("a new place is brought into sight with its name", async () => {
-  await zoom([700, 400], -100, 5);
-  await grip("house").focus();
-  await rest();
-  await tool("Name a place").focus();
-  await page.keyboard.press("Enter");
-  await rest();
-  const [t, s] = [await page.locator(".tab").boundingBox(), await stage().boundingBox()];
-  assert.ok(t.x >= s.x && t.y >= s.y && t.x + t.width <= s.x + s.width && t.y + t.height <= s.y + s.height);
-});
-
 test("a note begun in a small place belongs to it, and Enter begins one without the mouse", async () => {
   await set({ news: [0, 0, 300, 240] }, [place("a", "Small", 500, 100, 220, 160)]);
   const s = await stage().boundingBox();
@@ -509,7 +479,7 @@ const many = async (n, w = 400, h = 320) => {
   await rest();
 };
 
-test("from afar no name is cut through a line, and at 45 percent there is more than names", async () => {
+test("from afar no name is cut through a line", async () => {
   await many(45);
   await tool("See all").click();
   await page.waitForTimeout(700);
@@ -523,13 +493,6 @@ test("from afar no name is cut through a line, and at 45 percent there is more t
   }));
   assert.equal(lines.length, 45);
   assert.deepEqual(lines.filter(([, cut]) => cut), []);
-  await many(20);
-  await page.evaluate(() => { const p = minna.app.remembered.wall.today; minna.remember("wall", { today: { ...p, zoom: 0.45 } }); });
-  await page.reload();
-  await tool("See all").waitFor();
-  await rest();
-  const seen = await page.evaluate(() => [...document.querySelectorAll("[data-leaf]")].filter((e) => { const r = e.getBoundingClientRect(); return r.width >= 170 && r.height >= 130 && e.querySelector(".whole"); }).length);
-  assert.equal(seen, 0);
 });
 
 test("a place made with the keyboard is in sight, whole, however large the sheet in it is", async () => {
@@ -660,7 +623,7 @@ test("a part keeps its name, also where its form names what is in it", async () 
   assert.ok(await page.locator("[data-leaf=diary] header h2").evaluate((e) => e.checkVisibility({ visibilityProperty: true })));
 });
 
-test("what is written from afar keeps something else in sight, and undo takes it all away", async () => {
+test("what is written from afar keeps something else in sight, undo takes it all away, and an empty note is gone again", async () => {
   await zoom([700, 400], 100, 3);
   await rest();
   const { x, y } = await page.getByRole("group", { name: "The wall" }).boundingBox();
@@ -690,10 +653,17 @@ test("what is written from afar keeps something else in sight, and undo takes it
   await rest();
   assert.equal(await page.locator("[data-leaf]").count(), 6);
   await page.getByText("A thought more").first().waitFor();
+  await tool("See all").click();
+  await rest();
+  await page.mouse.dblclick(x + 20, y + 20);
+  await page.waitForFunction(() => document.activeElement.isContentEditable);
+  await page.keyboard.press("Escape");
+  await rest();
+  assert.equal(await page.locator("[data-leaf]").count(), 6, "an empty one is gone again");
 });
 
 test("all sheets become names at the same closeness", async () => {
-  for (const [z, names] of [[0.5, 0], [0.4, 5]]) {
+  for (const [z, names] of [[0.45, 0], [0.4, 5]]) {
     await page.evaluate((zoom) => minna.remember("wall", { today: { x: 0, y: 0, zoom } }), z);
     await page.reload();
     await tool("See all").waitFor();

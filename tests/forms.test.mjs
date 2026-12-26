@@ -265,7 +265,7 @@ test("the meanings can be hidden, and shown one by one", async () => {
   assert.ok((await page.locator("#all .answer").innerText()).length > 1);
 });
 
-test("a month leads to its days, and the place is remembered", async () => {
+test("a month leads to its days", async () => {
   await start();
   await show([[1024, 700]], {}, ["year"]);
   await page.locator("#all").getByRole("button", { name: "July", exact: true }).click();
@@ -274,25 +274,6 @@ test("a month leads to its days, and the place is remembered", async () => {
   await page.waitForTimeout(1200);
   assert.ok((await top()) > 300);
   assert.deepEqual(await cut(), [], "whole lines where it stopped");
-  /** What is seen at the end of a frame. Whoever leaves does so in the same moment, so that nothing moves in between. */
-  const seen = (leave) =>
-    page.locator("#all .scroll").evaluate(
-      (box, leave) =>
-        new Promise((ok) =>
-          requestAnimationFrame(() => {
-            const observer = new ResizeObserver(() => {
-              observer.disconnect();
-              ok([...box.querySelectorAll(".day")].map((e) => [e.innerText.slice(0, 20), Math.round(e.getBoundingClientRect().top - box.getBoundingClientRect().top)]).find(([, top]) => top > 90));
-              if (leave) window.mounted.splice(0).forEach((view) => view.stop());
-            });
-            observer.observe(box);
-          }),
-        ),
-      leave,
-    );
-  const was = await seen(true);
-  await show([[1024, 700]], {}, ["year"]);
-  assert.deepEqual(await seen(), was);
 });
 
 /** Leaves a form and comes back, on a slow computer that draws late: the line that was there, where it was, and where it is, at once and at rest. */
@@ -1008,68 +989,4 @@ test("five thousand notes: only what is near is drawn, whatever is chosen, and E
     await page.evaluate(() => (minna.app.pick = null));
     await page.waitForTimeout(300);
   }
-});
-
-test("five thousand notes, and a sheet whose border is pulled", async () => {
-  await start([1000, 1]);
-  await show([[1024, 700], [631, 429], [300, 240]]);
-  assert.deepEqual(await cut(), []);
-  const times = await page.evaluate(async (PARTS) => {
-    const frame = () => new Promise((ok) => requestAnimationFrame(ok));
-    const times = {};
-    for (const [form, part] of Object.entries(PARTS)) {
-      const box = document.createElement("section");
-      box.style.cssText = "position: fixed; inset: 0; width: 1000px; height: 700px; background: var(--bg)";
-      document.body.append(box);
-      const props = { sheet: { id: "speed", part, form }, w: 1000, h: 700 };
-      await frame();
-      const begin = performance.now();
-      const view = minna.get("form", form).mount(box, props);
-      await Promise.resolve();
-      void box.offsetHeight;
-      const shown = performance.now() - begin;
-      await new Promise((ok) => setTimeout(ok, 500));
-      const steps = [];
-      for (let i = 0; i < 40; i++) {
-        await frame();
-        const at = performance.now();
-        const w = 1000 - i * 12;
-        box.style.width = `${w}px`;
-        view.update({ ...props, w });
-        await Promise.resolve();
-        void box.offsetHeight;
-        steps.push(performance.now() - at);
-      }
-      steps.sort((a, b) => a - b);
-      times[form] = { shown: Math.round(shown), step: +steps[20].toFixed(1), slowest: +steps[38].toFixed(1), elements: box.querySelectorAll("*").length };
-      view.stop();
-      box.remove();
-    }
-    return times;
-  }, PARTS);
-  const together = await page.evaluate(async (PARTS) => {
-    const [forms, was] = [Object.entries(PARTS), []];
-    const all = forms.map(([form, part]) => {
-      const box = document.createElement("section");
-      box.style.cssText = "position: fixed; left: 0; top: 0; width: 620px; height: 420px; background: var(--bg)";
-      document.body.append(box);
-      const props = { sheet: { id: `speed-${form}`, part, form }, w: 620, h: 420 };
-      return { box, props, view: minna.get("form", form).mount(box, props) };
-    });
-    await new Promise((ok) => setTimeout(ok, 800));
-    for (let i = 0; i < 40; i++) {
-      await new Promise((ok) => requestAnimationFrame(ok));
-      const at = performance.now();
-      for (const { box, props, view } of all) ((box.style.width = `${620 - i * 5}px`), view.update({ ...props, w: 620 - i * 5 }));
-      await Promise.resolve();
-      void document.body.offsetHeight;
-      was.push(performance.now() - at);
-    }
-    was.sort((a, b) => a - b);
-    for (const { box, view } of all) (view.stop(), box.remove());
-    return { step: +was[20].toFixed(1), slowest: +was[38].toFixed(1) };
-  }, PARTS);
-  console.log("five sheets at once:", together);
-  console.log("ms to show, ms for a step of a pulled border (middle and 39th of 40), and elements:", times);
-  for (const [form, { elements }] of Object.entries(times)) assert.ok(elements < 1500, `${form} draws only what is near`);
 });

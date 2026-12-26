@@ -46,6 +46,9 @@ test("a round with nothing but the keyboard, and where it leads back to", async 
     await page.waitForFunction((before) => document.querySelector(".quiz h1").innerText !== before, before);
   }
   assert.equal(await heading(), "Three of five.");
+  assert.ok(await page.getByText("the tide :: la marea").isVisible(), "how a question is made is said also when there are some");
+  const [done, more] = [await page.getByRole("button", { name: "Done" }).boundingBox(), await page.getByRole("button", { name: "Five more" }).boundingBox()];
+  assert.ok(done.x > more.x, "what leads on is to the right, as in the questions");
   const waits = await page.locator(".quiz li span").allInnerTexts();
   assert.deepEqual(waits.map((w) => /(Tomorrow|In 5 days)\.$/.exec(w)?.[1]), ["In 5 days", "Tomorrow", "In 5 days", "In 5 days", "Tomorrow"]);
   assert.deepEqual(await log(), [true, false, true, true, false]);
@@ -403,21 +406,6 @@ test("the guess is on the line where the question ends, and in a very large wind
     assert.ok(g.x + g.width - q.x <= 1500);
     assert.ok(Math.abs(q.x - all.x - (all.x + all.width - g.x - g.width)) < 12, "in the middle");
   }
-});
-
-test("how a question is made is said also when there are some", async () => {
-  await quiz();
-  await guess().waitFor();
-  for (let i = 0; i < 5; i++) {
-    await page.waitForTimeout(300);
-    await page.keyboard.press("Enter");
-    await page.waitForTimeout(300);
-    await page.keyboard.press("2");
-  }
-  await page.getByText("That is it for now").waitFor();
-  assert.ok(await page.getByText("the tide :: la marea").isVisible());
-  const [done, more] = [await page.getByRole("button", { name: "Done" }).boundingBox(), await page.getByRole("button", { name: "Five more" }).boundingBox()];
-  assert.ok(done.x > more.x, "what leads on is to the right, as in the questions");
 });
 
 test("how many have come back is told in the column before the quiz has been opened", async () => {
