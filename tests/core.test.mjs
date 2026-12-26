@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { choose, fresh, launch, many, place, put, run, sleep, words } from "./window.mjs";
+import { choose, fresh, launch, many, put, run, sleep, words } from "./window.mjs";
 
 async function open(data, args = []) {
   const { page, began, ended, kill } = await launch(data, args);

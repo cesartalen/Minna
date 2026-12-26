@@ -205,10 +205,11 @@ const KINDS: Kind[] = ["form", "command", "look", "piece", "layout"];
 /** As App.svelte puts together what is pressed. */
 const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
 function checkKey(id: string, { id: command, key }: Entries["command"]) {
-  for (const one of key?.toLowerCase().split(" or ") ?? []) {
+  for (const own of key?.split(" or ") ?? []) {
+    const one = own.toLowerCase();
     const first = registry.list("command").find((c) => c.key?.toLowerCase().split(" or ").includes(one));
-    if (first && first.id !== command) note(id, `The key "${one}" belonged to the command "${first.id}" already`);
-    else if (!KEY.test(one)) note(id, `The key "${one}" is never pressed. Write it like "Ctrl Shift t", "Alt ArrowLeft", "Escape" or "/"`);
+    if (first && first.id !== command) note(id, `The key "${own}" belonged to the command "${first.id}" already`);
+    else if (!KEY.test(one)) note(id, `The key "${own}" is never pressed. Write it like "Ctrl Shift t", "Alt ArrowLeft", "Escape" or "/"`);
   }
 }
 

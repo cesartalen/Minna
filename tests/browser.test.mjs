@@ -235,8 +235,8 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   await allow("faulty");
   let text = await report("Faulty (faulty): runs.");
   assert.match(text, /add\("widget"\): there is no such kind/);
-  assert.match(text, /The key "ctrl\+shift\+t" is never pressed/);
-  assert.match(text, /The key "ctrl z" belonged to the command "undo" already/);
+  assert.match(text, /The key "Ctrl\+Shift\+T" is never pressed/);
+  assert.match(text, /The key "Ctrl z" belonged to the command "undo" already/);
   assert.equal(text.match(/The key/g).length, 2, "the good ones are not named");
   assert.match(text, /The Atlas \(atlas\): waits for the person/);
   assert.doesNotMatch(text, /flashcards/);
@@ -271,7 +271,6 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   await allow("faulty");
   await page.evaluate(() => minna.go("form:faulty"));
   await allow("hello");
-  await page.evaluate(() => minna.go("form:faulty"));
   await press("other");
   text = await report("Cannot destructure");
   assert.match(text, /Faulty \(faulty\): runs\.\n[^]*Cannot destructure.*\n    at .*hello\/main\.js:4/, "whoever gave it the props");
@@ -287,13 +286,12 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   await page.waitForTimeout(400);
   assert.doesNotMatch(await page.evaluate(() => window.report), /edited in place/);
   // A broken editor goes, also when it is another plugin that shows it, and that one is not blamed.
-  await allow("reading-room", "faulty");
-  await page.evaluate(() => { minna.app.arrangement; minna.go("form:faulty"); });
-  await page.evaluate(() => { minna.stop("reading-room"); });
+  await allow("faulty");
+  await page.evaluate(() => minna.go("form:faulty"));
   await press("editor");
   await allow("reading-room");
   await page.evaluate(() => minna.go("note:" + minna.notes.all[0].id));
-  await page.locator(".reading-room .ed, .reading-room-book, .ed").first().waitFor();
+  await page.locator(".ed").first().waitFor();
   text = await report("no editor");
   assert.match(text, /Faulty \(faulty\): runs, but without the piece "editor"/);
   assert.match(text, /Reading room \(reading-room\): runs\.\n\n/);

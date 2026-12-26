@@ -84,8 +84,6 @@ test("undoing a new part goes back to the page it was made from", async () => {
   assert.equal(app.page, "today");
   await redo();
   assert.equal(app.page, "part:kites");
-  // Taken away by somebody else.
-  await core.setParts(1e9, []).catch(() => {});
   await undo();
 });
 

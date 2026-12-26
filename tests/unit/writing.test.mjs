@@ -12,7 +12,7 @@ const { core } = await load("core.ts");
 const { app } = await load("state.svelte.ts");
 const folder = await load("notes.svelte.ts");
 const { notes } = folder;
-const { Writing, writing, drafts, recover } = await load("write/writing.svelte.ts");
+const { writing, drafts, recover } = await load("write/writing.svelte.ts");
 await folder.open(() => {});
 
 const wait = (ms = 20) => new Promise((ok) => setTimeout(ok, ms));

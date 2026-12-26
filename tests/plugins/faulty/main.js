@@ -29,7 +29,6 @@ export function start(minna) {
       const tick = el.appendChild(Object.assign(document.createElement("input"), { type: "checkbox", className: "faulty-tick" }));
       tick.onchange = () => minna.change("Ticked", (draft) => { draft.plugins.ticked = tick.checked; });
       press("props", () => { minna.show("form", "list", el, {}); });
-      press("fine", () => { minna.run("find"); });
       press("fall", () => { minna.show("form", "falls", el, {}); minna.go("form:falls"); });
       press("watch", () => { minna.watch(() => minna.notes.all, () => { throw new Error("in a watch"); }); });
       return { stop() { throw new Error("at the end"); } };

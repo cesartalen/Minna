@@ -574,7 +574,7 @@ test("a message can be used while a dialog is open, and the dialog has a name", 
   assert.equal(await page.evaluate(() => window.done), true);
 });
 
-test("a search is there after a reload, but not the next time Minna starts", async () => {
+test("a search is not there the next time Minna starts", async () => {
   await start();
   await say("boiler");
   await page.locator("#found .row").first().waitFor();
