@@ -53,6 +53,14 @@ const elsewhere = (id, from, to, by = "outside") =>
 const shown = () => page.evaluate(() => document.querySelector("section.beside .ed").textContent);
 const say = (words) => page.getByText(words).first().waitFor();
 const steps = () => page.evaluate(() => minna.app.steps.length);
+/** A picture of 40 by 30, as from the clipboard. */
+const paste = () =>
+  page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
+    const data = new DataTransfer();
+    data.items.add(new File([await new Promise((ok) => canvas.toBlob(ok))], "image.png", { type: "image/png" }));
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
 
 test("a note is read as a page: its title once, no front matter, who changed what, and its neighbours", async () => {
   await show(boiler);
@@ -120,12 +128,7 @@ test("a new note may begin with a picture, and undoing it is said and can be tak
   const count = await page.evaluate(() => minna.notes.all.length);
   await page.evaluate(() => minna.run("write"));
   await page.waitForFunction(() => document.activeElement?.matches(".titled .ed"));
-  await page.evaluate(async () => {
-    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
-    const data = new DataTransfer();
-    data.items.add(new File([await new Promise((ok) => canvas.toBlob(ok))], "image.png", { type: "image/png" }));
-    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-  });
+  await paste();
   await page.locator(".titled .ed .picture").waitFor();
   await page.keyboard.type("Below it");
   await page.keyboard.press("Escape");
@@ -330,12 +333,7 @@ test("a box ticked while reading is one step at once", async () => {
 test("a pasted picture is kept beside the note and shown", async () => {
   await show(boiler);
   await edit();
-  await page.evaluate(async () => {
-    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
-    const data = new DataTransfer();
-    data.items.add(new File([await new Promise((ok) => canvas.toBlob(ok))], "image.png", { type: "image/png" }));
-    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-  });
+  await paste();
   await folderHas(boiler, "![](pictures/");
   await page.waitForFunction(() => document.querySelector("section.beside .ed img")?.naturalWidth === 40);
   await page.evaluate(() => {
@@ -350,12 +348,6 @@ test("a picture that is slow to save is in the note, also when that is left at o
   await page.evaluate(() => {
     const { savePicture } = minna.core;
     minna.core.savePicture = async (...all) => (await new Promise((go) => setTimeout(go, 900)), savePicture(...all));
-  });
-  const paste = () => page.evaluate(async () => {
-    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
-    const data = new DataTransfer();
-    data.items.add(new File([await new Promise((ok) => canvas.toBlob(ok))], "image.png", { type: "image/png" }));
-    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   });
   await show(boiler);
   await edit();
