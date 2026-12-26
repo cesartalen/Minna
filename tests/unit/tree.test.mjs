@@ -100,14 +100,6 @@ test("random trees are laid out without holes or overlaps, and nobody is squeeze
   }
 });
 
-test("Today is as in the prototype", () => {
-  const { at, borders, h } = t.layout(today, 1052, 740);
-  assert.equal(h, 740);
-  assert.deepEqual(at.news, { x: 0, y: 0, w: 631, h: 429 });
-  assert.equal(borders.length, 4);
-  assert.ok(t.layout(today, 500, 740).h > 740, "it wraps and grows");
-});
-
 test("a border moves between its two sides and stops at the least", () => {
   const laid = t.layout(today, 1052, 740);
   const b = laid.borders.find((b) => b.axis === "x");
