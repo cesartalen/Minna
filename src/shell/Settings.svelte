@@ -4,7 +4,7 @@
   import { core } from "../core.ts";
   import { notes } from "../notes.svelte.ts";
   import { undoing } from "../page/open.svelte.ts";
-  import { allow, deny, plugins, refresh } from "../plugins.svelte.ts";
+  import { allow, allowed, deny, plugins, refresh } from "../plugins.svelte.ts";
   import { rivals, titleOf } from "../registry.svelte.ts";
   import { app, change, first, go, say, trouble } from "../state.svelte.ts";
   import type { PluginInfo } from "../types.ts";
@@ -74,7 +74,7 @@
   {#if plugins.safe}<p class="box">Plugins from your folder are off this time. They are back the next time Minna starts.</p>{/if}
   <ul>
     {#each plugins.list as p (p.id)}
-      {const on = $derived(p.state === "on" || (p.state === "changed" && !!p.url))}
+      {const on = $derived(allowed(p))}
       {const wrong = $derived(plugins.errors[p.id] ?? p.error)}
       <li id="plugin-{p.id}">
         <div>

@@ -174,7 +174,8 @@ export const stop = (id: string) => stops.get(id)?.();
 /** Asks the core again, for example when a plugin's files have changed. */
 export const refresh = async () => void (plugins.list = await core.plugins());
 
-const allowed = (p: PluginInfo) => p.state === "on" || (p.state === "changed" && !!p.url);
+/** A person has said yes to it, also when its files have changed since. */
+export const allowed = (p: PluginInfo) => p.state === "on" || (p.state === "changed" && !!p.url);
 export async function open(safe: boolean) {
   plugins.safe = safe;
   await refresh();
