@@ -82,7 +82,7 @@ class Notes {
   #earlier = $derived(new Map(this.all.flatMap((n) => n.was.map((id) => [id, n]))));
   #into = $derived.by(() => {
     const into = new Map<NoteId, NoteId[]>();
-    for (const n of this.all) for (const id of n.near) into.set(id, [...(into.get(id) ?? []), n.id]);
+    for (const n of this.all) for (const id of n.near) (into.get(id) ?? into.set(id, []).get(id)!).push(n.id);
     return into;
   });
   // Asked for many times in each frame while something is moved, so what a part has is worked out once.
