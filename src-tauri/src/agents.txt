@@ -9,7 +9,7 @@ This folder is somebody's notes, shown by an app called Minna. You may add, move
 - Never delete a note to tidy up. When you merge two, everything in both must be in the one that stays.
 - Save as UTF-8. One file is one note, in Markdown, ending with `.md`.
 - Write in the language of the note.
-- Leave `.minna/id`, `.minna/tmp/` and `.minna/plugins/` alone.
+- Leave `.minna/id`, `.minna/tmp/` and `.minna/plugins/` alone. Only when you are asked to change how Minna looks or works, or to make a plugin: read `.minna/PLUGINS.md` first.
 
 ## A note
 
