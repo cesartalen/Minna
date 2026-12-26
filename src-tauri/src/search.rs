@@ -68,7 +68,11 @@ pub fn reindex(core: &Core) -> R<()> {
                 let row = id.and_then(|id| core.files.get(&names::key(&names::path(id))));
                 if let Some(row) = row {
                     let said = new.entry(row.id).or_default();
-                    said.push_str(&format!("{}: {}\n", word.term, place.label));
+                    said.push_str(&format!(
+                        "{}: {}\n",
+                        format::cut(&word.term, 200),
+                        place.label
+                    ));
                 }
             }
         }
@@ -196,7 +200,7 @@ impl Words {
                 let tokens = told(self.tokens(db, &word.term)?);
                 for r in word.refs.iter().filter(|r| !r.quote.is_empty()) {
                     if let Some(id) = self.names.resolve(&r.to) {
-                        let said = format!("{}: {}", word.term, r.label);
+                        let said = format!("{}: {}", format::cut(&word.term, 200), r.label);
                         let all = self.said.entry(id.to_string()).or_default();
                         all.push((said, r.quote.clone()));
                     }
