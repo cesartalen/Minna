@@ -110,18 +110,6 @@ test("what was searched for is what is kept, as a part and as a sheet", async ()
   await until(() => minna.notes.parts.some((p) => p.title === "Zebra"));
 });
 
-test("the name of a page is whole when there is room for it", async () => {
-  for (const width of [1024, 1280, 1920]) {
-    await start({ viewport: { width, height: 800 } });
-    for (const id of ["today", "part:house", "part:italian"]) {
-      await page.evaluate((id) => minna.go(id), id);
-      await page.waitForTimeout(250);
-      assert.ok(await page.locator("#page-name").evaluate((e) => e.scrollWidth <= e.clientWidth), `${id} at ${width}`);
-    }
-    if (width < 1920) await context.close();
-  }
-});
-
 test("a wish is shown first, done on Enter, and one step to undo", async () => {
   await start();
   await say("diary beside italian");

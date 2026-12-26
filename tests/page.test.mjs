@@ -548,21 +548,19 @@ test("a sheet that is gone fills nothing", async () => {
   assert.equal(await page.evaluate(() => minna.app.remembered.open.fill), "news");
 });
 
-test("focus never lies under a note", async () => {
+test("focus never lies under a note, and Tab goes past the borders there to the note itself", async () => {
   await page.setViewportSize({ width: 1024, height: 700 });
   await page.evaluate(() => minna.run("open", "The house/Boiler service"));
   await rest();
   await grip("news").focus();
-  for (let i = 0; i < 40; i++) {
-    await page.keyboard.press("Tab");
-    const hidden = await page.evaluate(() => {
-      const e = document.activeElement;
-      const note = document.querySelector("section.beside");
-      const r = e.getBoundingClientRect();
-      return !!note && !!e.closest('[aria-label="The page"]') && r.left >= note.getBoundingClientRect().left;
-    });
-    assert.ok(!hidden);
-  }
+  const at = () => page.evaluate(() => {
+    const e = document.activeElement;
+    const note = document.querySelector("section.beside");
+    if (note?.contains(e)) return note.getAttribute("aria-label");
+    return note && e.closest('[aria-label="The page"]') && e.getBoundingClientRect().left >= note.getBoundingClientRect().left ? "under it" : "";
+  });
+  for (let i = 0; i < 100 && !(await at()); i++) await page.keyboard.press("Tab");
+  assert.equal(await at(), "Boiler service");
 });
 
 test("a long page that rolled under a drag rolls back when nothing was dropped", async () => {
@@ -609,13 +607,18 @@ test("one tab stop in the sheet's menu, and Only these is read while the pointer
   assert.equal(ink, back);
 });
 
-test("the thread from a month begins at the month, along the line of the year", async () => {
-  const month = sheet("diary").getByRole("button", { name: "October", exact: true });
-  await month.click();
-  await until(async () => (await lines()) > 1);
-  const m = await month.boundingBox();
-  const ends = await page.locator("[aria-label='The page'] > svg circle").evaluateAll((all) => all.map((e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }));
-  assert.ok(ends.some(([x, y]) => x > m.x && x < m.x + m.width && Math.abs(y - m.y) < 8), JSON.stringify([m, ends]));
+test("the thread from a month begins at the month, and leaves it straight up or down, not along the year", async () => {
+  for (const name of ["October", "July"]) {
+    const month = sheet("diary").getByRole("button", { name, exact: true });
+    await month.click();
+    await page.waitForTimeout(900);
+    const m = await month.boundingBox();
+    const ends = await page.locator("[aria-label='The page'] > svg circle").evaluateAll((all) => all.map((e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }));
+    assert.ok(ends.some(([x, y]) => x > m.x && x < m.x + m.width && Math.abs(y - m.y) < 8), JSON.stringify([m, ends]));
+    const d = await page.locator('[aria-label="The page"] > svg path').first().getAttribute("d");
+    const [x, y, X, Y] = d.match(/-?[\d.]+/g).map(Number);
+    assert.ok(Math.abs(x - X) <= 1 && Math.abs(y - Y) > 10, d);
+  }
 });
 
 test("the card says one thing at a time, and the top of a heading still means together", async () => {
@@ -638,15 +641,6 @@ test("whatever a choice has lit goes when the choice goes", async () => {
     await rest();
     assert.equal(await page.locator("[data-lit]").count(), 0, month);
   }
-});
-
-test("Tab goes past the borders under a note to the note itself", async () => {
-  await page.setViewportSize({ width: 1024, height: 700 });
-  await page.evaluate(() => minna.run("open", "The house/Boiler service"));
-  await rest();
-  await grip("diary").focus();
-  for (let i = 0; i < 60 && !(await page.evaluate(() => !!document.activeElement.closest("section.beside"))); i++) await page.keyboard.press("Tab");
-  assert.equal(await page.evaluate(() => document.activeElement.closest("section")?.getAttribute("aria-label")), "Boiler service");
 });
 
 test("while a border is pulled the text keeps to its sheet, without gaps", async () => {
@@ -944,14 +938,6 @@ test("on a phone there is one row above a sheet, and its choices are in the menu
   await page.evaluate(() => void minna.add("piece", { id: "bar", mount: (el) => { el.textContent = "Mine"; } }));
   await sheet("news").locator("header h2").waitFor();
   assert.ok(await sheet("news").getByRole("button", { name: "More for News" }).isVisible());
-});
-
-test("the thread leaves a month straight up or down, not along the year", async () => {
-  await sheet("diary").getByRole("button", { name: /^Jul/ }).first().click();
-  await page.waitForTimeout(900);
-  const d = await page.locator('[aria-label="The page"] > svg path').first().getAttribute("d");
-  const [x, y, X, Y] = d.match(/-?[\d.]+/g).map(Number);
-  assert.ok(Math.abs(x - X) <= 1 && Math.abs(y - Y) > 10, d);
 });
 
 test("lit rows that touch are one block", async () => {

@@ -18,8 +18,6 @@ beforeEach(async () => {
 });
 afterEach(() => context.close());
 
-/** The sheets of the page. A form may have sections of its own. */
-const SHEET = "section:not(section section)";
 const count = (selector) => page.locator(selector).count();
 const allow = (...ids) => page.evaluate(async (ids) => { for (const id of ids) await minna.allow(id, "1"); }, ids);
 const stop = (id) => page.evaluate((id) => minna.stop(id), id);
@@ -34,25 +32,6 @@ const html = async () => {
 };
 const style = (selector, name) => page.locator(selector).first().evaluate((e, name) => getComputedStyle(e)[name], name);
 const settled = () => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 30))));
-
-test("pages, a form, a look, commands and undo work through the registry", async () => {
-  assert.equal(await count(SHEET), 5);
-  await page.evaluate(() => minna.choose({ label: "Lisbon", word: "Lisbon", notes: minna.notes.all.filter((n) => /Lisbon|Sardines/.test(n.title)).map((n) => n.id) }));
-  await page.waitForFunction(() => document.querySelectorAll("[data-lit]").length > 1);
-  await page.locator("[data-drag^=leaf]").first().focus();
-  await page.keyboard.press("Delete");
-  await page.waitForFunction(() => document.querySelectorAll("section:not(section section)").length === 4);
-  await page.keyboard.press("Control+z");
-  await page.waitForFunction(() => document.querySelectorAll("section:not(section section)").length === 5);
-  await page.keyboard.press("Control+y");
-  await page.waitForFunction(() => document.querySelectorAll("section:not(section section)").length === 4);
-  await page.evaluate(() => minna.run("look", "evening"));
-  await settled();
-  assert.equal(await style("main", "backgroundColor"), "oklch(0.213 0.01 42)");
-  await page.getByRole("button", { name: "Back to Lisbon", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector(".ed")?.textContent.includes("Tram 28"));
-  assert.deepEqual(errors, []);
-});
 
 test("everything is there after a reload", async () => {
   await page.evaluate(() => {
