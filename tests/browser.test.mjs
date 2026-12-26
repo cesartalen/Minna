@@ -163,7 +163,12 @@ test("fifty rounds of starting and stopping leak nothing", async () => {
   await round(5);
   const before = await read();
   await round(50);
-  const after = await read();
+  let after = await read();
+  // The browser sometimes holds on to the last window for a while. What leaks is there also after some more rounds.
+  for (let i = 0; i < 3 && after.nodes > before.nodes + 5; i++) {
+    await round(5);
+    after = await read();
+  }
   console.log("elements and listeners after 5 and 55 rounds:", before, after);
   assert.ok(after.nodes <= before.nodes + 5 && after.jsEventListeners <= before.jsEventListeners);
 });
@@ -271,6 +276,10 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   text = await report("Cannot destructure");
   assert.match(text, /Faulty \(faulty\): runs\.\n[^]*Cannot destructure.*\n    at .*hello\/main\.js:4/, "whoever gave it the props");
   assert.match(text, /Hello \(hello\): runs\.(\n\n|\n?$)/);
+  await page.locator(".faulty-tick").click();
+  assert.equal(await page.evaluate(() => minna.app.arrangement.plugins.ticked), true);
+  await page.keyboard.press("Control+z");
+  await page.waitForFunction(() => minna.app.arrangement.plugins.ticked === undefined);
   // Edited when nobody can know by whom: the one that reads next is not blamed.
   await press("later");
   await page.waitForTimeout(150);

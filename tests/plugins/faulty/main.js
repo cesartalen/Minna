@@ -26,6 +26,8 @@ export function start(minna) {
         minna.add("piece", { id: "editor", mount() { throw new Error("no editor"); } });
       });
       press("later", () => { const { arrangement } = minna.state; setTimeout(() => { arrangement.plugins.later = 1; }, 50); });
+      const tick = el.appendChild(Object.assign(document.createElement("input"), { type: "checkbox", className: "faulty-tick" }));
+      tick.onchange = () => minna.change("Ticked", (draft) => { draft.plugins.ticked = tick.checked; });
       press("props", () => { minna.show("form", "list", el, {}); });
       press("fine", () => { minna.run("find"); });
       press("fall", () => { minna.show("form", "falls", el, {}); minna.go("form:falls"); });

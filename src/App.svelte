@@ -51,7 +51,7 @@
     const key = `${ctrl ? "Ctrl " : ""}${e.altKey ? "Alt " : ""}${e.shiftKey && (ctrl || e.key.length > 1) ? "Shift " : ""}${e.key}`.toLowerCase().replace("ctrl shift z", "ctrl y");
     // While somebody writes, plain letters are text, and undo is the field's own.
     const field = (e.target as Element).closest("input, textarea, select, [contenteditable]");
-    if (field && (!ctrl || (/^ctrl [zy]$/.test(key) && !field.matches("[type=range]")))) return;
+    if (field && (!ctrl || (/^ctrl [zy]$/.test(key) && !field.matches("[type=range], [type=checkbox], [type=radio]")))) return;
     if (app.dialog && !ctrl) return;
     const command = list("command").find((c) => c.key?.toLowerCase().split(" or ").includes(key));
     if (!command) return;

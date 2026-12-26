@@ -36,11 +36,9 @@ export const titleOf = (key: string): string | undefined => stacks[key]?.find((x
 export const ownerOf = (entry: unknown) => Object.values(stacks).flat().find((x) => x.entry === entry)?.by;
 /** Has it nothing under it, that would be shown if it were taken out? */
 export const last = (entry: unknown) => Object.values(stacks).some((stack) => stack.length === 1 && stack[0]!.entry === entry);
-/** Takes out an entry that failed, so the one under it is shown instead. Tells whose it was. */
+/** Takes out an entry that failed, so the one under it is shown instead. */
 export function drop(entry: unknown) {
-  const by = ownerOf(entry);
   stacks = Object.fromEntries(Object.entries(stacks).map(([key, stack]) => [key, stack.filter((x) => x.entry !== entry)]));
-  return by;
 }
 
 /** A Svelte component as a view, the same shape a plugin uses. The set of props is fixed when it is mounted. */

@@ -113,11 +113,12 @@ export function failed(id: string | undefined, e: unknown) {
   say(`${name} has a problem: ${message || code}`);
 }
 
-/** A view threw when it was shown. It is taken out, so that the one under it is shown. If there is none, and
- *  another plugin (`by`) showed it, its props were wrong. */
+/** A view threw when it was shown. It is taken out, so that the one under it is shown. If there is none, or
+ *  it is Minna's own, and another plugin (`by`) showed it, its props were wrong. */
 export function fell(kind: Kind, view: { id: string }, e: unknown, by?: string) {
-  if (by && registry.ownerOf(view) !== by && registry.last(view)) return failed(by, e);
-  const owner = registry.drop(view);
+  const owner = registry.ownerOf(view);
+  if (by && owner !== by && (owner === "minna" || registry.last(view))) return failed(by, e);
+  registry.drop(view);
   if (owner) away.set(owner, (away.get(owner) ?? new Set()).add(`${kind} "${view.id}"`));
   failed(owner, e);
 }
