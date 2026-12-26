@@ -89,7 +89,7 @@ export const copy = (n: Node, uid: () => string): Node =>
 /** Where something is let go: on a side of a sheet or, without `id`, of the page; in a sheet's place; or together with it. */
 export interface Spot { id?: string; at: Side | "swap" | "with" | "all" }
 /** What is held: its tree, the leaf it comes from, and which sheet of that leaf if not all. */
-export interface Load { root: Node; from: string | null; sheet: string | null }
+interface Load { root: Node; from: string | null; sheet: string | null }
 /** The page after letting go. */
 export function land(n: Node | null, { root, from, sheet }: Load, { id, at }: Spot): Node {
   if (!n || at === "all") return root;

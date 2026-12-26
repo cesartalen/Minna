@@ -18,11 +18,11 @@ export interface Run {
   w?: string;
 }
 export type Mark = "b" | "i" | "s" | "c" | "a" | "w";
-export interface Cell { pre: string; text: string; live?: Live }
+interface Cell { pre: string; text: string; live?: Live }
 /** `text` as it is while it is written. A space can be bold here, but not in the file. */
 interface Live { text: string; kind: Kind; rs: Run[] }
 /** The |---| line belongs to the `post` of the first row. */
-export interface Row { cells: Cell[]; post: string }
+interface Row { cells: Cell[]; post: string }
 /** raw: shown as its source, because it is something the editor does not know or could not write back exactly. */
 export type Type = "p" | "h" | "li" | "quote" | "code" | "raw" | "hr" | "table";
 export interface Block {

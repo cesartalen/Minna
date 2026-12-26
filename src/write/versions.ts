@@ -2,7 +2,7 @@
 import { parse, source, stringify, type Block } from "./md.ts";
 
 /** `put` stands where a[from..to) was. `at` is where `put` is in b. */
-export interface Hunk { from: number; to: number; at: number; put: string[] }
+interface Hunk { from: number; to: number; at: number; put: string[] }
 export function hunks(a: string[], b: string[]): Hunk[] {
   let s = 0;
   let e = 0;

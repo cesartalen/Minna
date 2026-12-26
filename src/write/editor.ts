@@ -14,7 +14,7 @@ import { differences, follow } from "./versions.ts";
  * moved it by the time something is written, it goes back first. Beside a picture, where the browser has no place for a
  * caret, there is a letter that is not in the text. A picture alone in its paragraph is chosen, and never written in.
  */
-export interface Options {
+interface Options {
   /** A short first line is the title. For a note that is being begun. */
   titled?: boolean;
   /** Begins with an empty line after the text, and the caret there. */
@@ -74,7 +74,7 @@ export interface Editor {
 export interface Place { b: number; c: number; o: number }
 interface Selected { a: Place; f: Place; from: Place; to: Place; empty: boolean; /** A picture alone in its paragraph. */ picture?: boolean }
 type Points = [Node, number, Node, number];
-export type Caret = [anchor: Place, focus: Place] | null;
+type Caret = [anchor: Place, focus: Place] | null;
 interface Step { i: number; old: Block[]; put: Block[]; before: Caret; after: Caret; typing: boolean }
 
 const TITLE = 64; // letters; a longer first line is text
