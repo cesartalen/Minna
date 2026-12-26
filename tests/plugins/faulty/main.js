@@ -18,8 +18,10 @@ export function start(minna) {
       press("lost", () => { minna.core.pluginAllow("lost", "1"); });
       press("caught", () => { minna.core.pluginAllow("caught", "1").catch(() => {}); });
       press("text", () => { throw "only words"; });
+      press("edit", () => { minna.state.arrangement.plugins.faulty = 1; });
       press("page", () => { minna.go("faulty"); });
       press("note", () => { minna.run("open", { id: "x" }); });
+      press("other", () => { minna.show("form", "hello", el, null); });
       press("props", () => { minna.show("form", "list", el, {}); });
       press("fine", () => { minna.run("find"); });
       press("fall", () => { minna.show("form", "falls", el, {}); minna.go("form:falls"); });

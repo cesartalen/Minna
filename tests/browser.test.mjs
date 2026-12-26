@@ -249,12 +249,13 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   await report("in a watch");
   await press("unknown");
   text = await report("nowhere");
+  assert.doesNotMatch(text, /edited in place/);
   assert.match(text, /Did nothing: run: there is no command "openNote"\n    at .*main\.js:\d+/);
   await page.evaluate(() => minna.go("today"));
   await report("at the end");
   await allow("faulty");
   await page.waitForFunction(() => !window.report.includes("span"));
-  for (const [name, says] of [["lost", "missing: lost"], ["text", "Error: only words"], ["page", 'That of a form is "form:faulty"'], ["note", 'run("open"): there is no note "[object Object]"'], ["caught", ""]]) {
+  for (const [name, says] of [["lost", "missing: lost"], ["text", "Error: only words"], ["edit", "was edited in place"], ["page", 'That of a form is "form:faulty"'], ["note", 'run("open"): there is no note "[object Object]"'], ["caught", ""]]) {
     await page.evaluate(() => minna.go("form:faulty"));
     await press(name);
     await report(says);
@@ -264,6 +265,12 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   assert.doesNotMatch(await page.evaluate(() => window.report), /caught/);
   await allow("faulty");
   await page.evaluate(() => minna.go("form:faulty"));
+  await allow("hello");
+  await page.evaluate(() => minna.go("form:faulty"));
+  await press("other");
+  text = await report("Cannot destructure");
+  assert.match(text, /Faulty \(faulty\): runs\.\n[^]*Cannot destructure.*\n    at .*hello\/main\.js:4/, "whoever gave it the props");
+  assert.match(text, /Hello \(hello\): runs\.(\n\n|\n?$)/);
   await press("props");
   await report("Error: Cannot read");
   assert.equal(await page.evaluate(() => !!minna.get("form", "list")), true, "Minna's own form stays");

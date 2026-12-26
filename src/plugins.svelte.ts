@@ -1,4 +1,4 @@
-import { flushSync } from "svelte";
+import { flushSync, untrack } from "svelte";
 import { core, type CoreError, type PluginInfo } from "./core.ts";
 import { changes, notes, questions } from "./notes.svelte.ts";
 import * as registry from "./registry.svelte.ts";
@@ -44,10 +44,10 @@ function note(id: string, what: string) {
   tell();
 }
 /** The error, and the lines of its stack that are the plugin's own: "at draw (main.js:60:29)". */
-function shown(e: unknown) {
-  const { name = "Error", code, message, stack = "" } = (e ?? {}) as Partial<Error & { code: string }>;
+function shown(e: unknown, by: string) {
+  const { name = "Error", code, message, stack = "", id } = (e ?? {}) as Partial<Error & CoreError>;
   const at = stack.split("\n").filter((line) => /^\s+at .*\/plugins\//.test(line)).slice(0, 6);
-  return [`${typeof code === "string" ? code : name}: ${message ?? e}`.replace(/\s+/g, " ").slice(0, 500), ...at.map((line) => line.replace(/\w+:\/\/[^ )]*?\/plugins\/[^/]+\/\d+\//, ""))].join("\n");
+  return [`${typeof code === "string" ? code : name}: ${message ?? e}${id ? ` (${id})` : ""}`.replace(/\s+/g, " ").slice(0, 500), ...at.map((line) => line.replace(/\w+:\/\/[^ )]*?\/plugins\/([^/]+\/)\d+\//, (_, of) => (of === `${by}/` ? "" : of)))].join("\n");
 }
 function state(p: PluginInfo) {
   const error = p.error.replace(/\.$/, "");
@@ -57,8 +57,8 @@ function state(p: PluginInfo) {
   const lost = away.get(p.id);
   return [
     "runs",
-    lost && `without the ${[...lost].join(" and the ")}, taken away because of an error until the person turns the plugin on again`,
-    old.has(p.id) ? "as it was before: the new files did not start" : p.state === "changed" && `as it was before the files were last changed. ${error ? `The new ones cannot be used: ${error}` : 'The person has not pressed "Use the new one"'}`,
+    lost?.size && `without the ${[...lost].join(" and the ")}, taken away because of an error until the person turns the plugin on again`,
+    p.state !== "changed" ? old.has(p.id) && "as it was before: the new files did not start" : `as it was before the files were last changed. ${error ? `The new ones cannot be used: ${error}` : 'The person has not pressed "Use the new one"'}`,
   ].filter(Boolean).join(", but ");
 }
 /** Soon, and once for all that happens together. */
@@ -104,7 +104,7 @@ function blocked({ sourceFile, effectiveDirective, blockedURI, lineNumber }: Sec
 /** Tells about an error, and whose it is if that is known. */
 export function failed(id: string | undefined, e: unknown) {
   id ??= whose(e);
-  if (id) note(id, shown(e));
+  if (id) note(id, shown(e, id));
   const name = plugins.list.find((p) => p.id === id)?.name;
   if (!id || !name) return trouble(e);
   console.error(e);
@@ -113,12 +113,27 @@ export function failed(id: string | undefined, e: unknown) {
   say(`${name} has a problem: ${message || code}`);
 }
 
-/** A view threw when it was shown. It is taken out, unless it is Minna's own and a plugin (`by`) showed it: then its props were wrong. */
+/** A view threw when it was shown. It is taken out, unless a plugin (`by`) showed one that is not its own: then its props were wrong. */
 export function fell(kind: Kind, view: { id: string }, e: unknown, by?: string) {
-  if (by && registry.ownerOf(view) === "minna") return failed(by, e);
+  if (by && registry.ownerOf(view) !== by) return failed(by, e);
   const owner = registry.drop(view);
   if (owner) away.set(owner, (away.get(owner) ?? new Set()).add(`${kind} "${view.id}"`));
   failed(owner, e);
+}
+
+/** An edit in place of the arrangement is neither shown nor kept. Seen by its text, since freezing it would stop Minna too. */
+let seen: { what?: unknown; text?: string } = {};
+const readers = new Set<string>();
+function compare(id: string) {
+  if (seen.what !== app.arrangement) seen = { what: app.arrangement, text: JSON.stringify(app.arrangement) };
+  if (!readers.size) queueMicrotask(() => {
+    if (seen.what === app.arrangement && seen.text !== JSON.stringify(app.arrangement)) {
+      seen = {};
+      for (const id of readers) note(id, "Did nothing: minna.state.arrangement was edited in place. Use minna.change");
+    }
+    readers.clear();
+  });
+  readers.add(id);
 }
 
 const css = (href: string) =>
@@ -211,7 +226,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     return once;
   };
   /** Names that do not exist do nothing, without a word. So it is written down. */
-  const nothing = (message: string) => note(id, shown({ name: "Did nothing", message, stack: new Error().stack }));
+  const nothing = (message: string) => note(id, shown({ name: "Did nothing", message, stack: new Error().stack }, id));
   const needs = (kind: Kind, name: string, how: string) => registry.get(kind, name) || away.get(id)?.has(`${kind} "${name}"`) || nothing(`${how}: there is no ${kind} "${name}"`);
   let bye: (() => void) | void;
   const minna = guarded<Minna>({
@@ -222,6 +237,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     add(kind, entry) {
       if (!KINDS.includes(kind)) nothing(`add("${kind}"): there is no such kind, only ${KINDS.join(", ")}`);
       const end = own(registry.add(kind, entry, id));
+      away.get(id)?.delete(`${kind} "${entry.id}"`);
       if (kind === "command") checkKey(id, entry as Entries["command"]);
       return end;
     },
@@ -239,7 +255,10 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       registry.run(command, arg);
     },
     watch: (read, then) => own(registry.watch(read, then)),
-    state: app,
+    get state() {
+      untrack(() => compare(id));
+      return app;
+    },
     change,
     undo,
     redo,
@@ -285,7 +304,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       registry.settle();
       bye?.();
     } catch (e) {
-      note(id, shown(e));
+      note(id, shown(e, id));
       console.error(e);
       say("A plugin did not stop cleanly.", { title: "Reload", run: () => location.reload() });
     }
