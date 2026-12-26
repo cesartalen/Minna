@@ -372,7 +372,7 @@ fn a_held_file_does_not_make_its_note_look_removed() {
     thread::sleep(Duration::from_secs(5));
     assert_eq!(
         folder.core().unwrap().files.len(),
-        3,
+        4,
         "not taken for removed"
     );
     drop(holds);

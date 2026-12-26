@@ -14,6 +14,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The app's own texts, in `.minna` and at the top.
+fn for_agents(path: &str) -> bool {
+    path.ends_with("AGENTS.md") || path.ends_with("PLUGINS.md")
+}
+
 const NAMES: [&str; 12] = [
     "a",
     "b",
@@ -101,7 +106,7 @@ impl World {
             }
         }
         // The text for agents is the app's own and is written again at every start.
-        out.retain(|f| !f.0.ends_with("AGENTS.md"));
+        out.retain(|f| !for_agents(&f.0));
         out.sort();
         out
     }
@@ -154,7 +159,7 @@ impl World {
         let mut all: Vec<(String, i64, i64)> = core
             .files
             .values()
-            .filter(|r| !r.path.ends_with("AGENTS.md"))
+            .filter(|r| !for_agents(&r.path))
             .map(|r| (names::id(&r.path).to_string(), r.id, r.head))
             .collect();
         all.sort();
@@ -331,7 +336,7 @@ impl World {
         let mut known: Vec<(String, Vec<u8>)> = core
             .files
             .values()
-            .filter(|r| !r.path.ends_with("AGENTS.md"))
+            .filter(|r| !for_agents(&r.path))
             .map(|r| (r.path.clone(), core.state(r.id).unwrap().0.content))
             .collect();
         known.sort();

@@ -313,7 +313,7 @@ fn the_last_folder_is_opened_again_and_another_can_be_chosen() {
     assert_eq!(ids(&page.app), ["b"]);
     // The first one was let go.
     let other = store::open(&one.data(), &one.root()).unwrap();
-    assert_eq!(other.files.len(), 3, "a, and the two for agents");
+    assert_eq!(other.files.len(), 4, "a, and the three for agents");
 }
 
 #[test]
