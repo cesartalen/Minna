@@ -8,7 +8,7 @@
   import Find from "./Find.svelte";
   import Item from "./Item.svelte";
   import Name from "./Name.svelte";
-  import { asides, pages, shell, visit } from "./shell.svelte.ts";
+  import { asides, asks, pages, shell, visit } from "./shell.svelte.ts";
   import Topic from "./Topic.svelte";
 
   const shows = $derived(shell.phone ? shell.over || shell.finding : app.arrangement.column || shell.finding);
@@ -17,6 +17,11 @@
   const unseen = $derived(newest && newest !== app.remembered.night);
   $effect(() => {
     if (unseen && app.page === "form:night") remember("night", newest!);
+  });
+  // So that the list is right from the first moment of the next start.
+  $effect(() => {
+    const now = asks();
+    if (now !== undefined && now !== !!app.remembered.asks) remember("asks", now || null);
   });
 </script>
 

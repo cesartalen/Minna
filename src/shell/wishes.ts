@@ -16,6 +16,8 @@ export interface World {
   looks: { id: string; title: string }[];
   /** Forms that need no part: "night" is "What changed". */
   asides: { id: string; title: string }[];
+  /** "Five questions" is there, but no note has a question. */
+  unasked?: boolean;
   /** How much room the page has. */
   size: [w: number, h: number];
   /** The least room each sheet is comfortable in. */
@@ -280,6 +282,7 @@ const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wi
     return name ? null : { say: `There is no look called “${a ?? b}”. There are ${w.looks.map((l) => l.title).join(", ")}.` };
   }],
   [/^(?:practi[sc]e|quiz me|test me|(?:five |my |ask me )?questions)(?: (?:on |in |my )?(.+))?$/, ([, what], w) => {
+    if (w.unasked) return { say: "There are no questions yet. Write one in any note, such as “il conto :: the bill”." };
     if (!w.asides.some((a) => a.id === "quiz")) return null;
     const thing = what ? meant(what, w, false) : null;
     if (what && !thing) return unknown(what, w);

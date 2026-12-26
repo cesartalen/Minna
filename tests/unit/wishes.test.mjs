@@ -23,8 +23,8 @@ async function world(page = pages[0]) {
     fits: (form, part) => form !== "newspaper" || part === "news",
   };
 }
-async function ask(words, page) {
-  const w = await world(page);
+async function ask(words, page, more) {
+  const w = { ...(await world(page)), ...more };
   const asked = [];
   w.gather = (word) => (known.has(word) || asked.push(word), known.get(word));
   let got = wish(words, w);
@@ -194,6 +194,10 @@ test("a new page, a new part, settings, wider and dark", async () => {
 test("what a new person asks for", async () => {
   for (const words of ["last night", "what changed", "undo what the agent did", "what did the agent do"]) assert.equal((await ask(words)).go, "form:night", words);
   assert.deepEqual((await ask("my questions")).run, ["quiz"]);
+  const none = await ask("quiz me on italian", undefined, { asides: [], unasked: true });
+  assert.match(none.say, /no questions yet.* :: /);
+  assert.equal(does(none), false);
+  assert.equal(await ask("quiz me", undefined, { asides: [] }), null, "turned off");
   assert.deepEqual([(await ask("questions")).run, (await ask("questions")).mild], [["quiz"], true]);
   for (const words of ["use another folder", "choose a folder", "open my notes folder", "turn on a plugin", "turn off plugins"]) assert.deepEqual((await ask(words)).run, ["settings"], words);
   assert.equal(await said("new part Garden"), "Make a part of everything about Garden");

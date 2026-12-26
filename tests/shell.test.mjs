@@ -638,6 +638,38 @@ test("what comes with Minna is turned off and on again", async () => {
   await quiz.waitFor();
 });
 
+test("Five questions is listed when there is a question, from the first moment of the next start", async () => {
+  await start();
+  const quiz = page.locator('.foot [data-drag="form:quiz"]');
+  await quiz.waitFor();
+  const ask = (some) => page.evaluate((some) => {
+    window.all ??= minna.questions.all;
+    minna.core.questions = async () => (some ? window.all.slice(0, 1) : []);
+    minna.notes.apply({ seq: 9e9, by: "outside", renamed: [], files: [], notes: [], removed: [], parts: null, stale: { questions: true, index: false, changes: false, plugins: false } });
+  }, some);
+  await page.waitForTimeout(500);
+  await page.addInitScript(() => {
+    window.lacked = 0;
+    new MutationObserver(() => { const foot = document.querySelector(".foot"); if (foot && !foot.querySelector('[data-drag="form:quiz"]')) window.lacked++; }).observe(document, { childList: true, subtree: true });
+  });
+  await page.reload();
+  await quiz.waitFor();
+  await until(() => minna.questions.ready);
+  assert.equal(await page.evaluate(() => window.lacked), 0);
+  await page.evaluate(stub);
+
+  await ask(false);
+  await quiz.waitFor({ state: "detached" });
+  await say("quiz me");
+  await page.getByText("There are no questions yet. Write one in any note").waitFor();
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => minna.go("form:quiz"));
+  await page.getByText("No questions yet.").waitFor();
+  await ask(true);
+  await quiz.waitFor();
+  await page.getByText("Question 1 of 1").waitFor();
+});
+
 test("a dialog closes when one presses outside it, not inside it or while marking words", async () => {
   await start();
   const dialog = page.locator("dialog");

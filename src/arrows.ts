@@ -5,16 +5,17 @@
 export function arrows(el: HTMLElement) {
   const every = () => [...el.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")].filter((e) => e.closest("[popover]") === el.closest("[popover]"));
   const all = () => every().filter((e) => e.offsetParent);
-  let on: HTMLElement | undefined;
-  const stop = (next: HTMLElement | undefined) => {
-    on = next;
+  /** Where one has been, or what is chosen. Until then the stop is whatever comes first. */
+  let reached: HTMLElement | undefined;
+  const stop = (on: HTMLElement | undefined) => {
     for (const e of every()) if (e.getAttribute("tabindex") !== (e === on ? "0" : "-1")) e.tabIndex = e === on ? 0 : -1;
   };
   // Also when something new has come: that is no stop of its own, and does not take the place one had reached.
   const start = () => {
     const some = all();
     const chosen = some.find((e) => e.matches("[aria-current], [aria-pressed=true], [aria-checked=true], [aria-selected=true]"));
-    stop(some.find((e) => e === document.activeElement) ?? chosen ?? some.find((e) => e === on) ?? some[0]);
+    reached = some.find((e) => e === document.activeElement) ?? chosen ?? some.find((e) => e === reached);
+    stop(reached ?? some[0]);
   };
   function nearest(from: HTMLElement, key: string) {
     const a = from.getBoundingClientRect();
@@ -38,7 +39,7 @@ export function arrows(el: HTMLElement) {
     e.preventDefault();
     to.focus();
   }
-  const onfocusin = (e: FocusEvent) => all().includes(e.target as HTMLElement) && stop(e.target as HTMLElement);
+  const onfocusin = (e: FocusEvent) => all().includes(e.target as HTMLElement) && stop((reached = e.target as HTMLElement));
   queueMicrotask(start); // it measures, which costs least when everything around it has been put in place
   const observer = new MutationObserver(start);
   observer.observe(el, { childList: true, subtree: true, attributeFilter: ["hidden", "disabled"] });

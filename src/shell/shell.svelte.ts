@@ -1,6 +1,6 @@
 import { tick } from "svelte";
 import { core } from "../core.ts";
-import { notes } from "../notes.svelte.ts";
+import { notes, questions } from "../notes.svelte.ts";
 import { flash, narrow, stage, undoing } from "../page/open.svelte.ts";
 import { fits, least, pageName } from "../page/sheets.ts";
 import { bestSpot, copy, drop, leaves, neat, type Side } from "../page/tree.ts";
@@ -32,11 +32,15 @@ class Shell {
 }
 export const shell = new Shell();
 
-/** What is neither a part nor a note, then what plugins have. Those whose form is not there, or has no name, are left out. */
+/** Is there a question to ask? undefined: not known yet, since the notes are still being read. */
+export const asks = () => !!questions.all.length || (questions.ready && notes.status.phase === "ready" ? false : undefined);
+
+/** What is neither a part nor a note, then what plugins have. Those whose form is not there, or has no name, are left out.
+ *  So is "Five questions" while there are none. Until that is known it is as it was the last time. */
 export const asides = () =>
   [...new Set(["quiz", "night", "index", ...extra("form")])].flatMap((id) => {
     const form = get("form", id);
-    return form?.title ? { id, title: form.title, waits: form.waits } : [];
+    return form?.title && (id !== "quiz" || (asks() ?? app.remembered.asks)) ? { id, title: form.title, waits: form.waits } : [];
   });
 
 export const pages = () => app.arrangement.pages.filter((p) => !p.id.includes(":"));
@@ -53,6 +57,7 @@ export function world(): World {
     look: app.arrangement.look,
     looks: list("look").map(({ id, title }) => ({ id, title })),
     asides: asides(),
+    unasked: !!get("form", "quiz") && asks() === false,
     size: stage.size,
     least,
     gather: notes.gather,
