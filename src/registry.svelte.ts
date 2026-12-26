@@ -33,9 +33,10 @@ export const extra = (kind: Kind) => Object.entries(stacks).flatMap(([key, stack
 /** What the thing is called by whoever had it first, so that it is called the same whoever has it now. */
 export const titleOf = (key: string): string | undefined => stacks[key]?.find((x) => x.entry.title)?.entry.title;
 
+export const ownerOf = (entry: unknown) => Object.values(stacks).flat().find((x) => x.entry === entry)?.by;
 /** Takes out an entry that failed, so the one under it is shown instead. Tells whose it was. */
 export function drop(entry: unknown) {
-  const by = Object.values(stacks).flat().find((x) => x.entry === entry)?.by;
+  const by = ownerOf(entry);
   stacks = Object.fromEntries(Object.entries(stacks).map(([key, stack]) => [key, stack.filter((x) => x.entry !== entry)]));
   return by;
 }

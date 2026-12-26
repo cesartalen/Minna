@@ -3,7 +3,7 @@ import { core, type CoreError, type PluginInfo } from "./core.ts";
 import { changes, notes, questions } from "./notes.svelte.ts";
 import * as registry from "./registry.svelte.ts";
 import Slot from "./Slot.svelte";
-import { app, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
+import { app, atEnd, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
 import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
 
 // Those that ship with the app are part of its code.
@@ -27,7 +27,7 @@ const stops = new Map<string, () => void>();
 /** By the plugin's id, since it was last turned on. Each thing once, and at most ten, so nothing that repeats can fill the file. */
 const wrong = new Map<string, Map<string, string>>();
 let telling: ReturnType<typeof setTimeout> | undefined;
-let told = "";
+let told: string | undefined;
 /** Not begun in a safe start: what broke the last one is still in the file. */
 let begun = false;
 
@@ -41,38 +41,48 @@ function note(id: string, what: string) {
 function shown(e: unknown) {
   const { name = "Error", code, message, stack = "" } = (e ?? {}) as Partial<Error & { code: string }>;
   const at = stack.split("\n").filter((line) => /^\s+at .*\/plugins\//.test(line)).slice(0, 6);
-  return [`${code ?? name}: ${message ?? e}`.slice(0, 500), ...at.map((line) => line.replace(/\w+:\/\/[^ )]*?\/plugins\/[^/]+\/\d+\//, ""))].join("\n");
+  return [`${typeof code === "string" ? code : name}: ${message ?? e}`.replace(/\s+/g, " ").slice(0, 500), ...at.map((line) => line.replace(/\w+:\/\/[^ )]*?\/plugins\/[^/]+\/\d+\//, ""))].join("\n");
 }
 function state(p: PluginInfo) {
-  if (p.state === "broken") return `cannot be used: ${p.error}`;
+  const error = p.error.replace(/\.$/, "");
+  if (p.state === "broken" && !p.url) return `cannot be used: ${error}`;
   if (!allowed(p)) return p.state === "off" ? "is turned off" : "waits for the person to turn it on";
-  const runs = plugins.running.includes(p.id) ? "runs" : "did not start";
-  return p.state === "changed" ? `${runs}, but as it was before the files were last changed. The person has not pressed "Use the new one"` : runs;
+  const runs = plugins.running.includes(p.id) ? "runs" : plugins.safe ? "is off this time, since Minna was started without plugins" : "did not start";
+  if (p.state !== "changed") return runs;
+  return `${runs}, but as it was before the files were last changed. ${error ? `The new ones cannot be used: ${error}` : 'The person has not pressed "Use the new one"'}`;
 }
 /** Soon, and once for all that happens together. */
 function tell() {
-  if (begun) telling ??= setTimeout(() => {
-    telling = undefined;
-    const text = plugins.list.filter((p) => !p.bundled).map((p) =>
+  if (begun) telling ??= setTimeout(report, 200);
+}
+async function report() {
+  clearTimeout(telling);
+  telling = undefined;
+  const text = plugins.list.filter((p) => !p.bundled).map((p) =>
       [`${p.name} (${p.id}): ${state(p)}.`, ...[...(wrong.get(p.id) ?? [])].map(([what, at]) => `${at} ${what}`)].join("\n")).join("\n\n");
-    if (text !== told) core.pluginReport((told = text) && `Written by Minna ${new Date().toLocaleDateString("sv")} ${now()}\n\n${text}\n`).catch(console.error);
-  }, 200);
+  if (text === told) return;
+  told = text;
+  await core.pluginReport(text && `Written by Minna ${new Date().toLocaleDateString("sv")} ${now()}\n\n${text}\n`).catch((e) => {
+    told = undefined; // the next one tries again
+    console.error(e);
+  });
 }
 function begin() {
   if (begun) return;
   begun = true;
   addEventListener("securitypolicyviolation", blocked);
   registry.watch(() => [plugins.list, plugins.running], tell);
+  atEnd(report);
 }
 
 /** Whose promise it was, for errors from the core, which have no stack. */
 const owners = new WeakMap<object, string>();
-/** Otherwise a plugin's own address is in the error. */
-const whose = (e: unknown) => owners.get(e as object) ?? /\/plugins\/([a-z0-9-]+)\//.exec((e as Error)?.stack ?? "")?.[1];
+/** Otherwise a plugin's own address is in the error, or in what the browser says about it. */
+const whose = (e: unknown, file = "") => owners.get(e as object) ?? /\/plugins\/([a-z0-9-]+)\//.exec(`${(e as Error)?.stack} ${file}`)?.[1];
 
 /** What nobody caught. */
-export function uncaught(e: unknown) {
-  const id = whose(e);
+export function uncaught(e: unknown, file?: string) {
+  const id = whose(e, file);
   if (id) failed(id, e);
 }
 /** The page's rules stopped something, such as `style="..."` in HTML. Nothing is thrown then. */
@@ -91,6 +101,21 @@ export function failed(id: string | undefined, e: unknown) {
   const { message = String(e), code } = (e ?? {}) as Partial<CoreError>;
   plugins.errors = { ...plugins.errors, [id]: message || code! };
   say(`${name} has a problem: ${message || code}`);
+}
+
+const gone = (kind: Kind, name: string) => `The ${kind} "${name}" was taken away because of that error, until the person turns the plugin on again`;
+/** A view threw when it was shown. It is taken out, unless it is Minna's own and a plugin (`by`) showed it: then its props were wrong. */
+export function fell(kind: Kind, view: { id: string }, e: unknown, by?: string) {
+  if (by && registry.ownerOf(view) === "minna") return failed(by, e);
+  const owner = registry.drop(view);
+  failed(owner, e);
+  if (owner) note(owner, gone(kind, view.id));
+}
+
+/** So that an edit in place fails, and says where, instead of doing nothing. */
+function frozen<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) Object.values(Object.freeze(value)).forEach(frozen);
+  return value;
 }
 
 const css = (href: string) =>
@@ -139,8 +164,11 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
       return (...args: unknown[]) => {
         if (!signal.aborted || READS.has(key)) {
           const answer: unknown = value.apply(from, args);
-          if (answer instanceof Promise) answer.catch((e) => e && typeof e === "object" && owners.set(e, id));
-          return answer;
+          // Given on with its error, so that the page still hears of one that the plugin does not catch.
+          return answer instanceof Promise ? answer.catch((e) => {
+            if (e && typeof e === "object") owners.set(e, id);
+            throw e;
+          }) : answer;
         }
         const failed = Promise.reject(signal.reason);
         failed.catch(() => {}); // nobody needs to wait for it
@@ -152,17 +180,18 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
 
 const KINDS: Kind[] = ["form", "command", "look", "piece", "layout"];
 /** As App.svelte puts together what is pressed. */
-const KEY = /^(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
+const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
 function checkKey(id: string, { id: command, key }: Entries["command"]) {
   for (const one of key?.toLowerCase().split(" or ") ?? []) {
-    const first = registry.list("command").find((c) => c.id !== command && c.key?.toLowerCase().split(" or ").includes(one));
-    if (first) note(id, `The key "${one}" belongs to the command "${first.id}" already`);
-    else if (!KEY.test(one)) note(id, `The key "${one}" is never pressed. Write it like "Ctrl Shift t", "Alt ArrowLeft" or "/"`);
+    const first = registry.list("command").find((c) => c.key?.toLowerCase().split(" or ").includes(one));
+    if (first && first.id !== command) note(id, `The key "${one}" belongs to the command "${first.id}" already`);
+    else if (!KEY.test(one)) note(id, `The key "${one}" is never pressed. Write it like "Ctrl Shift t", "Alt ArrowLeft", "Escape" or "/"`);
   }
 }
 
 function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
   stop(id);
+  wrong.delete(id); // what the last version said when it stopped
   const abort = new AbortController();
   const ends = new Set<() => void>();
   const own = (end: () => void) => {
@@ -173,7 +202,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     return once;
   };
   /** Names that do not exist do nothing, without a word. So it is written down. */
-  const needs = (kind: Kind, name: string, how: string) => registry.get(kind, name) || note(id, `${how}: there is no ${kind} "${name}"`);
+  const needs = (kind: Kind, name: string, how: string) => registry.get(kind, name) || wrong.get(id)?.has(gone(kind, name)) || note(id, `${how}: there is no ${kind} "${name}"`);
   let bye: (() => void) | void;
   const minna = guarded<Minna>({
     api: 1,
@@ -182,27 +211,34 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     url: (file) => url + file,
     add(kind, entry) {
       if (!KINDS.includes(kind)) note(id, `add("${kind}"): there is no such kind, only ${KINDS.join(", ")}`);
+      const end = own(registry.add(kind, entry, id));
       if (kind === "command") checkKey(id, entry as Entries["command"]);
-      return own(registry.add(kind, entry, id));
+      return end;
     },
     get: registry.get,
     list: registry.list,
     show(kind, view, el, props = {}) {
       needs(kind, view, "show");
       // Made here and not at the top, since Slot imports this file too.
-      const shown = registry.view<object>("slot", "", Slot).mount(el, { kind, id: view, props })!;
-      return { update: (next) => shown.update!({ kind, id: view, props: next }), stop: own(() => shown.stop!()) };
+      const shown = registry.view<object>("slot", "", Slot).mount(el, { kind, id: view, props, by: id })!;
+      return { update: (next) => shown.update!({ kind, id: view, props: next, by: id }), stop: own(() => shown.stop!()) };
     },
     run(command, arg) {
-      if (needs("command", command, "run")) registry.run(command, arg);
+      needs("command", command, "run");
+      if (/^(open|edit)$/.test(command) && arg !== undefined && !notes.get(String(arg))) note(id, `run("${command}"): there is no note "${arg}"`);
+      registry.run(command, arg);
     },
     watch: (read, then) => own(registry.watch(read, then)),
-    state: app,
+    get state() {
+      frozen(app.arrangement);
+      return app;
+    },
     change,
     undo,
     redo,
     go(page, data) {
       if (page?.startsWith("form:")) needs("form", page.slice(5), "go");
+      else if (page && !page.includes(":") && !app.arrangement.pages.some((p) => p.id === page)) note(id, `go: there is no page "${page}". That of a form is "form:${page}"`);
       go(page, data);
     },
     choose,
@@ -283,8 +319,8 @@ export async function allow(id: string, offer: string) {
   await start([p]);
 }
 export async function deny(id: string) {
-  stop(id);
   wrong.delete(id);
+  stop(id);
   await core.pluginDeny(id);
   await refresh();
 }

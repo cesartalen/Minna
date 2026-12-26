@@ -1,11 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { failed } from "./plugins.svelte.ts";
-  import { drop, get, later } from "./registry.svelte.ts";
+  import { failed, fell } from "./plugins.svelte.ts";
+  import { get, later } from "./registry.svelte.ts";
   import type { Handle, View, ViewKind } from "./types.ts";
 
   /** Of several ids the first that exists is shown, so a sheet can fall back when its plugin is off. */
-  let { kind, id, props = {} }: { kind: ViewKind; id: string | string[]; props?: object } = $props();
+  let { kind, id, props = {}, by }: { kind: ViewKind; id: string | string[]; props?: object; /** The plugin that shows it, if one does. */ by?: string } = $props();
   const entry = $derived([id].flat().map((x) => get(kind, x) as View<object> | undefined).find(Boolean));
 
   // Mounts in the first run of the effect, not before it: a parent may measure itself and change the props in between.
@@ -21,7 +21,7 @@
           handle = view.mount(el, now);
         } catch (e) {
           // Not at once: the registry must not change in the middle of an effect that reads it.
-          queueMicrotask(() => failed(drop(view), e));
+          queueMicrotask(() => fell(kind, view, e, by));
         }
       });
     });

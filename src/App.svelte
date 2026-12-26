@@ -60,7 +60,7 @@
   }
 </script>
 
-<svelte:window {onkeydown} {onkeydowncapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error)} onunhandledrejection={(e) => uncaught(e.reason)} />
+<svelte:window {onkeydown} {onkeydowncapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
 
 <Slot kind="piece" id="shell" />
 

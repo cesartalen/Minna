@@ -1,5 +1,6 @@
 // Every kind of mistake that should end up in `.minna/errors.txt`.
 export function start(minna) {
+  minna.add("form", { id: "falls", title: "Falls", mount() { throw new Error("it fell"); } });
   minna.add("widget", { id: "clock" });
   minna.add("command", { id: "plus", title: "Plus", key: "Ctrl+Shift+T", run() {} });
   minna.add("command", { id: "mine", title: "Mine", key: "Ctrl z", run() {} });
@@ -14,7 +15,15 @@ export function start(minna) {
       press("reject", async () => { await minna.core.create("Diary", "# One"); await minna.core.pluginAllow("nobody", "1"); });
       press("unknown", () => { minna.run("openNote", 1); minna.go("form:nowhere"); });
       press("style", () => { el.insertAdjacentHTML("beforeend", '<p style="color: red">red</p>'); });
+      press("lost", () => { minna.core.pluginAllow("lost", "1"); });
+      press("caught", () => { minna.core.pluginAllow("caught", "1").catch(() => {}); });
+      press("text", () => { throw "only words"; });
+      press("edit", () => { minna.state.arrangement.plugins.faulty = 1; });
+      press("page", () => { minna.go("faulty"); });
+      press("note", () => { minna.run("open", { id: "x" }); });
+      press("props", () => { minna.show("form", "list", el, {}); });
       press("fine", () => { minna.run("find"); });
+      press("fall", () => { minna.show("form", "falls", el, {}); minna.go("form:falls"); });
       press("watch", () => { minna.watch(() => minna.notes.all, () => { throw new Error("in a watch"); }); });
       return { stop() { throw new Error("at the end"); } };
     },

@@ -236,13 +236,13 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   assert.match(text, /The Atlas \(atlas\): waits for the person/);
   assert.doesNotMatch(text, /flashcards/);
   await page.evaluate(() => minna.go("form:faulty"));
-  const press = (name) => page.evaluate((name) => [...document.querySelectorAll("main button")].find((b) => b.textContent === name).click(), name);
+  const press = (name) => page.waitForFunction((name) => { const b = [...document.querySelectorAll("main button")].find((b) => b.textContent === name); b?.click(); return b; }, name);
   await press("throw");
   text = await report("reading 'span'");
-  assert.match(text, /\d\d:\d\d:\d\d TypeError: .*'span'\)\n    at .*\(?main\.js:12:\d+\)?/);
+  assert.match(text, /\d\d:\d\d:\d\d TypeError: .*'span'\)\n    at .*\(?main\.js:\d+:\d+\)?/);
   assert.doesNotMatch(text, /http|\/plugins\//);
   await press("style");
-  assert.match(await report("Blocked by"), /style-src.*\n    at main\.js:16/);
+  assert.match(await report("Blocked by"), /style-src.*\n    at main\.js:\d+/);
   await press("reject");
   await report("missing: ");
   await press("watch");
@@ -251,10 +251,29 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   text = await report("nowhere");
   assert.match(text, /run: there is no command "openNote"/);
   await page.evaluate(() => minna.go("today"));
-  await press("nothing").catch(() => {});
   await report("at the end");
   await allow("faulty");
   await page.waitForFunction(() => !window.report.includes("span"));
+  for (const [name, says] of [["lost", "missing: lost"], ["text", "Error: only words"], ["edit", "TypeError: Cannot add property faulty"], ["page", 'That of a form is "form:faulty"'], ["note", 'run("open"): there is no note "[object Object]"'], ["caught", ""]]) {
+    await page.evaluate(() => minna.go("form:faulty"));
+    await press(name);
+    await report(says);
+    await page.evaluate(() => minna.go("today"));
+  }
+  await page.waitForTimeout(300);
+  assert.doesNotMatch(await page.evaluate(() => window.report), /caught/);
+  await allow("faulty");
+  await page.evaluate(() => minna.go("form:faulty"));
+  await press("props");
+  await report("Error: Cannot read");
+  assert.equal(await page.evaluate(() => !!minna.get("form", "list")), true, "Minna's own form stays");
+  await press("fall");
+  text = await report("was taken away");
+  assert.match(text, /Error: it fell\n    at .*\n\d\d:\d\d:\d\d The form "falls" was taken away/);
+  await page.waitForTimeout(300);
+  assert.doesNotMatch(await page.evaluate(() => window.report), /there is no form "falls"/);
+  await allow("faulty");
+  await page.waitForFunction(() => window.report.includes("Faulty (faulty): runs.") && !window.report.includes("at the end"));
   await page.evaluate(() => minna.go("form:faulty"));
   await press("many");
   await report("number 1");

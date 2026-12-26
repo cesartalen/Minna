@@ -387,7 +387,12 @@ impl App {
 
     /// For the wrapper around the app's own files in `main.rs`.
     pub fn plugin_file(&self, path: &str) -> Option<Vec<u8>> {
-        self.ask(|_, r| plugins::serve(&r.db, path)).ok()?
+        let there = self.ask(|_, r| plugins::serve(&r.db, path)).ok()?;
+        // Otherwise it would be answered with the app's page, and the error would be about a "<".
+        there.or_else(|| {
+            let missing = path.ends_with(".js").then(|| format!("the plugin has no file {path}"))?;
+            Some(format!("throw new Error({})", serde_json::json!(missing)).into())
+        })
     }
 }
 

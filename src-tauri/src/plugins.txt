@@ -13,7 +13,7 @@ A plugin can add to Minna or replace any part of it, up to the whole window. It 
 
 Other files may lie beside them: js, css, json, svg, png, jpg, webp, woff2, at most 5 MB in all. Get their address with `minna.url("moon.svg")`, and other modules with `import "./tides.js"`.
 
-You cannot turn a plugin on. When the files are ready, ask the person to open Settings (Ctrl and comma) and press "Turn on". After you change the files, the old version keeps running until they press "Use the new one" there. If a plugin breaks the window, Minna started with `--safe` leaves all plugins off.
+You cannot turn a plugin on. When the files are ready, ask the person to open Settings (Ctrl and comma) and press "Turn on", then "I trust it, turn it on". After you change the files, the old version keeps running until they press "Use the new one" there, and "I trust it, turn it on" again. So change all you mean to before you ask. If a plugin breaks the window, Minna started with `--safe` leaves all plugins off.
 
 ## A whole plugin
 
@@ -94,9 +94,9 @@ A plugin that replaces `shell` draws everything itself: a way to every part, to 
 
 ## What `minna` has
 
-Everything here is plain data. Read it, and never edit it.
+Everything here is plain data. Read it, and never edit it: `minna.state.arrangement` throws if you do, and other edits are lost.
 
-- `minna.notes.all`, newest first. A note has `id`, `title`, `folder`, `date` ("2026-12-22"), `kind` ("note", "day" or "news"), `gist`, `question`, `start` (how it begins), `words` (how many, when it was last saved), `near` (ids it leads to), `picture` ({ link, text } or null), `source`, `because`, `span` ({ from, to }, or null), and `meta` with all the front matter. Text that is missing is "".
+- `minna.notes.all`, newest first. A note has `id`, `title`, `folder`, `date` ("2026-12-22"), `kind` ("note", "day" or "news"), `gist`, `question`, `start` (how it begins), `words` (how many, when it was last saved), `near` (ids it leads to; in text a link is `[[The house/Boiler service]]`, with the id), `picture` ({ link, text } or null), `source`, `because`, `span` ({ from, to }, or null), and `meta` with all the front matter. Text that is missing is "".
 - `minna.notes.parts`: `{ id, title, folders, form, lang }`. `notes.of(partId)`, `notes.partOf(note)` (the first part, though a note can be in several), `notes.get(id)`, `notes.links(id)`.
 - `minna.notes.text(id)`: the whole text of the file. It is undefined while it is fetched, so ask inside `watch`.
 - `await minna.notes.search("boiler")`: `{ hits: [{ note, title, text }] }`.
