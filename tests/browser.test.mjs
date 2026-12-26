@@ -231,7 +231,7 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   let text = await report("Faulty (faulty): runs.");
   assert.match(text, /add\("widget"\): there is no such kind/);
   assert.match(text, /The key "ctrl\+shift\+t" is never pressed/);
-  assert.match(text, /The key "ctrl z" belongs to the command "undo" already/);
+  assert.match(text, /The key "ctrl z" belonged to the command "undo" already/);
   assert.equal(text.match(/The key/g).length, 2, "the good ones are not named");
   assert.match(text, /The Atlas \(atlas\): waits for the person/);
   assert.doesNotMatch(text, /flashcards/);
@@ -249,12 +249,12 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   await report("in a watch");
   await press("unknown");
   text = await report("nowhere");
-  assert.match(text, /run: there is no command "openNote"/);
+  assert.match(text, /Did nothing: run: there is no command "openNote"\n    at .*main\.js:\d+/);
   await page.evaluate(() => minna.go("today"));
   await report("at the end");
   await allow("faulty");
   await page.waitForFunction(() => !window.report.includes("span"));
-  for (const [name, says] of [["lost", "missing: lost"], ["text", "Error: only words"], ["edit", "TypeError: Cannot add property faulty"], ["page", 'That of a form is "form:faulty"'], ["note", 'run("open"): there is no note "[object Object]"'], ["caught", ""]]) {
+  for (const [name, says] of [["lost", "missing: lost"], ["text", "Error: only words"], ["page", 'That of a form is "form:faulty"'], ["note", 'run("open"): there is no note "[object Object]"'], ["caught", ""]]) {
     await page.evaluate(() => minna.go("form:faulty"));
     await press(name);
     await report(says);
@@ -268,10 +268,11 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   await report("Error: Cannot read");
   assert.equal(await page.evaluate(() => !!minna.get("form", "list")), true, "Minna's own form stays");
   await press("fall");
-  text = await report("was taken away");
-  assert.match(text, /Error: it fell\n    at .*\n\d\d:\d\d:\d\d The form "falls" was taken away/);
+  text = await report("it fell");
+  assert.match(text, /Faulty \(faulty\): runs, but without the form "falls", taken away because of an error/);
   await page.waitForTimeout(300);
   assert.doesNotMatch(await page.evaluate(() => window.report), /there is no form "falls"/);
+  await page.evaluate(() => minna.go("today"));
   await allow("faulty");
   await page.waitForFunction(() => window.report.includes("Faulty (faulty): runs.") && !window.report.includes("at the end"));
   await page.evaluate(() => minna.go("form:faulty"));

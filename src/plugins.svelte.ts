@@ -26,6 +26,10 @@ const stops = new Map<string, () => void>();
 
 /** By the plugin's id, since it was last turned on. Each thing once, and at most ten, so nothing that repeats can fill the file. */
 const wrong = new Map<string, Map<string, string>>();
+/** Views that threw and were taken out: 'form "tides"'. */
+const away = new Map<string, Set<string>>();
+/** Still run in the version before, since the new one could not be read. */
+const old = new Set<string>();
 let telling: ReturnType<typeof setTimeout> | undefined;
 let told: string | undefined;
 /** Not begun in a safe start: what broke the last one is still in the file. */
@@ -34,7 +38,9 @@ let begun = false;
 const now = () => new Date().toLocaleTimeString("sv");
 function note(id: string, what: string) {
   const mine = wrong.get(id) ?? new Map<string, string>();
-  if (mine.size < 10 && !mine.has(what)) wrong.set(id, mine.set(what, now()));
+  // The same words from the same line are the same fault, whoever called.
+  const key = what.split("\n", 2).join();
+  if (mine.size < 10 && !mine.has(key)) wrong.set(id, mine.set(key, `${now()} ${what}`));
   tell();
 }
 /** The error, and the lines of its stack that are the plugin's own: "at draw (main.js:60:29)". */
@@ -47,9 +53,13 @@ function state(p: PluginInfo) {
   const error = p.error.replace(/\.$/, "");
   if (p.state === "broken" && !p.url) return `cannot be used: ${error}`;
   if (!allowed(p)) return p.state === "off" ? "is turned off" : "waits for the person to turn it on";
-  const runs = plugins.running.includes(p.id) ? "runs" : plugins.safe ? "is off this time, since Minna was started without plugins" : "did not start";
-  if (p.state !== "changed") return runs;
-  return `${runs}, but as it was before the files were last changed. ${error ? `The new ones cannot be used: ${error}` : 'The person has not pressed "Use the new one"'}`;
+  if (!plugins.running.includes(p.id)) return plugins.safe && !wrong.has(p.id) ? "is off this time, since Minna was started without plugins" : "did not start";
+  const lost = away.get(p.id);
+  return [
+    "runs",
+    lost && `without the ${[...lost].join(" and the ")}, taken away because of an error until the person turns the plugin on again`,
+    old.has(p.id) ? "as it was before: the new files did not start" : p.state === "changed" && `as it was before the files were last changed. ${error ? `The new ones cannot be used: ${error}` : 'The person has not pressed "Use the new one"'}`,
+  ].filter(Boolean).join(", but ");
 }
 /** Soon, and once for all that happens together. */
 function tell() {
@@ -59,7 +69,7 @@ async function report() {
   clearTimeout(telling);
   telling = undefined;
   const text = plugins.list.filter((p) => !p.bundled).map((p) =>
-      [`${p.name} (${p.id}): ${state(p)}.`, ...[...(wrong.get(p.id) ?? [])].map(([what, at]) => `${at} ${what}`)].join("\n")).join("\n\n");
+      [`${p.name} (${p.id}): ${state(p)}.`, ...(wrong.get(p.id)?.values() ?? [])].join("\n")).join("\n\n");
   if (text === told) return;
   told = text;
   await core.pluginReport(text && `Written by Minna ${new Date().toLocaleDateString("sv")} ${now()}\n\n${text}\n`).catch((e) => {
@@ -103,19 +113,12 @@ export function failed(id: string | undefined, e: unknown) {
   say(`${name} has a problem: ${message || code}`);
 }
 
-const gone = (kind: Kind, name: string) => `The ${kind} "${name}" was taken away because of that error, until the person turns the plugin on again`;
 /** A view threw when it was shown. It is taken out, unless it is Minna's own and a plugin (`by`) showed it: then its props were wrong. */
 export function fell(kind: Kind, view: { id: string }, e: unknown, by?: string) {
   if (by && registry.ownerOf(view) === "minna") return failed(by, e);
   const owner = registry.drop(view);
+  if (owner) away.set(owner, (away.get(owner) ?? new Set()).add(`${kind} "${view.id}"`));
   failed(owner, e);
-  if (owner) note(owner, gone(kind, view.id));
-}
-
-/** So that an edit in place fails, and says where, instead of doing nothing. */
-function frozen<T>(value: T): T {
-  if (value && typeof value === "object" && !Object.isFrozen(value)) Object.values(Object.freeze(value)).forEach(frozen);
-  return value;
 }
 
 const css = (href: string) =>
@@ -142,7 +145,10 @@ async function start(some: PluginInfo[]) {
   const got = await Promise.allSettled(some.map(load));
   got.forEach((result, i) => {
     const p = some[i]!;
-    if (result.status === "rejected") return failed(p.id, result.reason);
+    if (result.status === "rejected") {
+      if (stops.has(p.id)) old.add(p.id);
+      return failed(p.id, result.reason);
+    }
     try {
       run(p, result.value.code, result.value.link);
     } catch (e) {
@@ -184,14 +190,17 @@ const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(sh
 function checkKey(id: string, { id: command, key }: Entries["command"]) {
   for (const one of key?.toLowerCase().split(" or ") ?? []) {
     const first = registry.list("command").find((c) => c.key?.toLowerCase().split(" or ").includes(one));
-    if (first && first.id !== command) note(id, `The key "${one}" belongs to the command "${first.id}" already`);
+    if (first && first.id !== command) note(id, `The key "${one}" belonged to the command "${first.id}" already`);
     else if (!KEY.test(one)) note(id, `The key "${one}" is never pressed. Write it like "Ctrl Shift t", "Alt ArrowLeft", "Escape" or "/"`);
   }
 }
 
 function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
   stop(id);
-  wrong.delete(id); // what the last version said when it stopped
+  // What the last version said, also when it stopped.
+  wrong.delete(id);
+  away.delete(id);
+  old.delete(id);
   const abort = new AbortController();
   const ends = new Set<() => void>();
   const own = (end: () => void) => {
@@ -202,7 +211,8 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     return once;
   };
   /** Names that do not exist do nothing, without a word. So it is written down. */
-  const needs = (kind: Kind, name: string, how: string) => registry.get(kind, name) || wrong.get(id)?.has(gone(kind, name)) || note(id, `${how}: there is no ${kind} "${name}"`);
+  const nothing = (message: string) => note(id, shown({ name: "Did nothing", message, stack: new Error().stack }));
+  const needs = (kind: Kind, name: string, how: string) => registry.get(kind, name) || away.get(id)?.has(`${kind} "${name}"`) || nothing(`${how}: there is no ${kind} "${name}"`);
   let bye: (() => void) | void;
   const minna = guarded<Minna>({
     api: 1,
@@ -210,7 +220,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     signal: abort.signal,
     url: (file) => url + file,
     add(kind, entry) {
-      if (!KINDS.includes(kind)) note(id, `add("${kind}"): there is no such kind, only ${KINDS.join(", ")}`);
+      if (!KINDS.includes(kind)) nothing(`add("${kind}"): there is no such kind, only ${KINDS.join(", ")}`);
       const end = own(registry.add(kind, entry, id));
       if (kind === "command") checkKey(id, entry as Entries["command"]);
       return end;
@@ -225,20 +235,18 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     },
     run(command, arg) {
       needs("command", command, "run");
-      if (/^(open|edit)$/.test(command) && arg !== undefined && !notes.get(String(arg))) note(id, `run("${command}"): there is no note "${arg}"`);
+      if (/^(open|edit)$/.test(command) && arg !== undefined && !notes.get(String(arg))) nothing(`run("${command}"): there is no note "${arg}". Give it the id of one`);
       registry.run(command, arg);
     },
     watch: (read, then) => own(registry.watch(read, then)),
-    get state() {
-      frozen(app.arrangement);
-      return app;
-    },
+    state: app,
     change,
     undo,
     redo,
     go(page, data) {
       if (page?.startsWith("form:")) needs("form", page.slice(5), "go");
-      else if (page && !page.includes(":") && !app.arrangement.pages.some((p) => p.id === page)) note(id, `go: there is no page "${page}". That of a form is "form:${page}"`);
+      // A shell of a plugin's may have names of its own.
+      else if (page && !page.includes(":") && !app.arrangement.pages.some((p) => p.id === page) && registry.ownerOf(registry.get("piece", "shell")) === "minna") nothing( `go: there is no page "${page}". That of a form is "form:${page}"`);
       go(page, data);
     },
     choose,

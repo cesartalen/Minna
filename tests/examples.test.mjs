@@ -133,3 +133,22 @@ test("word count: it follows what is written, and the goal can be undone", async
   await page.getByRole("button", { name: "Undo" }).click();
   await until(() => document.querySelector(".word-count-goal").value === "250");
 });
+
+test("with all of them on, sheets can still be moved, resized and brought back", async () => {
+  for (const id of ["constellation", "calendar", "word-count"]) await allow(id);
+  await go("today");
+  await page.locator("main [data-note]").first().click();
+  await page.locator(".word-count-line").first().waitFor();
+  await page.keyboard.press("Escape");
+  const root = () => page.evaluate(() => JSON.stringify(minna.app.arrangement.pages.find((p) => p.id === "today").root));
+  const first = await root();
+  await page.keyboard.press("Alt+ArrowRight");
+  await page.keyboard.press("Alt+ArrowDown");
+  for (const key of ["Alt+Shift+ArrowUp", "Control+Alt+ArrowDown"]) {
+    const before = await root();
+    await page.keyboard.press(key);
+    await until((before) => JSON.stringify(minna.app.arrangement.pages.find((p) => p.id === "today").root) !== before, before);
+  }
+  await page.evaluate(() => { minna.undo(); minna.undo(); });
+  await until((first) => JSON.stringify(minna.app.arrangement.pages.find((p) => p.id === "today").root) === first, first);
+});
