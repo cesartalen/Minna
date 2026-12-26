@@ -2065,9 +2065,16 @@ mod tests {
                     step(t);
                     work_done() - before
                 };
-                if cost(long) < MUCH || cfg!(debug_assertions) {
+                let first = cost(long);
+                if first < MUCH || cfg!(debug_assertions) {
                     continue;
                 }
+                // Not five times more: what takes a minute would take ten to fail.
+                assert!(
+                    first < MUCH * 100,
+                    "{name} never ends: {:.20}, {first}",
+                    long
+                );
                 let least = |t: &str| (0..5).map(|_| cost(t)).min().unwrap();
                 let (much, little) = (least(long), least(&short));
                 let start: String = long.chars().take(20).collect();
