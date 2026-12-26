@@ -66,7 +66,6 @@ export function settle(el: HTMLElement, deps: unknown[], fit: (quick: boolean) =
 }
 
 export const find = (el: Element, what: string) => [...el.querySelectorAll<HTMLElement>(what)];
-const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 export const overflows = (el: Element) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
 /** How much larger it is on the screen than it knows itself: the size of text, times what a short text is enlarged by. */
 export const enlarged = (el: HTMLElement) => el.getBoundingClientRect().height / el.offsetHeight || 1;
