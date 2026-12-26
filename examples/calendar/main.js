@@ -106,13 +106,12 @@ function mount(el, props, minna) {
     const diary = minna.notes.all.filter((note) => note.kind === "day");
     let id = diary.find((note) => note.date === day)?.id; // it may be there, but not in the part that is shown
     if (!id) {
-      // The first line names the file, and a file named by a date is what makes a note a day in the diary.
-      const made = await minna.core.create(diary[0]?.folder ?? "Diary", `---\ndate: ${day}\n---\n# ${day}\n\n`);
+      // A file that is named by a date is a day in the diary, and `title` names it without being words in the text.
+      const made = await minna.core.create(diary[0]?.folder ?? "Diary", `---\ntitle: ${day}\n---\n`);
       if (!made.ok) return minna.say("The note could not be made.");
       id = made.id;
     }
-    minna.run("open", id);
-    requestAnimationFrame(() => minna.run("edit")); // it writes in the note that is open, which must be there first
+    minna.run("edit", id);
   }
 
   box.onkeydown = (event) => {
