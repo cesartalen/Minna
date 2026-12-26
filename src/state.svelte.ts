@@ -304,7 +304,8 @@ export const changePage = (say: string, edit: (page: Page) => void) =>
 export function go(to: string | null, data: Json = null) {
   type Visit = { page: string; data: Json };
   const kept = app.remembered.trail as unknown;
-  const trail = (Array.isArray(kept) ? (kept as Visit[]) : []).filter((v) => v?.page && find(app.arrangement, v.page).id === v.page);
+  // Not to a page that is gone. One with a ":" may be a plugin's, which only the plugin knows.
+  const trail = (Array.isArray(kept) ? (kept as Visit[]) : []).filter((v) => v?.page && (v.page.includes(":") || find(app.arrangement, v.page).id === v.page));
   const here = { page: app.page, data: app.given };
   const back = to === null;
   if (to === null) ({ page: to, data } = trail.at(-1) ?? { page: "today", data: null });

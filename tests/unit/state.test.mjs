@@ -138,6 +138,10 @@ test("back to the page before, however one came here, and what a page is about g
     go(null);
     assert.equal(app.page, page);
   }
+  go("note:Diary/2026-12-20"); // a page of a plugin that has the whole window
+  go("form:quiz");
+  go(null);
+  assert.equal(app.page, "note:Diary/2026-12-20");
   for (let i = 0; i < 40; i++) go(i % 2 ? "today" : `part:${i}`);
   assert.ok((app.remembered.trail ?? []).length < 10);
 });
