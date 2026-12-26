@@ -638,6 +638,26 @@ test("what comes with Minna is turned off and on again", async () => {
   await quiz.waitFor();
 });
 
+test("a dialog closes when one presses outside it, not inside it or while marking words", async () => {
+  await start();
+  const dialog = page.locator("dialog");
+  for (const id of ["settings", "help", "find", "yours"]) {
+    await page.evaluate((id) => (minna.app.dialog = id), id);
+    await dialog.waitFor();
+    const { x, y, width } = await dialog.boundingBox();
+    await page.mouse.click(x + 6, y + 6);
+    await page.mouse.move(x + width - 20, y + 20);
+    await page.mouse.down();
+    await page.mouse.move(x + width + 60, y + 20, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    assert.equal(await dialog.count(), 1, id);
+    await page.mouse.click(x + width + 60, y + 20);
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => minna.app.dialog), null);
+  }
+});
+
 test("a dialog that is opened as another closes stays open", async () => {
   await start();
   await page.evaluate(() => minna.run("settings"));

@@ -69,7 +69,7 @@
   <!-- Each has its own: the last one tells that it is closed when the next may be open already. -->
   {#key app.dialog}
   {const id = app.dialog}
-  <dialog aria-label={(get("piece", id) as { title?: string } | undefined)?.title} {@attach (el) => el.showModal()} onclose={() => app.dialog === id && (app.dialog = null)}>
+  <dialog closedby="any" aria-label={(get("piece", id) as { title?: string } | undefined)?.title} {@attach (el) => el.showModal()} onclose={() => app.dialog === id && (app.dialog = null)}>
     <button class="tool sq" aria-label="Close" onclick={() => (app.dialog = null)}><Icon of="close" /></button>
     <Slot kind="piece" {id} />
     {@render message()}
