@@ -6,6 +6,7 @@ use crate::{
     store::clock,
     types::{Code, PluginInfo, R, fail},
     wait,
+    watch::lock,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -18,18 +19,10 @@ const API: i64 = 1;
 const MOST_BYTES: u64 = 5_000_000;
 const MOST_FILES: usize = 1000;
 
-fn mime(name: &str) -> Option<&'static str> {
-    Some(match name.rsplit_once('.')?.1 {
-        "js" => "text/javascript",
-        "css" => "text/css",
-        "json" => "application/json",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" => "image/jpeg",
-        "webp" => "image/webp",
-        "woff2" => "font/woff2",
-        _ => return None,
-    })
+/// Only these are offered and served.
+fn wanted(name: &str) -> bool {
+    let ending = name.rsplit_once('.').map_or("", |n| n.1);
+    ["js", "css", "json", "svg", "png", "jpg", "webp", "woff2"].contains(&ending)
 }
 
 /// By name, with "/" in subfolders.
@@ -40,7 +33,7 @@ static OFFERS: Mutex<BTreeMap<String, (String, Files)>> = Mutex::new(BTreeMap::n
 
 /// Names these bytes. The same bytes keep their name.
 fn offer(root: &Path, id: &str, files: Files) -> String {
-    let mut all = OFFERS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = lock(&OFFERS);
     let key = format!("{}|{id}", root.display());
     if let Some((name, known)) = all.get(&key)
         && *known == files
@@ -54,7 +47,7 @@ fn offer(root: &Path, id: &str, files: Files) -> String {
 }
 
 fn offered(root: &Path, id: &str, offer: &str) -> Option<Files> {
-    let all = OFFERS.lock().unwrap_or_else(|e| e.into_inner());
+    let all = lock(&OFFERS);
     let (name, files) = all.get(&format!("{}|{id}", root.display()))?;
     (name == offer).then(|| files.clone())
 }
@@ -133,7 +126,7 @@ fn collect(
             if !name.starts_with('.') && !name.ends_with("node_modules") {
                 collect(root, place, &format!("{name}/"), files, size)?;
             }
-        } else if mime(&name).is_some() {
+        } else if wanted(&name) {
             use std::io::Read;
             let file = fs::File::open(entry.path()).map_err(|e| failed(e.to_string()))?;
             let mut bytes = vec![];
@@ -302,31 +295,27 @@ pub fn deny(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
 
 /// Is any plugin from the folder turned on? Then the next start is a safe one until `started` is called.
 pub fn any_on(db: &Connection) -> R<bool> {
-    let on: i64 = db
-        .prepare_cached(
-            "SELECT count(DISTINCT id) FROM plugin_file JOIN plugin USING(id) WHERE state='on'",
-        )?
-        .query_row([], |r| r.get(0))?;
-    Ok(on > 0)
+    Ok(db
+        .prepare_cached("SELECT 1 FROM plugin_file JOIN plugin USING(id) WHERE state='on'")?
+        .exists([])?)
 }
 
-/// The approved copy of `/plugins/<id>/<rev>/<name>`, with its content type. None for everything else.
-pub fn serve(db: &Connection, path: &str) -> R<Option<(Vec<u8>, &'static str)>> {
+/// The approved copy of `/plugins/<id>/<rev>/<name>`. None for everything else.
+pub fn serve(db: &Connection, path: &str) -> R<Option<Vec<u8>>> {
     let mut parts = path.strip_prefix("/plugins/").unwrap_or("").splitn(3, '/');
     let (Some(id), Some(rev), Some(name)) = (parts.next(), parts.next(), parts.next()) else {
         return Ok(None);
     };
-    let Some(mime) = mime(name) else {
+    if !wanted(name) {
         return Ok(None);
-    };
-    let bytes = db
+    }
+    Ok(db
         .prepare_cached(
             "SELECT bytes FROM plugin_file JOIN plugin USING(id)
              WHERE id=? AND name=? AND state='on' AND CAST(rev AS TEXT)=?",
         )?
         .query_row([id, name, rev], |r| r.get(0))
-        .optional()?;
-    Ok(bytes.map(|b| (b, mime)))
+        .optional()?)
 }
 
 #[cfg(test)]
@@ -357,7 +346,7 @@ mod tests {
         let text = |path: &str| {
             serve(db, path)
                 .unwrap()
-                .map(|f| String::from_utf8(f.0).unwrap())
+                .map(|f| String::from_utf8(f).unwrap())
         };
 
         let p = get(list(db, root), "lamp");
@@ -399,10 +388,6 @@ mod tests {
             ("on", Some("/plugins/lamp/1/"), "")
         );
         assert!(any_on(db).unwrap() && on.since.is_some());
-        assert_eq!(
-            serve(db, "/plugins/lamp/1/main.js").unwrap().unwrap().1,
-            "text/javascript"
-        );
         assert_eq!(
             text("/plugins/lamp/1/pictures/a.svg").as_deref(),
             Some("<svg/>")

@@ -164,9 +164,7 @@ impl App {
 
     /// The notes, or the plugins among them.
     pub(crate) fn place(&self, which: Which) -> R<PathBuf> {
-        let Some(folder) = self.folder()? else {
-            return Err(fail(Code::Folder, "no folder is chosen"));
-        };
+        let folder = self.chosen()?;
         let here = folder.core()?.here();
         here.inspect_err(|e| folder.noticed(e))?;
         if matches!(which, Which::Notes) {
@@ -389,8 +387,7 @@ impl App {
 
     /// For the wrapper around the app's own files in `main.rs`.
     pub fn plugin_file(&self, path: &str) -> Option<Vec<u8>> {
-        let served = self.ask(|_, r| plugins::serve(&r.db, path));
-        Some(served.ok()??.0)
+        self.ask(|_, r| plugins::serve(&r.db, path)).ok()?
     }
 }
 
@@ -442,7 +439,7 @@ pub fn pick_folder(app: Now, window: WebviewWindow) -> Option<String> {
 #[tauri::command(async)]
 pub fn inspect_folder(app: Now, path: PathBuf) -> R<Look> {
     app.is_chosen(&path)?;
-    folder::inspect(&path)
+    Ok(folder::inspect(&path))
 }
 
 #[tauri::command(async)]

@@ -430,7 +430,7 @@ fn only_a_folder_that_was_chosen_is_opened() {
     lock(&app.picked).push(one.root());
     assert!(ok(&one.root()) && !ok(&two.root()));
     // As `inspect_folder` writes it.
-    assert!(ok(Path::new(&folder::inspect(&one.root()).unwrap().path)));
+    assert!(ok(Path::new(&folder::inspect(&one.root()).path)));
     app.open(&one.root()).unwrap();
     app.stop();
     let later = App::new(one.data(), false);

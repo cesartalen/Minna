@@ -375,13 +375,8 @@ impl Watching {
                 let mut core = folder.core()?;
                 let plan = core.plan(&force, BATCH)?;
                 folder.tell(&mut core, By::Index)?;
-                let phase = if plan.more {
-                    Phase::Reading
-                } else {
-                    folder.status().phase
-                };
-                if folder.status().phase != phase || plan.more {
-                    self.report(count(&core, phase), false);
+                if plan.more {
+                    self.report(count(&core, Phase::Reading), false);
                 }
                 plan
             };

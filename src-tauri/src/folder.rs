@@ -72,7 +72,7 @@ fn synced(real: &Path, kept: [Option<OsString>; 3]) -> bool {
 }
 
 /// Changes nothing, and stops counting at 20,000 notes, or 200,000 files of any kind.
-pub fn inspect(path: &Path) -> R<Look> {
+pub fn inspect(path: &Path) -> Look {
     let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut look = Look {
         path: shown(&real),
@@ -93,7 +93,7 @@ pub fn inspect(path: &Path) -> R<Look> {
             seen += 1;
             if look.notes >= ENOUGH || seen > 10 * ENOUGH {
                 look.more = true;
-                return Ok(look);
+                return look;
             }
             let (Ok(kind), Ok(name)) = (entry.file_type(), entry.file_name().into_string()) else {
                 continue;
@@ -110,7 +110,7 @@ pub fn inspect(path: &Path) -> R<Look> {
             }
         }
     }
-    Ok(look)
+    look
 }
 
 /// "Minna" among the person's documents. One that is there is not touched.
@@ -213,7 +213,7 @@ mod tests {
         bench.junction("link", &bench.base.join("out"));
         let count = || fs::read_dir(bench.root()).unwrap().count();
         let before = count();
-        let look = inspect(&bench.root()).unwrap();
+        let look = inspect(&bench.root());
         assert_eq!(
             (look.notes, look.more, look.cloud, &*look.refused),
             (3, false, false, "")
@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn folders_that_are_refused() {
         let bench = Bench::new("refused");
-        let of = |p: &Path| inspect(p).unwrap().refused;
+        let of = |p: &Path| inspect(p).refused;
         assert_eq!(of(&bench.root().join("none")), "missing");
         bench.write("file.md", "x");
         assert_eq!(of(&bench.root().join("file.md")), "missing");
