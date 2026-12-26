@@ -1,8 +1,15 @@
 <script module lang="ts">
   /** The notes that are shown. One sheet may be made anew, or another go on with its note, while somebody writes. */
   const views = new Set<{ id(): NoteId | undefined; editing(): boolean; hold(yes: boolean): void; page(): HTMLElement | undefined }>();
-  /** Writes in the note where the keyboard is, and in no other: the letter may be the beginning of a word that belongs elsewhere. */
-  export function edit() {
+  /** Writes in the note where the keyboard is, and in no other: the letter may be the beginning of a word that belongs elsewhere.
+   *  Or in the one that is asked for, which is opened first. */
+  export async function edit(note?: unknown) {
+    if (typeof note === "string") {
+      run("open", note);
+      const there = () => [...views].findLast((v) => v.id() === notes.get(note)?.id && v.page()?.checkVisibility());
+      for (let i = 0; i < 30 && !there(); i++) await new Promise(requestAnimationFrame); // it is drawn, and may be fetched first
+      return there()?.hold(true);
+    }
     const sheet = document.activeElement?.closest("[data-leaf]");
     [...views].find((v) => sheet?.contains(v.page() ?? null) && v.page()!.checkVisibility())?.hold(true);
   }

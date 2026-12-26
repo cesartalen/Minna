@@ -18,7 +18,7 @@ export default [
   ["form", { ...view("note", "Note", Note), least: [270, 200], sizes: [["The title", 0, 0], ["In short", 190, 130], ["The whole note", 190, 280]] }],
   ["form", { ...view("write", "Write", Write), least: [280, 230] }],
   ["form", { ...view("night", "What changed", Night), least: [320, 260] }],
-  ["command", { id: "edit", title: "Write in the note that is open", key: "e", run: edit }],
+  ["command", { id: "edit", title: "Write in the note that is open", key: "e", run: (note) => void edit(note) }],
   [
     "command",
     {
