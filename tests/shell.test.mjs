@@ -159,7 +159,7 @@ test("a part from any word, renamed, moved and removed", async () => {
   await until(() => minna.notes.part("kites")?.title === "Wind");
 });
 
-test("pages: a copy, a new name in the bar, and removed", async () => {
+test("pages: a copy, a new name in the bar, removed, and another opened from the column", async () => {
   await start();
   await button("More for this page").click();
   await button("Make a copy of this page").click();
@@ -175,6 +175,8 @@ test("pages: a copy, a new name in the bar, and removed", async () => {
   await button("More for this page").click();
   await button("Remove this page").click();
   await until(() => minna.app.page === "today");
+  await button("Back to Lisbon").click();
+  await until(() => minna.app.page === "lisbon");
 });
 
 test("dragging in the column: order, and a page copied to a page", async () => {
@@ -744,6 +746,7 @@ test("the card of a look has the colours of the look, and names have room", asyn
     await button(name).click();
     await page.waitForTimeout(300);
     assert.equal(await paper(`.looks button:has-text("${name}")`), await paper(name === "Garden" ? ".tint" : "main"), name);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme === "dark"), name === "Evening" || name === "Night", `${name} is light or dark`);
   }
   assert.ok(await button("Evening").evaluate((e) => e.querySelector("i").getBoundingClientRect().left - e.querySelector("b").getBoundingClientRect().right >= 8));
   assert.ok(await page.getByRole("radio", { name: "Like the rest" }).evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return e.clientWidth - r.getBoundingClientRect().width >= 12; }));
