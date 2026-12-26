@@ -1,0 +1,149 @@
+# How to make a plugin for Minna
+
+A plugin can add to Minna or replace any part of it, up to the whole window. It is plain JavaScript and CSS that runs in the app's own page. There is nothing to build or install. This file belongs to the app and is replaced with new versions.
+
+## The files
+
+```
+.minna/plugins/tide-table/      small letters, digits and "-"; this is the plugin's id
+  plugin.json                   { "id": "tide-table", "name": "Tide table", "api": 1 }
+  main.js                       exports start(minna)
+  main.css                      optional, loaded by itself
+```
+
+Other files may lie beside them: js, css, json, svg, png, jpg, webp, woff2, at most 5 MB in all. Get their address with `minna.url("moon.svg")`, and other modules with `import "./tides.js"`.
+
+You cannot turn a plugin on. When the files are ready, ask the person to open Settings (Ctrl and comma) and press "Turn on". After you change the files, the old version keeps running until they press "Use the new one" there. If a plugin breaks the window, Minna started with `--safe` leaves all plugins off.
+
+## A whole plugin
+
+It adds a form, which is a way to show notes, and a command with a key.
+
+```js
+export function start(minna) {
+  minna.add("form", {
+    id: "titles",
+    title: "Titles",
+    least: [240, 160],                       // the smallest comfortable size
+    mount(el, props) {
+      const box = el.appendChild(document.createElement("div"));
+      box.className = "titles";
+      let now = props;                       // { sheet, w, h, opened }
+      const draw = () => {
+        const { part } = now.sheet;
+        const notes = part ? minna.notes.of(part) : minna.notes.all;
+        box.replaceChildren(...notes.map((note) => {
+          const row = document.createElement("button");
+          row.className = "row";
+          row.dataset.note = note.id;        // can be pulled, and is marked when it belongs to what is chosen
+          row.textContent = note.title;
+          row.onclick = () => minna.run("open", note.id);
+          return row;
+        }));
+      };
+      const stop = minna.watch(() => minna.notes.all, draw);   // draws now, and again when notes change
+      return {
+        update(props) { now = props; draw(); },                // another size or part
+        stop() { stop(); box.remove(); },
+      };
+    },
+  });
+  minna.add("command", { id: "titles", title: "All titles", key: "Ctrl Shift t", run: () => minna.go("form:titles") });
+}
+```
+
+```css
+.titles { height: 100%; overflow: auto; padding: 0 var(--p) 24px; }
+```
+
+`start` must not be async, and everything it adds must be added before it returns. What you add goes away by itself when the plugin is turned off. If you start something else, such as a timer or a listener on `window`, end it in a function that `start` returns, or give `minna.signal` to `addEventListener`.
+
+## What can be added
+
+`minna.add(kind, entry)`. A new id adds, and an id that exists replaces. A person can choose between them in Settings.
+
+- **form**: a way to show notes, in a sheet of any size on a page. `mount(el, { sheet, w, h, opened })`. `sheet.part` is the part to show, or nothing for all notes. Draw less when `w` and `h` are small, and scroll inside your own element. When `opened` is true, a person has just come here: take the focus then and at no other time. `update` is called often, so keep what somebody has written. Optional:
+  - `fits(notes)`: false if it has nothing to show for these.
+  - `least: [w, h]` and `sizes: [["Headline", 0, 0], ["Front page", 480, 458]]`: what it shows from which size, smallest first.
+  - `panel(sheet, w, h)`: true if your outermost element has `data-panel`, which gives the sheet a strong colour with white text.
+  - `waits()`: how much waits for the person, shown as a number. It must be quick.
+  - Every form also has a page of its own: `minna.go("form:titles", { any: "data" })`. The data is in `sheet.data`.
+- **command**: `{ id, title, key?, run(arg) }`. Keys are written `Ctrl Shift t`, `Alt ArrowLeft`, `/ or Ctrl f`.
+- **look**: colours and letters, chosen under "Make it yours". `{ id, title, vars, dark, values }`. `vars` sets CSS variables, and `dark` those that differ in the dark. `values` sets the person's choices: `mode` auto, light or dark; `hue` 0 to 360; `ink` true for no colour; `face` plain, book or narrow; `read` book or plain; `paint` true for a colour for each part; `size` 0 to 3; `dense` 0 to 2, where 2 is airy.
+- **piece**: a part of the window. Replace one of these: `shell` (the whole window), `column` (the left column), `bar` (the top), `find`, `settings`, `help`, `yours` (the panel for looks), `layouts`, `jot` (the field for a quick note), `editor`.
+- **layout**: how the sheets of a page lie. `mount(el, { page })`. There are `tidy` and `free`.
+
+Forms that exist: `list`, `newspaper`, `phrasebook`, `year`, `index`, `note` (one note, `sheet.note`), `write`, `night` (what changed), `quiz`.
+
+Commands that exist: `open` (a note's id), `back`, `close-note`, `edit`, `write` (a part's id, or a first line), `find`, `settings`, `help`, `column`, `yours`, `add`, `quiz` (a part's id). Run them with `minna.run("open", note.id)`.
+
+## Show something of Minna's inside your own
+
+```js
+const editor = minna.show("piece", "editor", el, { note: note.id });        // the real editor: reads, writes, saves
+const list = minna.show("form", "list", el, { sheet: { id: "mine", part: "italian" }, w: 400, h: 600 });
+list.update({ sheet: { id: "mine", part: "diary" }, w: 400, h: 600 });      // all props again
+list.stop();
+```
+
+It fills `el`, so give `el` a size. With `flow: true` the editor takes the height it needs. With `editing: false` it only reads. Always use this editor for a person's text. Never write your own field for a whole note.
+
+A plugin that replaces `shell` draws everything itself: a way to every part, to `find`, to `settings` and to new notes, a place where a note opens, and the page that `minna.go` asks for (`minna.state.page`, such as `form:write` or `form:quiz`). Add an `open` command of your own if notes should open in your window. Dialogs and messages are shown by Minna whatever the shell is. Leave room for a narrow window: it can be 360 wide.
+
+## What `minna` has
+
+Everything here is plain data. Read it, and never edit it.
+
+- `minna.notes.all`, newest first. A note has `id`, `title`, `folder`, `date` ("2026-12-22"), `kind` ("note", "day" or "news"), `gist`, `question`, `start` (how it begins), `words` (how many), `near` (ids it leads to), `picture` ({ link, text } or null), `source`, `because`, `span` ({ from, to }), and `meta` with all the front matter.
+- `minna.notes.parts`: `{ id, title, folders, form, lang }`. `notes.of(partId)`, `notes.partOf(note)`, `notes.get(id)`, `notes.links(id)`.
+- `minna.notes.text(id)`: the whole text of the file. It is undefined while it is fetched, so ask inside `watch`.
+- `await minna.notes.search("boiler")`: `{ hits: [{ note, title, text }] }`.
+- `minna.questions.all`: `{ id, note, front, back, when }`. `minna.questions.known[id]` is 0 to 1.
+- `minna.state`: `page` (the open page's id), `pick` (what is chosen), `arrangement`, `remembered`.
+- `minna.watch(read, run)`: runs at once, and again when any of the above that was read in `read` changes. It gives a function that stops it. Your own variables are not followed.
+- `minna.choose({ label: "Lisbon", notes: [ids] })` marks these notes everywhere. `null` ends it.
+- `minna.go(page)`, `minna.run(command, arg)`, `minna.say("Kept.")`.
+- `await minna.core.pictures([{ note: note.id, link: note.picture.link }])`: addresses for `<img src>`.
+
+Changing notes:
+
+- `await minna.core.create("Diary", "# A walk\n\nIt snowed.")` makes a note in a folder and answers `{ ok, id }`. Its date is today. For another day, begin the text with `---\ndate: 2026-10-14\n---\n`.
+- `await minna.notes.save(id, wholeText)`. If the answer has `ok: false`, somebody else was first: read again and do it over.
+- Change notes only when the person asked for it by pressing something. They can undo it with Ctrl Z.
+
+Keeping things:
+
+| For | Use | Read it |
+|---|---|---|
+| what the person decided, with undo | `minna.change("Six glasses", (draft) => { draft.plugins["my-id"] = { goal: 6 }; })` | `minna.state.arrangement.plugins["my-id"] ?? { goal: 8 }` |
+| where they were | `minna.remember("my-id/open", value)` | `minna.state.remembered["my-id/open"]` |
+| what happened, never changed | `await minna.log.append(data)` | `await minna.log.read()` |
+
+`minna.core` has everything the app itself can do. All types are in the app's source, `src/types.ts` and `src/core.ts`.
+
+## How it should look
+
+Use these and the plugin follows every look, light and dark, by itself:
+
+- **Colours:** `--bg` paper, `--ink` text, `--sub` quieter text, `--line` thin lines, `--hover`, `--blue` the accent, `--soft` a light accent behind things, `--pen` a marking pen, `--del` for removing.
+- **Letters:** `--face` in sheets, `--read` in notes. `--p` is the room at the sides.
+- **Classes:** `.btn`, `.btn.alt`, `.link`, `.tool` (a small button), `.row` (a line in a list: a `<b>`, a `<time>` and a `<span>` below).
+
+Begin your own class names with the plugin's id. Your CSS wins over Minna's, so a rule for `button` or `h1` alone would change the whole app: do that only if you mean to.
+
+## What does not work
+
+- `style="..."` in HTML and `<style>` elements are blocked. Put it in `main.css`, or set `element.style.color = ...` from code.
+- `eval`, scripts and fonts from the web, `fetch` and pictures from the web are blocked. Put what you need in the folder. Write data as a `.js` module, not as JSON to fetch.
+- Do not use `innerHTML` with text from notes. Use `textContent`.
+- Do not use `alert`, `confirm` or `prompt`. Use `minna.say`.
+
+## Before you say it is done
+
+- `node --check main.js`, if there is Node.
+- It works with no notes, with one, and with 5,000: draw at most a few hundred elements at once.
+- Everything can be reached with the keyboard, and buttons with only a picture have an `aria-label`.
+- It works in a small sheet, in the dark, and with the largest text.
+- Tell the person in one or two sentences what it does, and how to turn it on.
+
+Four whole plugins to learn from: https://github.com/cesartalen/Minna/tree/main/examples

@@ -295,7 +295,7 @@ function gather(about: string) {
 // ------------------------------------------------------------------ plugins
 
 // Those of the app, then the examples that the tests use.
-const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number; css?: boolean }>(["./plugins/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
+const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number; css?: boolean }>(["./plugins/*/plugin.json", "../examples/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
 const plugins = (): PluginInfo[] =>
   files.map(([path, p]) => {
     const bundled = path.startsWith("./");

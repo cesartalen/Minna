@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig, type Connect, type Plugin } from "vite";
@@ -8,13 +9,13 @@ const layer: Plugin = {
   transform: (code, id) => (/\.css$/.test(id) ? { code: `@layer minna {${code}}`, map: null } : undefined),
 };
 
-/** In the real app the core serves plugins. In a browser the examples in `tests/plugins` stand in for them. */
+/** In the real app the core serves plugins. In a browser those in `examples` and `tests/plugins` stand in for them. */
 const serve: Connect.NextHandleFunction = async (req, res, next) => {
-  const [, id, file] = /^\/plugins\/([a-z0-9-]+)\/\d+\/(main\.(?:js|css))$/.exec(req.url ?? "") ?? [];
+  const [, id, file, kind = ""] = /^\/plugins\/([a-z0-9-]+)\/\d+\/([\w-]+\.(js|css|svg))$/.exec(req.url ?? "") ?? [];
   if (!id || !file) return next();
   try {
-    const code = await readFile(`tests/plugins/${id}/${file}`);
-    res.setHeader("content-type", file.endsWith("js") ? "text/javascript" : "text/css").end(code);
+    const code = await readFile(`${existsSync(`examples/${id}`) ? "examples" : "tests/plugins"}/${id}/${file}`);
+    res.setHeader("content-type", { js: "text/javascript", css: "text/css", svg: "image/svg+xml" }[kind]!).end(code);
   } catch {
     next();
   }
