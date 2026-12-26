@@ -8,7 +8,15 @@ import { choose, fresh, launch, put, sample, sleep } from "./window.mjs";
 const data = fresh("day");
 const notes = join(data, "My notes");
 const file = (name) => join(notes, name);
-const has = (name, text) => existsSync(file(name)) && readFileSync(file(name), "utf8").includes(text);
+/** While a note is saved its name is free for a moment, between two moves. */
+const has = (name, text) => {
+  try {
+    return readFileSync(file(name), "utf8").includes(text);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+    return false;
+  }
+};
 /** Until it is so, or a failure that says what was waited for. */
 async function until(is) {
   for (let i = 0; i < 300; i++) {
