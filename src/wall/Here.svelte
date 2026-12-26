@@ -5,6 +5,7 @@
   import { leaves, without } from "../page/tree.ts";
   import { app, changePage, openPage, remember, uid } from "../state.svelte.ts";
   import type { Sheet } from "../types.ts";
+import { ctrlEnter } from "../ui.ts";
   import { drafts, recovered, type Writing } from "../write/writing.svelte.ts";
   import { here, isNew, take, WRITING } from "./here.ts";
 
@@ -51,11 +52,7 @@
   const write = (el: HTMLElement) => {
     if (isNew(id)) void tick().then(() => el.querySelector<HTMLElement>("[contenteditable]")?.focus({ preventScroll: true }));
   };
-  function onkeydown(e: KeyboardEvent) {
-    if (e.defaultPrevented || e.isComposing || e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
-    e.preventDefault();
-    void done();
-  }
+  const onkeydown = ctrlEnter(() => done());
   function onfocusout(e: FocusEvent) {
     const sheet = (e.currentTarget as Element).closest("[data-leaf]");
     if (document.hasFocus() && !(e.relatedTarget && sheet?.contains(e.relatedTarget as Node))) void done(false);

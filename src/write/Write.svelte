@@ -4,7 +4,7 @@
   import { notes } from "../notes.svelte.ts";
   import { run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
-  import { date, today } from "../ui.ts";
+  import { ctrlEnter, date, today } from "../ui.ts";
   import { app, changePage, go } from "../state.svelte.ts";
   import type { Node, Sheet } from "../types.ts";
   import { drafts, kept } from "./writing.svelte.ts";
@@ -42,11 +42,7 @@
       n.t === "leaf" ? n.tabs.forEach((s) => s.id === sheet.id && Object.assign(s, { form: "note", note: made.id })) : n.kids.forEach(become);
     changePage("Writing here", (page) => page.root && become(page.root));
   }
-  function onkeydown(e: KeyboardEvent) {
-    if (e.defaultPrevented || e.isComposing || e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
-    e.preventDefault();
-    void done();
-  }
+  const onkeydown = ctrlEnter(() => done());
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->

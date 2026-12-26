@@ -5,7 +5,7 @@
   import type { Leaf, Page } from "../types.ts";
   import Forms from "./Forms.svelte";
   import Map from "./Map.svelte";
-  import { icons } from "../ui.ts";
+  import type { icons } from "../ui.ts";
   import { change, close as takeAway, fill, flash, narrow, stage, step, stepped } from "./open.svelte.ts";
   import { hueOf, hues, least, nameOf } from "./sheets.ts";
   import * as tree from "./tree.ts";
@@ -63,8 +63,8 @@
   });
 </script>
 
-{#snippet line(icon: string, text: string, onclick: () => void, more = "")}
-  <button class="mi" {onclick}><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d={icon} /></svg><span>{text}</span>{#if more}<small>{more}</small>{/if}</button>
+{#snippet line(icon: keyof typeof icons, text: string, onclick: () => void, more = "")}
+  <button class="mi" {onclick}><Icon of={icon} /><span>{text}</span>{#if more}<small>{more}</small>{/if}</button>
 {/snippet}
 
 {#if choosing === "page"}
@@ -72,7 +72,7 @@
   {#each app.arrangement.pages.filter((p) => p.id !== page.id && !p.id.includes(":")) as p (p.id)}
     <button class="mi" onclick={move(p)}><Map root={p.root} /><span>{p.name}</span></button>
   {/each}
-  {@render line(icons.plus, "A new page", move())}
+  {@render line("plus", "A new page", move())}
 {:else if choosing === "form"}
   <Forms {sheet} {close} />
 {:else if choosing === "with"}
@@ -104,17 +104,17 @@
     </div>
   {/if}
   <hr />
-  {#if sheet.part}{@render line(icons.tidy, "Show in another form", forms ? then(forms) : () => (choosing = "form"))}{/if}
+  {#if sheet.part}{@render line("tidy", "Show in another form", forms ? then(forms) : () => (choosing = "form"))}{/if}
   {#if narrow.current}
-    {#if at > 0}{@render line(icons.left, "Move earlier", turn(-1))}{/if}
-    {#if at < all.length - 1}{@render line(icons.right, "Move later", turn(1))}{/if}
+    {#if at > 0}{@render line("left", "Move earlier", turn(-1))}{/if}
+    {#if at < all.length - 1}{@render line("right", "Move later", turn(1))}{/if}
   {:else if all.length > 1 || page.layout !== "tidy"}
-    {@render line(icons.fill, "Fill the page", then(() => fill(l.id)), "F")}
+    {@render line("fill", "Fill the page", then(() => fill(l.id)), "F")}
   {/if}
-  {#if all.length > 1}{@render line("M2.5 5h11v8h-11zM2.5 5V3h5v2", "Share a place with…", () => (choosing = "with"))}{/if}
-  {#if l.tabs.length > 1}{@render line(icons.same, "Give it its own place", apart)}{/if}
-  {@render line(icons.beside, "Make a copy beside", copy)}
-  {@render line("M3 8h8M8 4.5 11.5 8 8 11.5M14 3v10", "Move to a page…", () => (choosing = "page"))}
+  {#if all.length > 1}{@render line("share", "Share a place with…", () => (choosing = "with"))}{/if}
+  {#if l.tabs.length > 1}{@render line("same", "Give it its own place", apart)}{/if}
+  {@render line("beside", "Make a copy beside", copy)}
+  {@render line("leave", "Move to a page…", () => (choosing = "page"))}
   <hr />
   <button class="mi del" onclick={then(() => takeAway(l))}><Icon of="close" /><span>Take away {nameOf(sheet)}</span><small>Del</small></button>
 {/if}

@@ -17,6 +17,8 @@ export const icons = {
   find: "M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0M10.5 10.5l3 3",
   lines: "M2.5 4h11M2.5 8h11M2.5 12h11",
   copy: "M2.5 5.5h8v8h-8zM5.5 5.5v-3h8v8h-3",
+  share: "M2.5 5h11v8h-11zM2.5 5V3h5v2",
+  leave: "M3 8h8M8 4.5 11.5 8 8 11.5M14 3v10",
   same: "M2.5 3.5h11v9h-11zM8 3.5v9",
   tidy: "M2.5 3h11v10h-11zM8 3v10M8 8h5.5",
   free: "M2.5 3h6v5h-6zM7 10h6.5v3H7z",
@@ -61,6 +63,13 @@ export function marked(text: string, marks: Range[]) {
   if (at < text.length) runs.push({ text: text.slice(at), on: false });
   return runs;
 }
+
+/** Ctrl Enter where one writes: done. */
+export const ctrlEnter = (done: () => unknown) => (e: KeyboardEvent) => {
+  if (e.defaultPrevented || e.isComposing || e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault();
+  done();
+};
 
 /** Any CSS colour as "#rrggbb", which is what the title bar takes. */
 export function hex(colour: string) {
