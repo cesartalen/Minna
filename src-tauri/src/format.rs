@@ -1405,13 +1405,8 @@ pub fn take_back(before: &str, after: &str, now: &str) -> Option<String> {
         _ if a.front == b.front => n.front,
         _ => return None,
     };
-    let texts = |p: &Parted| -> Vec<String> { p.all.iter().map(|p| p.text.into()).collect() };
-    let [old, base, new] = [&b, &a, &n].map(texts);
-    let gaps = |to: &[String]| {
-        let [from, to] = [&base[..], to].map(|t| t.iter().map(String::as_str).collect::<Vec<_>>());
-        gaps(&from, &to)
-    };
-    let (back, since) = (gaps(&old), gaps(&new));
+    let [old, base, new] = [&b, &a, &n].map(|p| p.all.iter().map(|p| p.text).collect::<Vec<_>>());
+    let (back, since) = (gaps(&base, &old), gaps(&base, &new));
     let mut all = n.all;
     // Last first, so that earlier places hold.
     for Gap { was, now } in back.iter().rev() {
