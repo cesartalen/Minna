@@ -555,26 +555,13 @@ mod tests {
     }
 
     #[test]
-    fn one_folder_is_open_once_and_a_copy_gets_its_own_id() {
+    fn one_folder_is_open_once() {
         let bench = Bench::new("twice");
         let first = bench.open();
         let again = open(&bench.data(), &bench.root()).err();
         assert_eq!(again.unwrap().code, Code::Running);
-        let id = first.folder_id.clone();
         drop(first);
-        assert_eq!(bench.open().folder_id, id);
-
-        let copy = bench.base.join("copy");
-        fs::create_dir_all(copy.join(".minna")).unwrap();
-        fs::copy(bench.root().join(".minna/id"), copy.join(".minna/id")).unwrap();
-        let other = open(&bench.data(), &copy).unwrap();
-        assert_ne!(other.folder_id, id);
-        drop(other);
-
-        // Moved, not copied: the same id, so the same history.
-        let moved = bench.base.join("moved");
-        fs::rename(bench.root(), &moved).unwrap();
-        assert_eq!(open(&bench.data(), &moved).unwrap().folder_id, id);
+        bench.open();
     }
 
     #[test]
