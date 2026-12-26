@@ -82,3 +82,41 @@ test("calendar: a month is turned, and an empty day becomes a day in the diary",
   await page.keyboard.press("Escape");
   await until(() => minna.notes.all.some((n) => n.date === "2026-10-06" && n.kind === "day" && n.start.includes("It rained.") && !/06It/.test(n.title)));
 });
+
+test("reading room: another window, where one reads, writes and finds the way to Settings", async () => {
+  await allow("reading-room");
+  await page.locator(".reading-room-book[data-book='house']").click();
+  await page.locator(".reading-room-line", { hasText: "Boiler service" }).click();
+  await page.locator(".reading-room-text .ed p").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Read by lamp light.");
+  await until(() => minna.notes.text("The house/Boiler service")?.includes("Read by lamp light."));
+  await page.getByRole("button", { name: "Make it yours" }).click();
+  await page.getByRole("button", { name: "Close" }).click();
+  await until(() => minna.app.page.startsWith("note:"));
+  await page.evaluate(() => minna.go("form:quiz"));
+  await page.locator(".reading-room-loose [data-panel], .reading-room-loose .panel").first().waitFor();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Turn off Reading room" }).click();
+  await page.locator(".shell").waitFor();
+  assert.equal(await page.locator(".reading-room-room").count(), 0);
+});
+
+test("word count: it follows what is written, and the goal can be undone", async () => {
+  await allow("word-count");
+  await page.evaluate(() => minna.run("edit", "The house/Boiler service"));
+  const line = page.locator(".word-count-line").last();
+  const count = async () => parseInt((await line.textContent()).replace(",", ""));
+  await until(() => document.activeElement?.closest(".ed[contenteditable=true]"));
+  const before = await count();
+  assert.ok(before > 5);
+  await page.keyboard.type("Three words more. ");
+  await until((n) => parseInt([...document.querySelectorAll(".word-count-line")].at(-1).textContent) > n, before);
+  await page.keyboard.press("Escape");
+  await go("form:word-count");
+  await page.locator(".word-count-goal").fill("400");
+  await page.keyboard.press("Tab");
+  await until(() => minna.app.arrangement.plugins["word-count"]?.goal === 400);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await until(() => document.querySelector(".word-count-goal").value === "250");
+});

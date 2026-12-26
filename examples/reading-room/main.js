@@ -169,7 +169,7 @@ export function start(minna) {
   function leaf(el, page) {
     const paper = el.appendChild(make("section", "loose"));
     if (page.startsWith("piece:")) paper.classList.add("reading-room-slip");
-    const props = (opened) => ({ sheet: { id: page, data: state.remembered.given }, w: paper.clientWidth, h: paper.clientHeight, opened });
+    const props = (opened) => ({ sheet: { id: page, data: state.remembered.given }, w: paper.clientWidth, h: paper.clientHeight, opened, onclose: () => minna.go(null) });
     const [kind, id] = page.split(":");
     const form = minna.show(kind, id, paper, props(true));
     const size = new ResizeObserver(() => form.update(props(false)));
@@ -216,7 +216,10 @@ export function start(minna) {
     if (to) minna.go("note:" + to.id);
   };
   minna.add("command", { id: "open", title: "Open a note", run: (id) => minna.go("note:" + id) });
-  minna.add("command", { id: "edit", title: "Write in the open note", key: "e", run: () => document.querySelector(".reading-room-text [contenteditable]")?.focus() });
+  minna.add("command", { id: "edit", title: "Write in the open note", key: "e", run(id) {
+    if (id) minna.go("note:" + id);
+    requestAnimationFrame(() => document.querySelector(".reading-room-text [contenteditable]")?.focus());
+  } });
   minna.add("command", { id: "yours", title: "Make it yours", run: () => minna.go("piece:yours") });
   // From a note to its contents, from a book to the shelf, and from a leaf to wherever one was.
   minna.add("command", { id: "back", title: "Back", key: "Escape", run() {
