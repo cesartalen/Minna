@@ -35,6 +35,7 @@ test("the plugin in the guide works as it is written there", async () => {
   await allow("hello");
   await page.keyboard.press("Control+Shift+t");
   const rows = page.locator(".titles .row");
+  await rows.first().waitFor();
   assert.equal(await rows.count(), await page.evaluate(() => minna.notes.all.length));
   await rows.filter({ hasText: "Boiler service" }).click();
   await until(() => document.querySelector(".ed")?.textContent.includes("E4"));

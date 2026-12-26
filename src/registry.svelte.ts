@@ -34,6 +34,8 @@ export const extra = (kind: Kind) => Object.entries(stacks).flatMap(([key, stack
 export const titleOf = (key: string): string | undefined => stacks[key]?.find((x) => x.entry.title)?.entry.title;
 
 export const ownerOf = (entry: unknown) => Object.values(stacks).flat().find((x) => x.entry === entry)?.by;
+/** Has it nothing under it, that would be shown if it were taken out? */
+export const last = (entry: unknown) => Object.values(stacks).some((stack) => stack.length === 1 && stack[0]!.entry === entry);
 /** Takes out an entry that failed, so the one under it is shown instead. Tells whose it was. */
 export function drop(entry: unknown) {
   const by = ownerOf(entry);

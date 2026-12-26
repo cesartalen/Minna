@@ -22,6 +22,10 @@ export function start(minna) {
       press("page", () => { minna.go("faulty"); });
       press("note", () => { minna.run("open", { id: "x" }); });
       press("other", () => { minna.show("form", "hello", el, null); });
+      press("editor", () => {
+        minna.add("piece", { id: "editor", mount() { throw new Error("no editor"); } });
+      });
+      press("later", () => { const { arrangement } = minna.state; setTimeout(() => { arrangement.plugins.later = 1; }, 50); });
       press("props", () => { minna.show("form", "list", el, {}); });
       press("fine", () => { minna.run("find"); });
       press("fall", () => { minna.show("form", "falls", el, {}); minna.go("form:falls"); });

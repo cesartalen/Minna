@@ -271,12 +271,31 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   text = await report("Cannot destructure");
   assert.match(text, /Faulty \(faulty\): runs\.\n[^]*Cannot destructure.*\n    at .*hello\/main\.js:4/, "whoever gave it the props");
   assert.match(text, /Hello \(hello\): runs\.(\n\n|\n?$)/);
+  // Edited when nobody can know by whom: the one that reads next is not blamed.
+  await press("later");
+  await page.waitForTimeout(150);
+  await page.evaluate(() => minna.run("hello"));
+  await page.waitForTimeout(400);
+  assert.doesNotMatch(await page.evaluate(() => window.report), /edited in place/);
+  // A broken editor goes, also when it is another plugin that shows it, and that one is not blamed.
+  await allow("reading-room", "faulty");
+  await page.evaluate(() => { minna.app.arrangement; minna.go("form:faulty"); });
+  await page.evaluate(() => { minna.stop("reading-room"); });
+  await press("editor");
+  await allow("reading-room");
+  await page.evaluate(() => minna.go("note:" + minna.notes.all[0].id));
+  await page.locator(".reading-room .ed, .reading-room-book, .ed").first().waitFor();
+  text = await report("no editor");
+  assert.match(text, /Faulty \(faulty\): runs, but without the piece "editor"/);
+  assert.match(text, /Reading room \(reading-room\): runs\.\n\n/);
+  await page.evaluate(() => minna.stop("reading-room"));
+  await page.evaluate(() => minna.go("form:faulty"));
   await press("props");
   await report("Error: Cannot read");
   assert.equal(await page.evaluate(() => !!minna.get("form", "list")), true, "Minna's own form stays");
   await press("fall");
   text = await report("it fell");
-  assert.match(text, /Faulty \(faulty\): runs, but without the form "falls", taken away because of an error/);
+  assert.match(text, /Faulty \(faulty\): runs, but without .*the form "falls", taken away because of an error/);
   await page.waitForTimeout(300);
   assert.doesNotMatch(await page.evaluate(() => window.report), /there is no form "falls"/);
   await page.evaluate(() => minna.go("today"));

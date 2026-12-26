@@ -113,26 +113,27 @@ export function failed(id: string | undefined, e: unknown) {
   say(`${name} has a problem: ${message || code}`);
 }
 
-/** A view threw when it was shown. It is taken out, unless a plugin (`by`) showed one that is not its own: then its props were wrong. */
+/** A view threw when it was shown. It is taken out, so that the one under it is shown. If there is none, and
+ *  another plugin (`by`) showed it, its props were wrong. */
 export function fell(kind: Kind, view: { id: string }, e: unknown, by?: string) {
-  if (by && registry.ownerOf(view) !== by) return failed(by, e);
+  if (by && registry.ownerOf(view) !== by && registry.last(view)) return failed(by, e);
   const owner = registry.drop(view);
   if (owner) away.set(owner, (away.get(owner) ?? new Set()).add(`${kind} "${view.id}"`));
   failed(owner, e);
 }
 
-/** An edit in place of the arrangement is neither shown nor kept. Seen by its text, since freezing it would stop Minna too. */
-let seen: { what?: unknown; text?: string } = {};
+/** An edit in place of the arrangement is neither shown nor kept. Seen by its text, since freezing it would stop Minna too.
+ *  Only within one task, and when only one plugin has read it there: nobody is named when it is not certain who it was. */
 const readers = new Set<string>();
 function compare(id: string) {
-  if (seen.what !== app.arrangement) seen = { what: app.arrangement, text: JSON.stringify(app.arrangement) };
-  if (!readers.size) queueMicrotask(() => {
-    if (seen.what === app.arrangement && seen.text !== JSON.stringify(app.arrangement)) {
-      seen = {};
-      for (const id of readers) note(id, "Did nothing: minna.state.arrangement was edited in place. Use minna.change");
-    }
-    readers.clear();
-  });
+  if (!readers.size) {
+    const what = app.arrangement;
+    const text = JSON.stringify(what);
+    queueMicrotask(() => {
+      if (readers.size === 1 && text !== JSON.stringify(what)) note([...readers][0]!, "Did nothing: minna.state.arrangement was edited in place. Use minna.change");
+      readers.clear();
+    });
+  }
   readers.add(id);
 }
 
@@ -237,7 +238,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     add(kind, entry) {
       if (!KINDS.includes(kind)) nothing(`add("${kind}"): there is no such kind, only ${KINDS.join(", ")}`);
       const end = own(registry.add(kind, entry, id));
-      away.get(id)?.delete(`${kind} "${entry.id}"`);
+      if (away.get(id)?.delete(`${kind} "${entry.id}"`)) tell();
       if (kind === "command") checkKey(id, entry as Entries["command"]);
       return end;
     },
