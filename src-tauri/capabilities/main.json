@@ -39,6 +39,7 @@
     "allow-log-read",
     "allow-plugins",
     "allow-plugin-allow",
-    "allow-plugin-deny"
+    "allow-plugin-deny",
+    "allow-plugin-report"
   ]
 }

@@ -480,4 +480,5 @@ export const demo: Core = {
   plugins: async () => plugins(),
   pluginAllow: async (id) => allow(id, Date.now()),
   pluginDeny: async (id) => allow(id, -1),
+  pluginReport: async (text) => void Object.assign(window, { report: text }),
 };

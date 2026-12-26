@@ -37,6 +37,7 @@ const COMMANDS: &[&str] = &[
     "plugins",
     "plugin_allow",
     "plugin_deny",
+    "plugin_report",
 ];
 
 fn main() {

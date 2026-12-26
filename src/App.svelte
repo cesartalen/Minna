@@ -3,7 +3,7 @@
   import { core } from "./core.ts";
   import Icon from "./Icon.svelte";
   import { notes } from "./notes.svelte.ts";
-  import { failed } from "./plugins.svelte.ts";
+  import { uncaught } from "./plugins.svelte.ts";
   import { get, list } from "./registry.svelte.ts";
   import Slot from "./Slot.svelte";
   import { app, trouble, zoom } from "./state.svelte.ts";
@@ -58,15 +58,9 @@
     e.preventDefault();
     command.run();
   }
-
-  /** A plugin's own address is in the error, so it can be named. */
-  function onerror(error: unknown) {
-    const id = /\/plugins\/([a-z0-9-]+)\//.exec((error as Error)?.stack ?? "")?.[1];
-    if (id) failed(id, error);
-  }
 </script>
 
-<svelte:window {onkeydown} {onkeydowncapture} onerror={(e) => onerror((e as unknown as ErrorEvent).error)} onunhandledrejection={(e) => onerror(e.reason)} />
+<svelte:window {onkeydown} {onkeydowncapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error)} onunhandledrejection={(e) => uncaught(e.reason)} />
 
 <Slot kind="piece" id="shell" />
 

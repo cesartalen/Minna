@@ -266,6 +266,7 @@ fn main() {
             commands::plugins,
             commands::plugin_allow,
             commands::plugin_deny,
+            commands::plugin_report,
         ])
         .setup(move |tauri| {
             let window = WebviewWindowBuilder::new(tauri, "main", WebviewUrl::default())

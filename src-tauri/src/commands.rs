@@ -656,6 +656,11 @@ pub fn plugin_deny(app: Now, id: String) -> R<PluginInfo> {
     app.change(deny).map(|x| x.0)
 }
 
+#[tauri::command(async)]
+pub fn plugin_report(app: Now, text: String) -> R<()> {
+    app.ask(|f, _| plugins::report(&f.root, &text))
+}
+
 #[cfg(test)]
 #[path = "commands_test.rs"]
 pub mod tests;

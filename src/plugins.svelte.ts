@@ -1,10 +1,10 @@
 import { flushSync } from "svelte";
-import { core, type PluginInfo } from "./core.ts";
+import { core, type CoreError, type PluginInfo } from "./core.ts";
 import { changes, notes, questions } from "./notes.svelte.ts";
 import * as registry from "./registry.svelte.ts";
 import Slot from "./Slot.svelte";
 import { app, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
-import type { LogEntry, Minna, Plugin } from "./types.ts";
+import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
 
 // Those that ship with the app are part of its code.
 const bundled = import.meta.glob<Plugin>("./plugins/*/main.ts", { eager: true });
@@ -22,14 +22,75 @@ class Plugins {
 export const plugins = new Plugins();
 const stops = new Map<string, () => void>();
 
+// ------------------------------------------------------------------ what whoever makes a plugin can read, in `.minna/errors.txt`
+
+/** By the plugin's id, since it was last turned on. Each thing once, and at most ten, so nothing that repeats can fill the file. */
+const wrong = new Map<string, Map<string, string>>();
+let telling: ReturnType<typeof setTimeout> | undefined;
+let told = "";
+/** Not begun in a safe start: what broke the last one is still in the file. */
+let begun = false;
+
+const now = () => new Date().toLocaleTimeString("sv");
+function note(id: string, what: string) {
+  const mine = wrong.get(id) ?? new Map<string, string>();
+  if (mine.size < 10 && !mine.has(what)) wrong.set(id, mine.set(what, now()));
+  tell();
+}
+/** The error, and the lines of its stack that are the plugin's own: "at draw (main.js:60:29)". */
+function shown(e: unknown) {
+  const { name = "Error", code, message, stack = "" } = (e ?? {}) as Partial<Error & { code: string }>;
+  const at = stack.split("\n").filter((line) => /^\s+at .*\/plugins\//.test(line)).slice(0, 6);
+  return [`${code ?? name}: ${message ?? e}`.slice(0, 500), ...at.map((line) => line.replace(/\w+:\/\/[^ )]*?\/plugins\/[^/]+\/\d+\//, ""))].join("\n");
+}
+function state(p: PluginInfo) {
+  if (p.state === "broken") return `cannot be used: ${p.error}`;
+  if (!allowed(p)) return p.state === "off" ? "is turned off" : "waits for the person to turn it on";
+  const runs = plugins.running.includes(p.id) ? "runs" : "did not start";
+  return p.state === "changed" ? `${runs}, but as it was before the files were last changed. The person has not pressed "Use the new one"` : runs;
+}
+/** Soon, and once for all that happens together. */
+function tell() {
+  if (begun) telling ??= setTimeout(() => {
+    telling = undefined;
+    const text = plugins.list.filter((p) => !p.bundled).map((p) =>
+      [`${p.name} (${p.id}): ${state(p)}.`, ...[...(wrong.get(p.id) ?? [])].map(([what, at]) => `${at} ${what}`)].join("\n")).join("\n\n");
+    if (text !== told) core.pluginReport((told = text) && `Written by Minna ${new Date().toLocaleDateString("sv")} ${now()}\n\n${text}\n`).catch(console.error);
+  }, 200);
+}
+function begin() {
+  if (begun) return;
+  begun = true;
+  addEventListener("securitypolicyviolation", blocked);
+  registry.watch(() => [plugins.list, plugins.running], tell);
+}
+
+/** Whose promise it was, for errors from the core, which have no stack. */
+const owners = new WeakMap<object, string>();
+/** Otherwise a plugin's own address is in the error. */
+const whose = (e: unknown) => owners.get(e as object) ?? /\/plugins\/([a-z0-9-]+)\//.exec((e as Error)?.stack ?? "")?.[1];
+
+/** What nobody caught. */
+export function uncaught(e: unknown) {
+  const id = whose(e);
+  if (id) failed(id, e);
+}
+/** The page's rules stopped something, such as `style="..."` in HTML. Nothing is thrown then. */
+function blocked({ sourceFile, effectiveDirective, blockedURI, lineNumber }: SecurityPolicyViolationEvent) {
+  const [, id, file] = /\/plugins\/([a-z0-9-]+)\/\d+\/(.*)/.exec(sourceFile) ?? [];
+  if (id) note(id, `Blocked by ${effectiveDirective}: ${blockedURI}\n    at ${file}:${lineNumber}`);
+}
+
 /** Tells about an error, and whose it is if that is known. */
 export function failed(id: string | undefined, e: unknown) {
+  id ??= whose(e);
+  if (id) note(id, shown(e));
   const name = plugins.list.find((p) => p.id === id)?.name;
   if (!id || !name) return trouble(e);
   console.error(e);
-  const message = e instanceof Error ? e.message : String(e);
-  plugins.errors = { ...plugins.errors, [id]: message };
-  say(`${name} has a problem: ${message}`);
+  const { message = String(e), code } = (e ?? {}) as Partial<CoreError>;
+  plugins.errors = { ...plugins.errors, [id]: message || code! };
+  say(`${name} has a problem: ${message || code}`);
 }
 
 const css = (href: string) =>
@@ -69,20 +130,35 @@ async function start(some: PluginInfo[]) {
 /** What only reads. */
 const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read"]);
 /** The one place that decides what a plugin can still do when it has stopped: read. All other functions fail, also those that are added later. */
-function guarded<T extends object>(what: T, signal: AbortSignal, deep = true): T {
+function guarded<T extends object>(what: T, id: string, signal: AbortSignal, deep = true): T {
   return new Proxy(what, {
     get(from, key) {
       const value: unknown = Reflect.get(from, key);
-      if (deep && value && typeof value === "object" && value !== app && value !== signal) return guarded(value, signal, false);
+      if (deep && value && typeof value === "object" && value !== app && value !== signal) return guarded(value, id, signal, false);
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => {
-        if (!signal.aborted || READS.has(key)) return value.apply(from, args);
+        if (!signal.aborted || READS.has(key)) {
+          const answer: unknown = value.apply(from, args);
+          if (answer instanceof Promise) answer.catch((e) => e && typeof e === "object" && owners.set(e, id));
+          return answer;
+        }
         const failed = Promise.reject(signal.reason);
         failed.catch(() => {}); // nobody needs to wait for it
         return failed;
       };
     },
   });
+}
+
+const KINDS: Kind[] = ["form", "command", "look", "piece", "layout"];
+/** As App.svelte puts together what is pressed. */
+const KEY = /^(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
+function checkKey(id: string, { id: command, key }: Entries["command"]) {
+  for (const one of key?.toLowerCase().split(" or ") ?? []) {
+    const first = registry.list("command").find((c) => c.id !== command && c.key?.toLowerCase().split(" or ").includes(one));
+    if (first) note(id, `The key "${one}" belongs to the command "${first.id}" already`);
+    else if (!KEY.test(one)) note(id, `The key "${one}" is never pressed. Write it like "Ctrl Shift t", "Alt ArrowLeft" or "/"`);
+  }
 }
 
 function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
@@ -96,27 +172,39 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     ends.add(once);
     return once;
   };
+  /** Names that do not exist do nothing, without a word. So it is written down. */
+  const needs = (kind: Kind, name: string, how: string) => registry.get(kind, name) || note(id, `${how}: there is no ${kind} "${name}"`);
   let bye: (() => void) | void;
   const minna = guarded<Minna>({
     api: 1,
     id,
     signal: abort.signal,
     url: (file) => url + file,
-    add: (kind, entry) => own(registry.add(kind, entry, id)),
+    add(kind, entry) {
+      if (!KINDS.includes(kind)) note(id, `add("${kind}"): there is no such kind, only ${KINDS.join(", ")}`);
+      if (kind === "command") checkKey(id, entry as Entries["command"]);
+      return own(registry.add(kind, entry, id));
+    },
     get: registry.get,
     list: registry.list,
     show(kind, view, el, props = {}) {
+      needs(kind, view, "show");
       // Made here and not at the top, since Slot imports this file too.
       const shown = registry.view<object>("slot", "", Slot).mount(el, { kind, id: view, props })!;
       return { update: (next) => shown.update!({ kind, id: view, props: next }), stop: own(() => shown.stop!()) };
     },
-    run: registry.run,
+    run(command, arg) {
+      if (needs("command", command, "run")) registry.run(command, arg);
+    },
     watch: (read, then) => own(registry.watch(read, then)),
     state: app,
     change,
     undo,
     redo,
-    go,
+    go(page, data) {
+      if (page?.startsWith("form:")) needs("form", page.slice(5), "go");
+      go(page, data);
+    },
     choose,
     remember,
     say,
@@ -140,7 +228,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       },
     },
     core,
-  }, abort.signal);
+  }, id, abort.signal);
   // Newest first. The page changes over to what was under its entries before the plugin's own clean-up runs.
   const clear = () => [...ends].reverse().forEach((end) => end());
 
@@ -153,6 +241,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       registry.settle();
       bye?.();
     } catch (e) {
+      note(id, shown(e));
       console.error(e);
       say("A plugin did not stop cleanly.", { title: "Reload", run: () => location.reload() });
     }
@@ -179,6 +268,7 @@ export const allowed = (p: PluginInfo) => p.state === "on" || (p.state === "chan
 export async function open(safe: boolean) {
   plugins.safe = safe;
   await refresh();
+  if (!safe) begin();
   const some = plugins.list.filter((p) => allowed(p) && (p.bundled || !safe));
   await start(some.sort((a, b) => (a.since ?? 0) - (b.since ?? 0)));
 }
@@ -186,12 +276,15 @@ export async function open(safe: boolean) {
 export async function allow(id: string, offer: string) {
   const { [id]: _, ...others } = plugins.errors;
   plugins.errors = others;
+  wrong.delete(id);
+  begin();
   const p = await core.pluginAllow(id, offer);
   await refresh();
   await start([p]);
 }
 export async function deny(id: string) {
   stop(id);
+  wrong.delete(id);
   await core.pluginDeny(id);
   await refresh();
 }

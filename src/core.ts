@@ -382,6 +382,8 @@ export interface Core {
   /** A person has said yes to this offer. The core keeps those bytes and serves only them. Error "changed" if the folder differs now. */
   pluginAllow(id: string, offer: string): Promise<PluginInfo>;
   pluginDeny(id: string): Promise<PluginInfo>;
+  /** How the plugins are doing, for whoever makes them: `.minna/errors.txt`. "" when there are none. */
+  pluginReport(text: string): Promise<void>;
 }
 
 // ------------------------------------------------------------------ the real one, over Tauri
@@ -484,6 +486,7 @@ const tauri: Core = {
   plugins: () => call("plugins"),
   pluginAllow: (id, offer) => change("plugin_allow", { id, offer }),
   pluginDeny: (id) => change("plugin_deny", { id }),
+  pluginReport: (text) => call("plugin_report", { text }),
 };
 
 /** An ordinary browser gets the example notes. They are left out of the real app. */

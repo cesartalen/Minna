@@ -318,6 +318,15 @@ pub fn serve(db: &Connection, path: &str) -> R<Option<Vec<u8>>> {
         .optional()?)
 }
 
+/// How they are doing, for the agent that makes them. Not made when there is nothing to say, and never listed as a note.
+pub fn report(root: &Path, text: &str) -> R<()> {
+    let path = names::inside(root, ".minna/errors.txt")?;
+    if !text.is_empty() || path.exists() {
+        fs::write(path, text)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,6 +434,21 @@ mod tests {
             Some("/plugins/lamp/3/")
         );
         assert_eq!(deny(db, root, "nobody").unwrap_err().code, Code::Missing);
+    }
+
+    #[test]
+    fn the_report_is_a_file_that_changes_nothing_else() {
+        let bench = Bench::new("report");
+        lamp(&bench, "one");
+        let core = bench.open();
+        let before = get(list(&core.db, &core.root), "lamp");
+        report(&core.root, "").unwrap();
+        assert_eq!(bench.read(".minna/errors.txt"), None);
+        report(&core.root, "Lamp (lamp): runs.").unwrap();
+        assert_eq!(bench.read(".minna/errors.txt").unwrap(), "Lamp (lamp): runs.");
+        assert_eq!(get(list(&core.db, &core.root), "lamp").offer, before.offer);
+        report(&core.root, "").unwrap();
+        assert_eq!(bench.read(".minna/errors.txt").unwrap(), "");
     }
 
     #[test]
