@@ -1,0 +1,45 @@
+/* --tz is how large the person wants the text. */
+.calendar { zoom: var(--tz, 1); height: 100%; overflow: auto; display: flex; flex-direction: column; padding: 0 calc(var(--p) - 10px) 12px; font-family: var(--face); }
+.calendar-head { display: flex; align-items: center; gap: 2px; padding: 0 0 8px 10px; }
+.calendar-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; line-height: 32px; font-weight: 700; letter-spacing: -0.02em; }
+.calendar-head .tool + .tool { width: 32px; padding: 0 0 4px; font-size: 24px; font-weight: 400; }
+.calendar-title span { color: var(--sub); font-weight: 400; }
+
+.calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: 26px; grid-auto-rows: 40px; flex: none; }
+.calendar-name { color: var(--sub); font-size: 12px; text-align: center; }
+.calendar-cell { position: relative; min-width: 0; }
+.calendar-day { position: absolute; inset: 1px; display: flex; flex-direction: column; align-items: center; padding-top: 3px; border-radius: 6px; }
+.calendar-day:hover { background: var(--hover); }
+.calendar-day[aria-pressed="true"] { background: var(--soft); }
+.calendar-day b { min-width: 24px; padding: 0 4px; border-radius: 12px; font-size: 14px; line-height: 24px; font-weight: 550; text-align: center; }
+.calendar-day[aria-current] b { background: var(--blue); color: var(--bg); font-weight: 700; }
+.calendar-day i { color: var(--blue); font: 700 11px/8px var(--face); letter-spacing: 1px; }
+.calendar-other .calendar-day b { color: var(--sub); opacity: 0.6; }
+
+.calendar-list { flex: 1; padding: 14px 0 0; }
+.calendar-list .row { padding-inline: 10px; }
+.calendar-list .row span { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.calendar-chosen { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; padding: 0 10px 8px; font-size: 14px; line-height: 17px; font-weight: 600; }
+.calendar-chosen b { grid-row: span 2; font-size: 38px; line-height: 36px; font-weight: 800; font-stretch: 80%; letter-spacing: -0.03em; }
+.calendar-chosen span + span { color: var(--sub); font-weight: 400; }
+.calendar-none { padding: 4px 10px; color: var(--sub); }
+.calendar-list .link { margin: 0 10px; }
+
+/* Room for a month with titles, and the chosen day beside it. */
+.calendar[data-size="wide"] { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(200px, 27%); column-gap: 24px; }
+[data-size="wide"] .calendar-grid { grid-auto-rows: minmax(40px, 1fr); }
+[data-size="wide"] .calendar-title { font-size: 22px; }
+[data-size="wide"] .calendar-name { padding-left: 10px; text-align: left; }
+[data-size="wide"] .calendar-cell { display: flex; flex-direction: column; border-top: 1px solid var(--line); overflow: hidden; padding: 32px 4px 0; }
+[data-size="wide"] .calendar-day { align-items: flex-start; padding: 3px 0 0 4px; }
+[data-size="wide"] .calendar-day:not([aria-current]) b { min-width: 0; padding: 0 6px; }
+[data-size="wide"] .calendar-day i { padding-left: 6px; }
+[data-size="wide"] .calendar-list { grid-area: 1 / 2 / span 2; overflow: auto; padding-top: 0; }
+.calendar-note, .calendar-more { position: relative; flex: none; height: 22px; padding: 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 4px; font-size: 13px; line-height: 22px; text-align: left; }
+.calendar-note:hover { background: var(--hover); color: var(--blue); }
+.calendar-note[data-lit] { background: var(--pen); }
+.calendar-more { color: var(--sub); pointer-events: none; }
+
+/* A small sheet: this week, or only today. */
+:is([data-size="week"], [data-size="day"]) .calendar-head, [data-size="day"] .calendar-grid { display: none; }
+[data-size="week"] .calendar-other b { color: inherit; opacity: 1; }

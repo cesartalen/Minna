@@ -1,0 +1,26 @@
+.constellation { position: relative; height: 100%; overflow: clip; cursor: default; }
+.constellation::after { content: attr(data-empty); position: absolute; inset: 0; display: grid; place-items: center; padding: 0 var(--p); color: var(--sub); text-align: center; pointer-events: none; }
+.constellation svg { position: absolute; width: 100%; height: 100%; fill: none; stroke-linecap: round; }
+.constellation-lines { stroke: var(--ink); stroke-opacity: 0.26; transition: stroke-opacity 0.2s; }
+.constellation-dust { stroke: var(--ink); stroke-opacity: 0.35; stroke-width: 1.6; }
+.constellation-rays { stroke: var(--blue); stroke-width: 1.4; }
+
+/* The button is larger than its star, which is the <i> in the middle, so that it is easy to press. */
+.constellation button { position: absolute; width: 20px; height: 20px; margin: -10px; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: calc(13.5px * var(--tz, 1))/20px var(--face); cursor: pointer; }
+.constellation i { position: absolute; inset: calc(50% - var(--r)); border-radius: 50%; background: currentColor; box-shadow: 0 0 calc(var(--r) * 2.5) color-mix(in srgb, currentColor 45%, transparent); transition: transform 0.2s; }
+
+/* A name has paper round its letters, so that the lines behind do not strike it through. */
+.constellation span { position: absolute; top: 0; left: calc(50% + var(--r) + 7px); max-width: 15em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); text-shadow: 0 0 2px var(--bg), 0 0 2px var(--bg), 0 0 3px var(--bg), 0 0 4px var(--bg), 0 0 5px var(--bg); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+.constellation-left span { left: auto; right: calc(50% + var(--r) + 7px); }
+.constellation-named span { opacity: 1; }
+
+.constellation-dim .constellation-lines { stroke-opacity: 0.08; }
+.constellation-dim span { opacity: 0; }
+.constellation button[data-lit] i { outline: 3px solid var(--pen); outline-offset: 2px; }
+.constellation .constellation-near { color: var(--blue); z-index: 1; }
+.constellation .constellation-lit { color: var(--blue); z-index: 2; }
+.constellation .constellation-told span, .constellation .constellation-lit span { color: var(--ink); opacity: 1; }
+.constellation .constellation-lit span { font-weight: 600; }
+.constellation .constellation-lit i { transform: scale(1.3); }
+.constellation button:focus-visible i { outline: 1.5px solid var(--blue); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .constellation * { transition: none; } }
