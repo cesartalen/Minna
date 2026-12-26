@@ -5,7 +5,7 @@
   import { leaves, without } from "../page/tree.ts";
   import { app, changePage, openPage, remember, uid } from "../state.svelte.ts";
   import type { Sheet } from "../types.ts";
-import { ctrlEnter } from "../ui.ts";
+  import { ctrlEnter } from "../ui.ts";
   import { drafts, recovered, type Writing } from "../write/writing.svelte.ts";
   import { here, isNew, take, WRITING } from "./here.ts";
 
