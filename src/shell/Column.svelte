@@ -16,6 +16,8 @@
   const own = $derived(spaceOf(app.arrangement)?.parts);
   /** How many of the parts belong here. The others are in no space. */
   const held = $derived(own ? notes.here.filter((p) => own.includes(p.id)).length : notes.here.length);
+  /** Where a quick note goes. Always there, or what is written in a space without it would be nowhere to be seen. */
+  const lands = $derived(notes.parts.find((p) => p.folders.includes("*") && !notes.here.includes(p)));
   /** What was done outside Minna since one last looked. */
   const newest = $derived(changes.all[0]?.id);
   const unseen = $derived(newest && newest !== app.remembered.night);
@@ -53,6 +55,10 @@
           {#if i === held}<li class="none">In no space yet</li>{/if}
           <Item id="part:{part.id}" name={part.title} {part} at={i} from={i < held ? 0 : held} of={i < held ? held : notes.here.length} />
         {/each}
+        {#if lands}
+          <li class="none">New notes land in</li>
+          <Item id="part:{lands.id}" name={lands.title} part={lands} at={notes.here.length} from={notes.here.length} of={notes.here.length + 1} />
+        {/if}
       </ul>
       <div class="foot" role="group" aria-label="Other things" {@attach arrows}>
         {#each asides() as { id, title, waits } (id)}

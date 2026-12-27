@@ -2,7 +2,7 @@
   import { arrows } from "../arrows.ts";
   import Icon from "../Icon.svelte";
   import { list, run } from "../registry.svelte.ts";
-  import { app, change } from "../state.svelte.ts";
+  import { app, change, FIRST } from "../state.svelte.ts";
   import type { Entries, LookValues } from "../types.ts";
   import { whole } from "./looks.ts";
   import { shell, toPage } from "./shell.svelte.ts";
@@ -44,7 +44,7 @@
 <aside aria-label="Make it yours" {@attach () => () => void toPage()}>
   <header><h2>Make it yours</h2><button class="tool sq" aria-label="Close" onclick={onclose}><Icon of="close" /></button></header>
   <div class="looks" role="group" aria-label="Looks" {@attach arrows}>
-    {#each list("look") as l (l.id)}<Tile look={whole(l)} title={l.title} on={chosen(l)} onclick={() => run("look", l.id)} />{/each}
+    {#each list("look") as l (l.id)}<Tile look={whole(l)} title={l.title} tinted={(app.space ?? FIRST) !== FIRST} on={chosen(l)} onclick={() => run("look", l.id)} />{/each}
   </div>
   <h3>Colour</h3>
   <input type="range" min="0" max="359" value={now.hue} aria-label="Colour" oninput={pull} onchange={hue} />

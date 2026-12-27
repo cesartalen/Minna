@@ -10,7 +10,8 @@
   <h1>How this works</h1>
   <p>You write, read, and answer a few questions when you feel like it. A line such as “<b>il conto :: the bill</b>” in a note is a question.</p>
   <p>A part is one subject, such as Italian. You put notes in it yourself, or it gathers what is about a word.</p>
-  <p>{#if !shell.phone}Drag a name, a heading or a search result to an edge of what is on a page, and the space divides. In the middle, the two change places. Pull any border.{/if} Nothing you do here touches your notes.</p>
+  <p>{#if !shell.phone}Drag a name, a heading or a search result to an edge of what is on a page, and it is divided. In the middle, the two change places. Pull any border.{/if} Nothing you do here touches your notes.</p>
+  <p>A space, such as one for work, has pages, parts and a look of its own. Your notes are the same in all of them.</p>
   <p>In the search field you can also say what you want: “diary beside Italian”, “larger text”. You see what would happen before it does.</p>
   {#if !shell.phone}
     <p>An agent can tidy your notes. What it did is under What changed. <button class="link" onclick={() => run("agent")}>Let an agent help</button></p>
