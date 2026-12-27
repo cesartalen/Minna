@@ -6,7 +6,7 @@
   import { uncaught } from "./plugins.svelte.ts";
   import { get, list } from "./registry.svelte.ts";
   import Slot from "./Slot.svelte";
-  import { app, trouble, zoom } from "./state.svelte.ts";
+  import { app, FIRST, trouble, zoom } from "./state.svelte.ts";
   import { hex } from "./ui.ts";
 
   const night = new MediaQuery("prefers-color-scheme: dark");
@@ -32,6 +32,7 @@
     };
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
+    root.classList.toggle("tinted", (app.space ?? FIRST) !== FIRST);
     for (const [name, value] of Object.entries(vars)) if (value) root.style.setProperty(name, value);
     const now = getComputedStyle(root);
     core.colours(hex(now.getPropertyValue("--col")), hex(now.getPropertyValue("--ink"))).catch(trouble);

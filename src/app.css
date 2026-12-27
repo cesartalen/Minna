@@ -26,6 +26,8 @@
   --line: oklch(.315 var(--t)); --sub: oklch(.745 var(--t)); --ink: oklch(.955 var(--t));
   --hover: #ffffff10; --del: #f29a94;
 }
+/* In the dark the paper of every space but the first has more of its hue, or they could not be told apart. */
+.tinted[data-theme="dark"] { --t: calc(.045 * var(--c)) var(--h); --bg: oklch(.25 var(--t)); --col: oklch(.215 var(--t)); --wall: oklch(.18 var(--t)); --line: oklch(.36 var(--t)); }
 /* Everything made from the hue. A sheet with a hue of its own repeats it: `.own` for its accents, `.tint` for its paper too. */
 :root, .tint, .own {
   --blue: oklch(.43 calc(.17 * var(--c)) var(--h));

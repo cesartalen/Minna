@@ -4,13 +4,13 @@
   import { isDark } from "./looks.ts";
 
   /** A name on the paper of a look, in its letters and with its strong colour. */
-  let { look: v, title, on, onclick, more = "" }: { look: Look; title: string; on: boolean; onclick(): void; more?: string } = $props();
+  let { look: v, title, on, onclick, more = "", tinted = false }: { look: Look; title: string; on: boolean; onclick(): void; more?: string; /** As in app.css. */ tinted?: boolean } = $props();
   const l = $derived(get("look", v.id));
   const dark = $derived(isDark(v));
   const paint = (name: string) => (dark ? l?.dark?.[name] : undefined) ?? l?.vars?.[name];
 </script>
 
-<button aria-pressed={on} {onclick} style:background={paint("--bg") ?? `oklch(${dark ? 0.213 : v.paint ? 0.94 : 1} ${v.ink ? 0 : dark ? 0.01 : v.paint ? 0.04 : 0} ${v.hue})`} style:color={paint("--ink") ?? (dark ? "#edf0f4" : "#0c1117")}>
+<button aria-pressed={on} {onclick} style:background={paint("--bg") ?? `oklch(${dark ? (tinted ? 0.25 : 0.213) : v.paint ? 0.94 : 1} ${v.ink ? 0 : dark ? (tinted ? 0.045 : 0.01) : v.paint ? 0.04 : 0} ${v.hue})`} style:color={paint("--ink") ?? (dark ? "#edf0f4" : "#0c1117")}>
   <i style:background={paint("--panel") ?? `oklch(${dark ? 0.44 : 0.41} ${v.ink ? 0 : dark ? 0.125 : 0.165} ${v.hue})`}></i><b class={v.face}>{title}</b>{#if more}<small>{more}</small>{/if}
 </button>
 
