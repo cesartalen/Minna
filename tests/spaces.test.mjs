@@ -29,11 +29,20 @@ const names = (list) => page.getByRole("list", { name: list }).locator("li > but
 const open_ = (name) => until((name) => minna.spaceOf(minna.app.arrangement)?.name === name, name);
 const switcher = (name) => button(`${name}, change space`);
 const field = () => page.getByRole("textbox", { name: "Name of the space" });
+const more = async (name) => {
+  const item = page.locator("aside li", { hasText: name });
+  await item.hover();
+  await item.getByRole("button", { name: `More for ${name}` }).click();
+};
+const shape = () => page.evaluate(() => JSON.stringify(minna.openPage().root));
 const wait = (text) => page.getByText(text).first().waitFor();
-async function make(name) {
+/** `own`: with the part about its name that is offered when there is none. */
+async function make(name, own = false) {
   await page.evaluate(() => minna.run("new-space"));
   await field().fill(name);
-  await page.keyboard.press("Enter");
+  const part = page.getByRole("checkbox", { name: /A new part/ });
+  if (!own && (await part.count())) await part.click();
+  await field().press("Enter");
   await open_(name);
 }
 
@@ -138,8 +147,7 @@ test("a part that no space has is seen in all of them, until one keeps it", asyn
   assert.equal((await names("Parts")).at(-1), "Tax");
   await page.keyboard.press("Control+2");
   await open_("Work");
-  await page.locator("aside li", { hasText: "Tax" }).hover();
-  await button("More for Tax").click();
+  await more("Tax");
   await button("Keep in Work").click();
   await page.getByText("In no space yet").waitFor({ state: "detached" });
   await page.keyboard.press("Control+1");
@@ -246,4 +254,191 @@ test("a plugin reads and changes the open space as if it were all there is, and 
   assert.deepEqual(await page.evaluate(() => [minna.app.look.hue, minna.app.arrangement.pages.at(-1).name]), [1, "X"]);
   await page.evaluate(() => minna.run("space", "nowhere"));
   await page.evaluate(() => minna.run("column"));
+});
+
+test("a text begun on a wall belongs to the space it was begun in, however soon one goes on", async () => {
+  await start();
+  await make("Work");
+  await page.evaluate(() => minna.changePage("Empty", (p) => { p.root = null; }));
+  await page.evaluate(() => minna.run("layout", "free"));
+  const before = await page.evaluate(() => minna.notes.all.length);
+  await page.locator(".stage").dblclick({ position: { x: 500, y: 400 } });
+  await until(() => document.activeElement.isContentEditable);
+  await page.keyboard.type("Half a thought");
+  await page.keyboard.press("Control+1");
+  await open_("My notes");
+  await page.keyboard.press("Control+z");
+  await open_("Work");
+  await until((n) => minna.notes.all.length === n, before);
+  await page.keyboard.press("Control+y");
+  await until(() => minna.notes.all.some((n) => n.title === "Half a thought"));
+  assert.equal(await page.evaluate(() => minna.spaceOf(minna.app.arrangement).name), "Work");
+});
+
+test("a slow disk holds nobody back, and undo still knows where it was written", async () => {
+  await start();
+  await make("Work");
+  const id = "The house/Boiler service";
+  await page.evaluate((id) => minna.run("edit", id), id);
+  await until(() => document.activeElement.isContentEditable);
+  await page.keyboard.press("Control+End");
+  await page.evaluate(() => {
+    const write = minna.core.write;
+    minna.core.write = async (...args) => (await new Promise((ok) => setTimeout(ok, 1500)), write(...args));
+  });
+  await page.keyboard.type(" Half a word");
+  const took = await page.evaluate(async () => {
+    const from = performance.now();
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "1", ctrlKey: true, bubbles: true, cancelable: true }));
+    while (minna.app.space !== "" && performance.now() - from < 5000) await new Promise((ok) => setTimeout(ok, 5));
+    return performance.now() - from;
+  });
+  assert.ok(took < 700, `${took} ms`);
+  await until(async (id) => (await minna.core.read([id]))[0].text.includes("Half a word"), id);
+  await page.keyboard.press("Control+z");
+  await open_("Work");
+  await until(async (id) => !(await minna.core.read([id]))[0].text.includes("Half a word"), id);
+});
+
+test("a column of a plugin's leaves the open space to the bar", async () => {
+  await start();
+  await make("Work");
+  assert.equal(await page.locator(".bar").getByRole("button", { name: "Work, change space" }).count(), 0);
+  const all = () => page.getByRole("button", { name: "Work, change space" });
+  await page.evaluate(() => { window.end = minna.add("piece", { id: "column", mount(el) { el.append("mine"); } }, "test"); });
+  await page.locator(".bar").getByRole("button", { name: "Work, change space" }).waitFor();
+  await page.evaluate(() => window.end());
+  await page.locator("aside").getByRole("button", { name: "Work, change space" }).waitFor();
+  assert.equal(await all().count(), 1);
+});
+
+test("a round of Five questions goes on when the first space is made", async () => {
+  await start();
+  await page.evaluate(() => minna.run("quiz"));
+  await page.getByRole("textbox", { name: "Your guess" }).fill("a guess");
+  await make("Work");
+  await page.keyboard.press("Control+1");
+  await open_("My notes");
+  await until(() => document.querySelector(".quiz input")?.value === "a guess");
+});
+
+test("a part with the name of a space is offered beside it", async () => {
+  await start();
+  await make("Italian");
+  await page.keyboard.press("Control+1");
+  await open_("My notes");
+  for (const words of ["italian", "go to italian"]) {
+    await page.locator("#find").fill(words);
+    await wait("Go to the space Italian");
+    await button("Open the part Italian").waitFor();
+  }
+  await button("Open the part Italian").click();
+  await until(() => minna.app.page === "part:italian" && minna.app.space === "");
+});
+
+test("a space with a name of its own begins with a part about it, and one with nothing chosen is no dead end", async () => {
+  await start();
+  await make("Bread", true);
+  assert.deepEqual(await names("Parts"), ["Everything else", "Bread"]);
+  assert.match(await shape(), /bread/);
+  assert.equal(await page.evaluate(() => minna.app.steps.length), 1);
+  await page.keyboard.press("Control+1");
+  await open_("My notes");
+  assert.ok(!(await names("Parts")).includes("Bread"));
+  await page.keyboard.press("Control+z");
+  await until(() => !minna.app.arrangement.spaces && !minna.notes.parts.some((p) => p.id === "bread"));
+
+  await page.evaluate(() => minna.run("new-space", "Nothing"));
+  for (const box of [/A new part/, "Everything else"]) await page.getByRole("checkbox", { name: box }).click();
+  await page.keyboard.press("Enter");
+  await open_("Nothing");
+  await button("Put Diary here").waitFor();
+  await page.evaluate(async () => {
+    const { parts } = await minna.core.start();
+    await minna.core.setParts(parts.head, [...parts.list, ...["tax", "tea"].map((id) => ({ id, title: id, folders: [], about: id, form: "", why: "", lang: "" }))]);
+  });
+  await page.getByText("In no space yet").waitFor();
+  assert.deepEqual(await names("Parts"), ["tax", "tea"]);
+  await more("tax");
+  await button("Move down").waitFor();
+  assert.equal(await button("Move up").count(), 0);
+  await page.keyboard.press("Escape");
+});
+
+test("the last part of the space has nowhere further down to go", async () => {
+  await start();
+  await make("Italian");
+  await page.evaluate(async () => {
+    const { parts } = await minna.core.start();
+    await minna.core.setParts(parts.head, [...parts.list, { id: "tax", title: "Tax", folders: [], about: "tax", form: "", why: "", lang: "" }]);
+  });
+  await page.getByText("In no space yet").waitFor();
+  await more("Everything else");
+  await button("Move up").waitFor();
+  assert.equal(await button("Move down").count(), 0);
+});
+
+test("a name that is emptied is still there", async () => {
+  await start();
+  await make("Work");
+  await page.evaluate(() => minna.run("this-space"));
+  await field().fill("  ");
+  await field().press("Tab");
+  assert.equal(await field().inputValue(), "Work");
+});
+
+test("“today” is the first page of any space", async () => {
+  await start();
+  await make("Work");
+  await page.evaluate(() => { minna.go("form:index"); minna.go("today"); });
+  await page.locator("aside li.here", { hasText: "Today" }).waitFor();
+});
+
+test("a part of the folder is removed from every space, and one goes to a page that is there", async () => {
+  await start();
+  await page.evaluate(() => minna.run("new-space", "Italian"));
+  await page.getByRole("checkbox", { name: "Diary" }).click();
+  await page.keyboard.press("Enter");
+  await open_("Italian");
+  await page.evaluate(() => minna.go("part:diary"));
+  await page.keyboard.press("Control+1");
+  await open_("My notes");
+  await more("Diary");
+  await button("Remove this part").click();
+  await until(() => !minna.notes.part("diary"));
+  assert.equal(await page.evaluate(() => minna.allPages(minna.app.arrangement).some((p) => JSON.stringify(p.root).includes('"part":"diary"'))), false);
+  await page.keyboard.press("Control+2");
+  await open_("Italian");
+  await page.locator("aside li.here", { hasText: "Today" }).waitFor();
+  assert.deepEqual(await names("Parts"), ["Italian", "Everything else"]);
+  await page.keyboard.press("Control+z");
+  await open_("My notes");
+  await until(() => minna.notes.part("diary"));
+  await page.keyboard.press("Control+2");
+  await open_("Italian");
+  assert.deepEqual(await names("Parts"), ["Italian", "Diary", "Everything else"]);
+  assert.match(await shape(), /diary/);
+});
+
+test("in the dark every space has paper of its own, what is on it can be read, and without spaces nothing is new", async () => {
+  await start({ colorScheme: "dark" });
+  const paper = () => page.evaluate(() => {
+    const cx = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+    const of = (name) => { cx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name); cx.fillRect(0, 0, 1, 1); return [...cx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+    const light = (c) => c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (a, b) => { const [x, y] = [light(of(a)), light(of(b))].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    return { bg: of("--bg"), least: Math.min(...["--bg", "--col", "--soft"].flatMap((p) => ["--ink", "--sub", "--blue"].map((t) => ratio(t, p)))) };
+  });
+  const old = await paper();
+  const all = [];
+  for (const name of ["Italian", "News", "Diary", "Lisbon"]) {
+    await make(name);
+    await page.waitForTimeout(250);
+    all.push(await paper());
+  }
+  for (const p of all) assert.ok(p.least >= 4.5, `${p.bg} ${p.least}`);
+  for (const [i, a] of all.entries()) for (const b of [old, ...all.slice(i + 1)]) assert.ok(Math.max(...a.bg.map((v, k) => Math.abs(v - b.bg[k]))) >= 10, `${a.bg} and ${b.bg}`);
+  await page.keyboard.press("Control+1");
+  await open_("My notes");
+  assert.deepEqual((await paper()).bg, old.bg);
 });

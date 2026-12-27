@@ -143,7 +143,7 @@ test("a part that is removed leaves the pages of every space", async () => {
   await fresh();
   make("work");
   const part = { id: "diary", title: "Diary", about: "diary", folders: [] };
-  change("Removing", removePart(part, { page: app.arrangement.pages[0], pages: app.arrangement.pages, parts: [part] }).edit);
+  change("Removing", removePart(part, { page: app.arrangement.pages[0], pages: app.arrangement.pages, parts: [part, { ...part, id: "rest" }] }).edit);
   assert.deepEqual(allPages(app.arrangement).map((p) => p.root), [null, null, null]);
 });
 
