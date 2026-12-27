@@ -162,6 +162,7 @@
           {#if problem}{@render not(problem, c, "undone")}
           {:else if !out}<!-- one line -->
           {:else if c.kind === "edited" || (c.kind === "moved" && c.pieces.length)}
+            {#if c.from && !off}<p class="quiet more">It was {place(c.from)}, and is {now(c.note)} now.</p>{/if}
             {#each c.pieces as p, i (i)}
               {#if p.from}{@render sides(`Your words, ${place(p.from)}.`, said(p.after ?? ""), ["Before", `After, ${now(c.note)}`], false)}
               {:else}{@render sides(plain(p.before ?? ""), plain(p.after ?? ""), ["Before", c.why && p.after ? "After, in the agent’s words" : "After"], !!p.after, true)}{/if}

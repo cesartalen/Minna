@@ -919,6 +919,20 @@ test("written, Done, and written again: Ctrl Z takes the last sitting only, and 
   assert.match(await inFolder(), /ONE THREE/);
 });
 
+test("What changed says where a note was, also when the agent wrote in it", async () => {
+  await page.evaluate(() => {
+    const { changes } = minna.core;
+    minna.core.changes = async (since, by) => {
+      const { list, more } = await changes(since, by);
+      return { more, list: list.map((c) => (c.note === "The house/Boiler service" ? { ...c, kind: "moved", from: "inbox/Untitled" } : c)) };
+    };
+    minna.notes.apply({ seq: 9e9, by: "outside", renamed: [], files: [], notes: [], removed: [], parts: null, stale: { questions: false, index: false, changes: true, plugins: false } });
+    minna.go("form:night");
+  });
+  await page.locator(".night h2 button", { hasText: "Boiler service" }).filter({ hasText: "moved" }).click();
+  await say("It was in your inbox, and is in The house now.");
+});
+
 test("What changed shows what the agent wrote in a new note, also when the person has written in it", async () => {
   await page.evaluate(async () => {
     const { note } = (await minna.core.changes(0, "outside")).list.find((c) => c.kind === "new");
