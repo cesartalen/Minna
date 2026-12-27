@@ -124,7 +124,7 @@ function written(note: Note, text: string): Note {
 const pasted: Record<string, string> = {};
 const world = begin();
 let seq = 1;
-let count = Math.max(...world.changes.map((c) => Number(c.id)));
+let count = Math.max(...[...world.changes.map((c) => c.id), ...Object.keys(world.oldParts)].map(Number));
 /** When the writing in a change began. */
 const began: Record<string, number> = {};
 
