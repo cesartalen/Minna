@@ -41,7 +41,8 @@
 
 <div class={["bar", { picked: app.pick }]}>
   {#if back && shell.phone}<button class="tool sq" aria-label="Back" onclick={() => run("back")}><Icon of="left" /></button>{/if}
-  {#if !app.arrangement.column && !shell.finding && !shell.phone}<button class="tool sq" title="Show the column" aria-label="Show the column" onclick={() => run("column")}><Icon of="column" /></button><Spaces small />{/if}
+  {#if !app.arrangement.column && !shell.finding && !shell.phone}<button class="tool sq" title="Show the column" aria-label="Show the column" onclick={() => run("column")}><Icon of="column" /></button>{/if}
+  {#if !shell.phone && !(shell.tells && (app.arrangement.column || shell.finding))}<Spaces small />{/if}
   {#if named}
     <div class="title"><input id="page-name" bind:this={title} value={name} aria-label="Name of this page" title="Click to rename" spellcheck="false" autocomplete="off" onblur={done} {onkeydown} /></div>
   {:else}<h1>{name}</h1>{/if}

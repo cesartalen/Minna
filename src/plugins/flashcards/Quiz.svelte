@@ -29,7 +29,7 @@
   }
 
   const part = $derived(sheet.part ?? String((sheet.data as { part?: string } | undefined)?.part ?? ""));
-  /** Each space has a round of its own. */
+  /** Each space has a round of its own. That of the first one is where it was before there were several. */
   const key = $derived(part || (minna.state.arrangement.space ?? ""));
   let ready = $state.raw(false);
   let all = $state.raw<Question[]>([]);

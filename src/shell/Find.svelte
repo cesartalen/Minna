@@ -128,6 +128,7 @@
           {#if asked.root || asked.page?.root}<Map root={asked.root ?? asked.page!.root} fresh={asked.fresh ?? []} named />{/if}
           {#if acts(asked)}
             <div class="do"><button class="btn" onclick={() => perform(asked)}>{asked.button ?? "Do it"}</button>{#if !asked.mild}<small>or press Enter</small>{/if}</div>
+            {#if asked.or}{const or = $derived(asked.or)}<div class="do"><button class="btn alt" onclick={() => perform(or)}>{or.say}</button></div>{/if}
           {/if}
         </div>
       {/if}

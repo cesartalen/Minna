@@ -14,6 +14,8 @@
 
   const shows = $derived(shell.phone ? shell.over || shell.finding : app.arrangement.column || shell.finding);
   const own = $derived(spaceOf(app.arrangement)?.parts);
+  /** How many of the parts belong here. The others are in no space. */
+  const held = $derived(own ? notes.here.filter((p) => own.includes(p.id)).length : notes.here.length);
   /** What was done outside Minna since one last looked. */
   const newest = $derived(changes.all[0]?.id);
   const unseen = $derived(newest && newest !== app.remembered.night);
@@ -48,8 +50,8 @@
       </div>
       <ul aria-labelledby="parts" {@attach arrows}>
         {#each notes.here as part, i (part.id)}
-          {#if own && !own.includes(part.id) && own.includes(notes.here[i - 1]?.id ?? own[0]!)}<li class="none">In no space yet</li>{/if}
-          <Item id="part:{part.id}" name={part.title} {part} at={i} of={notes.here.length} />
+          {#if i === held}<li class="none">In no space yet</li>{/if}
+          <Item id="part:{part.id}" name={part.title} {part} at={i} from={i < held ? 0 : held} of={i < held ? held : notes.here.length} />
         {/each}
       </ul>
       <div class="foot" role="group" aria-label="Other things" {@attach arrows}>

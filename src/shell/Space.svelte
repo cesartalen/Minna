@@ -4,7 +4,7 @@
   import { app, spaceOf } from "../state.svelte.ts";
   import type { Part } from "../types.ts";
   import { hold, makeSpace, moveSpace, nameSpace, removeSpace, shell } from "./shell.svelte.ts";
-  import { named } from "./wishes.ts";
+  import { cap, named } from "./wishes.ts";
 
   /** The dialog for a new space, or for the one that is open. */
   const fresh = app.dialog === "new-space";
@@ -15,6 +15,8 @@
   /** What a person has said about a part. Otherwise the one with the space's name is in it, and the one where new notes land. */
   let said = $state.raw<Record<string, boolean>>({});
   const has = (p: Part) => (fresh ? (said[p.id] ?? (p.folders.includes("*") || named(name, [p]) === p)) : (now?.parts?.includes(p.id) ?? true));
+  /** One that no part is about gets a part of its own, so that there is something in it from the start. */
+  const own = $derived(fresh && name.trim() && !named(name, notes.parts) ? cap(name) : "");
   const done = () => (app.dialog = null);
 
   function make(e: Event) {
@@ -22,7 +24,7 @@
     if (!name.trim()) return;
     const parts = notes.parts.filter(has);
     done();
-    void makeSpace(name.trim(), parts);
+    void makeSpace(name.trim(), parts, !!own && (said[""] ?? true));
   }
 </script>
 
@@ -30,8 +32,8 @@
   <h1>{fresh ? "New space" : "This space"}</h1>
   {#if fresh}<p>One for work, one for a language: each space has its own pages and its own look. Your notes stay together in one folder.</p>{/if}
   <form onsubmit={make}>
-    {#if fresh}<input bind:value={name} placeholder="Work, Italian, anything" aria-label="Name of the space" autocomplete="off" {@attach (el) => el.focus()} />
-    {:else}<input value={now?.name} aria-label="Name of the space" autocomplete="off" onchange={(e) => nameSpace(e.currentTarget.value)} />{/if}
+    {#if fresh}<input bind:value={name} placeholder="Work, Italian" aria-label="Name of the space" autocomplete="off" {@attach (el) => el.focus()} />
+    {:else}<input value={now?.name} aria-label="Name of the space" autocomplete="off" onchange={(e) => { nameSpace(e.currentTarget.value); e.currentTarget.value = now!.name; }} />{/if}
     {#if fresh || now?.parts}
       <h2 id="space-parts">Parts in it</h2>
       <div class="parts" role="group" aria-labelledby="space-parts">
@@ -39,7 +41,7 @@
           <label><input type="checkbox" checked={has(p)} onchange={() => (fresh ? (said = { ...said, [p.id]: !has(p) }) : hold(p))} />{p.title}</label>
         {/each}
       </div>
-      <p class="quiet">A part can be in several spaces.</p>
+      {#if own}<label class="own"><input type="checkbox" checked={said[""] ?? true} onchange={(e) => (said = { ...said, "": e.currentTarget.checked })} /><span>A new part, <b>{own}</b>, that gathers what is about it</span></label>{/if}
     {/if}
     {#if fresh}
       {#if !now}<p class="quiet">What you have now becomes a space too, called My notes.</p>{/if}
@@ -55,8 +57,7 @@
       {/if}
     </div>
     {#if all.length > 1}
-      <h2>Remove it</h2>
-      <p class="quiet">Its pages and its look go. Your notes and parts stay, and you can undo it.</p>
+      <p class="quiet">If you remove it, its pages and its look go. Your notes and parts stay, and you can undo it.</p>
       <button class="btn alt del" onclick={() => { done(); void removeSpace(); }}>Remove this space</button>
     {/if}
   {/if}
@@ -72,9 +73,10 @@
   label { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 0 14px 0 11px; border-radius: 5px; font-weight: 550; box-shadow: inset 0 0 0 1px var(--line); }
   label:hover { background: var(--hover); }
   label:has(:checked) { background: var(--soft); box-shadow: inset 0 0 0 1px var(--blue); }
+  .own { width: fit-content; margin-bottom: 10px; padding-block: 8px; }
   label input { width: 16px; height: 16px; accent-color: var(--blue); }
   form .btn { margin-top: 18px; }
   .btn:disabled { opacity: .45; }
-  .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0; }
   .btn.del { margin-top: 10px; color: var(--del); }
 </style>

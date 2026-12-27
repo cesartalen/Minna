@@ -50,11 +50,13 @@ export interface Wish {
   remove?: string;
   /** A page to open. */
   go?: string;
+  /** Something else that may have been meant. */
+  or?: Wish;
   run?: [command: string, arg?: unknown];
 }
 
 /** Whether there is anything to do. */
-export const acts = (wish: Wish) => Object.keys(wish).some((k) => !["say", "button", "mild"].includes(k));
+export const acts = (wish: Wish) => Object.keys(wish).some((k) => !["say", "button", "mild", "or"].includes(k));
 
 // ------------------------------------------------------------------ words
 
@@ -404,8 +406,13 @@ export function wish(words: string, w: World): Wish | null | undefined {
   const said = written.toLowerCase();
   const own = (s: string) => written.slice(said.lastIndexOf(s)).slice(0, s.length);
   const folded = fold(said);
-  const to = w.spaces?.find((s) => fold(s.name) === folded || plain(s.name) === plain(folded.replace(/^(go|switch|change) to /, "").replace(/ space$/, "")));
-  if (to) return { say: `Go to the space ${to.name}`, button: "Go there", run: ["space", to.id] };
+  const name = plain(folded.replace(/^(go|switch|change) to /, "").replace(/ space$/, ""));
+  const to = w.spaces?.find((s) => plain(s.name) === name);
+  if (to) {
+    const [page, part] = [w.pages.find((p) => plain(p.name) === name), named(name, w.parts)];
+    const or = page ? { say: `Open the page ${page.name}`, go: page.id } : part && { say: `Open the part ${part.title}`, go: `part:${part.id}` };
+    return { say: `Go to the space ${to.name}`, button: "Go there", run: ["space", to.id], ...(or && { or }) };
+  }
   const title = () => said.length > 3 && w.titles.some((x) => x.plain.includes(folded)); // "Show me the way" may be a note
   try {
     for (const [is, make] of WISHES) {

@@ -12,7 +12,7 @@
   <h2>What goes on {page.name && page.name !== "New page" ? `“${page.name}”` : "this page"}?</h2>
   <p>Drag anything here from the column, or choose something to begin with. {page.layout === "free" ? "It lies where you put it. Double click anywhere to write a note." : "You can divide the page as often as you like."}</p>
   <div class="thumbs">
-    {#each notes.here as part (part.id)}
+    {#each notes.here.length ? notes.here : notes.parts as part (part.id)}
       {const sheet = $derived({ id: part.id, part: part.id })}
       <button aria-label="Put {part.title} here" data-drag="part:{part.id}" onclick={() => put(`part:${part.id}`)}>
         <Mini form={formOf(sheet)?.id ?? "list"} {sheet} width={196} />

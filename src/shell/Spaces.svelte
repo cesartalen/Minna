@@ -2,7 +2,7 @@
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
   import { run } from "../registry.svelte.ts";
-  import { app, spaceOf } from "../state.svelte.ts";
+  import { app, FIRST, spaceOf } from "../state.svelte.ts";
   import Name from "./Name.svelte";
   import { shell } from "./shell.svelte.ts";
   import Tile from "./Tile.svelte";
@@ -10,6 +10,11 @@
   /** Which space is open, and the way to the others. `small`: outside the column, where there is little room. Nothing while there are none. */
   let { small = false }: { small?: boolean } = $props();
   const now = $derived(spaceOf(app.arrangement));
+  $effect(() => {
+    if (small) return;
+    shell.tells = true;
+    return () => (shell.tells = false);
+  });
 </script>
 
 {#if now}
@@ -19,7 +24,7 @@
       {#snippet children(close, line)}
         <div class="all" role="group" aria-label="Spaces">
           {#each app.arrangement.spaces as s, i (s.id)}
-            <Tile look={s.look ?? app.look} title={s.name} more={i < 9 && !shell.phone ? `Ctrl ${i + 1}` : ""} on={s === now} onclick={() => { close(); run("space", s.id); }} />
+            <Tile look={s.look ?? app.look} title={s.name} tinted={s.id !== FIRST} more={i < 9 && !shell.phone ? `Ctrl ${i + 1}` : ""} on={s === now} onclick={() => { close(); run("space", s.id); }} />
           {/each}
         </div>
         {@render line("pen", `Change ${now.name}`, () => run("this-space"))}

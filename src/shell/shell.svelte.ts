@@ -29,6 +29,8 @@ class Shell {
   adding = $state.raw<{ beside?: string; side?: Side } | null>(null);
   /** The name that a new space begins with. */
   space = "";
+  /** The column has the open space's name at its top. A plugin's may not. */
+  tells = $state(false);
   /** What is chosen in "Let an agent help", and what is written there: it stays when the dialog is closed. */
   agent = $state<"tidy" | "questions" | "plugin">("tidy");
   wish = $state("");
@@ -101,11 +103,14 @@ export function visit(page: string) {
 
 // ------------------------------------------------------------------ changing
 
+async function saveParts(what: string, parts: Part[]) {
+  const saved = await notes.setParts(what, parts);
+  if (!saved.ok) throw { code: "changed", message: "your parts were changed just now, so this was not done." };
+}
 /** What is new belongs to the open space. */
 async function setParts(what: string, parts: Part[]) {
   const fresh = parts.flatMap((p) => (notes.part(p.id) ? [] : p.id));
-  const saved = await notes.setParts(what, parts);
-  if (!saved.ok) throw { code: "changed", message: "your parts were changed just now, so this was not done." };
+  await saveParts(what, parts);
   change(what, (draft) => void spaceOf(draft)?.parts?.push(...fresh));
 }
 
@@ -246,13 +251,16 @@ export async function remove(what: Page | Part) {
 
 // ------------------------------------------------------------------ spaces
 
-/** What is being written is kept first, since it was done in the space one leaves. */
+/** What is being written is saved from now on, and nobody waits for it: it knows where it was written. */
 export async function toSpace(id: string) {
-  await settled();
+  void settled();
   shell.over = false;
   shell.adding = app.dialog = null;
   shell.leave();
-  await fading(() => enter(id));
+  await fading(() => {
+    enter(id);
+    if (app.page.startsWith("part:") && !notes.part(app.page.slice(5))) go("today"); // removed since
+  });
   await toPage();
 }
 /** One space fades into the other, with its colours and all. */
@@ -263,21 +271,30 @@ async function fading(run: () => void) {
   ready.catch(() => {}); // the next one came before it was done
   await updateCallbackDone;
 }
-/** With a page of its own, where its parts lie as on the first day. */
-export async function makeSpace(name: string, parts: Part[]) {
-  const id = uid();
+/** With a page of its own, where its parts lie as on the first day. `own`: and a new part, about its name. */
+export async function makeSpace(name: string, parts: Part[], own = false) {
+  const [id, what] = [uid(), `Making the space ${name}`];
   await settled();
-  await fading(() =>
-    change(`Making the space ${name}`, (draft) => {
+  const fresh = own && (await made(name, newPart));
+  if (fresh) parts = [fresh, ...parts];
+  const make = () =>
+    change(what, (draft) => {
       draft.space ??= FIRST;
       const spaces = (draft.spaces ??= [{ id: FIRST, name: "My notes" }]);
-      for (const s of spaces) s.parts ??= notes.parts.map((p) => p.id); // the only one had them all
+      for (const s of spaces) s.parts ??= notes.parts.flatMap((p) => (p.id === (fresh && fresh.id) ? [] : p.id)); // the only one had them all
       const [page] = first(parts).pages as [Page];
       const look = { ...unlike([draft.look, ...spaces.flatMap((s) => s.look ?? [])]), size: draft.look.size };
       spaces.push({ id, name, parts: parts.map((p) => p.id), pages: [{ ...page, id: `today-${id}`, root: page.root && copy(page.root, uid) }], look });
       turnTo(draft, id);
-    }),
-  );
+    });
+  try {
+    await together(what, async () => {
+      if (fresh) await saveParts(what, [...notes.parts, fresh]);
+      await fading(make);
+    });
+  } catch (e) {
+    return trouble(e);
+  }
   shell.over = false;
   await toPage();
   say(`${name} is a space now.`, undoing);
