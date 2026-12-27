@@ -72,12 +72,12 @@ export function start(minna) {
   - Every form also has a page of its own: `minna.go("form:titles", { any: "data" })`. The data is in `sheet.data`.
 - **command**: `{ id, title, key?, run(arg) }`. Keys are written `Ctrl Shift t`, `Alt ArrowLeft`, `/ or Ctrl f`. While somebody writes, only keys with Ctrl reach commands.
 - **look**: colours and letters, chosen under "Make it yours". `{ id, title, vars, dark, values }`. `vars` sets CSS variables, and `dark` those that differ in the dark. `values` sets the person's choices: `mode` auto, light or dark; `hue` 0 to 360; `ink` true for no colour; `face` plain, book or narrow; `read` book or plain; `paint` true for a colour for each part; `size` 0 to 3; `dense` 0 to 2, where 2 is airy.
-- **piece**: a part of the window, `{ id, title, mount(el, props) }`. Replace one of these: `shell` (the whole window), `column` (the left column), `bar` (the top), `find`, `settings`, `help`, `yours` (the panel for looks), `layouts`, `jot` (the field for a quick note), `editor`. To add something to a piece and keep the rest, take the old one first and show it inside yours: `const old = minna.get("piece", "editor")`, then `old.mount(el, props)` in your `mount`. Pass on `update` and `stop` too. `examples/word-count` does this.
+- **piece**: a part of the window, `{ id, title, mount(el, props) }`. Replace one of these: `shell` (the whole window), `column` (the left column), `bar` (the top), `find`, `settings`, `help`, `agent` (what to say to an agent), `yours` (the panel for looks), `layouts`, `jot` (the field for a quick note), `editor`. To add something to a piece and keep the rest, take the old one first and show it inside yours: `const old = minna.get("piece", "editor")`, then `old.mount(el, props)` in your `mount`. Pass on `update` and `stop` too. `examples/word-count` does this.
 - **layout**: how the sheets of a page lie. `mount(el, { page })`. There are `tidy` and `free`.
 
 Forms that exist: `list`, `newspaper`, `phrasebook`, `year`, `index`, `note` (one note, `sheet.note`), `write`, `night` (what changed), `quiz`.
 
-Commands that exist: `open` (a note's id), `back`, `close-note`, `edit` (a note's id: opens it for writing), `put` ("form:titles" or "part:italian": adds a sheet to the page), `write` (a part's id, or a first line), `find`, `settings`, `help`, `column`, `yours`, `add`, `quiz` (a part's id). Run them with `minna.run("open", note.id)`.
+Commands that exist: `open` (a note's id), `back`, `close-note`, `edit` (a note's id: opens it for writing), `put` ("form:titles" or "part:italian": adds a sheet to the page), `write` (a part's id, or a first line), `find`, `settings`, `help`, `agent`, `column`, `yours`, `add`, `quiz` (a part's id). Run them with `minna.run("open", note.id)`.
 
 ## Show something of Minna's inside your own
 

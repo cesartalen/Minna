@@ -54,6 +54,7 @@
         {/each}
         <button aria-expanded={shell.yours} onclick={() => run("yours")}>Make it yours</button>
         <button onclick={() => run("settings")}>Settings</button>
+        {#if !shell.phone}<button onclick={() => run("agent")}>Let an agent help</button>{/if}
         <button onclick={() => run("help")}>How this works</button>
       </div>
     </nav>

@@ -2,6 +2,7 @@ import { tick } from "svelte";
 import { view } from "../registry.svelte.ts";
 import { app, change, changePage } from "../state.svelte.ts";
 import type { Entry } from "../types.ts";
+import Agent from "./Agent.svelte";
 import Bar from "./Bar.svelte";
 import Column from "./Column.svelte";
 import Find from "./Find.svelte";
@@ -33,9 +34,11 @@ export default [
   ["piece", view("find", "Find", Find)],
   ["piece", view("settings", "Settings", Settings)],
   ["piece", view("help", "How this works", Help)],
+  ["piece", view("agent", "Let an agent help", Agent)],
   ["command", { id: "find", title: "Find, or say what you want", key: "/ or Ctrl f", run: () => void find() }],
   ["command", { id: "settings", title: "Settings", key: "Ctrl ,", run: () => void (app.dialog = "settings") }],
   ["command", { id: "help", title: "How this works", key: "?", run: () => void (app.dialog = "help") }],
+  ["command", { id: "agent", title: "Let an agent help", run: () => void (app.dialog = "agent") }],
   ["command", { id: "column", title: "Show or hide the left column", key: "Ctrl b", run: () => change("The left column", (draft) => void (draft.column = !draft.column)) }],
   ["command", { id: "add", title: "Put something on this page", run: (at) => void (shell.adding = (at as typeof shell.adding) ?? {}) }],
   ["command", { id: "yours", title: "Make it yours", run: () => { shell.over = false; shell.yours = !shell.yours; } }],

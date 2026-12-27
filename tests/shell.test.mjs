@@ -673,7 +673,7 @@ test("Five questions is listed when there is a question, from the first moment o
 test("a dialog closes when one presses outside it, not inside it or while marking words", async () => {
   await start();
   const dialog = page.locator("dialog");
-  for (const id of ["settings", "help", "find", "yours"]) {
+  for (const id of ["settings", "help", "agent", "find", "yours"]) {
     await page.evaluate((id) => (minna.app.dialog = id), id);
     await dialog.waitFor();
     const { x, y, width } = await dialog.boundingBox();
@@ -688,6 +688,32 @@ test("a dialog closes when one presses outside it, not inside it or while markin
     await dialog.waitFor({ state: "detached" });
     assert.equal(await page.evaluate(() => minna.app.dialog), null);
   }
+});
+
+test("what to say to an agent is one press away, and copied with the real folder", async () => {
+  await start();
+  await page.evaluate(() => { window.copied = []; navigator.clipboard.writeText = async (text) => void window.copied.push(text); });
+  const dialog = page.getByRole("dialog", { name: "Let an agent help" });
+  await button("Let an agent help").focus();
+  await page.keyboard.press("Enter");
+  await dialog.waitFor();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await dialog.getByText("Copied", { exact: true }).waitFor();
+  const [text] = await page.evaluate(() => window.copied);
+  assert.ok(text.startsWith(`My notes are in ${await page.evaluate(() => minna.notes.folder)}. Read AGENTS.md there first`));
+  assert.equal(await dialog.locator("blockquote").innerText(), text);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await focus(), "Let an agent help");
+  await page.keyboard.press("?");
+  await page.getByRole("dialog", { name: "How this works" }).getByRole("button", { name: "Let an agent help" }).click();
+  await dialog.waitFor();
+  await context.close();
+  await start(PHONE);
+  await button("Everything").click();
+  await button("How this works").waitFor();
+  assert.equal(await button("Let an agent help").count(), 0);
 });
 
 test("a dialog that is opened as another closes stays open", async () => {
