@@ -651,6 +651,15 @@ test("text of any size: the frame follows, and nothing is cut or outside the win
       await page.keyboard.press("Escape");
     }
   }
+  // On a phone the bar and the pages below follow too.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const bars = async () => {
+    await page.waitForTimeout(300);
+    return page.evaluate(() => ["main > .slot > .bar", "nav[aria-label=Pages]"].map((q) => document.querySelector(q).getBoundingClientRect().height));
+  };
+  const large = await bars();
+  await size(1);
+  for (const [i, small] of (await bars()).entries()) assert.ok(large[i] > small * 1.12, `${i}: ${small} and ${large[i]}`);
 });
 
 test("what comes with Minna is turned off and on again", async () => {
@@ -909,15 +918,6 @@ test("the name of a page is whole in every window, with any size of text", async
         assert.ok(Math.abs(pencil.y + pencil.height / 2 - bar.y - bar.height / 2) < 3, JSON.stringify([pencil, bar]));
       }
     }
-});
-
-test("on a phone the bar and the pages below follow the size of text", async () => {
-  await start(PHONE);
-  const sizes = () => page.evaluate(() => ["main > .slot > .bar", "nav[aria-label=Pages]"].map((q) => document.querySelector(q).getBoundingClientRect().height));
-  const before = await sizes();
-  await page.evaluate(() => minna.change("", (d) => { d.look.size = 3; }));
-  await page.waitForTimeout(200);
-  for (const [i, now] of (await sizes()).entries()) assert.ok(now > before[i] * 1.12, `${i}: ${before[i]} and ${now}`);
 });
 
 test("the card of a look has the colours of the look, and names have room", async () => {
