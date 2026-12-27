@@ -26,6 +26,9 @@ class Shell {
   words = $state("");
   /** The menu "Add", and beside what it adds. */
   adding = $state.raw<{ beside?: string; side?: Side } | null>(null);
+  /** What is chosen in "Let an agent help", and what is written there: it stays when the dialog is closed. */
+  agent = $state<"tidy" | "questions" | "plugin">("tidy");
+  wish = $state("");
   get phone() {
     return narrow.current;
   }

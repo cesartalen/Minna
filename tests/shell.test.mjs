@@ -766,6 +766,33 @@ test("what to say to an agent is one press away, and copied with the real folder
   assert.equal(await button("Let an agent help").count(), 0);
 });
 
+test("a plugin is asked for in one's own words, from Settings too", async () => {
+  await start();
+  await page.evaluate(() => { window.copied = []; navigator.clipboard.writeText = async (text) => void window.copied.push(text); minna.run("settings"); });
+  await button("Make one with an agent").click();
+  const dialog = page.getByRole("dialog", { name: "Let an agent help" });
+  const field = dialog.getByLabel("What would you like to change?");
+  await until(() => document.activeElement.placeholder === "Show my recipes as cards with big pictures");
+  assert.equal(await dialog.getByRole("radio", { name: "Change how Minna looks or works" }).isChecked(), true);
+  assert.equal(await button("Copy").isDisabled(), true);
+  assert.match(await dialog.locator("p").innerText(), /does nothing until you turn it on in Settings/);
+  await page.keyboard.type("  ");
+  assert.equal(await button("Copy").isDisabled(), true);
+  await field.fill("Show the time in the bar.");
+  assert.match(await dialog.locator("blockquote").innerText(), /, shown by an app called Minna\. Read \.minna\/PLUGINS\.md .* does this: Show the time in the bar\. Don't change my notes\./);
+  await button("Copy").click();
+  await dialog.getByText("Copied", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.copied[0]), await dialog.locator("blockquote").innerText());
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await button("Let an agent help").click();
+  assert.equal(await dialog.getByRole("radio", { name: "Tidy my notes" }).isChecked(), true);
+  assert.match(await dialog.locator("p").innerText(), /Everything it changes can be undone\.$/);
+  await dialog.getByText("Change how Minna looks or works").click();
+  assert.equal(await page.evaluate(() => document.activeElement.type), "radio");
+  assert.equal(await field.inputValue(), "Show the time in the bar.", "nothing typed is lost");
+});
+
 test("a dialog that is opened as another closes stays open", async () => {
   await start();
   await page.evaluate(() => minna.run("settings"));

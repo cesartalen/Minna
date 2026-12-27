@@ -38,7 +38,7 @@ export default [
   ["command", { id: "find", title: "Find, or say what you want", key: "/ or Ctrl f", run: () => void find() }],
   ["command", { id: "settings", title: "Settings", key: "Ctrl ,", run: () => void (app.dialog = "settings") }],
   ["command", { id: "help", title: "How this works", key: "?", run: () => void (app.dialog = "help") }],
-  ["command", { id: "agent", title: "Let an agent help", run: () => void (app.dialog = "agent") }],
+  ["command", { id: "agent", title: "Let an agent help", run: (what) => { shell.agent = what === "plugin" ? what : "tidy"; app.dialog = "agent"; } }],
   ["command", { id: "column", title: "Show or hide the left column", key: "Ctrl b", run: () => change("The left column", (draft) => void (draft.column = !draft.column)) }],
   ["command", { id: "add", title: "Put something on this page", run: (at) => void (shell.adding = (at as typeof shell.adding) ?? {}) }],
   ["command", { id: "yours", title: "Make it yours", run: () => { shell.over = false; shell.yours = !shell.yours; } }],

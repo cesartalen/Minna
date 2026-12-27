@@ -5,10 +5,11 @@
   import { notes } from "../notes.svelte.ts";
   import { undoing } from "../page/open.svelte.ts";
   import { allow, allowed, deny, plugins, refresh } from "../plugins.svelte.ts";
-  import { rivals, titleOf } from "../registry.svelte.ts";
+  import { rivals, run, titleOf } from "../registry.svelte.ts";
   import { app, change, first, go, say, trouble } from "../state.svelte.ts";
   import type { PluginInfo } from "../types.ts";
   import Folder from "./Folder.svelte";
+  import { shell } from "./shell.svelte.ts";
   import { count } from "./wishes.ts";
 
   /** The plugin a person has begun to turn on, and exactly which code the question is about. It runs only after a second yes. */
@@ -71,6 +72,7 @@
   <h2>Plugins</h2>
   <p>Plugins change what Minna shows and does.</p>
   <button class="btn alt" onclick={() => core.showFolder("plugins").catch(trouble)}>Open the plugin folder</button>
+  {#if !shell.phone}<button class="btn alt" onclick={() => run("agent", "plugin")}>Make one with an agent</button>{/if}
   {#if plugins.safe}<p class="box">Plugins from your folder are off this time. They are back the next time Minna starts.</p>{/if}
   <ul>
     {#each plugins.list as p (p.id)}
@@ -120,6 +122,7 @@
   p { font-size: 16px; line-height: 24px; }
   h2 + p, li span { color: var(--sub); }
   h2 + p + .btn { margin-top: 12px; }
+  h2 + p + .btn + .btn { margin-left: 5px; }
   ul { margin-top: 10px; border-top: 1px solid var(--line); }
   li { border-bottom: 1px solid var(--line); padding: 10px 0; }
   li > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 36px; }
