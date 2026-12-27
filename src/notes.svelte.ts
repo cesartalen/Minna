@@ -128,7 +128,7 @@ class Notes {
 
   part = (id: string): Part | undefined => this.parts.find((p) => p.id === id);
   /** The part a note lies in: the one that names its folder, or the nearest folder above. */
-  partOf = (note: Note): Part | undefined => {
+  partOf = (note: Pick<Note, "folder">): Part | undefined => {
     for (let folder = note.folder; folder; folder = folder.slice(0, Math.max(0, folder.lastIndexOf("/")))) {
       const part = this.parts.find((p) => p.folders.includes(folder));
       if (part) return part;
