@@ -529,7 +529,7 @@ test("what was done outside: undone and done again, one by one or all, and expla
   await page.evaluate(() => minna.go("form:night"));
   await page.locator(".night section").first().waitFor();
   assert.equal(await page.locator(".night section").count(), 3, "the note whose words moved is not told twice");
-  assert.match(await page.locator(".night .intro").first().innerText(), /: (\d (removed|moved|new|changed)(, |\. ))+/);
+  assert.match(await page.locator(".night .intro").first().innerText(), /^What the agent did: (\d (removed|moved|new|changed)(, |\. ))+/);
   assert.equal(await page.locator(".night .sides").count(), 0, "one line each, until it is opened");
   for (const line of await page.locator(".night h2 button").all()) {
     assert.match(await line.innerText(), /(removed|moved|new|changed) \d\d:\d\d$/);

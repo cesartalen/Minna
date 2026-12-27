@@ -23,11 +23,12 @@
       const into = new Map<string, Change>();
       for (const c of list) for (const p of c.pieces) if (p.from && !into.has(p.from)) into.set(p.from, c);
       const folded = (c: Change) => c.kind === "removed" && into.get(c.note) !== c && into.has(c.note);
+      const told = list.filter((c) => !folded(c));
       return {
         id,
         at: list[0]!.at,
-        agent: list.every((c) => c.why),
-        items: list.filter((c) => !folded(c)).map((change) => ({ change, with: list.filter((c) => folded(c) && into.get(c.note) === change) })),
+        agent: told.every((c) => c.why),
+        items: told.map((change) => ({ change, with: list.filter((c) => folded(c) && into.get(c.note) === change) })),
       };
     });
     const some = Math.max(1, list.filter((r) => recent.has(r.id)).length);
