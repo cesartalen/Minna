@@ -63,14 +63,14 @@ export function start(minna) {
 
 `minna.add(kind, entry)`. A new id adds, and an id that exists replaces. A person can choose between them in Settings.
 
-- **form**: a way to show notes, in a sheet of any size on a page. `mount(el, { sheet, w, h, opened })`. `sheet.part` is the part to show, or nothing for all notes. Draw less when `w` and `h` are small, and scroll inside your own element. When `opened` is true, a person has just come here: take the focus once, when you have drawn, and at no other time. `update` is called often, so keep what somebody has written. Optional:
-  - `title`: with it, the form is listed in the left column, under "Add" and in Find.
-  - `fits(notes)`: with it, the form is also offered as another way to show a part, when it answers true for the part's notes.
+- **form**: a way to show notes, in a sheet of any size on a page. `mount(el, { sheet, w, h, opened })`. `sheet.part` is the part to show, or nothing for all notes. Draw less when `w` and `h` are small, and scroll inside your own element. When `opened` is true, a person has just come here: take the focus once, when you have drawn, and at no other time. It can come in `update` too, when the form was open already. `update` is called often, so keep what somebody has written. Optional:
+  - `title`: with it, the form is listed in the left column, under "Add" and in Find. Minna writes it above the form, so do not draw it again.
+  - `fits(notes)`: with it, the form is also offered as another way to show a part, when it answers true for the part's notes. The person chooses it at the top of the part, where it says "List".
   - `least: [w, h]` and `sizes: [["Headline", 0, 0], ["Front page", 480, 458]]`: what it shows from which size, smallest first.
   - `panel(sheet, w, h)`: true if your outermost element has `data-panel`, which gives the sheet a strong colour with white text.
   - `waits()`: how much waits for the person, shown as a number. It must be quick.
   - Every form also has a page of its own: `minna.go("form:titles", { any: "data" })`. The data is in `sheet.data`.
-- **command**: `{ id, title, key?, run(arg) }`. Keys are written `Ctrl Shift t`, `Alt ArrowLeft`, `/ or Ctrl f`. While somebody writes, only keys with Ctrl reach commands.
+- **command**: `{ id, title, key?, run(arg) }`. Keys are written `Ctrl Shift t`, `Alt ArrowLeft`, `/ or Ctrl f`. While somebody writes, only keys with Ctrl reach commands. Taken already: `Escape`, `/`, `?`, `e`, `f`, `n`, and Ctrl with `b`, `f`, `y`, `z` or a comma. A key that is taken stays with the command that had it.
 - **look**: colours and letters, chosen under "Make it yours". `{ id, title, vars, dark, values }`. `vars` sets CSS variables, and `dark` those that differ in the dark. `values` sets the person's choices: `mode` auto, light or dark; `hue` 0 to 360; `ink` true for no colour; `face` plain, book or narrow; `read` book or plain; `paint` true for a colour for each part; `size` 0 to 3; `dense` 0 to 2, where 2 is airy.
 - **piece**: a part of the window, `{ id, title, mount(el, props) }`. Replace one of these: `shell` (the whole window), `column` (the left column), `bar` (the top), `find`, `settings`, `help`, `agent` (what to say to an agent), `yours` (the panel for looks), `layouts`, `jot` (the field for a quick note), `editor`. To add something to a piece and keep the rest, take the old one first and show it inside yours: `const old = minna.get("piece", "editor")`, then `old.mount(el, props)` in your `mount`. Pass on `update` and `stop` too. `examples/word-count` does this.
 - **layout**: how the sheets of a page lie. `mount(el, { page })`. There are `tidy` and `free`.
@@ -96,7 +96,7 @@ A plugin that replaces `shell` draws everything itself: a way to every part, to 
 
 Everything here is plain data. Read it, and never edit it: an edit is lost, or makes a mess that cannot be undone.
 
-- `minna.notes.all`, newest first. A note has `id`, `title`, `folder`, `date` ("2026-12-22"), `kind` ("note", "day" or "news"), `gist`, `question`, `start` (how it begins), `words` (how many, when it was last saved), `near` (ids it leads to; in text a link is `[[The house/Boiler service]]`, with the id), `picture` ({ link, text } or null), `source`, `because`, `span` ({ from, to }, or null), and `meta` with all the front matter. Text that is missing is "".
+- `minna.notes.all`, newest first. A note has `id`, `title`, `folder` ("The house/Papers", or "" at the top), `date` ("2026-12-22"), `kind` ("note", "day" or "news"), `gist`, `question`, `start` (its first 200 letters after the title, as plain text), `words` (how many, when it was last saved), `near` (ids it leads to; in text a link is `[[The house/Boiler service]]`, with the id), `picture` ({ link, text } or null), `source`, `because`, `span` ({ from, to }, or null), and `meta` with all the front matter. Text that is missing is "".
 - `minna.notes.parts`: `{ id, title, folders, form, lang }`. `notes.of(partId)`, `notes.partOf(note)` (the first part, though a note can be in several), `notes.get(id)`, `notes.links(id)`.
 - `minna.notes.text(id)`: the whole text of the file. It is undefined while it is fetched, so ask inside `watch`.
 - `await minna.notes.search("boiler")`: `{ hits: [{ note, text }], total }`. `note` is an id, so its title is `minna.notes.get(hit.note).title`. `text` is the sentence that matched.
@@ -105,7 +105,7 @@ Everything here is plain data. Read it, and never edit it: an edit is lost, or m
 - `minna.watch(read, run)`: runs once at the start, and again when any of the above that was read in `read` changes. So read there all that `run` uses, such as `[minna.notes.all, minna.state.remembered["my-id/year"]]`. It gives a function that stops it. Inside `mount` the first run comes just after `mount` has returned. Your own variables are not followed.
 - `minna.choose({ label: "Lisbon", notes: [ids] })` marks these notes everywhere. `null` ends it.
 - `minna.go(page)`, `minna.run(command, arg)`, `minna.say("Kept.")`.
-- `await minna.core.pictures([{ note: note.id, link: note.picture.link }])`: addresses for `<img src>`.
+- `await minna.core.pictures([{ note: note.id, link: note.picture.link }])`: a list of addresses for `<img src>`, in the order asked for, with null for a picture that is missing. They can be kept as long as the plugin runs.
 
 Changing notes:
 
@@ -128,7 +128,7 @@ Keeping things:
 Use these and the plugin follows every look, light and dark, by itself:
 
 - **Colours:** `--bg` paper, `--ink` text, `--sub` quieter text, `--line` thin lines, `--hover`, `--blue` the accent, `--soft` a light accent behind things, `--pen` a marking pen, `--del` for removing.
-- **Letters:** `--face` in sheets, `--read` in notes. `--p` is the room at the sides. Text is 15px on 22px. The person chooses its size: put `zoom: var(--tz)` on your outermost element, and then measure with `clientWidth` and `clientHeight` instead of `w` and `h`.
+- **Letters:** `font-family: var(--face)` in sheets, `var(--read)` in notes. `--p` is the room at the sides. Text is 15px on 22px. The person chooses its size: put `zoom: var(--tz)` on your outermost element (`height: 100%` still fills the sheet), and then measure with `clientWidth` and `clientHeight` instead of `w` and `h`.
 - **Classes:** `.btn`, `.btn.alt`, `.link`, `.tool` (a small button), `.tool.sq` (a square one), `.row` (a line in a list: a `<b>`, a `<time>` and a `<span>` below).
 - **What is chosen:** a `.row` with `data-lit` is marked by Minna. For other elements write a rule of your own, such as `.titles [data-lit] { background: var(--pen); }`.
 
