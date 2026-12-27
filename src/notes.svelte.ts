@@ -1,5 +1,5 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
-import { app, inTurn, keep, step, trouble } from "./state.svelte.ts";
+import { app, inTurn, keep, spaceOf, step, trouble } from "./state.svelte.ts";
 
 /**
  * What is fetched when somebody first reads it. `get` gives undefined until it is here, and then all that read it run again.
@@ -102,6 +102,15 @@ class Notes {
   get parts() {
     return this.#parts.list;
   }
+  #spaces = $derived(app.arrangement.spaces);
+  #own = $derived(spaceOf(app.arrangement)?.parts);
+  /** The parts of the open space, then those that no space has, such as one an agent has just made. */
+  here = $derived.by(() => {
+    const own = this.#own;
+    if (!own) return this.parts;
+    const kept = this.#spaces!.flatMap((s) => s.parts ?? []);
+    return [...this.parts.filter((p) => own.includes(p.id)), ...this.parts.filter((p) => !kept.includes(p.id))];
+  });
   get index(): Term[] {
     return terms.get("") ?? [];
   }

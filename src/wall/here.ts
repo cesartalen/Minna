@@ -1,5 +1,5 @@
 import { watch } from "../registry.svelte.ts";
-import { app, change } from "../state.svelte.ts";
+import { allPages, app, change } from "../state.svelte.ts";
 import type { Arrangement, Json, Sheet } from "../types.ts";
 import { recovered, Writing } from "../write/writing.svelte.ts";
 import { leaves } from "../page/tree.ts";
@@ -11,7 +11,7 @@ export const WRITING = "Writing on the wall";
 /** The one begun last since Minna was opened. It takes the focus, and what is only found again does not. */
 let begun = "";
 export const isNew = (id: string) => begun === id;
-const sheets = (a: Arrangement): Sheet[] => a.pages.flatMap((p) => leaves(p.root)).flatMap((l) => l.tabs).filter((s) => s.form === "here");
+const sheets = (a: Arrangement): Sheet[] => allPages(a).flatMap((p) => leaves(p.root)).flatMap((l) => l.tabs).filter((s) => s.form === "here");
 
 /** Goes on with a text in a sheet, and writes down there which note it has become, whatever page is open then. */
 export function take(id: string, w: Writing) {

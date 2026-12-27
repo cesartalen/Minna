@@ -25,9 +25,24 @@ export interface LookValues {
   /** Room around things: 0 to 2, where 2 is airy. */
   dense: number;
 }
+export type Look = LookValues & { id: string };
+/** One side of a life, such as work or a language. It chooses what is shown, and the notes are the same in all of them. */
+export interface Space {
+  id: string;
+  name: string;
+  /** The ids of its parts. Without it, all of them. */
+  parts?: string[];
+  /** Those of the open space are in the arrangement itself. */
+  pages?: Page[];
+  look?: Look;
+}
 export interface Arrangement {
+  /** Those of the open space. */
   pages: Page[];
-  look: LookValues & { id: string };
+  look: Look;
+  /** In their order, and which of them is open. Neither is there until somebody has made a second one. */
+  spaces?: Space[];
+  space?: string;
   /** Which plugin's entry a person has chosen, where several add the same one: { "piece:shell": "atlas" }. */
   use: Record<string, string>;
   /** What plugins keep and want to be undoable, by their id. A plugin has nothing here, undefined, until it has put it there with `change`:
@@ -139,6 +154,8 @@ export interface Minna {
     /** Newest first. */
     readonly all: Note[];
     readonly parts: Part[];
+    /** Those of the open space, and last those that no space has. Go to another with `minna.run("space", id)`: `state.arrangement.spaces`. */
+    readonly here: Part[];
     /** Also finds a note by an earlier id. */
     get(id: NoteId): Note | undefined;
     /** undefined while it is fetched, "" if there is none. Also for ".minna/data/<plugin id>/places.json". */

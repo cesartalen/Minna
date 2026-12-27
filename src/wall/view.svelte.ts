@@ -1,4 +1,4 @@
-import { app, remember } from "../state.svelte.ts";
+import { allPages, app, remember } from "../state.svelte.ts";
 import type { Json } from "../types.ts";
 import { calm } from "../page/open.svelte.ts";
 import * as wall from "./wall.ts";
@@ -35,7 +35,7 @@ export class Looking {
     this.drawn = this.now.zoom;
     const kept = this.#kept();
     if (kept[this.#page] === this.now) return;
-    const pages = Object.fromEntries(app.arrangement.pages.flatMap((p) => (kept[p.id] ? [[p.id, kept[p.id]]] : [])));
+    const pages = Object.fromEntries(allPages(app.arrangement).flatMap((p) => (kept[p.id] ? [[p.id, kept[p.id]]] : [])));
     remember(KEY, { ...pages, [this.#page]: this.now } as unknown as Json);
   };
   soon(ms: number) {

@@ -5,6 +5,8 @@ import type { Arrangement, Leaf, Message, Node, Page, Pick, Sheet } from "./type
 interface Step {
   say: string;
   page?: string;
+  /** Where it was done. */
+  space?: string;
   was?: Arrangement;
   changes?: string[];
   /** The change it was at first, before undo and redo made new ones. */
@@ -94,7 +96,7 @@ export const keep = () => (writing = writing.then(write));
 /** What has to be done before the window closes or another folder is opened. */
 const last = new Set<() => Promise<unknown>>();
 export const atEnd = (run: () => Promise<unknown>) => void last.add(run);
-const settled = () => Promise.allSettled([...last].map((run) => run()));
+export const settled = () => Promise.allSettled([...last].map((run) => run()));
 export async function end() {
   await settled();
   await hops;
@@ -156,7 +158,7 @@ export function remember(key: string, value: Json) {
 // ------------------------------------------------------------------ changing and undoing
 
 export function step(step: Step) {
-  app.steps = [...app.steps.slice(-99), step];
+  app.steps = [...app.steps.slice(-99), { space: app.arrangement.space, ...step }];
   app.undone = [];
   app.message = null; // its Undo would now mean something else
   keepSoon();
@@ -191,12 +193,12 @@ export function sharing<T>(was: T, draft: T): T {
 
 /** The one way to change the arrangement. `say` names the undo step. Empty: not worth one, such as which of two sheets shows. */
 export function change(say: string, edit: (draft: Arrangement) => void) {
-  const was = app.arrangement;
+  const { arrangement: was, page } = app;
   const draft = structuredClone(was);
   edit(draft);
   if (JSON.stringify(draft) === JSON.stringify(was)) return;
-  app.arrangement = sharing(was, draft);
-  if (say) step({ say, page: app.page, was });
+  lay(sharing(was, draft));
+  if (say) step({ say, page, space: was.space, was });
   else keepSoon();
 }
 
@@ -211,7 +213,7 @@ export async function together(say: string, run: () => Promise<void>) {
     const made = app.steps.slice(from);
     if (made.length > 1) {
       const changes = made.flatMap((s) => s.changes ?? []);
-      app.steps = [...app.steps.slice(0, from), { say, page, was: arrangement, ...(changes.length && { changes }) }];
+      app.steps = [...app.steps.slice(0, from), { say, page, space: arrangement.space, was: arrangement, ...(changes.length && { changes }) }];
       keepSoon();
     }
   }
@@ -226,7 +228,7 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   const s = app[from].at(-1);
   if (!s) return;
   app.message = null;
-  const back: Step = { say: s.say, page: app.page, first: s.first ?? Math.max(...(s.changes ?? []).map(Number)) };
+  const back: Step = { say: s.say, first: s.first ?? Math.max(...(s.changes ?? []).map(Number)) };
   let busy: string[] = [];
   let held: string[] = [];
   let gone = "";
@@ -252,9 +254,12 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   // What was busy is a step of its own, to try again.
   const part = (changes: string[]): Step[] => (changes.length ? [{ ...s, was: undefined, changes }] : []);
   app[from] = [...part(held), ...app[from].flatMap((x) => (x !== s ? x : part(busy)))];
+  // To where it was done, so that it is seen. Not when the step made the open space or brought it back: then it goes, and one goes with it.
+  if (!s.was || has(s.was, idOf(app.arrangement))) enter(s.space ?? FIRST);
+  Object.assign(back, { page: app.page, space: app.arrangement.space });
   if (s.was) {
     back.was = app.arrangement;
-    app.arrangement = s.was;
+    lay(s.was);
   }
   if (s.page && s.page !== app.page) go(s.page);
   if (back.was || back.changes) {
@@ -275,6 +280,43 @@ let hops: Promise<void> = Promise.resolve();
 const travel = (from: "steps" | "undone", to: "steps" | "undone") => (hops = hops.then(settled).then(() => inTurn(() => hop(from, to))).catch(trouble));
 export const undo = () => travel("steps", "undone");
 export const redo = () => travel("undone", "steps");
+
+// ------------------------------------------------------------------ spaces
+
+/** What there was before the second space was made. */
+export const FIRST = "first space"; // no part has such an id
+const idOf = (a: Arrangement) => a.space ?? FIRST;
+const has = (a: Arrangement, id: string) => (a.spaces ?? [{ id: FIRST }]).some((s) => s.id === id);
+/** The open one. undefined: there are none. */
+export const spaceOf = (a: Arrangement) => a.spaces?.find((s) => s.id === a.space);
+/** Every page, also those of the other spaces. */
+export const allPages = (a: Arrangement) => [a, ...(a.spaces ?? [])].flatMap((s) => s.pages ?? []);
+
+/** Puts away the pages and the look of the open space, and takes out those of another. */
+export function turnTo(draft: Arrangement, to: string) {
+  const { pages, look } = draft;
+  Object.assign(spaceOf(draft)!, { pages, look });
+  draft.space = to;
+  const now = spaceOf(draft)!;
+  Object.assign(draft, { pages: now.pages, look: now.look });
+  delete now.pages;
+  delete now.look;
+}
+/** Opens another space where one left it. That is no step to undo. */
+export function enter(id: string) {
+  if (id !== app.arrangement.space && app.arrangement.spaces && has(app.arrangement, id)) change("", (draft) => turnTo(draft, id));
+}
+/** Shows this arrangement. If another space is open in it, one is where one was there. */
+function lay(next: Arrangement) {
+  const [from, to] = [app.arrangement, next].map(idOf) as [string, string];
+  app.arrangement = next;
+  if (from === to) return;
+  const { page, given, trail, open, spaces, ...others } = app.remembered;
+  const places = { ...(spaces as object), [from]: { page, given, trail, open } } as unknown as Record<string, Record<string, Json>>;
+  app.pick = null;
+  app.remembered = { ...others, ...(places[to] ?? { page: next.pages[0]?.id ?? "today" }), spaces: places };
+  app.opened = app.page;
+}
 
 // ------------------------------------------------------------------ pages
 
@@ -308,7 +350,7 @@ export function go(to: string | null, data: Json = null) {
   const trail = (Array.isArray(kept) ? (kept as Visit[]) : []).filter((v) => v?.page && (v.page.includes(":") || find(app.arrangement, v.page).id === v.page));
   const here = { page: app.page, data: app.given };
   const back = to === null;
-  if (to === null) ({ page: to, data } = trail.at(-1) ?? { page: "today", data: null });
+  if (to === null) ({ page: to, data } = trail.at(-1) ?? { page: find(app.arrangement, "today").id, data: null });
   app.opened = to;
   if (JSON.stringify(data) !== JSON.stringify(here.data)) remember("given", data);
   if (to === here.page) return;
