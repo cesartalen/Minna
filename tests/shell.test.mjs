@@ -996,6 +996,9 @@ test("the first day: a folder is made, one that is there is asked about, and an 
   await page.getByRole("navigation", { name: "Pages and parts" }).waitFor();
   await page.evaluate(() => { const none = { questions: false, index: false, changes: false, plugins: false }; minna.notes.apply({ seq: 9e9, by: "outside", renamed: [], files: [], notes: [], removed: minna.notes.all.map((n) => n.id), parts: null, stale: none }); });
   await page.getByText("One line is enough.").waitFor();
+  await page.locator("main").getByRole("button", { name: "Let an agent help" }).click();
+  await page.getByRole("dialog", { name: "Let an agent help" }).waitFor();
+  await page.keyboard.press("Escape");
   for (const id of ["form:quiz", "form:night"]) {
     await page.evaluate((id) => minna.go(id), id);
     await page.getByText("One line is enough.").waitFor({ state: "detached" });

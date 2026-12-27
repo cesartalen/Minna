@@ -5,6 +5,7 @@
   import { run } from "../registry.svelte.ts";
   import { app, leaving, say, trouble } from "../state.svelte.ts";
   import Name from "./Name.svelte";
+  import { shell } from "./shell.svelte.ts";
   import { count } from "./wishes.ts";
 
   /** Choosing the notes folder: the `whole` window at the first start and when the folder could not be opened, the first page while the folder is empty, a few lines in Settings. */
@@ -96,6 +97,7 @@
     <h1>What is on your mind?</h1>
     <p>A thought, a recipe or a word to learn. One line is enough.</p>
     {@render choice("Use a folder I have")}
+    {#if !shell.phone}<button class="link" onclick={() => run("agent")}>Let an agent help</button>{/if}
   </section>
 {:else}
   <section>
@@ -123,6 +125,7 @@
   section .found { margin-top: 26px; }
   section .row2 { margin-top: 26px; }
   section .btn { height: 48px; font-size: 17px; }
+  .link { margin-top: 22px; font-size: 16px; }
   ul { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 8px; color: var(--sub); }
   li { display: flex; align-items: center; gap: 12px; }
 </style>
