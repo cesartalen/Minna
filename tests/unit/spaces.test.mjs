@@ -162,3 +162,19 @@ test("every new look is unlike those there are, for many spaces", () => {
   const hues = dark.filter((l) => !l.ink).map((l) => l.hue);
   for (const a of hues) for (const b of hues) assert.ok(a === b || Math.abs(((a - b + 540) % 360) - 180) >= 50, `${a} ${b}`);
 });
+
+test("a space that is made again is where one comes to, from wherever it was undone", async () => {
+  await fresh();
+  make("work");
+  make("italian");
+  enter(FIRST);
+  await undo();
+  assert.deepEqual(now(), ["work", "today-work", 27]);
+  enter(FIRST);
+  await undo();
+  assert.equal(app.arrangement.spaces, undefined);
+  await redo();
+  assert.equal(app.arrangement.space, "work");
+  await redo();
+  assert.deepEqual(now(), ["italian", "today-italian", 27]);
+});

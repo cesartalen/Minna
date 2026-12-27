@@ -257,8 +257,9 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   // What was busy is a step of its own, to try again.
   const part = (changes: string[]): Step[] => (changes.length ? [{ ...s, was: undefined, changes }] : []);
   app[from] = [...part(held), ...app[from].flatMap((x) => (x !== s ? x : part(busy)))];
-  // To where it was done, so that it is seen. Not when the step made the open space or brought it back: then it goes, and one goes with it.
-  if (!s.was || has(s.was, idOf(app.arrangement))) enter(s.space ?? FIRST);
+  // To where it was done, so that it is seen. If a space goes with it, to that one, which is then where one comes back to.
+  const goes = s.was && app.arrangement.spaces?.find((x) => !has(s.was!, x.id));
+  enter(goes?.id ?? s.space ?? FIRST);
   Object.assign(back, where());
   if (s.was) {
     back.was = app.arrangement;

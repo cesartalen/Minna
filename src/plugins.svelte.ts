@@ -268,7 +268,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     go(page, data) {
       if (page?.startsWith("form:")) needs("form", page.slice(5), "go");
       // A shell of a plugin's may have names of its own.
-      else if (page && !page.includes(":") && !app.arrangement.pages.some((p) => p.id === page) && registry.ownerOf(registry.get("piece", "shell")) === "minna") nothing( `go: there is no page "${page}". That of a form is "form:${page}"`);
+      else if (page && page !== "today" && !page.includes(":") && !app.arrangement.pages.some((p) => p.id === page) && registry.ownerOf(registry.get("piece", "shell")) === "minna") nothing( `go: there is no page "${page}". That of a form is "form:${page}"`);
       go(page, data);
     },
     choose,

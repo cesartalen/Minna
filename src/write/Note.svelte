@@ -1,6 +1,6 @@
 <script module lang="ts">
   /** The notes that are shown. One sheet may be made anew, or another go on with its note, while somebody writes. */
-  const views = new Set<{ id(): NoteId | undefined; editing(): boolean; hold(yes: boolean): void; page(): HTMLElement | undefined }>();
+  const views = new Set<{ id(): NoteId | undefined; space?: string; editing(): boolean; hold(yes: boolean): void; page(): HTMLElement | undefined }>();
   /** Writes in the note where the keyboard is, and in no other: the letter may be the beginning of a word that belongs elsewhere.
    *  Or in the one that is asked for, which is opened first. */
   export async function edit(note?: unknown) {
@@ -120,13 +120,13 @@
       scroll?.scrollTo(0, 0);
     });
   });
-  // Whoever writes goes on in the sheet that comes instead of this one. If none does, it lies open beside the page.
+  // Whoever writes goes on in the sheet that comes instead of this one, unless it is in another space, where one only reads until one writes. If none does, it lies open beside the page.
   $effect(() =>
     untrack(() => {
       const id = () => last?.id;
-      const me = { id, editing: () => editing, hold: (yes: boolean) => void (editing = yes), page: () => (news || note?.problem ? undefined : scroll) };
-      const { page } = app;
-      const was = [...views].find((v) => v.editing() && v.id() === id());
+      const { page, space } = app;
+      const me = { id, space, editing: () => editing, hold: (yes: boolean) => void (editing = yes), page: () => (news || note?.problem ? undefined : scroll) };
+      const was = [...views].find((v) => v.editing() && v.space === space && v.id() === id());
       const mine = id();
       if (mine && (was || waits(mine))) {
         between(writing(mine));

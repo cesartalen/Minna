@@ -19,6 +19,7 @@ export function start(minna) {
       press("caught", () => { minna.core.pluginAllow("caught", "1").catch(() => {}); });
       press("text", () => { throw "only words"; });
       press("edit", () => { minna.state.arrangement.plugins.faulty = 1; });
+      press("today", () => { minna.go("today"); });
       press("page", () => { minna.go("faulty"); });
       press("note", () => { minna.run("open", { id: "x" }); });
       press("other", () => { minna.show("form", "hello", el, null); });
