@@ -56,7 +56,7 @@ const texts = new Fetched<Text>(async (ids) => (await core.read(ids)).map((text,
 const gathered = new Fetched<Gathered>((words) => core.gather(words));
 const terms = one(async () => (await core.index()).list);
 const asked = one(() => core.questions());
-const outside = one(async () => (await core.changes(0, "outside")).list);
+const outside = one(() => core.changes(0, "outside"));
 
 /** A change in the core is one undo step. No id: nothing was new. `at`: where it was done, since one may have gone on before the disk was done. */
 function changed(say: string, id: string, at: Place) {
@@ -249,7 +249,11 @@ export const questions = new Questions();
 export const changes = {
   /** What was done outside Minna, newest first. */
   get all(): Change[] {
-    return outside.get("") ?? [];
+    return outside.get("")?.list ?? [];
+  },
+  /** There are older ones, which are not in `all`. */
+  get more() {
+    return !!outside.get("")?.more;
   },
   undo: (ids: string[]) =>
     inTurn(async () => {

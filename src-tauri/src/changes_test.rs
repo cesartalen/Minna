@@ -942,3 +942,32 @@ fn what_a_late_undo_or_rename_wanted_to_write_is_not_offered() {
         core.check_all();
     }
 }
+
+#[test]
+fn a_long_run_is_listed_and_undone_whole() {
+    const MANY: usize = 620;
+    let (bench, mut core) = bench("long", &[("a/Old.md", "old")]);
+    let name = |i: usize| format!("many/N {i}.md");
+    for i in 0..MANY {
+        bench.write(&name(i), format!("# N {i}\n\nA line of its own.\n"));
+    }
+    core.look_now().unwrap();
+    let was = folder(&core);
+    later(&mut core, HOUR);
+    for i in 0..MANY {
+        bench.write(&name(i), format!("# N {i}\n\nThe agent's line.\n"));
+    }
+    core.look_now().unwrap();
+
+    let found = changes(&core.db, 0, Some("outside")).unwrap();
+    assert_eq!(found.list.len(), MANY, "all of the newest run");
+    assert!(found.list.iter().all(|c| c.run == found.list[0].run));
+    assert!(
+        found.more,
+        "the run before it is not listed, and that is told"
+    );
+    let ids: Vec<&str> = found.list.iter().map(|c| c.id.as_str()).collect();
+    let undone = undo_all(&mut core, &ids);
+    assert_eq!((undone.done.len(), undone.refused.len()), (MANY, 0));
+    assert_eq!(folder(&core), was);
+}

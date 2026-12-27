@@ -203,7 +203,8 @@
         </section>
       {/each}
     {/if}
-    {#if runs.more > 0 || own.length > 5 * count}<button class="link earlier" onclick={() => count++}>Earlier changes</button>{/if}
+    {#if runs.more > 0 || own.length > 5 * count}<button class="link earlier" onclick={() => count++}>Earlier changes</button>
+    {:else if changes.more}<p class="quiet earlier">There are older changes that are not shown here.</p>{/if}
   </div>
 </div>
 

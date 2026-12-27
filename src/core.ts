@@ -360,7 +360,7 @@ export interface Core {
   /** The person does not want this unsaved text. */
   forget(key: string): Promise<void>;
 
-  /** Newest first, at most 500; `more` if there are older ones. */
+  /** Newest first, about 500, but a run from outside is always whole when `by` is "outside"; `more` if there are older ones. */
   changes(since: Time, by?: "app" | "outside"): Promise<{ list: Change[]; more: boolean }>;
   /** One, several, or a whole run. Newest first inside, each note by itself. A removed note comes back; a taken name gets " 2". */
   undo(changes: string[]): Promise<Undone>;

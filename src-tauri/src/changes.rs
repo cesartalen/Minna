@@ -10,9 +10,10 @@ use crate::{
         By, Change, Changes, Code, Did, Note, Piece, R, Refused, Undone, UndoneOne, Version, fail,
     },
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+/// The list ends after this many, but never in the middle of a run: what is not listed cannot be undone.
 const MOST_CHANGES: usize = 500;
 const MOST_PIECES: usize = 20;
 const MOST_LETTERS: usize = 4000;
@@ -191,18 +192,20 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
     let mut query = db.prepare(&format!(
         "SELECT v.change, max(v.at), max(v.run), min(v.author), min(v.at) FROM version v JOIN note n ON n.id=v.note
          WHERE v.author IN ({authors}) AND v.at>=? AND {}
-         GROUP BY v.change ORDER BY max(v.id) DESC LIMIT ?",
+         GROUP BY v.change ORDER BY max(v.id) DESC",
         names::NOT_OWN,
     ))?;
-    let rows = query.query_map(params![since, MOST_CHANGES as i64 + 1], |r| {
-        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-    })?;
-    let mut found: Vec<(i64, i64, i64, String, i64)> = rows.collect::<Result<_, _>>()?;
-    let mut out = Changes {
-        list: vec![],
-        more: found.len() > MOST_CHANGES,
-    };
-    found.truncate(MOST_CHANGES);
+    let mut rows = query.query([since])?;
+    let mut found: Vec<(i64, i64, i64, String, i64)> = vec![];
+    let mut out = Changes::default();
+    while let Some(r) = rows.next()? {
+        let run = r.get(2)?;
+        if found.len() >= MOST_CHANGES && found.last().is_some_and(|f| f.2 != run) {
+            out.more = true;
+            break;
+        }
+        found.push((r.get(0)?, r.get(1)?, run, r.get(3)?, r.get(4)?));
+    }
     let ids: Vec<i64> = found.iter().map(|f| f.0).collect();
     let all = parts(db, &ids)?;
     let runs: BTreeSet<i64> = found

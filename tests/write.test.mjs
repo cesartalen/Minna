@@ -712,6 +712,19 @@ test("a note that was only moved is shown with its words, where it is now, and w
   assert.doesNotMatch(words, /##|- \[/);
 });
 
+test("a run of 620 notes can be undone whole, and older changes that are not listed are told", async () => {
+  await page.evaluate(async () => {
+    const list = Array.from({ length: 620 }, (_, i) => ({ id: `${9000 + i}`, run: 900, at: Date.now(), by: "outside", note: `many/N ${i}`, title: `N ${i}`, kind: "new", from: null, pieces: [], cut: false, wrote: "New", why: "", undone: null }));
+    minna.core.changes = async (_, by) => (by === "outside" ? { more: true, list } : { more: false, list: [] });
+    minna.core.undo = async (ids) => ((window.asked = ids.length), { done: [], refused: [], seq: 0 });
+    await minna.core.create("inbox", "Something, so that the list is read again");
+    minna.go("form:night");
+  });
+  await say("There are older changes that are not shown here.");
+  await page.getByRole("button", { name: "Undo all 620" }).click();
+  await page.waitForFunction(() => window.asked === 620);
+});
+
 test("a removed note is not shown whole, and one change alone is open", async () => {
   await page.evaluate(async () => {
     const { id, head } = await minna.core.create("The house", `# Long\n\nFirst of all. ${"Many words. ".repeat(200)}The end.`);
