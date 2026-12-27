@@ -298,11 +298,11 @@ function gather(about: string) {
 // ------------------------------------------------------------------ plugins
 
 // Those of the app, then the examples that the tests use.
-const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number }>(["./plugins/*/plugin.json", "../examples/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
+const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number; on?: boolean }>(["./plugins/*/plugin.json", "../examples/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
 const plugins = (): PluginInfo[] =>
   files.map(([path, p]) => {
     const bundled = path.startsWith("./");
-    const since = world.allowed[p.id] ?? (bundled ? 0 : -1); // -1: off
+    const since = world.allowed[p.id] ?? (bundled && p.on !== false ? 0 : -1); // -1: off
     const on = since >= 0;
     return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null };
   });
@@ -481,4 +481,5 @@ export const demo: Core = {
   pluginAllow: async (id) => allow(id, Date.now()),
   pluginDeny: async (id) => allow(id, -1),
   pluginReport: async (text) => void Object.assign(window, { report: text }),
+  capture: async (how) => void Object.assign(window, { capture: how }),
 };

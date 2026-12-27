@@ -384,6 +384,8 @@ export interface Core {
   pluginDeny(id: string): Promise<PluginInfo>;
   /** How the plugins are doing, for whoever makes them: `.minna/errors.txt`. "" when there are none. */
   pluginReport(text: string): Promise<void>;
+  /** The small window over any program and its key, for the plugin `quick-capture`. Error "taken" if another program has the key. */
+  capture(how: "on" | "off" | "hide"): Promise<void>;
 }
 
 // ------------------------------------------------------------------ the real one, over Tauri
@@ -487,6 +489,7 @@ const tauri: Core = {
   pluginAllow: (id, offer) => change("plugin_allow", { id, offer }),
   pluginDeny: (id) => change("plugin_deny", { id }),
   pluginReport: (text) => call("plugin_report", { text }),
+  capture: (how) => call("capture", { how }),
 };
 
 /** An ordinary browser gets the example notes. They are left out of the real app. */

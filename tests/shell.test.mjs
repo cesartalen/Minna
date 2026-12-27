@@ -670,6 +670,46 @@ test("Five questions is listed when there is a question, from the first moment o
   await page.getByText("Question 1 of 1").waitFor();
 });
 
+test("quick capture is off until somebody wants it, and then a line from its small window is a note in the inbox", async () => {
+  await start();
+  const inbox = () => page.evaluate(() => minna.notes.all.filter((n) => n.folder === "inbox").map((n) => n.title));
+  const before = await inbox();
+  assert.equal(await page.evaluate(() => window.capture), undefined);
+  await page.evaluate(() => minna.run("settings"));
+  await button("Turn on Quick capture (Alt Shift N)").click();
+  await until(() => window.capture === "on");
+  const small = await context.newPage();
+  small.on("pageerror", (e) => errors.push(e.message));
+  await small.setViewportSize({ width: 620, height: 96 });
+  await small.goto(`${app.url}capture.html`);
+  await small.getByText("Enter keeps it in your inbox.").waitFor();
+  const field = small.locator("input");
+  assert.equal(await field.evaluate((e) => e === document.activeElement), true);
+  assert.equal(await small.evaluate(() => document.documentElement.style.cssText), await page.evaluate(() => document.documentElement.style.cssText));
+
+  await page.evaluate(() => { window.create = minna.core.create; minna.core.create = async () => { throw { code: "full", message: "the disk is full" }; }; });
+  await field.fill("Ask Noor about Porto");
+  await field.press("Enter");
+  await small.getByText("This was not kept: the disk is full").waitFor();
+  assert.equal(await field.inputValue(), "Ask Noor about Porto");
+  await page.evaluate(() => void (minna.core.create = window.create));
+  await field.press("Enter");
+  await small.waitForFunction(() => document.querySelector("input").value === "");
+  await until(() => window.capture === "hide");
+  assert.deepEqual(await inbox(), ["Ask Noor about Porto", ...before]);
+
+  await field.fill("Half a thou");
+  await field.press("Escape");
+  await small.waitForTimeout(100);
+  assert.equal(await field.inputValue(), "Half a thou");
+  await button("Turn off Quick capture (Alt Shift N)").click();
+  await until(() => window.capture === "off");
+  assert.equal((await inbox()).length, before.length + 1);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => minna.undo());
+  await until((n) => minna.notes.all.filter((x) => x.folder === "inbox").length === n, before.length);
+});
+
 test("a dialog closes when one presses outside it, not inside it or while marking words", async () => {
   await start();
   const dialog = page.locator("dialog");

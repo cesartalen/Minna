@@ -12,9 +12,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path, sync::Mutex};
 
-/// Come with the app and are on until somebody turns them off. Their code is in the page, so they have no `url`.
+/// Come with the app: id, name, and whether they are on until somebody turns them off. Their code is in the page, so they have no `url`.
 /// `build.rs` lists what is in `src/plugins`.
-const BUNDLED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
+const BUNDLED: &[(&str, &str, bool)] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 const API: i64 = 1;
 const MOST_BYTES: u64 = 5_000_000;
 const MOST_FILES: usize = 1000;
@@ -174,8 +174,8 @@ fn approved(db: &Connection, id: &str) -> R<Files> {
 fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
     let known = known(db, id)?;
     let on = known.as_ref().is_some_and(|k| k.on);
-    if let Some((_, name)) = BUNDLED.iter().find(|b| b.0 == id) {
-        let on = on || known.is_none();
+    if let Some((_, name, first)) = BUNDLED.iter().find(|b| b.0 == id) {
+        let on = on || (*first && known.is_none());
         return Ok(PluginInfo {
             id: id.into(),
             name: name.to_string(),
@@ -527,7 +527,7 @@ mod tests {
         let bench = Bench::new("bundled");
         let core = bench.open();
         // None until the first one is in `src/plugins`.
-        let Some((id, _)) = BUNDLED.first() else {
+        let Some((id, ..)) = BUNDLED.first() else {
             return;
         };
         let (db, root) = (&core.db, &core.root);
@@ -536,5 +536,9 @@ mod tests {
         assert_eq!(list(db, root).unwrap()[0].state, "off");
         assert_eq!(allow(db, root, id, "").unwrap().state, "on");
         assert!(!any_on(db).unwrap());
+        // One that asks for more of the computer waits for its person.
+        let capture = "quick-capture";
+        assert_eq!(info(db, root, capture).unwrap().state, "off");
+        assert_eq!(allow(db, root, capture, "").unwrap().state, "on");
     }
 }

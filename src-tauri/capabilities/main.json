@@ -40,6 +40,7 @@
     "allow-plugins",
     "allow-plugin-allow",
     "allow-plugin-deny",
-    "allow-plugin-report"
+    "allow-plugin-report",
+    "allow-capture"
   ]
 }

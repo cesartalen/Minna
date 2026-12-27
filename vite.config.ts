@@ -40,5 +40,5 @@ export default defineConfig({
     watch: { ignored: ["**/src-tauri/**", "**/prototypes/**", "**/.claude/**"] },
   },
   // Terser makes what is sent 12 KB smaller than esbuild does.
-  build: { target: "edge120", modulePreload: { polyfill: false }, minify: "terser", terserOptions: { compress: { passes: 2 } } },
+  build: { rollupOptions: { input: ["index.html", "capture.html"] }, target: "edge120", modulePreload: { polyfill: false }, minify: "terser", terserOptions: { compress: { passes: 2 } } },
 });

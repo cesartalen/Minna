@@ -1,7 +1,7 @@
 //! What the page can call, one command for each call in `src/core.ts`, and the events it hears.
 
 use crate::{
-    changes, edit, files, folder, format, names, plugins, search,
+    capture, changes, edit, files, folder, format, names, plugins, search,
     store::{self, Core},
     types::*,
     underway, wait,
@@ -664,6 +664,19 @@ pub fn plugin_deny(app: Now, id: String) -> R<PluginInfo> {
 #[tauri::command(async)]
 pub fn plugin_report(app: Now, text: String) -> R<()> {
     app.ask(|f, _| plugins::report(&f.root, &text))
+}
+
+/// `how`: "on", "off" or "hide".
+#[tauri::command(async)]
+pub fn capture(app: Now, window: WebviewWindow, how: String) -> R<()> {
+    use tauri::Manager;
+    let program = window.app_handle();
+    match &*how {
+        "on" => return capture::on(program, &app.data),
+        "off" => capture::off(program),
+        _ => capture::hide(program),
+    }
+    Ok(())
 }
 
 #[cfg(test)]

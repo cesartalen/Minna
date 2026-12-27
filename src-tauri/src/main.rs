@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod capture;
 mod changes;
 mod commands;
 mod edit;
@@ -267,6 +268,7 @@ fn main() {
             commands::plugin_allow,
             commands::plugin_deny,
             commands::plugin_report,
+            commands::capture,
         ])
         .setup(move |tauri| {
             let window = WebviewWindowBuilder::new(tauri, "main", WebviewUrl::default())
@@ -289,6 +291,21 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == capture::WINDOW {
+                // It goes away when one goes on with something else, and what is written stays in it.
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                }
+                let left = matches!(event, tauri::WindowEvent::Focused(false));
+                if left || matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                    let _ = window.hide();
+                }
+                return;
+            }
+            // Its small window would keep the program going.
+            if let tauri::WindowEvent::Destroyed = event {
+                window.app_handle().exit(0);
+            }
             let Some(window) = window.get_webview_window("main") else {
                 return;
             };
