@@ -608,6 +608,37 @@ fn reasons_and_when_they_count() {
     assert_eq!(about(&core, "b").why, "");
 }
 
+/// The reasons of the changes to a note that was moved and then given a question, newest first.
+fn two_jobs(name: &str, undone_between: bool, second: &str) -> Vec<String> {
+    let text = "A line about the harbour.\n";
+    let (b, mut core) = bench(name, &[("a.md", text)]);
+    b.take_out("a.md");
+    b.write("Diary/a.md", text);
+    b.write(".minna/runs/x.md", "- [[Diary/a]]: A day.\n");
+    core.look_now().unwrap();
+    if undone_between {
+        let id = list(&core)[0].id.clone();
+        let back = undo_all(&mut core, &[&id]).done[0].by.clone();
+        undo_all(&mut core, &[&back]);
+    }
+    later(&mut core, 60_000);
+    b.write("Diary/a.md", format!("{text}\nQ: Where?\nA: There.\n"));
+    b.write(".minna/runs/x.md", second);
+    core.look_now().unwrap();
+    let outside = |c: &Change| c.by == By::Outside;
+    let all = list(&core).into_iter().filter(outside);
+    all.map(|c| c.why).collect()
+}
+
+#[test]
+fn two_jobs_close_together_keep_both_reasons() {
+    let both = "- [[Diary/a]]: A day.\n- [[Diary/a]]: A question.\n";
+    let one = "- [[Diary/a]]: A day, with a question.\n";
+    assert_eq!(two_jobs("jobs", false, both), ["A day. A question."]);
+    assert_eq!(two_jobs("jobs2", true, both), ["A question.", "A day."]);
+    assert_eq!(two_jobs("jobs3", false, one), ["A day, with a question."]);
+}
+
 #[test]
 fn long_changes_are_cut() {
     let paras = |w: &str| (0..40).map(|i| format!("{w} {i}\n\n")).collect::<String>();

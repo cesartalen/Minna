@@ -189,15 +189,15 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
         _ => "'user','outside'",
     };
     let mut query = db.prepare(&format!(
-        "SELECT v.change, max(v.at), max(v.run), min(v.author) FROM version v JOIN note n ON n.id=v.note
+        "SELECT v.change, max(v.at), max(v.run), min(v.author), min(v.at) FROM version v JOIN note n ON n.id=v.note
          WHERE v.author IN ({authors}) AND v.at>=? AND {}
          GROUP BY v.change ORDER BY max(v.id) DESC LIMIT ?",
         names::NOT_OWN,
     ))?;
     let rows = query.query_map(params![since, MOST_CHANGES as i64 + 1], |r| {
-        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
     })?;
-    let mut found: Vec<(i64, i64, i64, String)> = rows.collect::<Result<_, _>>()?;
+    let mut found: Vec<(i64, i64, i64, String, i64)> = rows.collect::<Result<_, _>>()?;
     let mut out = Changes {
         list: vec![],
         more: found.len() > MOST_CHANGES,
@@ -211,9 +211,16 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
         .map(|f| f.2)
         .collect();
     let left = left_behind(db, &runs)?;
-    let reasons = reasons(db, found.iter().map(|f| f.1).min().unwrap_or(0))?;
+    let reasons = reasons(db, found.iter().map(|f| f.4).min().unwrap_or(0))?;
     let names = Names::load(db)?;
-    for (change, at, run, author) in found {
+    // For each note in a run its changes, newest first, since each may have a reason of its own.
+    let mut same: HashMap<(i64, i64), Vec<i64>> = HashMap::new();
+    for (change, _, run, ..) in &found {
+        if let Some(what) = all.get(change).and_then(|p| shown(p)) {
+            same.entry((what.to.note, *run)).or_default().push(*change);
+        }
+    }
+    for (change, at, run, author, _) in found {
         let Some(what) = all.get(&change).and_then(|p| shown(p)) else {
             continue;
         };
@@ -269,18 +276,32 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
                     || same(&one.note)
                     || from.as_deref().is_some_and(same)
             });
-            one.why = why(ours, run, at);
+            let turns = &same[&(note, run)];
+            let after = turns.iter().take_while(|c| **c != change).count();
+            one.why = why(ours, run, at, turns.len() - 1 - after, after == 0);
         }
         out.list.push(one);
     }
     Ok(out)
 }
 
-/// The last reason written in the same run, else the first one soon after.
-fn why<'a>(reasons: impl Iterator<Item = &'a Reason> + Clone, run: i64, at: i64) -> String {
-    let in_run = reasons.clone().filter(|r| r.run == run).last();
+/// The reasons written in the same run, in their order: the first change to a note (`turn` 0) has the first, and the
+/// `last` one has all that are left, since what is done close together is one change. Else the first one soon after.
+fn why<'a>(
+    reasons: impl Iterator<Item = &'a Reason> + Clone,
+    run: i64,
+    at: i64,
+    turn: usize,
+    last: bool,
+) -> String {
+    let in_run = reasons.clone().filter(|r| r.run == run);
+    let in_run: Vec<&str> = in_run.map(|r| r.why.as_str()).collect();
+    if let Some(end) = in_run.len().checked_sub(1) {
+        let from = turn.min(end);
+        return in_run[from..=if last { end } else { from }].join(" ");
+    }
     let soon = |r: &&Reason| (at..at + LATE).contains(&r.at);
-    let found = in_run.or_else(|| reasons.clone().find(soon));
+    let found = reasons.clone().find(soon);
     found.map_or(String::new(), |r| r.why.clone())
 }
 
@@ -379,7 +400,8 @@ struct Reason {
     why: String,
 }
 
-/// What was written in `.minna/runs/` since then, oldest first. A line belongs to the run that added it.
+/// What was written in `.minna/runs/` since then, oldest first. A line belongs to the run that added it, and is not
+/// counted when that run has put another in its place.
 fn reasons(db: &Connection, since: i64) -> R<Vec<Reason>> {
     let mut query = db.prepare_cached(
         "SELECT v.note, v.id, v.run, v.at FROM version v JOIN note n ON n.id=v.note
@@ -396,6 +418,8 @@ fn reasons(db: &Connection, since: i64) -> R<Vec<Reason>> {
     let when: HashMap<i64, (i64, i64)> = found.iter().map(|f| (f.1, (f.2, f.3))).collect();
     let mut out: Vec<(i64, Reason)> = vec![];
     for (note, oldest) in oldest {
+        let mut replaced = HashSet::new();
+        // Newest first.
         walk(db, note, oldest, |step| {
             if let Some((run, at)) = when.get(&step.id)
                 && !step.after.gone
@@ -404,9 +428,18 @@ fn reasons(db: &Connection, since: i64) -> R<Vec<Reason>> {
                     true => HashSet::new(),
                     false => format::reasons(&text(&step.before)).into_iter().collect(),
                 };
-                let new = format::reasons(&text(&step.after)).into_iter();
-                for (note, why) in new.filter(|r| !known.contains(r)) {
-                    let (run, at) = (*run, *at);
+                let now = format::reasons(&text(&step.after));
+                let (run, at) = (*run, *at);
+                let new = now.iter().filter(|r| !known.contains(r));
+                let gone = known.iter().filter(|r| !now.contains(r));
+                replaced.extend(
+                    gone.filter(|g| new.clone().any(|n| n.0 == g.0))
+                        .map(|g| (run, g.clone())),
+                );
+                for (note, why) in new.cloned() {
+                    if replaced.contains(&(run, (note.clone(), why.clone()))) {
+                        continue;
+                    }
                     out.push((step.id, Reason { run, at, note, why }));
                 }
             }
