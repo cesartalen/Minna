@@ -3,7 +3,7 @@
   import { run } from "../registry.svelte.ts";
   import { app, spaceOf } from "../state.svelte.ts";
   import type { Part } from "../types.ts";
-  import { hold, makeSpace, moveSpace, nameSpace, removeSpace, shell } from "./shell.svelte.ts";
+  import { hold, makeSpace, moveSpace, nameSpace, removeSpace, shell, toPage } from "./shell.svelte.ts";
   import { cap, named } from "./wishes.ts";
 
   /** The dialog for a new space, or for the one that is open. */
@@ -11,10 +11,17 @@
   const now = $derived(spaceOf(app.arrangement));
   const all = $derived(app.arrangement.spaces ?? []);
   const at = $derived(all.indexOf(now!));
+  /** Undo may take the space away, or go to another one. */
+  const id = app.arrangement.space;
+  $effect(() => {
+    if (fresh || now?.id === id) return;
+    done();
+    void toPage();
+  });
   let name = $state(fresh ? shell.space : "");
-  /** What a person has said about a part. Otherwise the one with the space's name is in it, and the one where new notes land. */
+  /** What a person has said about a part. Otherwise the one with the space's name is in it. */
   let said = $state.raw<Record<string, boolean>>({});
-  const has = (p: Part) => (fresh ? (said[p.id] ?? (p.folders.includes("*") || named(name, [p]) === p)) : (now?.parts?.includes(p.id) ?? true));
+  const has = (p: Part) => (fresh ? (said[p.id] ?? named(name, [p]) === p) : (now?.parts?.includes(p.id) ?? true));
   /** One that no part is about gets a part of its own, so that there is something in it from the start. */
   const own = $derived(fresh && name.trim() && !named(name, notes.parts) ? cap(name) : "");
   const done = () => (app.dialog = null);
@@ -33,7 +40,7 @@
   {#if fresh}<p>One for work, one for a language: each space has its own pages and its own look. Your notes stay together in one folder.</p>{/if}
   <form onsubmit={make}>
     {#if fresh}<input bind:value={name} placeholder="Work, Italian" aria-label="Name of the space" autocomplete="off" {@attach (el) => el.focus()} />
-    {:else}<input value={now?.name} aria-label="Name of the space" autocomplete="off" onchange={(e) => { nameSpace(e.currentTarget.value); e.currentTarget.value = now!.name; }} />{/if}
+    {:else}<input value={now?.name} aria-label="Name of the space" autocomplete="off" onchange={(e) => { if (now?.id !== id) return; nameSpace(e.currentTarget.value); e.currentTarget.value = now!.name; }} />{/if}
     {#if fresh || now?.parts}
       <h2 id="space-parts">Parts in it</h2>
       <div class="parts" role="group" aria-labelledby="space-parts">

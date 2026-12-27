@@ -55,7 +55,7 @@
 
 <button bind:this={opener} class="tool {kind}" {title} aria-label={title} aria-haspopup="dialog" aria-expanded={open} onpointerdown={() => (was = open)} onclick={() => { open = !open && !was; was = false; }}>{@render button()}</button>
 {#snippet mi(icon: keyof typeof icons, text: string, run: () => void, more = "", disabled = false)}
-  <button class={["mi", { del: icon === "close" }]} {disabled} onclick={() => { close(); run(); }}><Icon of={icon} /><span>{text}</span>{#if more}<small>{more}</small>{/if}</button>
+  <button class={["mi", { del: icon === "close" }]} {disabled} onclick={() => { opener.focus({ preventScroll: true }); close(); run(); }}><Icon of={icon} /><span>{text}</span>{#if more}<small>{more}</small>{/if}</button>
 {/snippet}
 {#if open}
   <div class={["menu", { wide }]} popover="auto" role="dialog" aria-label={title} tabindex="-1" {onkeydown} ontoggle={(e) => e.newState === "closed" && close()} {@attach show} {@attach arrows}>
