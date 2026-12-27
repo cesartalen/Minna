@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { core } from "./core.ts";
   import Icon from "./Icon.svelte";
@@ -39,6 +40,13 @@
     return () => Object.keys(vars).forEach((name) => root.style.removeProperty(name));
   });
 
+  /** Closed by a button in it, it does not give the keyboard back by itself. */
+  function modal(el: HTMLDialogElement) {
+    const from = document.activeElement as HTMLElement;
+    el.showModal();
+    return () => void tick().then(() => document.activeElement === document.body && (from.isConnected ? from : document.querySelector<HTMLElement>(".place"))?.focus({ preventScroll: true }));
+  }
+
   /** One press is one press: a held Enter would go on to press whatever has focus next. In a text it is new lines. */
   function onkeydowncapture(e: KeyboardEvent) {
     if (!e.repeat || e.key !== "Enter" || !(e.target as Element).closest("button, a, input")) return;
@@ -70,7 +78,7 @@
   <!-- Each has its own: the last one tells that it is closed when the next may be open already. -->
   {#key app.dialog}
   {const id = app.dialog}
-  <dialog closedby="any" aria-label={(get("piece", id) as { title?: string } | undefined)?.title} {@attach (el) => el.showModal()} onclose={() => app.dialog === id && (app.dialog = null)}>
+  <dialog closedby="any" aria-label={(get("piece", id) as { title?: string } | undefined)?.title} {@attach modal} onclose={() => app.dialog === id && (app.dialog = null)}>
     <button class="tool sq" aria-label="Close" onclick={() => (app.dialog = null)}><Icon of="close" /></button>
     <Slot kind="piece" {id} />
     {@render message()}

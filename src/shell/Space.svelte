@@ -59,8 +59,8 @@
     <div class="acts">
       <button class="btn alt" onclick={() => { done(); shell.yours = true; }}>Change its look</button>
       {#if all.length > 1}
-        <button class="btn alt" disabled={!at} onclick={() => moveSpace(-1)}>Move up</button>
-        <button class="btn alt" disabled={at === all.length - 1} onclick={() => moveSpace(1)}>Move down</button>
+        <button class="btn alt" aria-disabled={!at} onclick={() => at && moveSpace(-1)}>Move up</button>
+        <button class="btn alt" aria-disabled={at === all.length - 1} onclick={() => at < all.length - 1 && moveSpace(1)}>Move down</button>
       {/if}
     </div>
     {#if all.length > 1}
@@ -83,7 +83,7 @@
   .own { width: fit-content; margin-bottom: 10px; padding-block: 8px; }
   label input { width: 16px; height: 16px; accent-color: var(--blue); }
   form .btn { margin-top: 18px; }
-  .btn:disabled { opacity: .45; }
+  .btn:is(:disabled, [aria-disabled="true"]) { opacity: .45; }
   .acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0; }
   .btn.del { margin-top: 10px; color: var(--del); }
 </style>
