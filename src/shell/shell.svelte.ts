@@ -212,9 +212,10 @@ const order = <T extends { id: string }>(all: T[], id: string, to: number) => {
 /** `to` is counted among all of its kind as they lie now. */
 export function move(id: string, to: number) {
   if (isPart(id)) {
-    // The column shows only some of them.
-    const [all, seen] = [notes.parts, notes.here];
-    return setParts("Moving a part", order(all, id.slice(5), seen[to] ? all.indexOf(seen[to]) : all.indexOf(seen.at(-1)!) + 1)).catch(trouble);
+    // The column shows only some of them, and those that no space has last. The others stay where they are.
+    const seen = [...new Set([...notes.here, notes.part(id.slice(5))!])];
+    const next = order(seen, id.slice(5), to);
+    return setParts("Moving a part", notes.parts.map((p) => (seen.includes(p) ? next.shift()! : p))).catch(trouble);
   }
   change("Moving a page", (draft) => {
     const made = draft.pages.filter((p) => !p.id.includes(":"));
@@ -330,4 +331,5 @@ export function hold({ id, title }: Part) {
     const now = spaceOf(draft)!;
     now.parts = had ? now.parts!.filter((p) => p !== id) : [...now.parts!, id];
   });
+  void toPage();
 }

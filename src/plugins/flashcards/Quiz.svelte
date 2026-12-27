@@ -100,10 +100,12 @@
   const NUMBERS = ["None", "One", "Two", "Three", "Four", "Five"];
   const spoken = $derived(at < 0 && right === asked.length ? "All of them." : right ? `${NUMBERS[right]} of ${NUMBERS[asked.length]!.toLowerCase()}.` : "All to meet again.");
 
-  /** What parts that are gone have left behind goes too. */
+  /** What parts and spaces that are gone have left behind goes too, but not the latest: undo may bring them back. */
   function save(now: Round | null) {
     const { [key]: _, ...others } = rounds();
-    const all = Object.entries(others).filter(([id]) => !id || [...minna.notes.parts, ...(minna.state.arrangement.spaces ?? [])].some((x) => x.id === id));
+    const there = new Set(["", ...[...minna.notes.parts, ...(minna.state.arrangement.spaces ?? [])].map((x) => x.id)]);
+    const gone = Object.keys(others).filter((id) => !there.has(id)).slice(0, -9);
+    const all = Object.entries(others).filter(([id]) => !gone.includes(id));
     minna.remember(ROUNDS, Object.fromEntries(now ? [...all, [key, now]] : all) as unknown as Json);
   }
   const again = () => save(null);
