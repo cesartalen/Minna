@@ -37,6 +37,7 @@ class State {
   arrangement = $state.raw(first([]));
   /** Derived, so that moving a sheet does not count as a change of look. */
   look = $derived(this.arrangement.look);
+  space = $derived(this.arrangement.space);
   remembered = $state.raw<Record<string, Json>>({});
   steps = $state.raw<Step[]>([]);
   undone = $state.raw<Step[]>([]);
@@ -157,8 +158,10 @@ export function remember(key: string, value: Json) {
 
 // ------------------------------------------------------------------ changing and undoing
 
+/** Where something is done, for a step that is made later, such as when the disk has answered. */
+export const where = () => ({ page: app.page, space: app.space });
 export function step(step: Step) {
-  app.steps = [...app.steps.slice(-99), { space: app.arrangement.space, ...step }];
+  app.steps = [...app.steps.slice(-99), { space: app.space, ...step }];
   app.undone = [];
   app.message = null; // its Undo would now mean something else
   keepSoon();
@@ -256,7 +259,7 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   app[from] = [...part(held), ...app[from].flatMap((x) => (x !== s ? x : part(busy)))];
   // To where it was done, so that it is seen. Not when the step made the open space or brought it back: then it goes, and one goes with it.
   if (!s.was || has(s.was, idOf(app.arrangement))) enter(s.space ?? FIRST);
-  Object.assign(back, { page: app.page, space: app.arrangement.space });
+  Object.assign(back, where());
   if (s.was) {
     back.was = app.arrangement;
     lay(s.was);
@@ -284,7 +287,7 @@ export const redo = () => travel("undone", "steps");
 // ------------------------------------------------------------------ spaces
 
 /** What there was before the second space was made. */
-export const FIRST = "first space"; // no part has such an id
+export const FIRST = "";
 const idOf = (a: Arrangement) => a.space ?? FIRST;
 const has = (a: Arrangement, id: string) => (a.spaces ?? [{ id: FIRST }]).some((s) => s.id === id);
 /** The open one. undefined: there are none. */
@@ -350,7 +353,8 @@ export function go(to: string | null, data: Json = null) {
   const trail = (Array.isArray(kept) ? (kept as Visit[]) : []).filter((v) => v?.page && (v.page.includes(":") || find(app.arrangement, v.page).id === v.page));
   const here = { page: app.page, data: app.given };
   const back = to === null;
-  if (to === null) ({ page: to, data } = trail.at(-1) ?? { page: find(app.arrangement, "today").id, data: null });
+  if (to === null) ({ page: to, data } = trail.at(-1) ?? { page: "today", data: null });
+  if (to === "today") to = find(app.arrangement, to).id; // every space has a first page of its own
   app.opened = to;
   if (JSON.stringify(data) !== JSON.stringify(here.data)) remember("given", data);
   if (to === here.page) return;

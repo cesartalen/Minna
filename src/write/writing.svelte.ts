@@ -1,7 +1,7 @@
 import { core, type CoreError, type ErrorCode, type NoteId } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { run } from "../registry.svelte.ts";
-import { app, atEnd, remember, say, uid } from "../state.svelte.ts";
+import { app, atEnd, remember, say, uid, where } from "../state.svelte.ts";
 import type { Json, Part } from "../types.ts";
 import type { Editor } from "./editor.ts";
 import { parse, source, type Block } from "./md.ts";
@@ -24,6 +24,8 @@ interface Kept { id: NoteId | null; base: string; text: string; folder: string }
 const store = globalThis.localStorage as Storage | undefined; // not in Node
 const place = () => `minna writing ${notes.folder} `;
 const open = new Map<NoteId, Writing>();
+/** Those with something to save that are no note yet, wherever they are written: on the page for it or on a wall. */
+const begun = new Set<Writing>();
 const isBlank = (text: string) => !text.replace(/^---\n[^]*?\n---\n/, "").replace(/^#+ */, "").trim();
 const folderOf = (id: NoteId) => id.slice(0, Math.max(0, id.lastIndexOf("/")));
 
@@ -56,6 +58,8 @@ export class Writing {
   #earlier: string[] = [];
   /** The change of this sitting. What is written next may go on with it. */
   #change = "";
+  /** Where the last letter was written. */
+  #at = where();
   /** Something was done while reading, such as a tick in a box: a step of its own. */
   #apart = false;
   #folder: string;
@@ -141,6 +145,7 @@ export class Writing {
   #show(text: string, from?: Field) {
     if (this.clashes.length) this.#follow(text);
     this.text = text;
+    if (from) this.#at = where();
     for (const field of this.fields) if (field !== from) field.outside(text);
   }
 
@@ -183,6 +188,7 @@ export class Writing {
   #soon(wait = PAUSE) {
     clearTimeout(this.#timer);
     if (!this.dirty) return;
+    if (!this.id) begun.add(this);
     this.#since ??= Date.now();
     if (this.trouble) wait = Math.min(PATIENCE, 1000 * 2 ** this.#tries);
     else if (this.id || /\n/.test(this.text!)) wait = Math.min(wait, Math.max(0, this.#since + LONGEST - Date.now()));
@@ -200,7 +206,7 @@ export class Writing {
     const missing = () => (this.id === id ? this.#removed() : true);
     try {
       const apart = this.#apart;
-      const saved = id ? await notes.save(id, text, this.#head, apart ? "" : this.#change) : await notes.create(text, this.#folder);
+      const saved = id ? await notes.save(id, text, this.#head, apart ? "" : this.#change, this.#at) : await notes.create(text, this.#folder, this.#at);
       this.trouble = "";
       this.#tries = 0;
       if (saved.ok) {
@@ -228,6 +234,7 @@ export class Writing {
   }
   #named(id: NoteId) {
     this.id = id;
+    begun.delete(this);
     open.set(id, this);
     if (drafts.now === this) remember("draft", id);
     if (this.#moved) say("What you wrote is kept as a new note.", { title: "Open", run: () => run("open", id) });
@@ -346,7 +353,7 @@ core.on("changed", (c) => {
   for (const n of c.notes) open.get(n.id)?.changed(n.head, c.by === "app");
 });
 core.on("status", ({ phase }) => phase !== "away" && all().forEach((w) => w.again()));
-const all = () => [...open.values(), ...(drafts.now && !drafts.now.id ? [drafts.now] : [])];
+const all = () => [...open.values(), ...begun];
 globalThis.addEventListener?.("pagehide", () => open.forEach((w) => void w.save()));
 atEnd(() => Promise.all(all().map((w) => w.rest())));
 

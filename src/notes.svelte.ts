@@ -1,5 +1,5 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
-import { app, inTurn, keep, spaceOf, step, trouble } from "./state.svelte.ts";
+import { app, inTurn, keep, spaceOf, step, trouble, where } from "./state.svelte.ts";
 
 /**
  * What is fetched when somebody first reads it. `get` gives undefined until it is here, and then all that read it run again.
@@ -58,9 +58,9 @@ const terms = one(async () => (await core.index()).list);
 const asked = one(() => core.questions());
 const outside = one(async () => (await core.changes(0, "outside")).list);
 
-/** A change in the core is one undo step. No id: nothing was new. */
-function changed(say: string, id: string) {
-  if (id && !app.steps.some((s) => s.changes?.includes(id))) step({ say, page: app.page, changes: [id] });
+/** A change in the core is one undo step. No id: nothing was new. `at`: where it was done, since one may have gone on before the disk was done. */
+function changed(say: string, id: string, at: Place) {
+  if (id && !app.steps.some((s) => s.changes?.includes(id))) step({ say, ...at, changes: [id] });
 }
 /** Is this change the last step, and all of it? Then it may be written on. */
 function goesOn(id: string) {
@@ -68,6 +68,7 @@ function goesOn(id: string) {
   return !app.undone.length && !was && changes?.length === 1 && changes[0] === id;
 }
 
+type Place = ReturnType<typeof where>;
 const last = (id: NoteId) => id.split("/").pop();
 
 /** The head after our own last save. */
@@ -155,7 +156,7 @@ class Notes {
    * `base` is the head of the text it was made from: by default the one `text` gave last. A conflict writes nothing.
    * `on` is the change of the sitting it belongs to.
    */
-  save = (id: NoteId, text: string, base?: number, on = ""): Promise<Saved> => {
+  save = (id: NoteId, text: string, base?: number, on = "", at = where()): Promise<Saved> => {
     const mine = written.get(id);
     const seen = texts.get(id)?.head;
     return inTurn(async () => {
@@ -166,36 +167,36 @@ class Notes {
       if (saved.ok) {
         written.set(id, saved.head);
         texts.put(id, { id, head: saved.head, text });
-        changed(`Writing in “${this.get(id)?.title ?? id}”`, saved.change);
+        changed(`Writing in “${this.get(id)?.title ?? id}”`, saved.change, at);
       }
       return saved;
     });
   };
   /** Not placed yet, so it goes to the inbox. */
-  create = (text: string, folder = "inbox") =>
+  create = (text: string, folder = "inbox", at = where()) =>
     inTurn(async () => {
       const saved = await core.create(folder, text);
-      if (saved.ok) changed(`Writing “${this.get(saved.id)?.title}”`, saved.change);
+      if (saved.ok) changed(`Writing “${this.get(saved.id)?.title}”`, saved.change, at);
       return saved;
     });
-  remove = (id: NoteId) =>
+  remove = (id: NoteId, at = where()) =>
     inTurn(async () => {
       const note = this.get(id);
       if (!note) return;
       const gone = await core.remove(note.id, note.head);
-      if (gone.ok) changed(`Removing “${note.title}”`, gone.change);
+      if (gone.ok) changed(`Removing “${note.title}”`, gone.change, at);
       else throw { code: "changed", message: `“${note.title}” was changed just now, so it was not removed.` };
     });
-  rename = (id: NoteId, to: NoteId) =>
+  rename = (id: NoteId, to: NoteId, at = where()) =>
     inTurn(async () => {
       const renamed = await core.rename(id, to);
-      changed(`${last(id) === last(to) ? "Moving" : "Renaming"} “${this.get(renamed.id)?.title}”`, renamed.change);
+      changed(`${last(id) === last(to) ? "Moving" : "Renaming"} “${this.get(renamed.id)?.title}”`, renamed.change, at);
       return renamed;
     });
-  setParts = (say: string, list: Part[]) =>
+  setParts = (say: string, list: Part[], at = where()) =>
     inTurn(async () => {
       const saved = await core.setParts(this.#parts.head, list);
-      if (saved.ok) changed(say, saved.change);
+      if (saved.ok) changed(say, saved.change, at);
       return saved;
     });
 

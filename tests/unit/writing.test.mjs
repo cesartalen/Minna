@@ -274,6 +274,9 @@ test("closed in the middle of a sentence: a note and a new note come back, once"
   // The note had been made, but the window closed before that was known.
   box.set(`${where}c`, JSON.stringify({ id: null, base: "", text: "# Half a thou", folder: "inbox" }));
   await recover();
+  const { undo, redo } = await load("state.svelte.ts");
+  await undo(); // which first saves what waits
+  await redo();
   assert.equal(notes.all.length, count + 1);
   assert.equal(kept().length, 0);
 });
