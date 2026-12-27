@@ -236,3 +236,14 @@ test("a free page changes with and without places", async () => {
   const swapped = await after("swap news and diary", { free: { at, areas: [] } });
   assert.deepEqual([swapped.data.free.at[news].x, swapped.data.free.at[diary].x], [500, 0]);
 });
+
+test("a space is gone to by its name, and made by a wish", async () => {
+  const spaces = [{ id: "w", name: "Work" }, { id: "h", name: "The house" }];
+  for (const words of ["work", "Work", "go to work", "switch to the work space"]) assert.deepEqual((await ask(words, undefined, { spaces })).run, ["space", "w"], words);
+  assert.deepEqual((await ask("the house", undefined, { spaces })).run, ["space", "h"]);
+  assert.equal((await ask("open italian", undefined, { spaces })).go, "part:italian");
+  assert.equal((await ask("work"))?.run, undefined);
+  assert.deepEqual((await ask("make a space for my Italian")).run, ["new-space", "My Italian"]);
+  assert.deepEqual((await ask("new space")).run, ["new-space", undefined]);
+  assert.equal(await ask("space"), null);
+});
