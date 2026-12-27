@@ -75,7 +75,7 @@ test("two spaces, written in, and everything as it was after a restart", { timeo
   await write("Vorrei un gelato");
   await make("Bread");
   await write("Buy flour");
-  assert.match(read("Italian/Vorrei un gelato.md"), /Vorrei un gelato/, "in the part that the page is about");
+  assert.match(read("Learning Italian/Vorrei un gelato.md"), /Vorrei un gelato/, "in the part that the page is about");
   assert.match(read("inbox/Buy flour.md"), /Buy flour/);
   const bread = [await hue(), await parts()];
   assert.deepEqual(bread[1], ["Bread", "Everything else"]);
@@ -97,7 +97,7 @@ test("two spaces, written in, and everything as it was after a restart", { timeo
   assert.deepEqual(await parts(), start);
 
   const back = async (says) => {
-    assert.match(await label("Undo"), says);
+    await until(async () => says.test(await label("Undo")));
     await page.keyboard.press("Control+z");
   };
   await back(/Buy flour/);
@@ -107,7 +107,7 @@ test("two spaces, written in, and everything as it was after a restart", { timeo
   await inSpace("Italian");
   await until(() => !/bread/i.test(read(".minna/parts.md")));
   await back(/Vorrei un gelato/);
-  await until(() => !read("Italian/Vorrei un gelato.md"));
+  await until(() => !read("Learning Italian/Vorrei un gelato.md"));
   await back(/Making the space Italian/);
   await button("New space").waitFor();
   assert.deepEqual(await parts(), start);
@@ -116,7 +116,7 @@ test("two spaces, written in, and everything as it was after a restart", { timeo
 
 test("a long way back and forth over restarts, with new parts and two spaces that were removed", { timeout: 300_000 }, async (t) => {
   t.after(() => app?.kill());
-  // What the test above left can be done again. Something new takes its place.
+  await open();
   const all = [await still()];
   const did = async (run) => {
     const was = await label("Undo");
