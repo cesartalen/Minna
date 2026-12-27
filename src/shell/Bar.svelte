@@ -5,16 +5,19 @@
   import { pageName } from "../page/sheets.ts";
   import { list, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
+  import { notes } from "../notes.svelte.ts";
   import { app, openPage } from "../state.svelte.ts";
   import { date, today } from "../ui.ts";
   import Add from "./Add.svelte";
   import Picked from "./Picked.svelte";
   import { duplicate, pages, remove, rename, shell } from "./shell.svelte.ts";
+  import { removable } from "./wishes.ts";
 
   const page = $derived(openPage());
   const name = $derived(pageName(page));
   const own = $derived(!page.id.includes(":"));
   const named = $derived(own || page.id.startsWith("part:"));
+  const part = $derived(notes.part(page.id.replace("part:", "")));
   const free = $derived(page.layout === "free");
   const layouts = $derived(list("layout"));
   /** Something lies over or beside the page, so there is a way back. */
@@ -77,7 +80,8 @@
       {/if}
       {@render line(own ? "copy" : "plus", own ? "Make a copy of this page" : "Keep this as a page", () => duplicate(page))}
       {#if named}{@render line("pen", "Rename", () => requestAnimationFrame(() => title?.select()))}{/if}
-      {#if own && pages().length > 1}<hr />{@render line("close", "Remove this page", () => remove(page))}{/if}
+      {#if own && pages().length > 1}<hr />{@render line("close", "Remove this page", () => remove(page))}
+      {:else if !own && part && removable(part, notes.parts)}<hr />{@render line("close", "Remove this part", () => remove(part))}{/if}
     {/snippet}
   </Menu>
 </div>

@@ -171,6 +171,21 @@ test("a part from any word, renamed, moved and removed", async () => {
   await until(() => minna.notes.part("kites")?.title === "Wind");
 });
 
+test("a part of the folder is removed from its own page, its notes go to Everything else, and undo brings it back", async () => {
+  await start();
+  await page.evaluate(() => minna.go("part:diary"));
+  const [notes, rest] = await page.evaluate(() => [minna.notes.of("diary").length, minna.notes.of("rest").length]);
+  assert.ok(notes);
+  await button("More for this page").click();
+  await button("Remove this part").click();
+  await until(() => !minna.notes.part("diary") && minna.app.page === "today");
+  assert.equal(await page.evaluate(() => minna.notes.of("rest").length), rest + notes);
+  assert.equal(await shape(), "row(news,col(italian,house,rest))");
+  await button("Undo").first().click();
+  await until(() => minna.notes.part("diary"));
+  assert.equal(await page.evaluate(() => minna.notes.of("diary").length), notes);
+});
+
 test("pages: a copy, a new name in the bar, removed, and another opened from the column", async () => {
   await start();
   await button("More for this page").click();
@@ -503,7 +518,7 @@ test("nothing is said to be done that was not", async () => {
   await having("setParts", "busy");
   await make("kites");
   assert.match(await said(), /Another program is using the file/);
-  await more("News");
+  await more("Everything else");
   assert.equal(await button("Remove this part").count(), 0);
   await page.keyboard.press("Escape");
   await usual();

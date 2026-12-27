@@ -4,9 +4,11 @@
   import { target, type Drop, type Held, type Over } from "../page/drag.svelte.ts";
   import Map from "../page/Map.svelte";
   import { pageName } from "../page/sheets.ts";
+  import { notes } from "../notes.svelte.ts";
   import { app, openPage } from "../state.svelte.ts";
   import type { Page, Part } from "../types.ts";
   import { duplicate, move, pages, put, remove, rename, send, visit } from "./shell.svelte.ts";
+  import { removable } from "./wishes.ts";
 
   /** A page or a part in the column. `id` is the id of its page. */
   let { id, name, at, of, page, part }: { id: string; name: string; at: number; of: number; page?: Page; part?: Part } = $props();
@@ -71,7 +73,7 @@
         {#if page}{@render line("copy", "Make a copy", () => duplicate(page))}{/if}
         {#if page && pages().length > 1}
           <hr />{@render line("close", "Remove this page", () => remove(page))}
-        {:else if part?.about}
+        {:else if part && removable(part, notes.parts)}
           <hr />{@render line("close", "Remove this part", () => remove(part))}
         {/if}
       {/snippet}

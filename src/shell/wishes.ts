@@ -216,9 +216,11 @@ export function removePage(page: Page, w: World): Wish {
   const edit = (draft: Arrangement) => void (draft.pages = draft.pages.filter((p) => p.id !== page.id));
   return { say: `Remove the page ${page.name}. Your notes are untouched`, edit, go: page.id === w.page.id ? others[0].id : undefined };
 }
-/** Off every page too. */
+/** The one that gathers what no other part names would only come back, and so would the parts when none is left. */
+export const removable = (part: Part, parts: Part[]) => parts.length > 1 && !part.folders.includes("*");
+/** Off every page too. The notes of its folders are in "Everything else" then. */
 export function removePart(part: Part, w: World): Wish {
-  if (!part.about) return { say: `${part.title} is a part of your folder, so it stays. You can take it off a page.` };
+  if (!removable(part, w.parts)) return { say: `${part.title} holds the notes that are in no other part, so it stays.` };
   const go = w.page.id === `part:${part.id}` ? w.pages[0]?.id : undefined;
   const edit = (draft: Arrangement) => {
     draft.pages = draft.pages.filter((p) => p.id !== `part:${part.id}`);

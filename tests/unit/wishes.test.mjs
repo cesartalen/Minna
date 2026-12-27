@@ -128,7 +128,7 @@ test("honest answers, and names as they were written", async () => {
   assert.match(await said("open caffeine"), /^There is no note called Caffeine. Make a part/);
   assert.deepEqual((await ask("show me the diary")).run, ["put", "part:diary"]);
   assert.equal(await said("add caffeine"), "Add everything about Caffeine to this page");
-  assert.equal(await said("delete the part news"), "News is a part of your folder, so it stays. You can take it off a page.");
+  assert.equal(await said("delete the part news"), "Remove the part News, and its sheets. Your notes are untouched");
   assert.equal((await ask("delete the note boiler service")).remove, "The house/Boiler service");
   assert.match(await said("delete caffeine"), /nothing to remove/);
   assert.deepEqual((await ask("make a page for McCartney")).page.name, "McCartney");
