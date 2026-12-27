@@ -177,6 +177,7 @@ export class Writing {
 
   /** Kept on this device until the folder has it. */
   #keep() {
+    if (this.dirty && !this.id) begun.add(this);
     const key = place() + this.#key;
     try {
       if (this.dirty) store?.setItem(key, JSON.stringify({ id: this.id, base: this.#base, text: this.text!, folder: this.#folder } satisfies Kept));
@@ -188,7 +189,6 @@ export class Writing {
   #soon(wait = PAUSE) {
     clearTimeout(this.#timer);
     if (!this.dirty) return;
-    if (!this.id) begun.add(this);
     this.#since ??= Date.now();
     if (this.trouble) wait = Math.min(PATIENCE, 1000 * 2 ** this.#tries);
     else if (this.id || /\n/.test(this.text!)) wait = Math.min(wait, Math.max(0, this.#since + LONGEST - Date.now()));

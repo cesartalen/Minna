@@ -374,3 +374,20 @@ test("words that are gone when nobody is writing are asked about, once, and undo
   assert.deepEqual(second.w.clashes, []);
   await second.w.leave(second.f);
 });
+
+test("closing and undo wait for what became a note of its own and is not made yet", async () => {
+  const { settled } = await load("state.svelte.ts");
+  const [w, f] = await opened(boiler);
+  f.type(`${f.text()}Kept apart`);
+  let made = false;
+  const stop = instead("create", async (real, ...args) => {
+    await wait(300);
+    made = true;
+    return real(...args);
+  });
+  void w.asNew();
+  await settled();
+  assert.ok(made && w.id && w.id !== boiler);
+  stop();
+  await w.leave(f);
+});
