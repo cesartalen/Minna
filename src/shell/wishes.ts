@@ -1,5 +1,5 @@
 import type { Arrangement, Gathered, LookValues, Node, Note, Page, Part, Sheet } from "../types.ts";
-import { leaf, uid } from "../state.svelte.ts";
+import { allPages, leaf, uid } from "../state.svelte.ts";
 import { bestSpot, drop, find, grow, insert, leaves, neat, swap, without, type Least, type Side } from "../page/tree.ts";
 
 /** What a wish can be about. Everything is given, so that wishes can be tested without a window. */
@@ -10,6 +10,8 @@ export interface World {
   /** Those with a place in the column. */
   pages: Page[];
   parts: Part[];
+  /** Those that are not open. */
+  spaces?: { id: string; name: string }[];
   /** Every note with its title as `plain` gives it, so that 5,000 titles are not made plain again for each letter typed. */
   titles: { plain: string; note: Note }[];
   look: LookValues;
@@ -223,8 +225,8 @@ export function removePart(part: Part, w: World): Wish {
   if (!removable(part, w.parts)) return { say: `${part.title} holds the notes that are in no other part, so it stays.` };
   const go = w.page.id === `part:${part.id}` ? w.pages[0]?.id : undefined;
   const edit = (draft: Arrangement) => {
-    draft.pages = draft.pages.filter((p) => p.id !== `part:${part.id}`);
-    for (const p of draft.pages) for (const l of leaves(p.root)) for (const s of l.tabs) if (s.part === part.id) p.root = drop(p.root, s.id);
+    for (const s of [draft, ...(draft.spaces ?? [])]) s.pages &&= s.pages.filter((p) => p.id !== `part:${part.id}`);
+    for (const p of allPages(draft)) for (const l of leaves(p.root)) for (const s of l.tabs) if (s.part === part.id) p.root = drop(p.root, s.id);
   };
   return { say: `Remove the part ${part.title}, and its sheets. Your notes are untouched`, parts: w.parts.filter((p) => p !== part), edit, go };
 }
@@ -269,6 +271,9 @@ const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wi
   [/^(?:(?:change|open|show) )?(?:the |my )?(?:look|colou?rs|fonts?)$|^(?:open )?make it (?:mine|yours)$/, () => ({ say: "Open Make it yours", run: ["yours"] })],
   [/^(?:close|hide) (?:this|it)$|^(?:go )?back$/, () => ({ say: "Go one step back", run: ["back"] })],
   [/^(?:make |create |start |add |give me )?(?:a |an )?(?:new|empty)(?: empty)? page$/, () => ({ say: "Make a new page. It starts empty", page: emptyPage() })],
+  [/^(?:(?:make|create|start|add|give me) (?:a |an |another )?(?:new )?|(?:a |another )?new )space(?: (?:for|about|called|named) (.+))?$/, ([, name], _, own) => ({
+    say: name ? `Make a space called ${cap(own(name))}` : "Make a new space, with pages and a look of its own", button: "Choose what is in it", run: ["new-space", name && cap(own(name))],
+  })],
   [/^(?:make |create |start |add |give me )?(?:a )?new part$/, () => ({ say: "Say what it is about too, such as “new part about bread”." })],
   [/^(more|less) (?:room|space|air)$/, ([, how], w) =>
     notch("dense", 2, how === "more", w, `${cap(how!)} room around things`, `There is as ${how === "more" ? "much" : "little"} room as there can be.`)],
@@ -399,6 +404,8 @@ export function wish(words: string, w: World): Wish | null | undefined {
   const said = written.toLowerCase();
   const own = (s: string) => written.slice(said.lastIndexOf(s)).slice(0, s.length);
   const folded = fold(said);
+  const to = w.spaces?.find((s) => fold(s.name) === folded || plain(s.name) === plain(folded.replace(/^(go|switch|change) to /, "").replace(/ space$/, "")));
+  if (to) return { say: `Go to the space ${to.name}`, button: "Go there", run: ["space", to.id] };
   const title = () => said.length > 3 && w.titles.some((x) => x.plain.includes(folded)); // "Show me the way" may be a note
   try {
     for (const [is, make] of WISHES) {

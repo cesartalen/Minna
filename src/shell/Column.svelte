@@ -4,14 +4,16 @@
   import Menu from "../Menu.svelte";
   import { changes, notes } from "../notes.svelte.ts";
   import { run } from "../registry.svelte.ts";
-  import { app, remember } from "../state.svelte.ts";
+  import { app, remember, spaceOf } from "../state.svelte.ts";
   import Find from "./Find.svelte";
   import Item from "./Item.svelte";
   import Name from "./Name.svelte";
   import { asides, asks, pages, shell, visit } from "./shell.svelte.ts";
+  import Spaces from "./Spaces.svelte";
   import Topic from "./Topic.svelte";
 
   const shows = $derived(shell.phone ? shell.over || shell.finding : app.arrangement.column || shell.finding);
+  const own = $derived(spaceOf(app.arrangement)?.parts);
   /** What was done outside Minna since one last looked. */
   const newest = $derived(changes.all[0]?.id);
   const unseen = $derived(newest && newest !== app.remembered.night);
@@ -27,7 +29,7 @@
 
 <aside class={{ finding: shell.finding }} hidden={!shows}>
   <header>
-    <Name />
+    {#if app.arrangement.spaces}<Spaces />{:else}<Name />{/if}
     <button class="tool sq" title="Hide this column" aria-label="Hide this column" onclick={() => (shell.phone ? (shell.over = false) : run("column"))}><Icon of="column" /></button>
   </header>
   <Find />
@@ -45,7 +47,10 @@
         <Menu title="New part" kind="sq">{#snippet button()}<Icon of="plus" />{/snippet}{#snippet children(close)}<Topic {close} />{/snippet}</Menu>
       </div>
       <ul aria-labelledby="parts" {@attach arrows}>
-        {#each notes.parts as part, i (part.id)}<Item id="part:{part.id}" name={part.title} {part} at={i} of={notes.parts.length} />{/each}
+        {#each notes.here as part, i (part.id)}
+          {#if own && !own.includes(part.id) && own.includes(notes.here[i - 1]?.id ?? own[0]!)}<li class="none">In no space yet</li>{/if}
+          <Item id="part:{part.id}" name={part.title} {part} at={i} of={notes.here.length} />
+        {/each}
       </ul>
       <div class="foot" role="group" aria-label="Other things" {@attach arrows}>
         {#each asides() as { id, title, waits } (id)}
@@ -53,6 +58,7 @@
           <button data-drag="form:{id}" aria-current={app.page === `form:${id}` ? "page" : undefined} onclick={() => visit(`form:${id}`)} title={sign ? `${title}: ${sign}` : undefined}>{title}{#if sign}<small aria-hidden="true">{sign}</small>{/if}</button>
         {/each}
         <button aria-expanded={shell.yours} onclick={() => run("yours")}>Make it yours</button>
+        {#if !app.arrangement.spaces}<button onclick={() => run("new-space")}>New space</button>{/if}
         <button onclick={() => run("settings")}>Settings</button>
         {#if !shell.phone}<button onclick={() => run("agent")}>Let an agent help</button>{/if}
         <button onclick={() => run("help")}>How this works</button>
@@ -65,7 +71,8 @@
   aside { --ui: 1; zoom: var(--tz); width: 228px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--col); border-right: 1px solid var(--line); }
   aside.finding { width: min(344px, 45vw / var(--tz)); }
   header { flex: none; display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 12px 0 20px; }
-  header .tool { color: var(--sub); }
+  header > .tool { color: var(--sub); }
+  .none { padding: 12px 8px 4px; font-size: 13px; color: var(--sub); }
   nav { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 0 12px 12px; overflow: auto; scrollbar-width: none; }
   .head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 32px; margin-top: 12px; padding-left: 8px; color: var(--sub); }
   .head:first-child { margin-top: 0; }
@@ -80,7 +87,7 @@
   @media (max-width: 760px) {
     aside, aside.finding, aside:not(.finding) { position: fixed; z-index: 20; inset: 0 0 calc(59px + env(safe-area-inset-bottom)); width: auto; border: 0; }
     aside.finding { bottom: 0; z-index: 21; }
-    header .tool { width: 44px; height: 44px; }
+    header > .tool { width: 44px; height: 44px; }
     .head :global(.tool) { width: 44px; height: 40px; }
     .foot button { height: 44px; font-size: 16px; }
   }

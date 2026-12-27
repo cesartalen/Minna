@@ -18,7 +18,10 @@
   let field: HTMLInputElement;
   const words = $derived(shell.words.trim());
   const search = finder(() => shell.words);
-  const answer = $derived(words ? search.answer : null);
+  /** The notes of the open space. */
+  const mine = $derived(new Set(notes.here.flatMap((p) => notes.of(p.id)).map((n) => n.id)));
+  const near = (h: Hit) => notes.here === notes.parts || mine.has(h.note);
+  const answer = $derived(words && search.answer ? { ...search.answer, hits: search.answer.hits.toSorted((a, b) => +near(b) - +near(a)) } : null);
   const asked = $derived(words ? wish(words, world()) : null);
   const hits = $derived(answer?.hits.slice(0, asked ? 4 : 40) ?? []);
   const had = $derived(named(words, notes.parts));
@@ -139,7 +142,8 @@
       </div>
     {/if}
     {#if hits.length && asked}<p class="via">Or did you mean to find</p>{/if}
-    {#each hits as hit (hit.note + hit.question)}
+    {#each hits as hit, i (hit.note + hit.question)}
+      {#if !near(hit) && (!i || near(hits[i - 1]!))}<p class="via">In your other spaces</p>{/if}
       {const l = $derived(lines(hit))}
       {@render row(hit.note, l.title, l.text, l.marks)}
     {/each}

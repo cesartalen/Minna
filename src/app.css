@@ -110,6 +110,9 @@ mark { background: var(--pen); color: var(--ink); border-radius: 2px; }
   .tool { height: 40px; }
   .tool.sq { width: 40px; }
 }
+/* From one space to another. Nothing waits for it. */
+::view-transition { pointer-events: none; }
+::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }

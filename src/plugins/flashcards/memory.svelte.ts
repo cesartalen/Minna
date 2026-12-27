@@ -10,7 +10,7 @@ export class Memory {
   /** What is asked depends on the day only, so this follows the days and the answers. */
   now = $state.raw(Date.now());
   /** How many that have been answered before are asked again today. */
-  waits = $derived.by(() => (this.cards ? due(this.#minna.questions.all, this.cards, this.now).length : 0));
+  waits = $derived.by(() => (this.cards ? due(this.of(), this.cards, this.now).length : 0));
   #log: LogEntry[] = [];
   #minna: Minna;
 
@@ -32,6 +32,14 @@ export class Memory {
     const timer = setInterval(look, 60_000);
     signal.addEventListener("abort", () => clearInterval(timer));
     for (const event of ["focus", "visibilitychange"]) addEventListener(event, look, { signal, capture: true });
+  }
+
+  /** The questions of a part, or of the open space. */
+  of(part?: string) {
+    const { notes, questions } = this.#minna;
+    if (!part && notes.here === notes.parts) return questions.all;
+    const own = new Set((part ? [part] : notes.here.map((p) => p.id)).flatMap((id) => notes.of(id)).map((n) => n.id));
+    return questions.all.filter((q) => own.has(q.note));
   }
 
   /** The number of the newest answer. Those of a round are the ones after it. */

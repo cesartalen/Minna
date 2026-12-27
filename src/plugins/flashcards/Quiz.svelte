@@ -29,6 +29,8 @@
   }
 
   const part = $derived(sheet.part ?? String((sheet.data as { part?: string } | undefined)?.part ?? ""));
+  /** Each space has a round of its own. */
+  const key = $derived(part || (minna.state.arrangement.space ?? ""));
   let ready = $state.raw(false);
   let all = $state.raw<Question[]>([]);
   let own = $state.raw<Question[]>([]);
@@ -41,15 +43,14 @@
     return minna.watch(
       () => {
         const { ready, all } = minna.questions;
-        const notes = of && new Set(minna.notes.of(of).map((n) => n.id));
-        return { ready, all, own: notes ? all.filter((q) => notes.has(q.note)) : all };
+        return { ready, all, own: memory.of(of) };
       },
       (is) => ({ ready, all, own } = is),
     );
   });
   const rounds = () => ({ ...(minna.state.remembered[ROUNDS] as Rounds | null) });
   $effect(() => {
-    const of = part;
+    const of = key;
     return minna.watch(
       () => rounds()[of],
       (is) => (kept = is),
@@ -101,9 +102,9 @@
 
   /** What parts that are gone have left behind goes too. */
   function save(now: Round | null) {
-    const { [part]: _, ...others } = rounds();
-    const all = Object.entries(others).filter(([id]) => !id || minna.notes.parts.some((p) => p.id === id));
-    minna.remember(ROUNDS, Object.fromEntries(now ? [...all, [part, now]] : all) as unknown as Json);
+    const { [key]: _, ...others } = rounds();
+    const all = Object.entries(others).filter(([id]) => !id || [...minna.notes.parts, ...(minna.state.arrangement.spaces ?? [])].some((x) => x.id === id));
+    minna.remember(ROUNDS, Object.fromEntries(now ? [...all, [key, now]] : all) as unknown as Json);
   }
   const again = () => save(null);
   function leave() {

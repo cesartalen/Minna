@@ -56,7 +56,7 @@
     else void turn(p, asking.offer);
   }
   function over() {
-    change("Starting over", (draft) => void Object.assign(draft, first(notes.parts), { plugins: draft.plugins }));
+    change("Starting over", (draft) => void Object.assign(draft, first(notes.parts), { plugins: draft.plugins, spaces: undefined, space: undefined }));
     go("today");
     app.dialog = null;
     say("Everything lies as it did on the first day. Your notes are untouched.", undoing);
@@ -112,7 +112,7 @@
   {/if}
 
   <h2>Start over</h2>
-  <p>Pages, looks and choices are as on the first day. Your notes and parts stay.</p>
+  <p>{app.arrangement.spaces ? "Spaces, pages" : "Pages"}, looks and choices are as on the first day. Your notes and parts stay.</p>
   <button class="btn alt" onclick={over}>Start over</button>
 </article>
 

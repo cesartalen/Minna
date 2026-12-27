@@ -1,12 +1,13 @@
 import { tick } from "svelte";
 import { core } from "../core.ts";
 import { notes, questions } from "../notes.svelte.ts";
-import { flash, narrow, stage, undoing } from "../page/open.svelte.ts";
+import { calm, flash, narrow, stage, undoing } from "../page/open.svelte.ts";
 import { fits, least, pageName } from "../page/sheets.ts";
 import { bestSpot, copy, drop, leaves, neat, type Side } from "../page/tree.ts";
 import { extra, get, list, run } from "../registry.svelte.ts";
-import { app, change, changePage, go, openPage, remember, say, together, trouble, uid } from "../state.svelte.ts";
+import { app, change, changePage, enter, first, FIRST, go, openPage, remember, say, settled, spaceOf, together, trouble, turnTo, uid } from "../state.svelte.ts";
 import type { Node, Page, Part, Sheet } from "../types.ts";
+import { unlike } from "./looks.ts";
 import { acts, cap, emptyPage, fold, named, newPage, newPart, plain, removePage, removePart, renamePart, type Wish, type World } from "./wishes.ts";
 
 class Shell {
@@ -26,6 +27,8 @@ class Shell {
   words = $state("");
   /** The menu "Add", and beside what it adds. */
   adding = $state.raw<{ beside?: string; side?: Side } | null>(null);
+  /** The name that a new space begins with. */
+  space = "";
   /** What is chosen in "Let an agent help", and what is written there: it stays when the dialog is closed. */
   agent = $state<"tidy" | "questions" | "plugin">("tidy");
   wish = $state("");
@@ -56,6 +59,7 @@ export function world(): World {
     name: pageName(page),
     pages: pages(),
     parts: notes.parts,
+    spaces: app.arrangement.spaces?.filter((s) => s.id !== app.arrangement.space),
     titles,
     look: app.arrangement.look,
     looks: list("look").map(({ id, title }) => ({ id, title })),
@@ -97,9 +101,12 @@ export function visit(page: string) {
 
 // ------------------------------------------------------------------ changing
 
+/** What is new belongs to the open space. */
 async function setParts(what: string, parts: Part[]) {
+  const fresh = parts.flatMap((p) => (notes.part(p.id) ? [] : p.id));
   const saved = await notes.setParts(what, parts);
   if (!saved.ok) throw { code: "changed", message: "your parts were changed just now, so this was not done." };
+  change(what, (draft) => void spaceOf(draft)?.parts?.push(...fresh));
 }
 
 /** Does what was wished for, as one undo step. Gives whether it was done. If not, that has been said. */
@@ -199,7 +206,11 @@ const order = <T extends { id: string }>(all: T[], id: string, to: number) => {
 };
 /** `to` is counted among all of its kind as they lie now. */
 export function move(id: string, to: number) {
-  if (isPart(id)) return setParts("Moving a part", order(notes.parts, id.slice(5), to)).catch(trouble);
+  if (isPart(id)) {
+    // The column shows only some of them.
+    const [all, seen] = [notes.parts, notes.here];
+    return setParts("Moving a part", order(all, id.slice(5), seen[to] ? all.indexOf(seen[to]) : all.indexOf(seen.at(-1)!) + 1)).catch(trouble);
+  }
   change("Moving a page", (draft) => {
     const made = draft.pages.filter((p) => !p.id.includes(":"));
     draft.pages = [...order(made, id, to), ...draft.pages.filter((p) => p.id.includes(":"))];
@@ -231,4 +242,75 @@ export async function remove(what: Page | Part) {
   const wish = page ? removePage(what, world()) : removePart(what, world());
   if (acts(wish)) wish.say = `Removing ${name}`;
   if (await grant(wish)) say(`${name} is removed${page ? "" : ", with its sheets"}. Your notes are untouched.`, undoing);
+}
+
+// ------------------------------------------------------------------ spaces
+
+/** What is being written is kept first, since it was done in the space one leaves. */
+export async function toSpace(id: string) {
+  await settled();
+  shell.over = false;
+  shell.adding = app.dialog = null;
+  shell.leave();
+  await fading(() => enter(id));
+  await toPage();
+}
+/** One space fades into the other, with its colours and all. */
+async function fading(run: () => void) {
+  const both = () => (run(), tick());
+  if (calm.current || !document.startViewTransition) return both();
+  const { ready, updateCallbackDone } = document.startViewTransition(both);
+  ready.catch(() => {}); // the next one came before it was done
+  await updateCallbackDone;
+}
+/** With a page of its own, where its parts lie as on the first day. */
+export async function makeSpace(name: string, parts: Part[]) {
+  const id = uid();
+  await settled();
+  await fading(() =>
+    change(`Making the space ${name}`, (draft) => {
+      draft.space ??= FIRST;
+      const spaces = (draft.spaces ??= [{ id: FIRST, name: "My notes" }]);
+      for (const s of spaces) s.parts ??= notes.parts.map((p) => p.id); // the only one had them all
+      const [page] = first(parts).pages as [Page];
+      const look = { ...unlike([draft.look, ...spaces.flatMap((s) => s.look ?? [])]), size: draft.look.size };
+      spaces.push({ id, name, parts: parts.map((p) => p.id), pages: [{ ...page, id: `today-${id}`, root: page.root && copy(page.root, uid) }], look });
+      turnTo(draft, id);
+    }),
+  );
+  shell.over = false;
+  await toPage();
+  say(`${name} is a space now.`, undoing);
+}
+export const nameSpace = (name: string) => name.trim() && change(`The name ${name.trim()}`, (draft) => void (spaceOf(draft)!.name = name.trim()));
+export const moveSpace = (by: number) =>
+  change("Moving a space", ({ spaces, space }) => {
+    const at = spaces!.findIndex((s) => s.id === space);
+    spaces!.splice(at + by, 0, ...spaces!.splice(at, 1));
+  });
+/** The open one. The last one stays. */
+export async function removeSpace() {
+  const { name, id } = spaceOf(app.arrangement)!;
+  await settled();
+  await fading(() =>
+    change(`Removing the space ${name}`, (draft) => {
+      const at = draft.spaces!.findIndex((s) => s.id === id);
+      const next = draft.spaces![at - 1] ?? draft.spaces![1];
+      if (!next) return;
+      turnTo(draft, next.id);
+      draft.spaces!.splice(at, 1);
+      if (draft.spaces!.length < 2) delete next.parts; // and has them all again
+    }),
+  );
+  await toPage();
+  say(`${name} is removed. Your notes and parts are untouched.`, undoing);
+}
+/** Puts a part in the open space, or takes it out. */
+export function hold({ id, title }: Part) {
+  const { name, parts } = spaceOf(app.arrangement)!;
+  const had = parts!.includes(id);
+  change(had ? `Taking ${title} out of ${name}` : `Putting ${title} in ${name}`, (draft) => {
+    const now = spaceOf(draft)!;
+    now.parts = had ? now.parts!.filter((p) => p !== id) : [...now.parts!, id];
+  });
 }

@@ -77,7 +77,7 @@ export function start(minna) {
 
 Forms that exist: `list`, `newspaper`, `phrasebook`, `year`, `index`, `note` (one note, `sheet.note`), `write`, `night` (what changed), `quiz`.
 
-Commands that exist: `open` (a note's id), `back`, `close-note`, `edit` (a note's id: opens it for writing), `put` ("form:titles" or "part:italian": adds a sheet to the page), `write` (a part's id, or a first line), `find`, `settings`, `help`, `agent`, `column`, `yours`, `add`, `quiz` (a part's id). Run them with `minna.run("open", note.id)`.
+Commands that exist: `open` (a note's id), `back`, `close-note`, `edit` (a note's id: opens it for writing), `put` ("form:titles" or "part:italian": adds a sheet to the page), `write` (a part's id, or a first line), `space` (a space's id), `find`, `settings`, `help`, `agent`, `column`, `yours`, `add`, `quiz` (a part's id). Run them with `minna.run("open", note.id)`.
 
 ## Show something of Minna's inside your own
 
@@ -90,7 +90,7 @@ list.stop();
 
 It fills `el`, so give `el` a size. With `flow: true` the editor takes the height it needs. With `editing: false` it only reads. `onleave()` is called when the person presses Escape, and `onmoved(id)` when the note has got another id. It takes the focus when it opens. Always use this editor for a person's text. Never write your own field for a whole note.
 
-A plugin that replaces `shell` draws everything itself: a way to every part, to `find`, to `settings` and to new notes, a place where a note opens, and the page that `minna.go` asks for. That is `minna.state.page`: `today` at the start, `part:italian`, `form:write`, `form:quiz`, or a name of your own such as `note:Diary/2026-12-20`. What `go` was given with it is in `minna.state.remembered.given`. `minna.go(null)` goes back. Add `open`, `edit`, `back` and `yours` commands of your own, since those of Minna work in its own window. `yours` is a piece you show yourself, with `{ onclose() {} }`. Find, settings, help and messages are shown by Minna whatever the shell is. Set your colours on your own classes, and never on `button` alone, or Minna's buttons inside your window lose theirs. `examples/reading-room` does all this. Leave room for a narrow window: it can be 360 wide.
+A plugin that replaces `shell` draws everything itself: a way to every part, to `find`, to `settings` and to new notes, a place where a note opens, and the page that `minna.go` asks for. That is `minna.state.page`: `today` at the start, or `today-` and more in another space, `part:italian`, `form:write`, `form:quiz`, or a name of your own such as `note:Diary/2026-12-20`. What `go` was given with it is in `minna.state.remembered.given`. `minna.go(null)` goes back. Add `open`, `edit`, `back` and `yours` commands of your own, since those of Minna work in its own window. `yours` is a piece you show yourself, with `{ onclose() {} }`. Find, settings, help and messages are shown by Minna whatever the shell is. Set your colours on your own classes, and never on `button` alone, or Minna's buttons inside your window lose theirs. `examples/reading-room` does all this. Leave room for a narrow window: it can be 360 wide.
 
 ## What `minna` has
 
@@ -98,6 +98,7 @@ Everything here is plain data. Read it, and never edit it: an edit is lost, or m
 
 - `minna.notes.all`, newest first. A note has `id`, `title`, `folder` ("The house/Papers", or "" at the top), `date` ("2026-12-22"), `kind` ("note", "day" or "news"), `gist`, `question`, `start` (its first 200 letters after the title, as plain text), `words` (how many, when it was last saved), `near` (ids it leads to; in text a link is `[[The house/Boiler service]]`, with the id), `picture` ({ link, text } or null), `source`, `because`, `span` ({ from, to }, or null), and `meta` with all the front matter. Text that is missing is "".
 - `minna.notes.parts`: `{ id, title, folders, form, lang }`. `notes.of(partId)`, `notes.partOf(note)` (the first part, though a note can be in several), `notes.get(id)`, `notes.links(id)`.
+- `minna.notes.here`: the parts of the open space, all of them when there are no spaces. A space is one side of a life, such as work, with its own pages, parts and look. `minna.state.arrangement.pages` and `.look` are always those of the open one, and so is what you change. `minna.state.arrangement.spaces` is `[{ id, name }]`, or undefined when there are none, and `.space` is the id of the open one. `minna.run("space", id)` goes to another. Never change `spaces` or `space` yourself.
 - `minna.notes.text(id)`: the whole text of the file. It is undefined while it is fetched, so ask inside `watch`.
 - `await minna.notes.search("boiler")`: `{ hits: [{ note, text }], total }`. `note` is an id, so its title is `minna.notes.get(hit.note).title`. `text` is the sentence that matched.
 - `minna.questions.all`: `{ id, note, front, back, when }`. `minna.questions.known[id]` is 0 to 1.

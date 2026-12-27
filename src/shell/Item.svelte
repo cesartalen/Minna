@@ -5,14 +5,15 @@
   import Map from "../page/Map.svelte";
   import { pageName } from "../page/sheets.ts";
   import { notes } from "../notes.svelte.ts";
-  import { app, openPage } from "../state.svelte.ts";
+  import { app, openPage, spaceOf } from "../state.svelte.ts";
   import type { Page, Part } from "../types.ts";
-  import { duplicate, move, pages, put, remove, rename, send, visit } from "./shell.svelte.ts";
+  import { duplicate, hold, move, pages, put, remove, rename, send, visit } from "./shell.svelte.ts";
   import { removable } from "./wishes.ts";
 
   /** A page or a part in the column. `id` is the id of its page. */
   let { id, name, at, of, page, part }: { id: string; name: string; at: number; of: number; page?: Page; part?: Part } = $props();
   const here = $derived(app.page === id);
+  const space = $derived(spaceOf(app.arrangement));
   const token = $derived(page ? `page:${id}` : id);
   let naming = $state(false);
   let li: HTMLLIElement;
@@ -70,6 +71,7 @@
         {@render line("pen", "Rename", () => (naming = true))}
         {#if at}{@render line("up", "Move up", () => move(id, at - 1))}{/if}
         {#if at < of - 1}{@render line("down", "Move down", () => move(id, at + 2))}{/if}
+        {#if part && space?.parts}{const held = $derived(space.parts.includes(part.id))}{@render line(held ? "minus" : "plus", held ? `Take out of ${space.name}` : `Keep in ${space.name}`, () => hold(part))}{/if}
         {#if page}{@render line("copy", "Make a copy", () => duplicate(page))}{/if}
         {#if page && pages().length > 1}
           <hr />{@render line("close", "Remove this page", () => remove(page))}

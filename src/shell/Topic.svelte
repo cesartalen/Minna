@@ -2,7 +2,7 @@
   import Icon from "../Icon.svelte";
   import { notes } from "../notes.svelte.ts";
   import { leaves } from "../page/tree.ts";
-  import { makePage, makePart, pages, shell, visit, world } from "./shell.svelte.ts";
+  import { hold, makePage, makePart, pages, shell, visit, world } from "./shell.svelte.ts";
   import { cap, count, fold, named, newPage, size } from "./wishes.ts";
 
   /** The menu for a new part or page: about any word, also one nobody has written yet. */
@@ -10,6 +10,8 @@
   let words = $state("");
   const word = $derived(words.trim());
   const had = $derived(word && !page ? named(word, notes.parts) : undefined);
+  /** What the other spaces have can be here too. */
+  const others = $derived(page ? [] : notes.parts.filter((p) => !notes.here.includes(p) && fold(p.title).includes(fold(word))));
   const about = $derived(word ? notes.gather(fold(word)) : undefined);
   const some = $derived(about ? [...about.core, ...about.rest].flatMap((id) => notes.get(id)?.title ?? []) : []);
   const taken = (term: string) => (page ? pages().some((p) => fold(p.name) === fold(term)) : named(term, notes.parts));
@@ -53,6 +55,8 @@
   {#each often as t (t.term)}<button class="mi" onclick={() => make(t.term)}><span>{t.term}</span><small>{count(t.notes, "note")}</small></button>{/each}
   {#if page}{#if often.length}<hr />{/if}<button class="mi" onclick={() => make("")}><Icon of="plus" /><span>An empty page</span></button>{/if}
 {/if}
+{#if others.length}<h2>In your other spaces</h2>{/if}
+{#each others as p (p.id)}<button class="mi" onclick={() => { close(); hold(p); visit(`part:${p.id}`); }}><Icon of="plus" /><span>{p.title}</span></button>{/each}
 
 <style>
   div { padding: 0 6px 6px; }

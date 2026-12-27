@@ -17,7 +17,7 @@
   const search = finder(() => words);
   const here = $derived(leaves(openPage().root).flatMap((l) => l.tabs));
   const where = $derived(shell.adding?.beside && { left: "to the left", right: "to the right", top: "above", bottom: "below" }[shell.adding.side ?? "right"]);
-  const parts = $derived(notes.parts.filter((p) => fold(p.title).includes(fold(word))));
+  const parts = $derived((word ? notes.parts : notes.here).filter((p) => fold(p.title).includes(fold(word))));
   const about = $derived(word && !named(word, notes.parts) ? notes.gather(fold(word)) : undefined);
   const found = $derived(word && search.answer ? [...new Set(search.answer.hits.map((h) => h.note))].slice(0, 6).flatMap((id) => notes.get(id) ?? []) : []);
   const other = $derived([...asides(), ...(get("form", "write") ? [{ id: "write", title: "A place to write" }] : [])]);

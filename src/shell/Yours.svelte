@@ -2,17 +2,16 @@
   import { arrows } from "../arrows.ts";
   import Icon from "../Icon.svelte";
   import { list, run } from "../registry.svelte.ts";
-  import { app, change, look as usual } from "../state.svelte.ts";
+  import { app, change } from "../state.svelte.ts";
   import type { Entries, LookValues } from "../types.ts";
+  import { whole } from "./looks.ts";
   import { shell, toPage } from "./shell.svelte.ts";
+  import Tile from "./Tile.svelte";
 
   /** The panel for how everything looks. Each choice shows at once and can be undone. `onclose`: in another window than ours. */
   let { onclose = () => void (shell.yours = false) }: { onclose?(): void } = $props();
   const now = $derived(app.arrangement.look);
-  const with_ = (l: Entries["look"]): LookValues => ({ ...usual, ...l.values });
-  const chosen = (l: Entries["look"]) => now.id === l.id && Object.entries(with_(l)).every(([k, v]) => k === "id" || now[k as keyof LookValues] === v);
-  const dark = (l: Entries["look"]) => with_(l).mode === "dark";
-  const paint = (l: Entries["look"], name: string) => (dark(l) ? l.dark?.[name] : undefined) ?? l.vars?.[name];
+  const chosen = (l: Entries["look"]) => Object.entries(whole(l)).every(([k, v]) => now[k as keyof LookValues] === v);
 
   const set = <K extends keyof LookValues>(key: K, value: LookValues[K], what: string) => change(what, (draft) => void ((draft.look as LookValues)[key] = value));
   /** Shown while it is pulled, kept when it is let go. */
@@ -45,12 +44,7 @@
 <aside aria-label="Make it yours" {@attach () => () => void toPage()}>
   <header><h2>Make it yours</h2><button class="tool sq" aria-label="Close" onclick={onclose}><Icon of="close" /></button></header>
   <div class="looks" role="group" aria-label="Looks" {@attach arrows}>
-    {#each list("look") as l (l.id)}
-      {const v = $derived(with_(l))}
-      <button aria-pressed={chosen(l)} style:background={paint(l, "--bg") ?? `oklch(${dark(l) ? 0.213 : v.paint ? 0.94 : 1} ${v.ink ? 0 : dark(l) ? 0.01 : v.paint ? 0.04 : 0} ${v.hue})`} style:color={paint(l, "--ink") ?? (dark(l) ? "#edf0f4" : "#0c1117")} onclick={() => run("look", l.id)}>
-        <i style:background={paint(l, "--panel") ?? `oklch(${dark(l) ? 0.44 : 0.41} ${v.ink ? 0 : dark(l) ? 0.125 : 0.165} ${v.hue})`}></i><b class={v.face}>{l.title}</b>
-      </button>
-    {/each}
+    {#each list("look") as l (l.id)}<Tile look={whole(l)} title={l.title} on={chosen(l)} onclick={() => run("look", l.id)} />{/each}
   </div>
   <h3>Colour</h3>
   <input type="range" min="0" max="359" value={now.hue} aria-label="Colour" oninput={pull} onchange={hue} />
@@ -70,14 +64,6 @@
   h2 { font-size: 19px; font-weight: 720; letter-spacing: -.03em; }
   h3 { margin: 20px 0 8px; font-size: 14px; font-weight: 600; }
   .looks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .looks button { position: relative; height: 58px; padding: 0 12px; display: flex; align-items: center; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
-  .looks b { font-size: 20px; line-height: 28px; font-weight: 700; letter-spacing: -.035em; }
-  .looks .book { font-family: "Text Serif", Georgia, serif; font-weight: 600; }
-  .looks .narrow { font-stretch: 78%; font-weight: 750; }
-  .looks i { position: absolute; inset: 0 0 0 auto; width: 22px; }
-  .looks button::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
-  .looks button:hover::after { box-shadow: inset 0 0 0 2px var(--sub); }
-  .looks [aria-pressed="true"]::after { box-shadow: inset 0 0 0 3px var(--blue) !important; }
   .seg button { flex: 1; padding: 0 4px; white-space: nowrap; }
   input { width: 100%; height: 26px; padding: 0 3px; appearance: none; cursor: pointer; border-radius: 13px; background: linear-gradient(90deg in oklch longer hue, oklch(.55 .16 0), oklch(.55 .16 359.9)); }
   input::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; border: 3px solid #fff; border-radius: 50%; background: var(--panel); box-shadow: 0 1px 4px #0006; }

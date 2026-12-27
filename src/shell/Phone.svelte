@@ -4,6 +4,7 @@
   import { pageName } from "../page/sheets.ts";
   import { app, openPage } from "../state.svelte.ts";
   import { pages, shell, visit } from "./shell.svelte.ts";
+  import Spaces from "./Spaces.svelte";
   const all = $derived(app.page.includes(":") ? [...pages(), openPage()] : pages());
   function here(el: HTMLElement) {
     if (app.page) el.querySelector("[aria-current]")?.scrollIntoView({ inline: "nearest", block: "nearest" });
@@ -11,6 +12,7 @@
 </script>
 
 <nav aria-label="Pages">
+  <Spaces small />
   <div {@attach here}>
     {#each all as page (page.id)}
       <button aria-current={openPage().id === page.id ? "page" : undefined} onclick={() => visit(page.id)}><Map root={page.root} /><span>{pageName(page)}</span></button>

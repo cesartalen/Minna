@@ -11,6 +11,7 @@
   import Add from "./Add.svelte";
   import Picked from "./Picked.svelte";
   import { duplicate, pages, remove, rename, shell } from "./shell.svelte.ts";
+  import Spaces from "./Spaces.svelte";
   import { removable } from "./wishes.ts";
 
   const page = $derived(openPage());
@@ -40,11 +41,11 @@
 
 <div class={["bar", { picked: app.pick }]}>
   {#if back && shell.phone}<button class="tool sq" aria-label="Back" onclick={() => run("back")}><Icon of="left" /></button>{/if}
-  {#if !app.arrangement.column && !shell.finding && !shell.phone}<button class="tool sq" title="Show the column" aria-label="Show the column" onclick={() => run("column")}><Icon of="column" /></button>{/if}
+  {#if !app.arrangement.column && !shell.finding && !shell.phone}<button class="tool sq" title="Show the column" aria-label="Show the column" onclick={() => run("column")}><Icon of="column" /></button><Spaces small />{/if}
   {#if named}
     <div class="title"><input id="page-name" bind:this={title} value={name} aria-label="Name of this page" title="Click to rename" spellcheck="false" autocomplete="off" onblur={done} {onkeydown} /></div>
   {:else}<h1>{name}</h1>{/if}
-  {#if page.id === "today"}<span class="date">{date(today(), { weekday: "long", day: "numeric", month: "long" })}</span>{/if}
+  {#if page.id.startsWith("today")}<span class="date">{date(today(), { weekday: "long", day: "numeric", month: "long" })}</span>{/if}
   <span class="sheet" {@attach (el) => { stage.bar = el; return () => (stage.bar = null); }}></span>
   {#if app.pick}<Picked pick={app.pick} />{:else}<div class="jot"><Slot kind="piece" id="jot" /></div>{/if}
   {#if shell.phone}
