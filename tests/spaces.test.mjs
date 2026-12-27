@@ -452,12 +452,12 @@ test("what is written in a space without the part for new notes is seen there al
   await page.getByPlaceholder("Write anything").fill("Buy flour");
   await page.keyboard.press("Enter");
   await wait("Kept in your inbox.");
-  await wait("New notes land in");
+  await wait("Your inbox is in");
   await page.locator("aside li", { hasText: "Everything else" }).getByRole("button").first().click();
   await page.locator("main [data-note]", { hasText: "Buy flour" }).first().waitFor();
   await more("Everything else");
   await button("Keep in Tax").click();
-  await page.getByText("New notes land in").waitFor({ state: "detached" });
+  await page.getByText("Your inbox is in").waitFor({ state: "detached" });
   assert.deepEqual(await names("Parts"), ["Everything else", "Tax"]);
 });
 
@@ -561,4 +561,98 @@ test("a long way back and forth is the same after a restart, with parts, spaces 
     assert.equal(await seen(), all[i], `done again to ${i}`);
     if (i === 3) await reload();
   }
+});
+
+test("the column says where the inbox is, on any page and whichever part has it", async () => {
+  await start();
+  await make("Italian");
+  await page.getByPlaceholder("Write in Italian").waitFor();
+  const inbox = () => page.evaluate(() => { const li = [...document.querySelectorAll("aside li")].find((l) => l.innerText === "Your inbox is in"); return li?.nextElementSibling.querySelector("button").innerText; });
+  assert.equal(await inbox(), "Everything else");
+  assert.equal(await page.getByText(/new notes/i).count(), 0, "nothing is said of where the next one goes");
+  await page.evaluate(async () => {
+    const { parts } = await minna.core.start();
+    await minna.core.setParts(parts.head, parts.list.map((p) => (p.id === "diary" ? { ...p, folders: [...p.folders, "inbox"] } : p)));
+  });
+  await until(() => [...document.querySelectorAll("aside li")].at(-1).innerText.startsWith("Diary"));
+  assert.equal(await inbox(), "Diary");
+});
+
+test("the keyboard is never left nowhere", async () => {
+  await start();
+  await make("Work");
+  const on = () => page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.className);
+  const somewhere = async (what) => { await page.waitForTimeout(400); assert.notEqual(await page.evaluate(() => document.activeElement.tagName), "BODY", what); };
+  const change = async () => {
+    await switcher("Work").focus();
+    await page.keyboard.press("Enter");
+    await button("Change Work").focus();
+    await page.keyboard.press("Enter");
+    await field().waitFor();
+  };
+  await change();
+  await button("Change its look").focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("complementary", { name: "Make it yours" }).waitFor();
+  await somewhere("change its look");
+  assert.equal(await on(), "Work, change space");
+  await page.keyboard.press("Escape");
+  await page.getByRole("complementary", { name: "Make it yours" }).waitFor({ state: "detached" });
+  await somewhere("after the look");
+  await change();
+  await button("Move up").focus();
+  await page.keyboard.press("Enter");
+  await somewhere("moved to the top");
+  assert.equal(await page.evaluate(() => document.activeElement.innerText), "Move up");
+  await page.locator("dialog").getByRole("button", { name: "Close", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await somewhere("closed by its button");
+  for (const what of ["Keep in Work", "Take out of Work"]) {
+    await more("Everything else"); // which goes to another place in the column, or from it
+    await button(what).focus();
+    await page.keyboard.press("Enter");
+    await button(what).waitFor({ state: "detached" });
+    await somewhere(what);
+  }
+  await change();
+  await button("Remove this space").focus();
+  await page.keyboard.press("Enter");
+  await open_("My notes");
+  await somewhere("removed");
+});
+
+test("a part moves among those that are seen, also when one that no space has lies first", async () => {
+  await start();
+  await page.evaluate(() => minna.run("new-space", "Italian"));
+  await page.getByRole("checkbox", { name: "Diary" }).click();
+  await field().press("Enter");
+  await open_("Italian");
+  await page.evaluate(async () => {
+    const { parts } = await minna.core.start();
+    await minna.core.setParts(parts.head, [{ id: "tax", title: "Tax", folders: [], about: "tax", form: "", why: "", lang: "" }, ...parts.list]);
+  });
+  await page.getByText("In no space yet").waitFor();
+  assert.deepEqual(await names("Parts"), ["Italian", "Diary", "Tax", "Everything else"]);
+  await more("Italian");
+  await button("Move down").click();
+  await until(() => minna.notes.here.map((p) => p.id).join() === "diary,italian,tax");
+  await more("Italian");
+  await button("Move up").click();
+  await until(() => minna.notes.here.map((p) => p.id).join() === "italian,diary,tax");
+});
+
+test("a round is still there when its space is brought back", async () => {
+  await start();
+  await make("Work");
+  await page.evaluate(() => minna.remember("flashcards/rounds", { ...minna.app.remembered["flashcards/rounds"], [minna.app.space]: { ids: ["x"], since: 0 } }));
+  const id = await page.evaluate(() => minna.app.space);
+  await page.evaluate(() => minna.run("this-space"));
+  await button("Remove this space").click();
+  await open_("My notes");
+  await page.evaluate(() => minna.run("quiz"));
+  await page.getByRole("textbox", { name: "Your guess" }).fill("a guess");
+  await until(() => minna.app.remembered["flashcards/rounds"][""]);
+  await page.evaluate(() => minna.undo());
+  await open_("Work");
+  assert.deepEqual(await page.evaluate((id) => minna.app.remembered["flashcards/rounds"][id], id), { ids: ["x"], since: 0 });
 });
