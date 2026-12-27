@@ -698,8 +698,18 @@ test("what to say to an agent is one press away, and copied with the real folder
   await page.keyboard.press("Enter");
   await dialog.waitFor();
   await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await dialog.getByText("Copied", { exact: true }).waitFor();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("ArrowDown");
+  await dialog.getByText("Copied", { exact: true }).waitFor({ state: "detached" });
+  assert.match(await dialog.locator("blockquote").innerText(), /AGENTS.md there first.* up to ten questions .* don't change my own words\.$/);
+  await button("Copy").click();
+  await until(() => window.copied.length === 2);
+  assert.equal(await page.evaluate(() => window.copied[1]), await dialog.locator("blockquote").innerText());
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("ArrowUp");
   const [text] = await page.evaluate(() => window.copied);
   assert.ok(text.startsWith(`My notes are in ${await page.evaluate(() => minna.notes.folder)}. Read AGENTS.md there first`));
   assert.equal(await dialog.locator("blockquote").innerText(), text);
