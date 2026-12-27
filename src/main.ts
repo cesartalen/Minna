@@ -16,6 +16,8 @@ addEventListener(
   },
   true,
 );
+// The browser's own menu has no place in an app. A plugin can still show one of its own.
+addEventListener("contextmenu", (e) => e.preventDefault());
 // Pressing the cross hides the window. It goes when this has answered.
 addEventListener("closing", () => void state.end().finally(core.closed));
 const asked = new URLSearchParams(location.search).has("safe");

@@ -59,6 +59,18 @@ test("Ctrl F finds too, also from a text, and the help says so", async () => {
   await page.locator("dt", { hasText: "/ or Ctrl F" }).waitFor();
 });
 
+test("a right click never opens the browser's own menu", async () => {
+  await start();
+  for (const path of ["", "capture.html"]) {
+    await page.goto(app.url + path);
+    await page.locator(path ? "input" : "main").waitFor();
+    await page.evaluate(() => addEventListener("contextmenu", (e) => (window.stopped = e.defaultPrevented)));
+    await page.locator(path ? "input" : "main").click({ button: "right" });
+    await until(() => window.stopped !== undefined);
+    assert.equal(await page.evaluate(() => window.stopped), true);
+  }
+});
+
 test("finding: why it matches, the page answers, nothing typed is lost", async () => {
   await start();
   await say("boiler");

@@ -31,6 +31,7 @@ addEventListener("keydown", (e) => {
   waiting = setTimeout(tell, 5000, "Minna does not answer. What you wrote is still here.");
   plugin.postMessage({ text });
 });
+addEventListener("contextmenu", (e) => e.preventDefault());
 function begin() {
   plugin.postMessage("look");
   if (!waiting) tell();
