@@ -4,6 +4,7 @@
 //! The page asks for each piece, so nothing is ever read faster than the plugin takes it.
 
 use crate::{
+    desktop::Small,
     programs::Program,
     types::{Code, R, fail},
     watch::lock,
@@ -68,7 +69,7 @@ const PLAIN: [&str; 8] = [
 ];
 
 type Line = WebSocketStream<Upgraded>;
-enum Thing {
+pub enum Thing {
     /// Asked for, and not there yet.
     Coming,
     Answer(Box<Turn<(Response, Option<Alone>)>>),
@@ -76,21 +77,25 @@ enum Thing {
     Program(Program),
     /// Something that only tells, and what does the telling.
     Teller(Arc<News>, #[expect(dead_code)] Box<dyn Send + Sync>),
+    Window(Small),
 }
 
 /// What there is to tell that has not been read. The same thing twice is told once.
 #[derive(Default)]
-pub struct News(Mutex<BTreeSet<String>>, Notify);
+pub struct News(Mutex<BTreeSet<String>>, Notify, Duration);
 impl News {
+    /// Waits a little after the first, when one thing is told as many.
+    pub fn settled() -> News {
+        News(Mutex::default(), Notify::new(), Duration::from_millis(50))
+    }
     pub fn tell(&self, what: String) {
         lock(&self.0).insert(what);
         self.1.notify_one();
     }
-    /// A little after the first, since one save is many changes. More than the page wants to hear of is still a list of names.
     pub async fn read(&self) -> Vec<String> {
         loop {
             self.1.notified().await;
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(self.2).await;
             let all = std::mem::take(&mut *lock(&self.0));
             if !all.is_empty() {
                 return all.into_iter().collect();
@@ -207,7 +212,7 @@ fn new_client() -> R<Client> {
 
 /// Where something long is sent from. `hyper` keeps a connection until the other side has taken what is on its way, which one that
 /// never reads does not do. So this has a thread and a connection of its own, which are gone in the moment this is dropped.
-struct Alone(Client, Option<Runtime>);
+pub struct Alone(Client, Option<Runtime>);
 impl Alone {
     fn new() -> R<Alone> {
         let mut threads = tokio::runtime::Builder::new_multi_thread();
@@ -547,30 +552,26 @@ impl Powers {
         self.or_stop(id, done)
     }
 
-    /// Something that tells. `make` runs where it may wait.
-    pub async fn teller(
+    /// Anything that is there as soon as it is made. `make` runs where it may wait.
+    pub async fn begin(
         &self,
         (page, plugin, id): (u64, &str, &str),
         may: impl FnOnce() -> R<()>,
-        make: impl FnOnce(Arc<News>) -> R<Box<dyn Send + Sync>> + Send + 'static,
+        make: impl FnOnce() -> R<Thing> + Send + 'static,
     ) -> R<()> {
         let here = self.hold((page, plugin, id), false, may)?;
-        let news = Arc::new(News::default());
-        let to = news.clone();
-        let done = until(here, 0, off(move || make(to))).await;
-        self.or_stop(
-            id,
-            done.and_then(|it| self.came(id, Thing::Teller(news, it))),
-        )
+        let made = until(here, 0, off(make)).await;
+        self.or_stop(id, made.and_then(|it| self.came(id, it)))
     }
 
     /// The next piece, empty at the end. `which`: "out" or "err" of a program. From a socket the first byte says what it is:
-    /// 1 text, 2 bytes, 0 the end with its number and reason as JSON. What only tells gives a list of texts as JSON. `timeout` is the longest silence, 0 for any. For a program it
-    /// counts only when the program has ended, since what it started may hold on to the pipe for ever: then it is the end.
+    /// 1 text, 2 bytes, 0 the end with its number and reason as JSON. What only tells gives a list of texts as JSON. `timeout` is the
+    /// longest silence, 0 for any. For a program it counts only when the program has ended, since what it started may hold on to the pipe for ever: then it is the end.
     pub async fn read(&self, id: &str, which: &str, timeout: u64) -> R<Vec<u8>> {
         let (thing, here) = self.get(id)?;
         match &*thing {
             Thing::Coming => Err(fail(Code::Busy, "it has not begun")),
+            Thing::Window(_) => Err(fail(Code::Name, "a window has nothing to read")),
             Thing::Answer(answer) => {
                 let work = async {
                     let mut answer = answer.lock().await;
@@ -649,7 +650,8 @@ impl Powers {
         }
     }
 
-    /// `how`: "text" or "bytes", or "end" when there is no more. A socket's end has its number and reason as JSON.
+    /// `how`: "text" or "bytes", or "end" when there is no more. A socket's end has its number and reason as JSON. A window is told
+    /// "show", "hide" or "toggle".
     pub async fn write(&self, id: &str, how: &str, bytes: Vec<u8>) -> R<()> {
         let (thing, here) = self.get(id)?;
         match &*thing {
@@ -681,6 +683,7 @@ impl Powers {
                 })
                 .await
             }
+            Thing::Window(small) => small.turn(how),
             _ => Err(fail(Code::Name, "nothing can be written to it")),
         }
     }

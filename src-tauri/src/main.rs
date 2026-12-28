@@ -1,8 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod capture;
 mod changes;
 mod commands;
+mod desktop;
 mod edit;
 mod elsewhere;
 mod encoding;
@@ -273,7 +273,6 @@ fn main() {
             commands::plugin_allow,
             commands::plugin_deny,
             commands::plugin_report,
-            commands::capture,
             commands::http,
             commands::socket,
             commands::program,
@@ -283,6 +282,12 @@ fn main() {
             commands::file_bin,
             commands::file_watch,
             commands::file_choose,
+            commands::desktop_window,
+            commands::desktop_key,
+            commands::desktop_notify,
+            commands::desktop_copy,
+            commands::desktop_copied,
+            commands::desktop_open,
             commands::power_read,
             commands::power_write,
             commands::power_wait,
@@ -309,18 +314,20 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == capture::WINDOW {
-                // It goes away when one goes on with something else, and what is written stays in it.
+            if window.label() != "main" {
+                // A small one of a plugin's. What is written in it stays, until the plugin has done with it.
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                 }
                 let left = matches!(event, tauri::WindowEvent::Focused(false));
-                if left || matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                if left && window.label().starts_with(desktop::LEAVES)
+                    || matches!(event, tauri::WindowEvent::CloseRequested { .. })
+                {
                     let _ = window.hide();
                 }
                 return;
             }
-            // Its small window would keep the program going.
+            // Small windows would keep the program going.
             if let tauri::WindowEvent::Destroyed = event {
                 window.app_handle().exit(0);
             }

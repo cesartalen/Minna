@@ -1,4 +1,4 @@
-import { core, type CoreError, type Listed } from "./core.ts";
+import { core, type CoreError, type Listed, type Shape } from "./core.ts";
 
 /**
  * What reaches outside Minna. A plugin names each one it wants in plugin.json, `"powers": ["internet"]`, the person is told when they
@@ -41,6 +41,32 @@ export interface Powers {
     /** Lets the person choose. With `save` a place for a new file, called this unless they say. null: they chose nothing. */
     choose(how?: { folder?: boolean; save?: string }): Promise<string | null>;
   };
+  readonly desktop: {
+    /** Puts a text on the clipboard. */
+    copy(text: string): Promise<void>;
+    /** The text on the clipboard, "" when there is none. */
+    copied(): Promise<string>;
+    /** A message from the system, seen also when Minna is not. True if the person pressed it, and then Minna comes forward. False when it has gone. */
+    notify(title: string, text?: string): Promise<boolean>;
+    /** Calls `then` when the key is pressed in any program: "Alt Shift N", with two or more of Ctrl, Alt, Shift and Win. Gives a function that lets
+     *  go of it. Error "taken" if another program has it. */
+    key(key: string, then: () => void): Promise<() => void>;
+    /** A small window of its own that shows a page of the plugin's, "window.html". It is hidden until `show`. The page is not in Minna: it has no
+     *  `minna`, and talks with the plugin over a `BroadcastChannel`. */
+    window(page: string, how?: Shape): Promise<Small>;
+    /** Opens a file, a folder or an address (https: or mailto:) with its usual program. Not what is a program itself. */
+    open(what: string): Promise<void>;
+  };
+}
+export interface Small {
+  /** On the screen where the mouse is, with the keyboard in it. */
+  show(): Promise<void>;
+  /** What is in it stays as it was. It also hides when the person closes it, and unless it has `stay` when they go on with something else. */
+  hide(): Promise<void>;
+  /** Whichever it is not. */
+  toggle(): Promise<void>;
+  /** For good. */
+  close(): void;
 }
 export interface Ask {
   headers?: HeadersInit;
@@ -294,6 +320,23 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
 
   return {
     internet,
+    desktop: {
+      copy: (text) => core.desktopCopy(plugin, text),
+      copied: () => core.desktopCopied(plugin),
+      notify: (title, text = "") =>
+        new Promise((done, no) => {
+          const ended = told<string[]>((id) => core.desktopNotify(plugin, id, title, text), ([how]) => (done(how === "pressed"), void ended.then((end) => end())));
+          ended.catch(no);
+          signal.addEventListener("abort", () => done(false));
+        }),
+      key: (key, then) => told((id) => core.desktopKey(plugin, id, key), then),
+      async window(page, how = {}) {
+        const { id, end } = await begin(null, (id) => core.desktopWindow(plugin, id, page, how));
+        const turn = (how: string) => () => core.powerWrite(id, how, new Uint8Array(1));
+        return { show: turn("show"), hide: turn("hide"), toggle: turn("toggle"), close: end };
+      },
+      open: (what) => core.desktopOpen(plugin, what),
+    },
     files: {
       read: (path) => core.fileRead(plugin, path),
       text: async (path) => new TextDecoder().decode(await core.fileRead(plugin, path)),

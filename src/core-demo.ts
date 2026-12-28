@@ -316,7 +316,7 @@ function allow(id: string, since: number) {
 
 const may = (id: string, power: string) => plugins().find((p) => p.id === id)?.had.includes(power) || fail("power", `the plugin "${id}" may not use "${power}"`);
 /** What is going on: the pieces that wait to be read, null for the end, and who waits for one. */
-interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined; url?: string; watch?: string; leaves?: boolean }
+interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined; url?: string; watch?: string; small?: string; key?: string; leaves?: boolean }
 const going = new Map<string, Going>();
 const hold = (id: string, pieces: Going["pieces"] = {}) => (going.set(id, { pieces, wake: new Set(), code: undefined }), going.get(id)!);
 const gone = () => fail("missing", "it has been stopped");
@@ -340,6 +340,17 @@ async function next<T>(id: string, look: (g: Going) => T | undefined, timeout = 
 }
 const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const letters = (s: string) => new TextEncoder().encode(s);
+/** What tests look at and press, in place of the computer's own: nothing here touches the real clipboard, keys or windows. */
+const outside = {
+  windows: {} as Record<string, string>,
+  copied: "",
+  said: [] as string[],
+  opened: [] as string[],
+  press(key: string) {
+    for (const g of going.values()) if (g.key === key) (g.pieces[""]!.push(letters('["pressed"]')), woken(g));
+  },
+};
+Object.assign(globalThis, { computer: outside });
 /** One drive, "C:/". What is under "C:/Notes" cannot be reached. */
 const disk = new Map<string, Uint8Array>([["C:/Lists/shopping.txt", letters("milk")]]);
 const place = (plugin: string, path: string) => (may(plugin, "files"), /^C:\/(?!Notes(\/|$))/.test(path) ? path : fail("name", `${path} cannot be reached`));
@@ -519,7 +530,6 @@ export const demo: Core = {
   pluginAllow: async (id) => allow(id, Date.now()),
   pluginDeny: async (id) => allow(id, -1),
   pluginReport: async (text) => void Object.assign(window, { report: text }),
-  capture: async (how) => void Object.assign(window, { capture: how }),
 
   /** Answers with what it was asked, in two pieces. "/dot.png" is a picture, and "/huge.png" one that never ends. "/slow" never ends, "/never" never begins and "/cut" breaks after the first. */
   async http({ plugin, id, url, method, headers, timeout }, body) {
@@ -567,6 +577,24 @@ export const demo: Core = {
     hold(id, { "": [] }).watch = place(plugin, path);
   },
   fileChoose: async (plugin, what, name) => (may(plugin, "files"), what === "folder" ? "C:/Lists" : `C:/Lists/${name || "shopping.txt"}`),
+  async desktopWindow(plugin, id, file) {
+    may(plugin, "desktop");
+    hold(id).small = file;
+    outside.windows[file] = "hide";
+  },
+  async desktopKey(plugin, id, key) {
+    may(plugin, "desktop");
+    if ([...going.values()].some((g) => g.key === key)) fail("taken", `another program uses ${key}`);
+    hold(id, { "": [] }).key = key;
+  },
+  async desktopNotify(plugin, id, title, text) {
+    may(plugin, "desktop");
+    hold(id, { "": [letters(JSON.stringify([title === "Never seen" ? "gone" : "pressed"]))] });
+    outside.said.push(`${title}: ${text}`);
+  },
+  desktopCopy: async (plugin, text) => (may(plugin, "desktop"), void (outside.copied = text)),
+  desktopCopied: async (plugin) => (may(plugin, "desktop"), outside.copied),
+  desktopOpen: async (plugin, what) => (may(plugin, "desktop"), void outside.opened.push(what)),
   async powerRead(id, which, timeout) {
     const look = (g: Going) => g.pieces[which]!.shift() ?? (g.url?.endsWith("/cut") ? fail("outside", "the answer was cut off") : undefined);
     // Written so that null, the end, is not taken for nothing.
@@ -577,6 +605,7 @@ export const demo: Core = {
   },
   async powerWrite(id, how, bytes) {
     const g = going.get(id) ?? gone();
+    if (g.small) return void (outside.windows[g.small] = how === "toggle" ? (outside.windows[g.small] === "show" ? "hide" : "show") : how);
     const text = new TextDecoder().decode(bytes);
     if (g.pieces[""]) how === "end" && g.url?.endsWith("/deaf") || g.pieces[""].push(new Uint8Array([["end", "text", "bytes"].indexOf(how), ...bytes]));
     else if (g.code !== undefined) fail("outside", "the program does not listen any more");
@@ -591,6 +620,6 @@ export const demo: Core = {
   },
   powerWait: (id) => next(id, (g) => g.code).catch(() => null),
   async powerStop(id) {
-    for (const [key, g] of going) if (key === id || key.startsWith(`${id}/`)) (going.delete(key), woken(g));
+    for (const [key, g] of going) if (key === id || key.startsWith(`${id}/`)) (going.delete(key), woken(g), g.small && delete outside.windows[g.small]);
   },
 };

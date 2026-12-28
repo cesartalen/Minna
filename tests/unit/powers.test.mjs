@@ -26,9 +26,9 @@ test("an answer is as the browser's own, with its cookies", async () => {
 });
 
 test("without the power there is a clear error, and nothing happens", async () => {
-  const { internet, programs, files } = begin("hello");
-  for (const work of [() => internet.fetch("https://a.test"), () => internet.socket("wss://a.test"), () => programs.start("echo"), () => programs.run("echo"), () => files.read("C:/a"), () => files.text("C:/a"), () => files.write("C:/a", ""), () => files.list("C:/"), () => files.bin("C:/a"), () => files.watch("C:/", () => {}), () => files.choose()])
-    await assert.rejects(work, (e) => e.code === "power" && /"hello" may not use "(internet|programs|files)"/.test(e.message));
+  const { internet, programs, files, desktop } = begin("hello");
+  for (const work of [() => internet.fetch("https://a.test"), () => internet.socket("wss://a.test"), () => programs.start("echo"), () => programs.run("echo"), () => files.read("C:/a"), () => files.text("C:/a"), () => files.write("C:/a", ""), () => files.list("C:/"), () => files.bin("C:/a"), () => files.watch("C:/", () => {}), () => files.choose(), () => desktop.copy("a"), () => desktop.copied(), () => desktop.notify("a"), () => desktop.key("Alt Shift N", () => {}), () => desktop.window("a.html"), () => desktop.open("C:/")])
+    await assert.rejects(work, (e) => e.code === "power" && /"hello" may not use "(internet|programs|files|desktop)"/.test(e.message));
 });
 
 test("a request is stopped before it begins, while it waits and in the middle", async () => {
@@ -221,4 +221,44 @@ test("files outside the notes are read, written, listed and watched", async () =
   await new Promise((go) => setTimeout(go, 20));
   assert.equal(heard.length, 3, "nothing after the end");
   assert.deepEqual([await files.choose(), await files.choose({ folder: true }), await files.choose({ save: "x.txt" })], ["C:/Lists/shopping.txt", "C:/Lists", "C:/Lists/x.txt"]);
+});
+
+test("a key, a small window, a message and the clipboard, until the plugin stops", async () => {
+  const { desktop, stop } = begin();
+  const { computer } = globalThis;
+  const pause = () => new Promise((go) => setTimeout(go, 20));
+  let times = 0;
+  const free = await desktop.key("Alt Shift N", () => times++);
+  await assert.rejects(desktop.key("Alt Shift N", () => {}), { code: "taken" });
+  computer.press("Alt Shift N");
+  await pause();
+  computer.press("Alt Shift N");
+  await pause();
+  assert.equal(times, 2);
+  free();
+  computer.press("Alt Shift N");
+  const small = await desktop.window("window.html", { width: 300 });
+  const other = await desktop.window("other.html");
+  assert.deepEqual(computer.windows, { "window.html": "hide", "other.html": "hide" });
+  await small.show();
+  await other.toggle();
+  await small.toggle();
+  assert.deepEqual(computer.windows, { "window.html": "hide", "other.html": "show" });
+  other.close();
+  await pause();
+  assert.equal(times, 2);
+  assert.deepEqual(computer.windows, { "window.html": "hide" });
+  await assert.rejects(other.show(), { code: "missing" });
+  assert.deepEqual([await desktop.notify("Tide", "High at nine"), await desktop.notify("Never seen")], [true, false]);
+  assert.deepEqual(computer.said, ["Tide: High at nine", "Never seen: "]);
+  await desktop.copy("a line");
+  assert.equal(await desktop.copied(), "a line");
+  await desktop.open("https://minna.test");
+  assert.deepEqual(computer.opened, ["https://minna.test"]);
+  await desktop.key("Alt Shift N", () => times++);
+  stop();
+  await pause();
+  computer.press("Alt Shift N");
+  await pause();
+  assert.deepEqual([computer.windows, times], [{}, 2]);
 });

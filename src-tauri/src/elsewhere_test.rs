@@ -159,7 +159,7 @@ fn no_way_of_writing_a_path_leads_into_the_notes_or_minnas_own_data() {
             assert_eq!(code, Some(Code::Name), "{what} {way}");
         }
     }
-    let news = Arc::new(News::default());
+    let news = Arc::new(News::settled());
     let watch = closed.watch(&root, true, news);
     assert_eq!(watch.err().unwrap().code, Code::Name);
     assert_eq!(bench.read("Boat.md").unwrap(), "A note");
@@ -314,7 +314,7 @@ fn others_see_a_whole_file_all_the_while() {
 fn what_changes_is_told_and_the_notes_are_not_heard_from_above() {
     let (bench, _, out) = bench("watch");
     let closed = || Closed::new(&[&bench.root(), &bench.data()]);
-    let (all, one) = (Arc::new(News::default()), Arc::new(News::default()));
+    let (all, one) = (Arc::new(News::settled()), Arc::new(News::settled()));
     fs::write(out.join("one.txt"), "").unwrap();
     let from_above = closed()
         .watch(&text(&bench.base), true, all.clone())

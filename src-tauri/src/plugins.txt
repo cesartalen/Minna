@@ -178,9 +178,9 @@ Keeping things:
 
 `minna.core` has everything the app itself can do. All types are in the app's source, `src/types.ts` and `src/core.ts`.
 
-## The internet, programs and files
+## Outside Minna: the internet, programs, files, the desktop and secrets
 
-These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]`, `["files"]` or several. The person is told what each one means when they turn the plugin on, and then Minna asks them once more in a window of its own, which no plugin can answer. The same happens when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
+These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]`, `["files"]`, `["desktop"]`, `["secrets"]` or several. The person is told what each one means when they turn the plugin on, and then Minna asks them once more in a window of its own, which no plugin can answer. The same happens when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
 
 ```js
 // "internet"
@@ -225,6 +225,20 @@ const stop = await minna.files.watch("C:/Users/me/Documents", (paths) => show(pa
 - `watch` tells the paths that have changed, a moment after, also when you changed them yourself. If too much changes at once it tells only the folder, so look through it again.
 - `bin(path)` moves a file or a folder to the system's bin. There is no way to delete for good. It fails where there is no bin, as on a network drive.
 - Ask the person with `choose` rather than guess where things are, and keep what they chose with `minna.remember`. The codes are also `readonly`, `full` (the disk) and `busy` (another program holds the file).
+
+```js
+// "desktop"
+const free = await minna.desktop.key("Alt Shift T", () => small.toggle());
+const small = await minna.desktop.window("small.html", { width: 400, height: 300 });
+if (await minna.desktop.notify("High tide", "At nine")) minna.go("form:tide");
+await minna.desktop.copy("a line");
+```
+
+- `key(name, then)` takes a key from every program on the computer: two or more of `Ctrl`, `Alt`, `Shift` and `Win`, and one of the letters A to Z, a digit, `F1` to `F24`, `Space` or `ArrowUp` and the other three. The code is `taken` if another program has it: say so. Avoid `Ctrl Alt` with a digit or a letter alone, since many keyboards write signs with them.
+- `window(page, { width, height, title, frame, top, stay })` makes a small window that shows an HTML file of yours. It is hidden until `show()`, and there are `hide()`, `toggle()` and `close()`. It goes away when the person goes on with something else, unless you say `stay: true`, and what is in it is as it was the next time. It has no `minna`: let the page and the plugin talk over a `BroadcastChannel` with your id as its name. Its scripts and CSS are files of yours too, `<script type="module" src="small.js">`. It can only show your own pages.
+- `notify(title, text)` shows a message from the system, also when Minna is behind other windows. It answers `true` when the person presses it, and `false` when it has gone. The system may be told to show none. Use `minna.say` for what only matters in Minna.
+- `copy(text)` and `copied()` are the clipboard, only text. Read it only when the person asks for it.
+- `open(what)` opens a file, a folder or an address (`https:`, `mailto:`) with its usual program, and never a program itself.
 
 At most 250 things go on at once for one plugin, and 50 of them programs. More than that fails with the code `big`. A few programs start at a time, and the others wait for their turn.
 

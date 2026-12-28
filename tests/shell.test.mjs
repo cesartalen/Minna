@@ -355,7 +355,7 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   });
   const box = page.getByRole("group", { name: "Turn on Outside?" });
   await button("Turn on Outside").click();
-  assert.match(await box.innerText(), /asks to start programs on this computer, use the internet and read and write any file on this computer\. There is no wall[^]*A program that a plugin starts can do anything you can do[^]*With files a plugin can read all/);
+  assert.match(await box.innerText(), /asks to start programs on this computer, use the internet, read and write any file on this computer and read what you copy and show windows over other programs\. There is no wall[^]*A program that a plugin starts can do anything you can do[^]*With files a plugin can read all[^]*What you copy can be passwords/);
   assert.equal(await page.evaluate(() => typeof window.outside), "undefined");
   await button("I trust it, turn it on").click();
   await until(() => window.outside);
@@ -371,15 +371,15 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   assert.deepEqual(codes, Array(12).fill("outside"));
   // One that asks for nothing can do the same by way of this one, and that is told.
   await button("Turn on Another list").click();
-  assert.match(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /no wall[^]*also be able to use the internet, start programs on this computer and read and write any file on this computer by way of Outside\.[^]*can do anything you can do/);
+  assert.match(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /no wall[^]*also be able to use the internet, start programs on this computer, read and write any file on this computer and read what you copy and show windows over other programs by way of Outside\.[^]*can do anything you can do/);
   await button("Not now").click();
   const row = page.locator("#plugin-outside");
-  assert.match(await row.innerText(), /On\. It can start programs on this computer, use the internet and read and write any file on this computer\./);
+  assert.match(await row.innerText(), /On\. It can start programs on this computer, use the internet, read and write any file on this computer and read what you copy and show windows over other programs\./);
 
   // Its files ask for more than what runs has.
   await page.evaluate(async () => { window.other = { state: "changed", offer: "2", had: ["internet"] }; await minna.refresh(); });
   await button("Use the new one").click();
-  assert.match(await row.innerText(), /New since you last said yes: start programs on this computer and read and write any file on this computer\./);
+  assert.match(await row.innerText(), /New since you last said yes: start programs on this computer, read and write any file on this computer and read what you copy and show windows over other programs\./);
   await button("Not now").click();
   await button("Turn off Outside").click();
   assert.equal(await page.evaluate(() => window.program.exit), null, "what it had going has stopped");
@@ -823,10 +823,15 @@ test("quick capture is off until somebody wants it, and then a line from its sma
   await start();
   const inbox = () => page.evaluate(() => minna.notes.all.filter((n) => n.folder === "inbox").map((n) => n.title));
   const before = await inbox();
-  assert.equal(await page.evaluate(() => window.capture), undefined);
+  assert.deepEqual(await page.evaluate(() => Object.keys(computer.windows)), []);
   await page.evaluate(() => minna.run("settings"));
   await button("Turn on Quick capture (Alt Shift N)").click();
-  await until(() => window.capture === "on");
+  await until(() => computer.windows["capture.html"] === "hide");
+  // The key shows it and takes it away again. "Another program" may have it.
+  for (const how of ["show", "hide", "show"]) {
+    await page.evaluate(() => computer.press("Alt Shift N"));
+    await until((how) => computer.windows["capture.html"] === how, how);
+  }
   const small = await context.newPage();
   small.on("pageerror", (e) => errors.push(e.message));
   await small.setViewportSize({ width: 620, height: 96 });
@@ -844,7 +849,7 @@ test("quick capture is off until somebody wants it, and then a line from its sma
   await page.evaluate(() => void (minna.core.create = window.create));
   await field.press("Enter");
   await small.waitForFunction(() => document.querySelector("input").value === "");
-  await until(() => window.capture === "hide");
+  await until(() => computer.windows["capture.html"] === "hide");
   assert.deepEqual(await inbox(), ["Ask Noor about Porto", ...before]);
 
   await field.fill("Half a thou");
@@ -852,7 +857,7 @@ test("quick capture is off until somebody wants it, and then a line from its sma
   await small.waitForTimeout(100);
   assert.equal(await field.inputValue(), "Half a thou");
   await button("Turn off Quick capture (Alt Shift N)").click();
-  await until(() => window.capture === "off");
+  await until(() => !Object.keys(computer.windows).length);
   assert.equal((await inbox()).length, before.length + 1);
   await page.keyboard.press("Escape");
   await page.evaluate(() => minna.undo());

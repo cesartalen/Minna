@@ -422,8 +422,6 @@ export interface Core {
   pluginDeny(id: string): Promise<PluginInfo>;
   /** How the plugins are doing, for whoever makes them: `.minna/errors.txt`. "" when there are none. */
   pluginReport(text: string): Promise<void>;
-  /** The small window over any program and its key, for the plugin `quick-capture`. Error "taken" if another program has the key. */
-  capture(how: "on" | "off" | "hide"): Promise<void>;
 
   // What `powers.ts` makes into something to use. Each beginning is refused with "power" unless the approved copy of `plugin` has it. `id` is
   // chosen by the page, so that it can be stopped before it has begun: "<this run of the plugin>/<number>". All is stopped by `start`,
@@ -447,6 +445,16 @@ export interface Core {
   fileWatch(plugin: string, id: string, path: string, deep: boolean): Promise<void>;
   /** In the system's own dialog. "save" only gives a path. null: they chose nothing. */
   fileChoose(plugin: string, what: "file" | "folder" | "save", name: string): Promise<string | null>;
+  // For plugins with "desktop".
+  /** Made hidden. `file`: a page of the plugin's own. `powerWrite` with "show", "hide" or "toggle". */
+  desktopWindow(plugin: string, id: string, file: string, how: Shape): Promise<void>;
+  /** `powerRead` gives ["pressed"] each time. Error "taken" if another program has the key. */
+  desktopKey(plugin: string, id: string, key: string): Promise<void>;
+  /** `powerRead` gives ["pressed"], and Minna comes forward, or ["gone"]. */
+  desktopNotify(plugin: string, id: string, title: string, text: string): Promise<void>;
+  desktopCopy(plugin: string, text: string): Promise<void>;
+  desktopCopied(plugin: string): Promise<string>;
+  desktopOpen(plugin: string, what: string): Promise<void>;
   /** The next piece, empty at the end. `which`: "out" or "err" of a program. A socket's begins with 1 for text, 2 for bytes and 0 for its end.
    *  `timeout`: the longest silence, 0 for any. For a program it counts only after its end, and then it is no error. */
   powerRead(id: string, which: string, timeout: number): Promise<Uint8Array<ArrayBuffer>>;
@@ -455,6 +463,18 @@ export interface Core {
   powerWait(id: string): Promise<number | null>;
   /** One thing, or a whole run. */
   powerStop(id: string): Promise<void>;
+}
+export interface Shape {
+  /** In the units of CSS. 400 and 300 unless you say. */
+  width?: number;
+  height?: number;
+  title?: string;
+  /** With the system's bar and border, so that the person can move it, make it larger and close it. */
+  frame?: boolean;
+  /** Over all other windows, unless you say false. */
+  top?: boolean;
+  /** It stays when the person goes on with something else. */
+  stay?: boolean;
 }
 export interface Listed { name: string; path: string; folder: boolean; size: number; changed: Time }
 export interface Outside { plugin: string; id: string; url: string; headers: [string, string][]; timeout: number }
@@ -565,7 +585,6 @@ const tauri: Core = {
   pluginAllow: (id, offer) => call("plugin_allow", { id, offer }),
   pluginDeny: (id) => change("plugin_deny", { id }),
   pluginReport: (text) => call("plugin_report", { text }),
-  capture: (how) => call("capture", { how }),
   http: (ask, body) => call("http", body, { ask: encodeURIComponent(JSON.stringify({ ...ask, page }).toWellFormed()) }),
   socket: (ask) => call("socket", { ask, page }),
   program: (plugin, id, what) => call("program", { page, plugin, id, what }),
@@ -575,6 +594,12 @@ const tauri: Core = {
   fileBin: (plugin, path) => call("file_bin", { plugin, path }),
   fileWatch: (plugin, id, path, deep) => call("file_watch", { page, plugin, id, path, deep }),
   fileChoose: (plugin, what, name) => call("file_choose", { plugin, what, name }),
+  desktopWindow: (plugin, id, file, how) => call("desktop_window", { page, plugin, id, file, how }),
+  desktopKey: (plugin, id, key) => call("desktop_key", { page, plugin, id, key }),
+  desktopNotify: (plugin, id, title, text) => call("desktop_notify", { page, plugin, id, title, text }),
+  desktopCopy: (plugin, text) => call("desktop_copy", { plugin, text }),
+  desktopCopied: (plugin) => call("desktop_copied", { plugin }),
+  desktopOpen: (plugin, what) => call("desktop_open", { plugin, what }),
   powerRead: async (id, which, timeout) => new Uint8Array((await call("power_read", { id, which, timeout })) as ArrayBuffer),
   powerWrite: (id, how, bytes) => call("power_write", bytes, { id, how }),
   powerWait: (id) => call("power_wait", { id }),

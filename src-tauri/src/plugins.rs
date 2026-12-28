@@ -13,9 +13,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path, sync::Mutex};
 
-/// Come with the app: id, name, and whether they are on until somebody turns them off. Their code is in the page, so they have no `url`.
+/// Come with the app: id, name, whether they are on until somebody turns them off, and their powers, which nobody is asked about. Their code is in the page, so they have no `url`.
 /// `build.rs` lists what is in `src/plugins`.
-const BUNDLED: &[(&str, &str, bool)] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
+const BUNDLED: &[(&str, &str, bool, &str)] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 const API: i64 = 1;
 /// What a plugin may ask for in `plugin.json`, in the order it is told: the word, which is a name in `minna` too (see
 /// `src/powers.ts`), and for the question what it lets a plugin do and what that means.
@@ -35,6 +35,11 @@ const POWERS: &[(&str, &str, &str)] = &[
         "read and write any file on this computer",
         "It can read everything you have saved, and change it with no history to undo it from. A file that it puts in the right place is also a program that starts by itself.",
     ),
+    (
+        "desktop",
+        "read what you copy and show windows over other programs",
+        "It can see everything you copy, also passwords, and a window that it shows can look like another program's.",
+    ),
 ];
 /// Not a file, since it has no ending: the powers in `plugin.json`, kept with the files, so that they are part of what a person
 /// says yes to. A copy that was approved before there were powers has none, whatever its `plugin.json` says.
@@ -45,7 +50,10 @@ const MOST_FILES: usize = 1000;
 /// Only these are offered and served.
 fn wanted(name: &str) -> bool {
     let ending = name.rsplit_once('.').map_or("", |n| n.1);
-    ["js", "css", "json", "svg", "png", "jpg", "webp", "woff2"].contains(&ending)
+    [
+        "js", "css", "html", "json", "svg", "png", "jpg", "webp", "woff2",
+    ]
+    .contains(&ending)
 }
 
 /// By name, with "/" in subfolders.
@@ -216,18 +224,26 @@ fn approved(db: &Connection, id: &str, only: &str) -> R<Files> {
 }
 
 fn powers(files: &Files) -> Vec<String> {
-    let has = files.get(HAS).map(|b| String::from_utf8_lossy(b));
-    let has = has.iter().flat_map(|h| h.split(' '));
-    has.map(String::from).collect()
+    let has = files.get(HAS);
+    has.map_or(vec![], |b| words(&String::from_utf8_lossy(b)))
+}
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(String::from).collect()
 }
 
 /// Has a person said yes to this power for this plugin? Asked before each use, of the approved copy and never of the folder.
 pub fn may(db: &Connection, id: &str, power: &str) -> R<()> {
     let not = |why: String| Err(fail(Code::Power, why).about(id));
-    if !known(db, id)?.is_some_and(|k| k.on) {
+    let known = known(db, id)?;
+    let own = BUNDLED.iter().find(|b| b.0 == id);
+    if !known.map_or(own.is_some_and(|b| b.2), |k| k.on) {
         return not(format!("the plugin \"{id}\" is not turned on"));
     }
-    if !powers(&approved(db, id, HAS)?).iter().any(|p| p == power) {
+    let has = match own {
+        Some(own) => words(own.3),
+        None => powers(&approved(db, id, HAS)?),
+    };
+    if !has.iter().any(|p| p == power) {
         return not(format!(
             "the plugin \"{id}\" may not use \"{power}\": write it in \"powers\" in plugin.json, and the person is asked"
         ));
@@ -238,7 +254,7 @@ pub fn may(db: &Connection, id: &str, power: &str) -> R<()> {
 fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
     let known = known(db, id)?;
     let on = known.as_ref().is_some_and(|k| k.on);
-    if let Some((_, name, first)) = BUNDLED.iter().find(|b| b.0 == id) {
+    if let Some((_, name, first, powers)) = BUNDLED.iter().find(|b| b.0 == id) {
         let on = on || (*first && known.is_none());
         return Ok(PluginInfo {
             id: id.into(),
@@ -247,6 +263,8 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
             bundled: true,
             state: if on { "on" } else { "off" }.into(),
             since: known.and_then(|k| k.since),
+            powers: words(powers),
+            had: if on { words(powers) } else { vec![] },
             ..PluginInfo::default()
         });
     }
@@ -431,6 +449,19 @@ pub fn serve(db: &Connection, path: &str) -> R<Option<Vec<u8>>> {
         )?
         .query_row([id, name, rev], |r| r.get(0))
         .optional()?)
+}
+
+/// Where the page of a small window is: a file in the approved copy, or for one that comes with the app a page of the app's.
+pub fn page(db: &Connection, id: &str, name: &str) -> R<String> {
+    if BUNDLED.iter().any(|b| b.0 == id) {
+        return Ok(name.into());
+    }
+    let rev = known(db, id)?.map_or(0, |k| k.rev);
+    let path = format!("plugins/{id}/{rev}/{name}");
+    match name.ends_with(".html") && serve(db, &format!("/{path}"))?.is_some() {
+        true => Ok(path),
+        false => Err(fail(Code::Missing, format!("the plugin has no page {name}")).about(id)),
+    }
 }
 
 /// How they are doing, for the agent that makes them. Not made when there is nothing to say, and never listed as a note.
@@ -772,6 +803,22 @@ mod tests {
         // One that asks for more of the computer waits for its person.
         let capture = "quick-capture";
         assert_eq!(info(db, root, capture).unwrap().state, "off");
-        assert_eq!(allow(db, root, capture, "").unwrap().state, "on");
+        assert!(may(db, capture, "desktop").is_err());
+        assert_eq!(question(db, root, capture, "").unwrap(), None);
+        let on = allow(db, root, capture, "").unwrap();
+        assert_eq!((&*on.state, &*on.had), ("on", &["desktop".into()][..]));
+        may(db, capture, "desktop").unwrap();
+        assert!(may(db, capture, "internet").is_err(), "only what it names");
+        assert!(may(db, id, "desktop").is_err());
+        deny(db, root, capture).unwrap();
+        assert!(may(db, capture, "desktop").is_err());
+        // Nobody else can take its name.
+        bench.write(".minna/plugins/quick-capture/main.js", "");
+        bench.write(
+            ".minna/plugins/quick-capture/plugin.json",
+            r#"{"api":1,"powers":["files"]}"#,
+        );
+        let now = info(db, root, capture).unwrap();
+        assert!(now.bundled && now.powers == ["desktop"]);
     }
 }
