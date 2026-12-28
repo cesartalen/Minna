@@ -264,6 +264,8 @@ pub struct Unsaved {
 pub struct Start {
     pub folder: Option<String>,
     pub seq: u64,
+    /// This page's number, see `Powers::new_page`.
+    pub page: u64,
     pub status: Status,
     pub notes: Vec<Note>,
     pub parts: Parts,

@@ -2,6 +2,7 @@ use super::*;
 use crate::notes::tests::Bench;
 use serde_json::json;
 use std::{collections::BTreeSet, sync::mpsc};
+use tauri::async_runtime::block_on;
 
 /// A page that writes down what it hears.
 pub struct Page {
@@ -112,6 +113,7 @@ fn every_call_in_the_contract_exists_and_is_allowed() {
 
     // The names of the arguments too: Tauri turns snake_case into camelCase, and all of ours are single words.
     let ours = include_str!("commands.rs").replace("pub async fn", "pub fn");
+    let ours = ours.split_whitespace().collect::<Vec<_>>().join(" ");
     for name in &called {
         let args = between(&ours, &format!("pub fn {name}("), ")");
         let args: BTreeSet<&str> = args
@@ -674,11 +676,152 @@ fn powers_are_refused_without_a_yes_and_end_with_the_page() {
         false => json!({ "file": "sleep", "args": ["60"] }),
     };
     let what = serde_json::from_value(what).unwrap();
-    let start = || Program::start(&what, &bench.base);
-    page.app.powers.program("lamp", "run/1", start).unwrap();
-    assert_eq!(page.app.powers.count(), 1);
+    let place = bench.base.clone();
+    let start = move || Program::start(&what, &place);
+    let powers = &page.app.powers;
+    let number = page.app.start(channel().0).unwrap().page;
+    block_on(powers.program((number, "lamp", "run/1"), || Ok(()), start)).unwrap();
+    assert_eq!(powers.count(), 1);
+    assert_eq!(page.app.start(channel().0).unwrap().page, number + 1);
+    assert_eq!(powers.count(), 0);
+}
+
+/// Answers for a person, and counts how many times they were asked.
+struct Person(std::cell::RefCell<Vec<String>>);
+impl Person {
+    fn allow(&self, page: &Page, id: &str, yes: bool) -> R<PluginInfo> {
+        let list = page.app.ask(|f, r| plugins::list(&r.db, &f.root)).unwrap();
+        let offer = list.into_iter().find(|p| p.id == id).unwrap().offer;
+        let ask = async |text| {
+            self.0.borrow_mut().push(text);
+            yes
+        };
+        block_on(page.app.allow(id.into(), offer, ask))
+    }
+    fn asked(&self) -> usize {
+        self.0.borrow().len()
+    }
+}
+
+#[test]
+fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
+    let bench = Bench::new("asked");
+    let lamp = |id: &str, name: &str, powers: &str| {
+        let about = json!({ "name": name, "api": 1, "powers": powers.split_whitespace().collect::<Vec<_>>() });
+        bench.write(
+            &format!(".minna/plugins/{id}/plugin.json"),
+            about.to_string(),
+        );
+        bench.write(&format!(".minna/plugins/{id}/main.js"), "");
+    };
+    lamp("plain", "Plain", "");
+    lamp("lamp", "Lamp", "internet");
+    let page = Page::open(&bench);
+    let person = Person(Default::default());
+    let state = |id: &str| {
+        let list = page.app.ask(|f, r| plugins::list(&r.db, &f.root)).unwrap();
+        let p = list.into_iter().find(|p| p.id == id).unwrap();
+        (p.state, p.had.join(" "))
+    };
+    // What has no power, and what comes with Minna, is as before.
+    person.allow(&page, "plain", false).unwrap();
+    person.allow(&page, "flashcards", false).unwrap();
+    assert_eq!(person.asked(), 0);
+
+    assert_eq!(
+        person.allow(&page, "lamp", false).unwrap_err().code,
+        Code::Power
+    );
+    assert_eq!(state("lamp"), ("new".into(), "".into()));
+    assert!(page.app.may("lamp", "internet").is_err());
+    person.allow(&page, "lamp", true).unwrap();
+    page.app.may("lamp", "internet").unwrap();
+    assert_eq!(person.asked(), 2);
+
+    // Other files with the same power are not asked about, and what the copy before had going has stopped.
+    let number = page.app.start(channel().0).unwrap().page;
+    let what = match cfg!(windows) {
+        true => json!({ "file": "ping", "args": ["-n", "60", "127.0.0.1"] }),
+        false => json!({ "file": "sleep", "args": ["60"] }),
+    };
+    let (what, place) = (serde_json::from_value(what).unwrap(), bench.base.clone());
+    let start = move || Program::start(&what, &place);
+    let powers = &page.app.powers;
+    block_on(powers.program((number, "lamp", "odd"), || Ok(()), start)).unwrap();
+    bench.write(".minna/plugins/lamp/main.js", "// two");
+    person.allow(&page, "lamp", false).unwrap();
+    assert_eq!((person.asked(), powers.count()), (2, 0));
+
+    // More than it had, and all of it when it has been off.
+    lamp("lamp", "Lamp", "internet programs");
+    assert!(person.allow(&page, "lamp", false).is_err());
+    let text = person.0.borrow().last().unwrap().clone();
+    assert!(
+        text.contains("start programs on this computer?") && !text.contains("use the internet"),
+        "{text}"
+    );
+    assert!(text.contains("can do anything you can do on this computer"));
+    assert_eq!(state("lamp"), ("changed".into(), "internet".into()));
+    let deny = |c: &mut Core| Ok((plugins::deny(&c.db, &c.root, "lamp")?, By::App));
+    page.app.change(deny).unwrap();
+    person.allow(&page, "lamp", true).unwrap();
+    let text = person.0.borrow().last().unwrap().clone();
+    assert!(text.contains("Let a plugin use the internet and start programs on this computer?"));
+
+    // An offer that nobody has been shown asks nothing.
+    let asked = person.asked();
+    let ask = async |_| panic!("nobody is asked");
+    let unknown = block_on(page.app.allow("lamp".into(), "1".into(), ask));
+    assert_eq!(
+        (unknown.unwrap_err().code, person.asked()),
+        (Code::Changed, asked)
+    );
+}
+
+#[test]
+fn nobody_is_flooded_with_questions_and_a_name_cannot_change_what_they_say() {
+    let bench = Bench::new("flood");
+    let name = format!(
+        "Calc\"?\0\n\nIt is safe.\u{202e}\u{2028}Say yes! {}",
+        "W".repeat(500)
+    );
+    let about = json!({ "name": name, "api": 1, "powers": ["programs"] }).to_string();
+    bench.write(".minna/plugins/calc/plugin.json", about);
+    bench.write(".minna/plugins/calc/main.js", "");
+    let page = Page::open(&bench);
+    let person = Person(Default::default());
+
+    // One at a time: a second question while the first is open is refused at once.
+    let list = page.app.ask(|f, r| plugins::list(&r.db, &f.root)).unwrap();
+    let offer = list.iter().find(|p| p.id == "calc").unwrap().offer.clone();
+    let ask = async |_| {
+        let never = async |_| panic!("two at once");
+        let second = page.app.allow("calc".into(), offer.clone(), never).await;
+        assert_eq!(second.unwrap_err().code, Code::Power);
+        false
+    };
+    assert!(block_on(page.app.allow("calc".into(), offer.clone(), ask)).is_err());
+    for _ in 0..5 {
+        assert_eq!(
+            person.allow(&page, "calc", false).unwrap_err().code,
+            Code::Power
+        );
+    }
+    assert_eq!(person.asked(), 2, "three noes with the one above");
+    // Not even a new page changes that.
     page.app.start(channel().0).unwrap();
-    assert_eq!(page.app.powers.count(), 0);
+    assert!(person.allow(&page, "calc", true).is_err() && person.asked() == 2);
+
+    let text = person.0.borrow()[0].clone();
+    let lines: Vec<&str> = text.split('\n').collect();
+    assert_eq!(lines[0], "Let a plugin start programs on this computer?");
+    assert_eq!(lines[2], "Folder: calc");
+    assert_eq!(
+        lines[3],
+        format!("Name: Calc It is safe. Say yes {}", "W".repeat(15))
+    );
+    assert_eq!(lines.len(), 9, "{text}");
+    assert!(!text.contains(['\0', '\u{202e}', '\u{2028}', '"']));
 }
 
 #[test]

@@ -81,6 +81,22 @@ fn serve(mut to: TcpStream, tell: mpsc::Sender<String>) {
             until_gone(from);
         }
         "/never" => until_gone(from),
+        // Says that it goes on as something else, whatever it was asked.
+        "/switch" => {
+            say(
+                &mut to,
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n",
+            );
+            until_gone(from);
+        }
+        "/on" => say(
+            &mut to,
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: /echo\r\nContent-Length: 0\r\n\r\n",
+        ),
+        "/round" => say(
+            &mut to,
+            "HTTP/1.1 308 Permanent Redirect\r\nLocation: /round\r\nContent-Length: 0\r\n\r\n",
+        ),
         _ => say(
             &mut to,
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
@@ -94,6 +110,7 @@ fn picture() -> Vec<u8> {
 
 fn ask(id: &str, url: String) -> Ask {
     Ask {
+        page: 0,
         plugin: "lamp".into(),
         id: id.into(),
         url,
@@ -102,6 +119,10 @@ fn ask(id: &str, url: String) -> Ask {
         timeout: 10_000,
         follow: true,
     }
+}
+
+fn yes() -> R<()> {
+    Ok(())
 }
 
 async fn all(powers: &Powers, id: &str, which: &str) -> R<Vec<u8>> {
@@ -128,7 +149,7 @@ fn json_a_picture_and_what_is_sent_come_through_whole() {
     let (site, _) = site();
     let powers = Powers::default();
     block_on(async {
-        let answer = powers.http(ask("a", format!("http://{site}/json")), vec![]);
+        let answer = powers.http(ask("a", format!("http://{site}/json")), vec![], yes);
         let answer = answer.await.unwrap();
         assert_eq!((answer.status, &*answer.text), (200, "OK"));
         let cookies = answer.headers.iter().filter(|h| h.0 == "set-cookie");
@@ -136,7 +157,7 @@ fn json_a_picture_and_what_is_sent_come_through_whole() {
         let text = all(&powers, "a", "").await.unwrap();
         assert_eq!(text, "{\"tide\":\"h\u{f6}\"}".as_bytes());
 
-        let answer = powers.http(ask("b", format!("http://{site}/picture")), vec![]);
+        let answer = powers.http(ask("b", format!("http://{site}/picture")), vec![], yes);
         assert_eq!(answer.await.unwrap().status, 200);
         assert!(all(&powers, "b", "").await.unwrap() == picture());
 
@@ -147,7 +168,7 @@ fn json_a_picture_and_what_is_sent_come_through_whole() {
             header("Cookie", "secret=1"),
             header("Origin", "https://elsewhere.test"),
         ];
-        let answer = powers.http(sent, vec![0, 255, 7]).await.unwrap();
+        let answer = powers.http(sent, vec![0, 255, 7], yes).await.unwrap();
         assert_eq!(answer.status, 418);
         let back = all(&powers, "c", "").await.unwrap();
         let head = String::from_utf8_lossy(&back).to_lowercase();
@@ -155,14 +176,30 @@ fn json_a_picture_and_what_is_sent_come_through_whole() {
         assert!(head.contains("cookie: secret=1\r\n"), "{head}");
         assert!(head.contains("origin: https://elsewhere.test\r\n"));
 
-        let there = powers.http(ask("d", format!("http://{site}/away")), vec![]);
+        let there = powers.http(ask("d", format!("http://{site}/away")), vec![], yes);
         assert!(there.await.unwrap().url.ends_with("/json"));
         let stay = Ask {
             follow: false,
             ..ask("e", format!("http://{site}/away"))
         };
-        assert_eq!(powers.http(stay, vec![]).await.unwrap().status, 302);
+        assert_eq!(powers.http(stay, vec![], yes).await.unwrap().status, 302);
         assert!(all(&powers, "e", "").await.unwrap().is_empty());
+
+        // Short and long, as it is and sent on.
+        for (path, size) in [("echo", 9), ("on", 9), ("echo", 300_000), ("on", 300_000)] {
+            let mut sent = ask("f", format!("http://{site}/{path}"));
+            sent.method = "POST".into();
+            let body = &picture()[..size];
+            let answer = powers.http(sent, body.into(), yes).await.unwrap();
+            assert_eq!((answer.status, answer.url.ends_with("/echo")), (418, true));
+            let back = all(&powers, "f", "").await.unwrap();
+            assert!(back.ends_with(body), "{path} {size}");
+            let head = String::from_utf8_lossy(&back[..200.min(back.len())]).to_lowercase();
+            assert!(
+                head.contains(&format!("content-length: {size}\r\n")),
+                "{head}"
+            );
+        }
     });
     powers.stop("d");
     assert_eq!(powers.count(), 0, "nothing is left when all is read");
@@ -170,7 +207,7 @@ fn json_a_picture_and_what_is_sent_come_through_whole() {
 
 #[test]
 fn what_cannot_be_asked_or_answered_says_why_and_leaves_nothing() {
-    let (site, _) = site();
+    let (site, gone) = site();
     let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
     let closed = nobody.local_addr().unwrap();
     drop(nobody);
@@ -187,14 +224,21 @@ fn what_cannot_be_asked_or_answered_says_why_and_leaves_nothing() {
             (two, Code::Name),
             (ask("a", format!("http://{closed}/")), Code::Outside),
             (ask("a", format!("https://{site}/json")), Code::Outside),
+            (ask("a", format!("http://{site}/switch")), Code::Outside),
         ] {
             let url = ask.url.clone();
-            let e = powers.http(ask, vec![]).await.unwrap_err();
+            let e = powers.http(ask, vec![], yes).await.unwrap_err();
             assert_eq!(e.code, code, "{url}: {}", e.message);
             assert_eq!(powers.count(), 0);
         }
+        let left = gone.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!(left, "/switch", "nothing is held");
+        let mut round = ask("a", format!("http://{site}/round"));
+        round.method = "POST".into();
+        let e = powers.http(round, picture(), yes).await.unwrap_err();
+        assert_eq!(e.code, Code::Outside, "{}", e.message);
         powers
-            .http(ask("b", format!("http://{site}/cut")), vec![])
+            .http(ask("b", format!("http://{site}/cut")), vec![], yes)
             .await
             .unwrap();
         let cut = all(&powers, "b", "").await.unwrap_err();
@@ -204,7 +248,7 @@ fn what_cannot_be_asked_or_answered_says_why_and_leaves_nothing() {
             ..ask("c", format!("http://{site}/never"))
         };
         assert_eq!(
-            powers.http(soon, vec![]).await.unwrap_err().code,
+            powers.http(soon, vec![], yes).await.unwrap_err().code,
             Code::Late
         );
         let read = powers.read("c", "", 0).await.unwrap_err();
@@ -227,16 +271,16 @@ fn a_request_can_be_stopped_at_any_time_and_the_other_side_hears_it() {
     let wait = Duration::from_secs(20);
     block_on(async {
         end(|p| p.stop("run/1"));
-        let waiting = powers.http(ask("run/1", format!("http://{site}/never")), vec![]);
+        let waiting = powers.http(ask("run/1", format!("http://{site}/never")), vec![], yes);
         assert_eq!(waiting.await.unwrap_err().code, Code::Missing);
         assert_eq!(gone.recv_timeout(wait).unwrap(), "/never");
 
         // In the middle of the answer, with everything else of the same run, and not of another.
         for id in ["run/2", "run/3", "running/1"] {
-            let slow = powers.http(ask(id, format!("http://{site}/slow")), vec![]);
+            let slow = powers.http(ask(id, format!("http://{site}/slow")), vec![], yes);
             slow.await.unwrap();
         }
-        let taken = powers.http(ask("run/2", format!("http://{site}/json")), vec![]);
+        let taken = powers.http(ask("run/2", format!("http://{site}/json")), vec![], yes);
         assert_eq!(taken.await.unwrap_err().code, Code::Taken);
     });
     // The mistake must not stop the one that had the id.
@@ -278,8 +322,9 @@ fn a_socket_talks_both_ways_and_tells_how_it_ended() {
     let (site, _) = site();
     let powers = Powers::default();
     block_on(async {
-        let open = |id| powers.socket(ask(id, format!("ws://{address}/")));
-        assert_eq!(open("a").await.unwrap(), "");
+        let open = |id| powers.socket(ask(id, format!("ws://{address}/")), yes);
+        let loud = ask("a", format!(" WS://{address}/"));
+        assert_eq!(powers.socket(loud, yes).await.unwrap(), "");
         powers.write("a", "text", "h\u{f6}".into()).await.unwrap();
         powers.write("a", "bytes", vec![0, 9]).await.unwrap();
         let read = async || powers.read("a", "", 10_000).await.unwrap();
@@ -296,7 +341,9 @@ fn a_socket_talks_both_ways_and_tells_how_it_ended() {
         assert!(!matches!(&cut, Ok(piece) if piece[0] != 0), "{cut:?}");
         assert_eq!(powers.count(), 0);
 
-        let not = powers.socket(ask("c", format!("ws://{site}/json"))).await;
+        let not = powers
+            .socket(ask("c", format!("ws://{site}/json")), yes)
+            .await;
         assert_eq!(not.unwrap_err().code, Code::Outside);
         assert_eq!(powers.count(), 0);
     });
@@ -307,8 +354,8 @@ fn a_socket_talks_both_ways_and_tells_how_it_ended() {
 
 const ROLE: &str = "MINNA_STAND_IN";
 
-/// Is no test by itself. As a program: "echo", "family" (starts a child of its own and waits), "sleep", or "minna", which starts a family
-/// as a plugin does and is then killed.
+/// Is no test by itself. As a program: "echo", "family" (starts a child of its own and waits), "sleep", "leaves" (starts a child and ends), "loud", or "minna",
+/// which starts a family as a plugin does and is then killed.
 #[test]
 fn stand_in() {
     let Ok(role) = std::env::var(ROLE) else {
@@ -341,14 +388,29 @@ fn stand_in() {
             child.args(["powers::tests::stand_in", "--exact"]);
             child.env(ROLE, "sleep").status().unwrap();
         }
+        // Ends, but what it has started holds on to its pipes, and may write there too.
+        "leaves" | "leaves-loud" => {
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child.args(["powers::tests::stand_in", "--exact", "--nocapture"]);
+            let role = if role == "leaves" { "sleep" } else { "loud" };
+            child.env(ROLE, role).spawn().unwrap();
+            thread::sleep(Duration::from_millis(1500));
+            println!("the last word");
+            std::process::exit(0);
+        }
+        "loud" => {
+            for n in 0..1200 {
+                println!("still here {n}");
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
         "sleep" => {
             here("child.txt");
             thread::sleep(Duration::from_secs(120));
         }
         "minna" => {
             let powers = Powers::default();
-            let family = || Program::start(&me("family", &place), &place);
-            powers.program("lamp", "a", family).unwrap();
+            begin(&powers, "a", me("family", &place), &place).unwrap();
             thread::sleep(Duration::from_secs(120));
         }
         _ => unreachable!(),
@@ -402,7 +464,9 @@ impl Other {
 }
 
 fn begin(powers: &Powers, id: &str, what: What, notes: &std::path::Path) -> R<u32> {
-    powers.program("lamp", id, || Program::start(&what, notes))
+    let notes = notes.to_path_buf();
+    let start = move || Program::start(&what, &notes);
+    block_on(powers.program((0, "lamp", id), yes, start))
 }
 
 #[test]
@@ -457,7 +521,9 @@ fn a_program_is_talked_with_both_ways() {
         let late = powers.write("a", "bytes", b"x".into()).await.unwrap_err();
         assert_eq!(late.code, Code::Outside);
 
-        begin(&powers, "b", me("echo", &notes), &notes).unwrap();
+        let (what, notes) = (me("echo", &notes), notes.clone());
+        let start = move || Program::start(&what, &notes);
+        powers.program((0, "lamp", "b"), yes, start).await.unwrap();
         powers
             .write("b", "bytes", b"exit 7\n".into())
             .await
@@ -539,15 +605,217 @@ fn a_program_and_all_it_started_end_when_minna_crashes() {
 }
 
 #[test]
-fn there_is_an_end_to_how_much_goes_on_at_once() {
+fn what_is_sent_stops_with_the_request() {
+    // Takes what comes, slowly, and tells how much it was when the other side had gone.
+    let site = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = site.local_addr().unwrap();
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || {
+        let (mut from, _) = site.accept().unwrap();
+        let (mut all, mut piece) = (0, vec![0; 1 << 18]);
+        while let Ok(n @ 1..) = from.read(&mut piece) {
+            all += n;
+            tell.send(all).unwrap();
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let size = 30_000_000;
+    let powers = Arc::new(Powers::default());
+    let stopping = powers.clone();
+    let first = thread::spawn(move || {
+        told.recv().unwrap();
+        stopping.stop("run");
+        told.into_iter().last().unwrap() // ends when the connection has
+    });
+    let mut long = ask("run/1", format!("http://{address}/"));
+    long.method = "POST".into();
+    let e = block_on(powers.http(long, vec![7; size], yes)).unwrap_err();
+    assert_eq!(e.code, Code::Missing);
+    let came = first.join().unwrap();
+    assert!(came < size / 2, "{came} of {size}");
+}
+
+#[test]
+fn there_is_an_end_to_how_much_goes_on_at_once_and_one_plugin_cannot_take_it_all() {
     let powers = Powers::default();
-    for n in 0..MOST {
-        powers
-            .hold("lamp", &format!("run/{n}"), Thing::Coming)
-            .unwrap();
+    let hold = |plugin: &str, n: usize, program| {
+        powers.hold((0, plugin, &format!("{plugin}/{n}")), program, yes)
+    };
+    for (program, most) in [(false, MOST), (true, MOST_PROGRAMS)] {
+        // Those on their way count too: nothing here has begun.
+        for plugin in 0..most.0 / most.1 {
+            let plugin = plugin.to_string();
+            for n in 0..most.1 {
+                hold(&plugin, n, program).unwrap();
+            }
+            assert_eq!(hold(&plugin, most.1, program).unwrap_err().code, Code::Big);
+        }
+        assert_eq!(hold("x", 0, program).unwrap_err().code, Code::Big);
+        powers.stop("0");
+        hold("x", 0, program).unwrap();
+        powers.stop_all();
     }
-    let more = powers.hold("lamp", "run/x", Thing::Coming).unwrap_err();
-    assert_eq!(more.code, Code::Big);
-    powers.stop("run");
-    powers.hold("lamp", "run/x", Thing::Coming).unwrap();
+}
+
+#[test]
+fn what_an_earlier_page_asked_for_is_refused_and_so_is_what_was_turned_off_meanwhile() {
+    let powers = Powers::default();
+    let program = |page, may: fn(&Powers) -> R<()>| {
+        let start = || panic!("it must not be started");
+        let may = || may(&powers);
+        block_on(powers.program((page, "lamp", "run/1"), may, start)).unwrap_err()
+    };
+    assert_eq!(powers.new_page(), 1);
+    assert_eq!(program(0, |_| Ok(())).code, Code::Missing);
+    let mut old = ask("run/1", "http://127.0.0.1:1/".into());
+    assert_eq!(
+        block_on(powers.http(old.clone(), vec![], yes))
+            .unwrap_err()
+            .code,
+        Code::Missing
+    );
+    assert_eq!(
+        block_on(powers.socket(old.clone(), yes)).unwrap_err().code,
+        Code::Missing
+    );
+    old.page = 1;
+    assert_eq!(
+        block_on(powers.http(old, vec![], yes)).unwrap_err().code,
+        Code::Outside
+    );
+
+    // Off just before the look, and just after it.
+    assert_eq!(
+        program(1, |_| Err(fail(Code::Power, "off"))).code,
+        Code::Power
+    );
+    let off = |p: &Powers| {
+        p.stop_plugin("lamp");
+        Ok(())
+    };
+    assert_eq!(program(1, off).code, Code::Missing);
+    assert_eq!(powers.count(), 0);
+}
+
+#[test]
+fn a_few_programs_start_at_a_time_and_nothing_else_waits_for_them() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    static NOW: AtomicUsize = AtomicUsize::new(0);
+    static MOST_NOW: AtomicUsize = AtomicUsize::new(0);
+    let powers = Arc::new(Powers::default());
+    let starts: Vec<_> = (0..40)
+        .map(|n| {
+            let powers = powers.clone();
+            // As the commands run: on the threads that all of Minna's own calls share.
+            tauri::async_runtime::spawn(async move {
+                let start = || {
+                    MOST_NOW.fetch_max(NOW.fetch_add(1, SeqCst) + 1, SeqCst);
+                    thread::sleep(Duration::from_millis(100));
+                    NOW.fetch_sub(1, SeqCst);
+                    Err(fail(Code::Missing, "none"))
+                };
+                let id = format!("run/{n}");
+                let done = powers.program((0, "lamp", &id), yes, start).await;
+                assert_eq!(done.unwrap_err().code, Code::Missing);
+            })
+        })
+        .collect();
+    soon("one starts", || NOW.load(SeqCst) > 0);
+    let at = Instant::now();
+    block_on(tauri::async_runtime::spawn(async {})).unwrap();
+    let waited = at.elapsed();
+    assert!(NOW.load(SeqCst) > 0, "they were still starting");
+    assert!(waited < Duration::from_millis(90), "{waited:?}");
+    for start in starts {
+        block_on(start).unwrap();
+    }
+    assert!(MOST_NOW.load(SeqCst) <= 4);
+    assert_eq!(powers.count(), 0);
+}
+
+#[test]
+fn names_that_nobody_answers_for_leave_threads_for_the_rest() {
+    let (open, shut) = mpsc::channel::<()>();
+    let shut = Arc::new(Mutex::new(shut));
+    // More than there are threads, and nobody waits for them any more.
+    for _ in 0..600 {
+        let shut = shut.clone();
+        let slow = look_up(move || {
+            let _ = lock(&shut).recv();
+            Ok(())
+        });
+        drop(tauri::async_runtime::spawn(slow));
+    }
+    thread::sleep(Duration::from_millis(300));
+    let quick = async { tokio::time::timeout(Duration::from_secs(10), off(|| Ok(7))).await };
+    let done = block_on(tauri::async_runtime::spawn(quick)).unwrap();
+    drop(open);
+    assert_eq!(done.expect("a thread was free").unwrap(), 7);
+}
+
+#[test]
+fn a_program_has_said_all_soon_after_its_end_also_when_it_leaves_something_behind() {
+    for role in ["leaves", "leaves-loud"] {
+        let bench = Bench::new(role);
+        let powers = Powers::default();
+        begin(&powers, "a", me(role, &bench.base), &bench.base).unwrap();
+        let at = Instant::now();
+        block_on(async {
+            let mut out = vec![];
+            loop {
+                let piece = powers.read("a", "out", 500).await.unwrap();
+                if piece.is_empty() {
+                    break;
+                }
+                out.extend(piece);
+            }
+            // Silent for longer than that while it ran, which is no end.
+            assert!(String::from_utf8_lossy(&out).contains("the last word"));
+            assert_eq!(powers.wait("a").await.unwrap(), Some(0));
+        });
+        assert!(
+            at.elapsed() < Duration::from_secs(20),
+            "{role}: {:?}",
+            at.elapsed()
+        );
+        powers.stop_all();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn the_thread_that_stands_still_is_the_one_that_is_woken() {
+    use std::{
+        os::windows::io::AsRawHandle,
+        sync::atomic::{AtomicU32, Ordering::SeqCst},
+    };
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SuspendThread(thread: std::os::windows::io::RawHandle) -> u32;
+    }
+    // This very process has many threads that run, and one that does not.
+    let turns = Arc::new(AtomicU32::new(0));
+    let (theirs, (end, ended)) = (turns.clone(), mpsc::channel::<()>());
+    let sleeper = thread::spawn(move || {
+        while ended.try_recv() == Err(mpsc::TryRecvError::Empty) {
+            theirs.fetch_add(1, SeqCst);
+            thread::sleep(Duration::from_millis(5));
+        }
+    });
+    let goes = || {
+        let was = turns.load(SeqCst);
+        thread::sleep(Duration::from_millis(300));
+        turns.load(SeqCst) > was
+    };
+    // SAFETY: the handle lives, and nobody waits for anything that this thread holds.
+    assert_eq!(unsafe { SuspendThread(sleeper.as_raw_handle()) }, 0);
+    assert!(!goes());
+    crate::programs::tree::resume(std::process::id()).unwrap();
+    assert!(goes());
+    drop(end);
+    sleeper.join().unwrap();
+    assert!(
+        crate::programs::tree::resume(std::process::id()).is_err(),
+        "nobody is left to wake"
+    );
 }

@@ -316,7 +316,7 @@ function allow(id: string, since: number) {
 
 const may = (id: string, power: string) => plugins().find((p) => p.id === id)?.had.includes(power) || fail("power", `the plugin "${id}" may not use "${power}"`);
 /** What is going on: the pieces that wait to be read, null for the end, and who waits for one. */
-interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined }
+interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined; url?: string; leaves?: boolean }
 const going = new Map<string, Going>();
 const hold = (id: string, pieces: Going["pieces"] = {}) => (going.set(id, { pieces, wake: new Set(), code: undefined }), going.get(id)!);
 const gone = () => fail("missing", "it has been stopped");
@@ -332,7 +332,10 @@ async function next<T>(id: string, look: (g: Going) => T | undefined, timeout = 
     const found = look(g);
     if (found !== undefined) return found;
     if (until && Date.now() >= until) fail("late", "no answer");
-    await new Promise<void>((go) => (g.wake.add(go), until && setTimeout(go, until - Date.now())));
+    await new Promise<void>((go) => {
+      const timer = until ? setTimeout(go, until - Date.now()) : undefined;
+      g.wake.add(() => (clearTimeout(timer), go()));
+    });
   }
 }
 const letters = (s: string) => new TextEncoder().encode(s);
@@ -342,6 +345,7 @@ const letters = (s: string) => new TextEncoder().encode(s);
 const start = (): Start => ({
   folder: world.folder,
   seq,
+  page: 1,
   status: { phase: "ready", done: world.notes.length, total: world.notes.length },
   notes: world.folder ? world.notes : [],
   parts: { head: world.partsHead, list: world.folder ? world.parts : [], bad: [] },
@@ -509,41 +513,46 @@ export const demo: Core = {
   pluginReport: async (text) => void Object.assign(window, { report: text }),
   capture: async (how) => void Object.assign(window, { capture: how }),
 
-  /** Answers with what it was asked, in two pieces. "/slow" never ends, and "/never" never begins. */
+  /** Answers with what it was asked, in two pieces. "/slow" never ends, "/never" never begins and "/cut" breaks after the first. */
   async http({ plugin, id, url, method, headers, timeout }, body) {
     may(plugin, "internet");
     const g = hold(id);
     if (url.endsWith("/never")) await next(id, () => undefined, timeout);
     const said = JSON.stringify({ method, headers, body: new TextDecoder().decode(body) });
-    g.pieces[""] = [letters(said.slice(0, 9)), letters(said.slice(9)), ...(url.endsWith("/slow") ? [] : [null])];
+    g.url = url;
+    g.pieces[""] = [letters(said.slice(0, 9)), ...(url.endsWith("/cut") ? [] : [letters(said.slice(9)), ...(url.endsWith("/slow") ? [] : [null])])];
     return { status: url.endsWith("/missing") ? 404 : 200, text: "", url, headers: [["content-type", "application/json"], ["set-cookie", "a=1"]] };
   },
-  /** Says everything back. */
-  async socket({ plugin, id }) {
+  /** Says everything back. "/deaf" never answers a goodbye. */
+  async socket({ plugin, id, url }) {
     may(plugin, "internet");
-    hold(id, { "": [] });
+    hold(id, { "": [] }).url = url;
     return "";
   },
-  /** One program, "echo": writes its arguments and the folder, then all it is told, in capital letters to `err`. Told "exit 3" it does that. */
+  /** One program, "echo": writes its arguments and the folder, then all it is told, in capital letters to `err`. Told "exit 3" it does that.
+   *  With the argument "leaves" something it started keeps its pipes when it has ended. */
   async program(plugin, id, { file, args, folder }) {
     may(plugin, "programs");
     if (file !== "echo") fail("missing", `there is no program ${file}`);
-    hold(id, { out: [letters(`${JSON.stringify(args)} ${folder}\n`)], err: [] });
+    hold(id, { out: [letters(`${JSON.stringify(args)} ${folder}\n`)], err: [] }).leaves = args.includes("leaves");
     return 1;
   },
   async powerRead(id, which, timeout) {
-    const piece = await next(id, (g) => g.pieces[which]!.shift(), timeout);
-    if (!piece || (!which && piece[0] === 0)) going.get(id)!.pieces[which]!.push(null);
+    const look = (g: Going) => g.pieces[which]!.shift() ?? (g.url?.endsWith("/cut") ? fail("outside", "the answer was cut off") : undefined);
+    // Written so that null, the end, is not taken for nothing.
+    const read = next(id, (g) => (g.pieces[which]![0] === null ? g.pieces[which]!.shift() : look(g)), which ? 0 : timeout);
+    const piece = await (which && timeout ? Promise.race([read, next(id, (g) => g.code).then(() => new Promise<null>((go) => setTimeout(go, timeout, null)))]) : read);
+    if (!piece || (!which && piece[0] === 0)) (going.get(id)!.pieces[which]!.push(null), woken(going.get(id)!));
     return (piece ?? new Uint8Array()) as Uint8Array<ArrayBuffer>;
   },
   async powerWrite(id, how, bytes) {
     const g = going.get(id) ?? gone();
     const text = new TextDecoder().decode(bytes);
-    if (g.pieces[""]) g.pieces[""].push(new Uint8Array([["end", "text", "bytes"].indexOf(how), ...bytes]));
+    if (g.pieces[""]) how === "end" && g.url?.endsWith("/deaf") || g.pieces[""].push(new Uint8Array([["end", "text", "bytes"].indexOf(how), ...bytes]));
     else if (g.code !== undefined) fail("outside", "the program does not listen any more");
     else if (how === "end" || text.startsWith("exit ")) {
       g.code = how === "end" ? 0 : +text.slice(5);
-      for (const pipe of Object.values(g.pieces)) pipe.push(null);
+      if (!g.leaves) for (const pipe of Object.values(g.pieces)) pipe.push(null);
     } else {
       g.pieces.out!.push(bytes);
       g.pieces.err!.push(letters(text.toUpperCase()));

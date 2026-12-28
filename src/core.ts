@@ -163,6 +163,8 @@ export interface Start {
   /** null: no folder chosen yet. All lists are empty. */
   folder: string | null;
   seq: number;
+  /** The number of this page, for what plugins do outside Minna. */
+  page: number;
   status: Status;
   notes: Note[];
   parts: Parts;
@@ -401,7 +403,9 @@ export interface Core {
 
   /** Bundled ones first. Reads the folder now, so the offers are what is there. */
   plugins(): Promise<PluginInfo[]>;
-  /** A person has said yes to this offer. The core keeps those bytes and serves only them. Error "changed" if the folder differs now. */
+  /** A person has said yes to this offer. The core keeps those bytes and serves only them, and stops what the copy before had going.
+   *  If it has a power that the approved copy lacks, the core asks them itself first, in a window that no plugin can press, and after
+   *  three noes in a row not again until Minna is restarted. Errors: changed (the folder differs now), power (they said no). */
   pluginAllow(id: string, offer: string): Promise<PluginInfo>;
   pluginDeny(id: string): Promise<PluginInfo>;
   /** How the plugins are doing, for whoever makes them: `.minna/errors.txt`. "" when there are none. */
@@ -411,14 +415,15 @@ export interface Core {
 
   // What `powers.ts` makes into something to use. Each beginning is refused with "power" unless the approved copy of `plugin` has it. `id` is
   // chosen by the page, so that it can be stopped before it has begun: "<this run of the plugin>/<number>". All is stopped by `start`,
-  // which means that the page is new, and by `pluginDeny`.
+  // which means that the page is new, and by `pluginDeny`. At most 1,000 go on at once, 250 for one plugin, and of them 100 and 50 programs.
   /** Answers when the head of the answer is here. `headers` as they are, also several with one name. `timeout`: the longest silence, 0 for any. */
   http(ask: Outside & { method: string; follow: boolean }, body: Uint8Array): Promise<{ status: number; text: string; url: string; headers: [string, string][] }>;
   /** Gives the protocol that was chosen, or "". */
   socket(ask: Outside): Promise<string>;
   /** Gives its number in the system. Errors: missing (the program or the folder), outside. */
   program(plugin: string, id: string, what: { file: string; args: string[]; folder: string; env: Record<string, string | null> }): Promise<number>;
-  /** The next piece, empty at the end. `which`: "out" or "err" of a program. A socket's begins with 1 for text, 2 for bytes and 0 for its end. */
+  /** The next piece, empty at the end. `which`: "out" or "err" of a program. A socket's begins with 1 for text, 2 for bytes and 0 for its end.
+   *  `timeout`: the longest silence, 0 for any. For a program it counts only after its end, and then it is no error. */
   powerRead(id: string, which: string, timeout: number): Promise<Uint8Array<ArrayBuffer>>;
   powerWrite(id: string, how: string, bytes: Uint8Array): Promise<void>;
   /** The number a program ended with. null: it was stopped. */
@@ -466,11 +471,14 @@ async function call<T>(command: string, args = {}, headers?: Record<string, stri
   }
 }
 
+/** Which page this is. The core refuses what one that has gone still asks for. */
+let page = 0;
 /** The core sends its events here. A channel keeps their order and needs no permission of its own. */
 async function begin(command: string, args = {}) {
   const events = new Channel<Told>();
   events.onmessage = tell;
   const start = await call<Start>(command, { ...args, events });
+  page = start.page;
   hear(start.seq);
   return start;
 }
@@ -527,13 +535,13 @@ const tauri: Core = {
   logAppend: (owner, data) => change("log_append", { owner, data }),
   logRead: (owner, after) => call("log_read", { owner, after }),
   plugins: () => call("plugins"),
-  pluginAllow: (id, offer) => change("plugin_allow", { id, offer }),
+  pluginAllow: (id, offer) => call("plugin_allow", { id, offer }),
   pluginDeny: (id) => change("plugin_deny", { id }),
   pluginReport: (text) => call("plugin_report", { text }),
   capture: (how) => call("capture", { how }),
-  http: (ask, body) => call("http", body, { ask: encodeURIComponent(JSON.stringify(ask).toWellFormed()) }),
-  socket: (ask) => call("socket", { ask }),
-  program: (plugin, id, what) => call("program", { plugin, id, what }),
+  http: (ask, body) => call("http", body, { ask: encodeURIComponent(JSON.stringify({ ...ask, page }).toWellFormed()) }),
+  socket: (ask) => call("socket", { ask, page }),
+  program: (plugin, id, what) => call("program", { page, plugin, id, what }),
   powerRead: async (id, which, timeout) => new Uint8Array((await call("power_read", { id, which, timeout })) as ArrayBuffer),
   powerWrite: (id, how, bytes) => call("power_write", bytes, { id, how }),
   powerWait: (id) => call("power_wait", { id }),

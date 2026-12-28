@@ -100,3 +100,95 @@ test("a socket gives text as text and bytes as bytes, and says how it ended", as
   assert.deepEqual(got, ["hej", new Uint8Array([0, 255]), "\ufeff"]);
   assert.deepEqual(await socket.closed, { code: 4000, reason: "done" });
 });
+
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+/** The core answers after a while, and the first ones slowest. */
+async function slowly(run) {
+  const { powerWrite } = core;
+  let ms = 60;
+  core.powerWrite = async (...all) => (await sleep((ms = Math.max(0, ms - 10))), powerWrite(...all));
+  await run().finally(() => (core.powerWrite = powerWrite));
+}
+
+test("what is sent without waiting arrives in order, and the goodbye last", () =>
+  slowly(async () => {
+    const socket = await begin().internet.socket("wss://a.test");
+    const sent = ["0", "1", "2", "3", "4", "5"];
+    for (const one of sent) void socket.send(one);
+    socket.close(3000, "done");
+    const got = [];
+    for await (const message of socket.messages) got.push(message);
+    assert.deepEqual(got, sent);
+    assert.deepEqual(await socket.closed, { code: 3000, reason: "done" });
+  }));
+
+test("a socket ends when nobody reads it any more, and when the other side does not answer our goodbye", async () => {
+  const { internet } = begin();
+  const stopped = new Set();
+  const { powerStop } = core;
+  core.powerStop = (id) => (stopped.add(id), powerStop(id));
+  const left = await internet.socket("wss://a.test/deaf");
+  for await (const _ of (left.send("x"), left.messages)) break;
+  const from = performance.now();
+  assert.deepEqual(await left.closed, { code: 1006, reason: "" });
+  assert.ok(performance.now() - from < 2000, "it does not wait for an answer that nobody would hear");
+  assert.equal(stopped.size, 1);
+  // Also when a message comes just then.
+  const { powerRead } = core;
+  const late = await internet.socket("wss://a.test/deaf");
+  core.powerRead = async (...all) => { const piece = await powerRead(...all); await sleep(30); return piece; };
+  const messages = late.messages.getReader();
+  await Promise.all([late.send("1"), late.send("2"), late.send("3"), messages.read()]);
+  await messages.cancel();
+  assert.deepEqual(await late.closed, { code: 1006, reason: "" });
+  core.powerRead = powerRead;
+  stopped.clear();
+
+  const deaf = await internet.socket("wss://a.test/deaf");
+  const at = performance.now();
+  deaf.close();
+  deaf.close(4000); // once is enough
+  for await (const _ of deaf.messages) assert.fail();
+  assert.equal((await deaf.closed).code, 1006);
+  assert.ok(performance.now() - at < 7000);
+  assert.equal(stopped.size, 1);
+  core.powerStop = powerStop;
+
+  const socket = await internet.socket("wss://a.test");
+  for (const wrong of [[99999], [1001], [3000.5], [1000, "å".repeat(62)]]) assert.throws(() => socket.close(...wrong), RangeError);
+  socket.close(3000, "\ud800"); // half a letter
+  for await (const _ of socket.messages) assert.fail();
+  assert.deepEqual(await socket.closed, { code: 3000, reason: "\ufffd" });
+});
+
+test("a time that is no time is refused, and what is no whole number is rounded up", async () => {
+  const { internet } = begin();
+  const { http } = core;
+  const asked = [];
+  core.http = (ask, body) => (asked.push(ask.timeout), http(ask, body));
+  for (const timeout of [-1, NaN]) {
+    await assert.rejects(internet.fetch("https://a.test", { timeout }), RangeError);
+    await assert.rejects(internet.socket("wss://a.test", { timeout }), RangeError);
+  }
+  for (const timeout of [1.5, Infinity, 1e300, 0]) await internet.fetch("https://a.test", { timeout });
+  core.http = http;
+  assert.deepEqual(asked, [2, 0, 0, 0]);
+});
+
+test("a run ends soon after its program, also when that left something behind that holds its pipes", async () => {
+  const { programs } = begin();
+  const at = performance.now();
+  assert.deepEqual(await programs.run("echo", ["leaves"], { input: "hi" }), { code: 0, out: '["leaves"] \nhi', err: "HI" });
+  assert.ok(performance.now() - at < 3000);
+});
+
+test("one pipe that is left does not end the program while the other is read", async () => {
+  const p = await begin().programs.start("echo");
+  const reader = p.err.getReader();
+  void reader.read();
+  await reader.cancel("enough").catch(() => {});
+  await p.write("still here");
+  await p.end();
+  assert.match(await text(p.out), /still here$/);
+  assert.equal(await p.exit, 0);
+});

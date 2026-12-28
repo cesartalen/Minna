@@ -354,7 +354,7 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   });
   const box = page.getByRole("group", { name: "Turn on Outside?" });
   await button("Turn on Outside").click();
-  assert.match(await box.innerText(), /asks to start programs on this computer and use the internet\. A program it starts can do anything you can do/);
+  assert.match(await box.innerText(), /asks to start programs on this computer and use the internet\. There is no wall[^]*A program that a plugin starts can do anything you can do/);
   assert.equal(await page.evaluate(() => typeof window.outside), "undefined");
   await button("I trust it, turn it on").click();
   await until(() => window.outside);
@@ -365,6 +365,13 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
     return [out, answer.method];
   });
   assert.deepEqual(said, ['["hi"] \n', "GET"]);
+  // Also when the answer breaks: the browser itself would only say that it failed to fetch.
+  const codes = await page.evaluate(() => Promise.all(["text", "json", "blob", "arrayBuffer", "bytes", "formData"].flatMap((how) => [(a) => a, (a) => a.clone()].map(async (which) => which(await outside.internet.fetch("https://a.test/cut"))[how]().catch((e) => e.code)))));
+  assert.deepEqual(codes, Array(12).fill("outside"));
+  // One that asks for nothing can do the same by way of this one, and that is told.
+  await button("Turn on Another list").click();
+  assert.match(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /no wall[^]*also be able to use the internet and start programs on this computer by way of Outside\.[^]*can do anything you can do/);
+  await button("Not now").click();
   const row = page.locator("#plugin-outside");
   assert.match(await row.innerText(), /On\. It can start programs on this computer and use the internet\./);
 
@@ -376,9 +383,18 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   await button("Turn off Outside").click();
   assert.equal(await page.evaluate(() => window.program.exit), null, "what it had going has stopped");
   assert.match(await page.evaluate(() => outside.programs.run("echo").catch((e) => e.name)), /AbortError/);
-  // One that did not ask says nothing of it.
+  // One that did not ask says nothing of it, when nobody else has it either.
+  await page.evaluate(() => { window.other = undefined; return minna.refresh(); });
   await button("Turn on Another list").click();
-  assert.doesNotMatch(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /asks to/);
+  assert.doesNotMatch(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /asks to|by way of/);
+  await button("Not now").click();
+
+  // The core has asked them once more, outside the page, and they said no.
+  await page.evaluate(() => { minna.core.pluginAllow = async () => { throw { code: "power", message: "You said no, so nothing was changed." }; }; });
+  await button("Turn on Outside").click();
+  await button("I trust it, turn it on").click();
+  await page.getByText("You said no, so nothing was changed.").waitFor();
+  assert.equal(await page.getByRole("group", { name: "Turn on Outside?" }).count(), 0);
 });
 
 test("starting over can be undone", async () => {

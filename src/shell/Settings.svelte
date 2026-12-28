@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { arrows } from "../arrows.ts";
-  import { core } from "../core.ts";
+  import { core, type CoreError } from "../core.ts";
   import { notes } from "../notes.svelte.ts";
   import { undoing } from "../page/open.svelte.ts";
   import { allow, allowed, deny, plugins, refresh } from "../plugins.svelte.ts";
@@ -18,6 +18,8 @@
   /** What each power lets a plugin do, after "It can" and "It asks to". */
   const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer" };
   const can = (powers: string[]) => powers.map((x) => CAN[x] ?? x).join(" and ");
+  /** The other plugins that are on and can do what `p` does not ask for itself. They all share one page, so it can do that through them. */
+  const through = (p: PluginInfo) => plugins.list.filter((o) => o.id !== p.id && o.had.some((x) => !p.powers.includes(x)));
   const who = (by: string) => (by === "minna" ? "Minna" : (plugins.list.find((p) => p.id === by)?.name ?? by));
   const choices = $derived(
     Object.entries(rivals()).map(([key, by]) => ({
@@ -34,7 +36,9 @@
       asking = null;
       if (offer !== undefined && choices.some((c) => c.key === "piece:shell" && c.now === p.id)) say(`${p.name} has the whole window now. Ctrl and comma opens these settings.`);
     } catch (e) {
-      if ((e as { code?: string })?.code !== "changed") trouble(e);
+      const { code, message } = e as Partial<CoreError>;
+      if (code === "power") (asking = null, say(message!)); // they were asked once more, outside the page
+      else if (code !== "changed") trouble(e);
       else {
         await refresh().catch(trouble);
         askAgain(p.id);
@@ -95,8 +99,12 @@
             <p>{p.name} will be able to read all your notes, change them, and send them to others. Minna cannot check what it does. Turn it on only if you trust whoever made it.</p>
             {#if p.powers.length}
               {const more = $derived(p.state === "changed" ? p.powers.filter((x) => !p.had.includes(x)) : [])}
-              <p>It also asks to <b>{can(p.powers)}</b>.{#if more.length}{" "}<b>New since you last said yes:</b> {can(more)}.{/if}{#if p.powers.includes("programs")}{" "}A program it starts can do anything you can do on this computer: read, change and delete any file, and install things.{/if} There is no wall between plugins, so the others that you have turned on could make use of this too.</p>
+              <p>It also asks to <b>{can(p.powers)}</b>.{#if more.length}{" "}<b>New since you last said yes:</b> {can(more)}.{/if} There is no wall between plugins, so the others that you have turned on could make use of this too.</p>
             {/if}
+            {const others = $derived(through(p))}
+            {const theirs = $derived(Object.keys(CAN).filter((x) => !p.powers.includes(x) && others.some((o) => o.had.includes(x))))}
+            {#if others.length}<p>There is no wall between plugins, so it will also be able to <b>{can(theirs)}</b> by way of {others.map((o) => o.name).join(" and ")}.</p>{/if}
+            {#if p.powers.includes("programs") || theirs.includes("programs")}<p>A program that a plugin starts can do anything you can do on this computer: read, change and delete any file, and install things.</p>{/if}
             <button class="btn" disabled={!!busy} onclick={(e) => yes(e, p)}>I trust it, turn it on</button>
             <button class="btn alt" onclick={() => { asking = null; void back(p.id); }} {@attach (el) => el.focus()}>Not now</button>
           </div>

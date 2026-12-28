@@ -11,7 +11,10 @@ use std::{
     io::{ErrorKind, Read, Write},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
     thread,
 };
 use tokio::sync::watch;
@@ -28,7 +31,20 @@ pub struct What {
     pub env: BTreeMap<String, Option<String>>,
 }
 
-type Pipe = Mutex<Option<Box<dyn Read + Send>>>;
+#[derive(Default)]
+struct Pipe {
+    from: Mutex<Option<Box<dyn Read + Send>>>,
+    /// How many times something was read that nobody waited for before the program had ended.
+    after: AtomicU8,
+}
+impl Pipe {
+    fn new(from: Option<impl Read + Send + 'static>) -> Pipe {
+        Pipe {
+            from: Mutex::new(from.map(|p| Box::new(p) as _)),
+            ..Pipe::default()
+        }
+    }
+}
 
 pub struct Program {
     pub pid: u32,
@@ -82,8 +98,8 @@ impl Program {
         let (tell, ended) = watch::channel(None);
         let program = Program {
             pid: child.id(),
-            out: Mutex::new(child.stdout.take().map(|p| Box::new(p) as _)),
-            err: Mutex::new(child.stderr.take().map(|p| Box::new(p) as _)),
+            out: Pipe::new(child.stdout.take()),
+            err: Pipe::new(child.stderr.take()),
             input: Mutex::new(child.stdin.take()),
             ended,
             all,
@@ -95,9 +111,21 @@ impl Program {
         Ok(program)
     }
 
+    fn pipe(&self, err: bool) -> &Pipe {
+        if err { &self.err } else { &self.out }
+    }
+
+    /// Has all been read that the program itself wrote, though what it started may still write? A pipe holds no more than one or
+    /// two pieces, so whatever comes after those is not from the program.
+    pub fn has_told(&self, err: bool) -> bool {
+        self.pipe(err).after.load(Ordering::Relaxed) >= 3
+    }
+
     /// Waits for the next piece. Empty: the program has closed it.
     pub fn read(&self, err: bool) -> R<Vec<u8>> {
-        let mut pipe = lock(if err { &self.err } else { &self.out });
+        let of = self.pipe(err);
+        let mut pipe = lock(&of.from);
+        let after = self.ended.borrow().is_some();
         let mut piece = vec![0; 1 << 16];
         let length = match &mut *pipe {
             Some(pipe) => loop {
@@ -112,6 +140,9 @@ impl Program {
         };
         if length == 0 {
             *pipe = None;
+        } else if after {
+            let count = of.after.load(Ordering::Relaxed); // nobody else counts, since we hold `pipe`
+            of.after.store(count.saturating_add(1), Ordering::Relaxed);
         }
         piece.truncate(length);
         Ok(piece)
@@ -137,7 +168,7 @@ impl Program {
 }
 
 #[cfg(windows)]
-mod tree {
+pub mod tree {
     use super::{Child, Command};
     use std::{
         io,
@@ -240,8 +271,9 @@ mod tree {
         Ok((child, Tree(job)))
     }
 
-    /// The standard library does not give the handle of its first thread, so it is looked up.
-    fn resume(process: u32) -> io::Result<()> {
+    /// The standard library does not give the handle of its first thread, so it is looked up: the one that stands still. A virus
+    /// scanner may have put one of its own in there already.
+    pub fn resume(process: u32) -> io::Result<()> {
         // SAFETY: `thread` says its own size, and the handles are closed when they are dropped.
         unsafe {
             let all = CreateToolhelp32Snapshot(THREADS, 0);
@@ -254,17 +286,18 @@ mod tree {
                 ..Thread::default()
             };
             ok(Thread32First(all.as_raw_handle(), &mut thread))?;
-            while thread.process != process {
+            loop {
+                if thread.process == process {
+                    let its = OpenThread(MAY_RESUME, 0, thread.id);
+                    if !its.is_null() {
+                        let its = OwnedHandle::from_raw_handle(its);
+                        // How many times it had been told to stand still.
+                        if !matches!(ResumeThread(its.as_raw_handle()), 0 | u32::MAX) {
+                            return Ok(());
+                        }
+                    }
+                }
                 ok(Thread32Next(all.as_raw_handle(), &mut thread))?;
-            }
-            let thread = OpenThread(MAY_RESUME, 0, thread.id);
-            if thread.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            let thread = OwnedHandle::from_raw_handle(thread);
-            match ResumeThread(thread.as_raw_handle()) {
-                u32::MAX => Err(io::Error::last_os_error()),
-                _ => Ok(()),
             }
         }
     }

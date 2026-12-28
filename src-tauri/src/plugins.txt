@@ -126,7 +126,7 @@ Keeping things:
 
 ## The internet and programs
 
-These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]` or both. The person is told what each one means when they turn the plugin on, and is asked again when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
+These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]` or both. The person is told what each one means when they turn the plugin on, and then Minna asks them once more in a window of its own, which no plugin can answer. The same happens when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
 
 ```js
 // "internet"
@@ -136,10 +136,10 @@ const tides = await answer.json();
 ```
 
 - `fetch(url, { method, headers, body, signal, timeout, redirect })` gives an ordinary `Response`: `ok`, `status`, `headers`, `json()`, `text()`, `arrayBuffer()`, `blob()`, `body`. No site can refuse it because of where it comes from, and any header may be sent. No cookies are kept: those that the answer sets are in `answer.cookies`, and you send your own in the header `Cookie`. `redirect` is `"follow"` or `"manual"`.
-- `timeout` is the longest silence in milliseconds: 60000 unless you say, and 0 for as long as it takes. `signal: AbortSignal.timeout(5000)` limits the whole.
-- An answer that comes little by little: `for await (const text of answer.body.pipeThrough(new TextDecoderStream())) { ... }`. A piece can end in the middle of a line. `break` ends the request.
+- `timeout` is the longest silence in milliseconds: 60000 unless you say, and 0 or `Infinity` for as long as it takes. `signal: AbortSignal.timeout(5000)` limits the whole.
+- An answer that comes little by little: `for await (const text of answer.body.pipeThrough(new TextDecoderStream())) { ... }`. A piece can end in the middle of a line. `break` ends the request. When you stop a request that is sending something, the rest of it is not sent, but what has gone cannot be taken back.
 - To show a picture from the internet, make it data first: `const file = new FileReader(); file.onload = () => { img.src = file.result; }; file.readAsDataURL(await answer.blob());`
-- `const socket = await minna.internet.socket("wss://...", { protocols, headers })`. Then `await socket.send(textOrBytes)`, `for await (const message of socket.messages) { ... }`, `socket.close()`, and `await socket.closed` gives `{ code, reason }`. Read `messages`, or the end is not heard either.
+- `const socket = await minna.internet.socket("wss://...", { protocols, headers })`. Then `socket.send(textOrBytes)`, in the order you call it, also without `await`. `for await (const message of socket.messages) { ... }`, `socket.close(code, reason)`, where the code is 1000 or from 3000 to 4999, and `await socket.closed` gives `{ code, reason }`. Read `messages`, or the end is not heard either. If you stop reading them the socket is closed, and one that does not answer `close()` is cut off after five seconds, with the code 1006.
 
 ```js
 // "programs"
@@ -149,11 +149,13 @@ const program = await minna.programs.start("node", ["server.js"], { folder: "C:/
 for await (const text of program.out.pipeThrough(new TextDecoderStream())) show(text);
 ```
 
-- `run(file, args, { input, folder, env, signal })` waits until the program has ended, and gives its number and all it wrote as text. A number other than 0 is no error here: look at `code`.
+- `run(file, args, { input, folder, env, signal })` waits until the program has ended, and gives its number and all it wrote as text. What it has started and left behind is ended too: use `start` for what goes on. A number other than 0 is no error here: look at `code`.
 - `start(file, args, { folder, env, signal })` gives `out` and `err` (streams of bytes), `write(textOrBytes)`, `end()` when there is no more to write, `exit` (a promise of its number, null if it was stopped), `stop()` and `pid`. Read both `out` and `err`: a program waits when a megabyte is unread.
 - `file` is a name that Windows finds, or a path. What ends with `.cmd` needs its ending: `npm.cmd`. There is no shell, so `args` is a list, each reaches the program as it is, and `|`, `>` and `%PATH%` mean nothing. Never put words from notes or from the internet where they become a program's name or an option.
 - It works in the notes folder unless you give another `folder`. A program that writes there changes notes as any other program does: it is listed under "What changed" and can be undone.
 - The program may not be installed. Then the code is `missing`: say so to the person in plain words.
+
+At most 250 things go on at once for one plugin, and 50 of them programs. More than that fails with the code `big`. A few programs start at a time, and the others wait for their turn.
 
 Everything you have going stops when the plugin stops, also what your programs have started. For both, `catch` the errors and tell the person with `minna.say`. The codes are `power`, `outside` (no connection, cut off, could not be started), `late` (no answer in time), `missing` (no such program or folder, or it has been stopped) and `name` (a wrong address or header). Work that `signal` stopped fails with its reason.
 

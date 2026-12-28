@@ -2,6 +2,7 @@
 //! nothing else is ever served, so nothing can change between yes and running.
 
 use crate::{
+    format::cut,
     names,
     store::clock,
     types::{Code, PluginInfo, R, fail},
@@ -16,8 +17,20 @@ use std::{collections::BTreeMap, fs, path::Path, sync::Mutex};
 /// `build.rs` lists what is in `src/plugins`.
 const BUNDLED: &[(&str, &str, bool)] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 const API: i64 = 1;
-/// What a plugin may ask for in `plugin.json`, in the order it is told. Each is a name in `minna` too, see `src/powers.ts`.
-const POWERS: &[&str] = &["internet", "programs"];
+/// What a plugin may ask for in `plugin.json`, in the order it is told: the word, which is a name in `minna` too (see
+/// `src/powers.ts`), and for the question what it lets a plugin do and what that means.
+const POWERS: &[(&str, &str, &str)] = &[
+    (
+        "internet",
+        "use the internet",
+        "Over the internet it can fetch anything, and send your notes to anybody.",
+    ),
+    (
+        "programs",
+        "start programs on this computer",
+        "A program it starts can do anything you can do on this computer: read, change and delete any file, and install things.",
+    ),
+];
 /// Not a file, since it has no ending: the powers in `plugin.json`, kept with the files, so that they are part of what a person
 /// says yes to. A copy that was approved before there were powers has none, whatever its `plugin.json` says.
 const HAS: &str = "powers";
@@ -87,8 +100,9 @@ fn read_now(root: &Path, id: &str) -> Result<(About, Files), String> {
     let mut size = 0;
     collect(root, &place, "", &mut files, &mut size)?;
     let about = files.get("plugin.json").ok_or("plugin.json is missing.")?;
-    let about: About =
-        serde_json::from_slice(about).map_err(|e| format!("plugin.json cannot be read: {e}."))?;
+    // What is wrong may be as long as the file.
+    let about: About = serde_json::from_slice(about)
+        .map_err(|e| format!("plugin.json cannot be read: {}.", cut(&e.to_string(), 200)))?;
     if about.id.as_ref().is_some_and(|x| x != id) {
         return Err("The id in plugin.json is not the folder's name.".into());
     }
@@ -101,16 +115,21 @@ fn read_now(root: &Path, id: &str) -> Result<(About, Files), String> {
     if !files.contains_key("main.js") {
         return Err("main.js is missing.".into());
     }
-    if let Some(odd) = about.powers.iter().find(|p| !POWERS.contains(&&***p)) {
+    if let Some(odd) = about
+        .powers
+        .iter()
+        .find(|p| POWERS.iter().all(|q| q.0 != **p))
+    {
         return Err(format!(
-            "It asks for \"{odd}\", which this Minna does not have."
+            "It asks for \"{}\", which this Minna does not have.",
+            cut(odd, 40)
         ));
     }
     if !about.powers.is_empty() {
-        let has = POWERS
-            .iter()
-            .filter(|p| about.powers.iter().any(|q| q == *p));
-        let has: Vec<_> = has.copied().collect();
+        let has = POWERS.iter().map(|p| p.0);
+        let has: Vec<_> = has
+            .filter(|p| about.powers.iter().any(|q| q == p))
+            .collect();
         files.insert(HAS.into(), has.join(" ").into());
     }
     Ok((about, files))
@@ -256,7 +275,7 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
             let name = about.name.unwrap_or_default().replace(turns, "");
             let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
             if !name.is_empty() {
-                out.name = crate::format::cut(&name, 60).to_string();
+                out.name = cut(&name, 60).to_string();
             }
             out.powers = powers(&files);
             out.state = match known {
@@ -298,6 +317,48 @@ pub fn list(db: &Connection, root: &Path) -> R<Vec<PluginInfo>> {
     let bundled = BUNDLED.iter().map(|b| b.0);
     let all = bundled.chain(ids.iter().map(String::as_str));
     all.map(|id| info(db, root, id)).collect()
+}
+
+/// What has to be asked outside the page before `allow`, since the offer has a power that the approved copy lacks. Everything in the
+/// page can press what the page shows, also a plugin.
+pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option<String>> {
+    if BUNDLED.iter().any(|b| b.0 == id) {
+        return Ok(None);
+    }
+    let changed = || fail(Code::Changed, "not what was last shown").about(id);
+    let files = offered(root, id, offer).ok_or_else(changed)?;
+    let had = match known(db, id)?.is_some_and(|k| k.on) {
+        true => powers(&approved(db, id, HAS)?),
+        false => vec![],
+    };
+    let new = powers(&files);
+    let new =
+        |p: &&(&str, &str, &str)| new.iter().any(|q| q == p.0) && !had.iter().any(|q| q == p.0);
+    let new: Vec<_> = POWERS.iter().filter(new).collect();
+    if new.is_empty() {
+        return Ok(None);
+    }
+    // The name is the plugin's own words: short, on a line by itself, and with nothing that could end the text or look like ours.
+    let about = files.get("plugin.json");
+    let about = about.and_then(|a| serde_json::from_slice::<About>(a).ok());
+    let name = about.and_then(|a| a.name).unwrap_or_default();
+    let plain = |c: char| {
+        if c.is_alphanumeric() || "-_.+&'".contains(c) {
+            c
+        } else {
+            ' '
+        }
+    };
+    let name = name.chars().map(plain).collect::<String>();
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let can: Vec<_> = new.iter().map(|p| p.1).collect();
+    let means: Vec<_> = new.iter().map(|p| p.2).collect();
+    Ok(Some(format!(
+        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.\n\nSay yes only if you have just chosen this yourself, and trust whoever made it.",
+        can.join(" and "),
+        cut(&name, 40),
+        means.join("\n"),
+    )))
 }
 
 /// A person has said yes to these bytes. Error `changed` if the folder has others now.
@@ -390,6 +451,27 @@ mod tests {
     }
     fn get(all: R<Vec<PluginInfo>>, id: &str) -> PluginInfo {
         all.unwrap().into_iter().find(|p| p.id == id).unwrap()
+    }
+
+    #[test]
+    fn what_is_wrong_is_told_in_a_line_and_not_in_a_book() {
+        let bench = Bench::new("long-words");
+        lamp(&bench, "one");
+        let core = bench.open();
+        let long = "x".repeat(200_000);
+        for about in [
+            format!(r#"{{"api":1,"powers":["{long}"]}}"#),
+            format!(r#"{{"api":"{long}"}}"#),
+        ] {
+            bench.write(".minna/plugins/lamp/plugin.json", about);
+            let p = get(list(&core.db, &core.root), "lamp");
+            assert_eq!(p.state, "broken");
+            assert!(
+                p.error.contains("xxx") && p.error.len() < 300,
+                "{}",
+                p.error.len()
+            );
+        }
     }
 
     #[test]
@@ -495,8 +577,11 @@ mod tests {
         let core = bench.open();
         let (db, root) = (&core.db, &core.root);
         let has = || {
-            let has = POWERS.iter().filter(|p| may(db, "lamp", p).is_ok());
-            has.copied().collect::<Vec<_>>()
+            let has = POWERS
+                .iter()
+                .map(|p| p.0)
+                .filter(|p| may(db, "lamp", p).is_ok());
+            has.collect::<Vec<_>>()
         };
         let yes = || {
             let p = get(list(db, root), "lamp");

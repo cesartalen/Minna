@@ -2,7 +2,7 @@
 
 use crate::{
     capture, changes, edit, files, folder, format, names, pictures, plugins,
-    powers::{Answer, Ask, Powers},
+    powers::{self, Answer, Ask, Powers},
     programs::{Program, What},
     search,
     store::{self, Core},
@@ -98,6 +98,8 @@ pub struct App {
     events: Arc<Events>,
     /// What plugins have going outside Minna.
     pub powers: Powers,
+    /// Held while a person is asked. How many times in a row they have said no.
+    asked: tokio::sync::Mutex<u8>,
     /// A thread is waiting for the folder to come back.
     waiting: AtomicBool,
 }
@@ -120,6 +122,7 @@ impl App {
             now: Mutex::new(None),
             events: Arc::default(),
             powers: Powers::default(),
+            asked: Default::default(),
             waiting: AtomicBool::new(false),
         }
     }
@@ -225,11 +228,12 @@ impl App {
 
     fn start(self: &Arc<App>, page: Channel<Event>) -> R<Start> {
         // The page that began it has gone.
-        self.powers.stop_all();
+        let number = self.powers.new_page();
         // First the number, then the notes: what happens in between is told again, which does no harm.
         let seq = self.events.listen(page);
         let empty = Start {
             seq,
+            page: number,
             safe: self.safe.into(),
             ..Start::default()
         };
@@ -393,6 +397,54 @@ impl App {
             }
             saved
         })
+    }
+
+    /// A person says yes to an offer. The page's word is enough for most of them, but not for a new power: any plugin can call this
+    /// or press what the page shows. Then `ask` asks them outside the page. It cannot be used to bother somebody.
+    async fn allow<Answer: Future<Output = bool>>(
+        self: &Arc<App>,
+        id: String,
+        offer: String,
+        ask: impl FnOnce(String) -> Answer,
+    ) -> R<PluginInfo> {
+        let not = |why: &str| fail(Code::Power, why).about(&id);
+        let asks = {
+            let folder = self.chosen()?;
+            let reader = folder.reader();
+            plugins::question(&reader.db, &folder.root, &id, &offer)?
+        };
+        let yes = asks.is_some();
+        if let Some(asks) = asks {
+            let mut refused = self
+                .asked
+                .try_lock()
+                .map_err(|_| not("Another question waits for your answer."))?;
+            if *refused >= 3 {
+                return Err(not(
+                    "You have said no three times. Minna asks again after it has been restarted.",
+                ));
+            }
+            if !ask(asks).await {
+                *refused += 1;
+                return Err(not("You said no, so nothing was changed."));
+            }
+            *refused = 0;
+        }
+        let app = self.clone();
+        let allow = move |c: &mut Core| {
+            // It may have been turned off just now, and then it is more than what was looked at.
+            if !yes && plugins::question(&c.db, &c.root, &id, &offer)?.is_some() {
+                return Err(fail(Code::Changed, "it was turned off meanwhile").about(&id));
+            }
+            let allowed = plugins::allow(&c.db, &c.root, &id, &offer)?;
+            Ok((allowed, By::App))
+        };
+        powers::off(move || {
+            let (allowed, _) = app.change(allow)?;
+            app.powers.stop_plugin(&allowed.id); // what the copy before had going
+            Ok(allowed)
+        })
+        .await
     }
 
     /// Not `ask`: without a folder nobody has said yes to anything.
@@ -678,10 +730,40 @@ pub fn plugins(app: Now) -> R<Vec<PluginInfo>> {
     app.ask(|f, r| plugins::list(&r.db, &f.root))
 }
 
-#[tauri::command(async)]
-pub fn plugin_allow(app: Now, id: String, offer: String) -> R<PluginInfo> {
-    let allow = |c: &mut Core| Ok((plugins::allow(&c.db, &c.root, &id, &offer)?, By::App));
-    app.change(allow).map(|x| x.0)
+#[tauri::command]
+pub async fn plugin_allow(
+    app: Now<'_>,
+    window: WebviewWindow,
+    id: String,
+    offer: String,
+) -> R<PluginInfo> {
+    app.allow(id, offer, |question| said_yes(window, question))
+        .await
+}
+
+/// A question that no plugin can answer, since it is the system's own and not in the page.
+async fn said_yes(window: WebviewWindow, question: String) -> bool {
+    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
+    const YES: &str = "Yes, let it";
+    const NO: &str = "No";
+    // The first button is the one that Enter presses. Theirs have no letter that presses them either, as "Yes" and "No" of the system's
+    // have, or it could be answered by somebody who is writing. Where another system gives them in its own words, no is no.
+    let buttons = MessageButtons::OkCancelCustom(NO.into(), YES.into());
+    loop {
+        let start = Instant::now();
+        let dialog = AsyncMessageDialog::new()
+            .set_title("Minna")
+            .set_description(&question)
+            .set_level(MessageLevel::Warning)
+            .set_buttons(buttons.clone())
+            .set_parent(&window);
+        let answer = dialog.show().await;
+        let yes = answer == MessageDialogResult::Custom(YES.into());
+        // Nobody has read it so soon: it was a press that was meant for what lay there before. So it is asked again.
+        if !yes || start.elapsed() > Duration::from_millis(700) {
+            return yes;
+        }
+    }
 }
 
 #[tauri::command(async)]
@@ -714,22 +796,24 @@ pub fn capture(app: Now, window: WebviewWindow, how: String) -> R<()> {
 #[tauri::command]
 pub async fn http(app: Now<'_>, request: Request<'_>) -> R<Answer> {
     let ask: Ask = serde_json::from_str(&told(&request, "ask")?)?;
-    app.may(&ask.plugin, "internet")?;
-    app.powers.http(ask, body(&request)?.into()).await
+    let plugin = ask.plugin.clone();
+    let may = || app.may(&plugin, "internet");
+    app.powers.http(ask, body(&request)?.into(), may).await
 }
 
 #[tauri::command]
-pub async fn socket(app: Now<'_>, ask: Ask) -> R<String> {
-    app.may(&ask.plugin, "internet")?;
-    app.powers.socket(ask).await
+pub async fn socket(app: Now<'_>, ask: Ask, page: u64) -> R<String> {
+    let plugin = ask.plugin.clone();
+    let may = || app.may(&plugin, "internet");
+    app.powers.socket(Ask { page, ..ask }, may).await
 }
 
-#[tauri::command(async)]
-pub fn program(app: Now, plugin: String, id: String, what: What) -> R<u32> {
-    app.may(&plugin, "programs")?;
+#[tauri::command]
+pub async fn program(app: Now<'_>, page: u64, plugin: String, id: String, what: What) -> R<u32> {
     let notes = PathBuf::from(folder::shown(&app.chosen()?.root));
-    let start = || Program::start(&what, &notes);
-    app.powers.program(&plugin, &id, start)
+    let may = || app.may(&plugin, "programs");
+    let start = move || Program::start(&what, &notes);
+    app.powers.program((page, &plugin, &id), may, start).await
 }
 
 // These need no question: they only reach what was begun with a yes, under an id that nobody else knows.
