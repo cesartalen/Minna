@@ -338,6 +338,7 @@ async function next<T>(id: string, look: (g: Going) => T | undefined, timeout = 
     });
   }
 }
+const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const letters = (s: string) => new TextEncoder().encode(s);
 /** One drive, "C:/". What is under "C:/Notes" cannot be reached. */
 const disk = new Map<string, Uint8Array>([["C:/Lists/shopping.txt", letters("milk")]]);
@@ -520,11 +521,15 @@ export const demo: Core = {
   pluginReport: async (text) => void Object.assign(window, { report: text }),
   capture: async (how) => void Object.assign(window, { capture: how }),
 
-  /** Answers with what it was asked, in two pieces. "/slow" never ends, "/never" never begins and "/cut" breaks after the first. */
+  /** Answers with what it was asked, in two pieces. "/dot.png" is a picture, and "/huge.png" one that never ends. "/slow" never ends, "/never" never begins and "/cut" breaks after the first. */
   async http({ plugin, id, url, method, headers, timeout }, body) {
     may(plugin, "internet");
     const g = hold(id);
     if (url.endsWith("/never")) await next(id, () => undefined, timeout);
+    if (url.endsWith(".png")) {
+      g.pieces[""] = url.endsWith("/huge.png") ? Array.from({ length: 200 }, () => new Uint8Array(1 << 16)) : [Uint8Array.from(atob(DOT), (c) => c.charCodeAt(0)), null];
+      return { status: 200, text: "", url, headers: [["content-type", "image/png"]] };
+    }
     const said = JSON.stringify({ method, headers, body: new TextDecoder().decode(body) });
     g.url = url;
     g.pieces[""] = [letters(said.slice(0, 9)), ...(url.endsWith("/cut") ? [] : [letters(said.slice(9)), ...(url.endsWith("/slow") ? [] : [null])])];

@@ -12,6 +12,8 @@ export interface Powers {
      *  on for long work. Fails with a `CoreError` "outside" when nobody answers and "late" when it takes too long.
      *  Say `response.body.cancel()` if you do not want the rest. */
     fetch(url: string | URL, ask?: Ask & { method?: string; body?: BodyInit | null; redirect?: "follow" | "manual" }): Promise<Response & { cookies: string[] }>;
+    /** A picture as an address for `<img src>`, or for `url("...")` in CSS. It has the bytes in it, so it is fetched only now, and at most 10 MB. */
+    picture(url: string | URL, ask?: Ask): Promise<string>;
     /** A WebSocket: "wss://..." It is open when the promise resolves. */
     socket(url: string | URL, ask?: Ask & { protocols?: string[] }): Promise<Socket>;
   };
@@ -177,6 +179,28 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
       const answer = new Response(none ? null : pieces(begun, "", timeout, begun.over, () => (begun.over(), begun.end())), { status: status > 599 ? 500 : status, statusText: text, headers: got });
       const cookies = got.filter(([name]) => name === "set-cookie").map(([, value]) => value);
       return dressed(answer, begun, { status, url: at, cookies });
+    },
+    async picture(url, ask) {
+      const answer = await internet.fetch(url, ask);
+      const type = answer.headers.get("content-type")?.split(";")[0]!.trim().toLowerCase() || "application/octet-stream";
+      const not = (code: CoreError["code"], message: string) => Object.assign(new Error(message), { code });
+      // Some sites do not say what it is, and then the browser sees it itself.
+      const right = answer.ok && (type.startsWith("image/") || type.endsWith("/octet-stream"));
+      if (!right) {
+        void answer.body?.cancel();
+        throw not("outside", answer.ok ? `it is no picture but ${type}` : `the site said ${answer.status}`);
+      }
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      let size = 0;
+      for await (const part of answer.body ?? []) {
+        if ((size += part.length) > 10 << 20) throw not("big", "the picture is larger than 10 MB");
+        parts.push(part);
+      }
+      const file = new FileReader();
+      const read = new Promise((done) => (file.onload = done));
+      file.readAsDataURL(new Blob(parts, { type }));
+      await read;
+      return file.result as string;
     },
     async socket(url, { protocols = [], headers, signal: stop, timeout: most = 60_000 } = {}) {
       const timeout = silence(most);

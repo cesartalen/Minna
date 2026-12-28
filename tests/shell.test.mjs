@@ -1,5 +1,6 @@
 // The frame around the pages, with real mouse, keyboard and touch.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, afterEach, test } from "node:test";
 import { open } from "./browser.mjs";
 
@@ -416,6 +417,45 @@ test("a plugin that got its yes while the page was loaded again begins by itself
   await button("Turn off Outside").waitFor();
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => window.times), 1);
+});
+
+test("a picture and a font from the internet are shown, and neither a page nor a note can fetch any itself", async () => {
+  await start();
+  const asked = [];
+  await page.route("https://**", (route) => (asked.push(route.request().url()), route.abort()));
+  await page.evaluate(() => minna.core.pluginAllow("outside", "1"));
+  await until(() => window.outside);
+  const face = readFileSync("public/fonts/head.woff2").toString("base64");
+  const got = await page.evaluate(async (face) => {
+    const shown = async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode().catch(() => {});
+      return img.naturalWidth;
+    };
+    const { http } = minna.core;
+    window.calls = 0;
+    minna.core.http = (...ask) => (window.calls++, http(...ask));
+    const picture = await outside.internet.picture("https://a.test/dot.png");
+    const codes = await Promise.all(["x", "missing", "huge.png", "cut"].map((p) => outside.internet.picture(`https://a.test/${p}`).catch((e) => e.code)));
+    const font = new FontFace("Tide", Uint8Array.from(atob(face), (c) => c.charCodeAt(0)).buffer);
+    await font.load();
+    document.fonts.add(font);
+    const calls = window.calls;
+    return { start: picture.slice(0, 22), wide: await shown(picture), codes, font: font.status, calls, straight: await shown("https://a.test/dot.png") };
+  }, face);
+  assert.deepEqual(got, { start: "data:image/png;base64,", wide: 1, codes: ["outside", "outside", "big", "outside"], font: "loaded", calls: 5, straight: 0 });
+
+  assert.ok(errors.length && errors.every((e) => /policy/i.test(e)), errors.join());
+  errors.length = 0;
+
+  // What an agent has written in a note is only text, whatever it looks like.
+  const evil = ["![a](https://a.test/dot.png)", '<img src="https://a.test/dot.png">', "![[https://a.test/dot.png]]", '<iframe src="https://a.test"></iframe>', "<style>@import url(https://a.test/x.css);</style>", "![a](//a.test/dot.png)"].join("\n\n");
+  const id = await page.evaluate(async (text) => (await minna.notes.create(text)).id, `Odd pictures\n\n${evil}\n`);
+  await page.evaluate((id) => minna.run("open", id), id);
+  await page.getByText("Odd pictures").first().waitFor();
+  await page.waitForTimeout(500);
+  assert.deepEqual([asked, await page.evaluate(() => window.calls)], [[], 5]);
 });
 
 test("starting over can be undone", async () => {
