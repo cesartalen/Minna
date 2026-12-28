@@ -31,7 +31,7 @@ class Fetched<T> {
     this.#have = new Map(this.#have);
   }
   async #ask() {
-    const wanted = this.#wanted;
+    const wanted = [...new Set(this.#wanted)]; // one that went stale in the same moment is there twice
     this.#wanted = [];
     for (let i = 0; i < wanted.length; i += 100) {
       const keys = wanted.slice(i, i + 100);
