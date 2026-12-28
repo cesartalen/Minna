@@ -333,8 +333,7 @@ impl Core {
             // Asked again, since the app may have made or moved it after the listing. And between the two moves of a save
             // that takes too long it has no file.
             let full = names::full(&self.root, &row.path);
-            !wait::is_late(&full)
-                && matches!(std::fs::symlink_metadata(full), Err(e) if e.kind() == io::ErrorKind::NotFound)
+            !wait::is_late(&full) && files::is_gone(&full)
         };
         let known = self
             .files

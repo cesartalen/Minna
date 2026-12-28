@@ -403,7 +403,7 @@ pub struct UndoneOne {
 pub struct Refused {
     pub change: String,
     pub note: String,
-    /// "touched", "taken", "busy" or "lost"
+    /// "touched", "taken", "busy", "readonly", "full", "outside" or "failed", and for pictures "lost" or "copy"
     pub why: String,
     pub before: Option<String>,
     pub now: Option<String>,

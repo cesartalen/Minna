@@ -167,7 +167,10 @@ fn read(dir: &Path, want: &Want) -> io::Result<Seen> {
 
 /// None: too big. Time and size come from the open file, as in `files::read`.
 fn bytes(path: &Path) -> io::Result<(Option<Vec<u8>>, Mark)> {
-    let file = File::open(path)?;
+    let file = match File::open(path) {
+        Err(_) if files::is_gone(path) => return Err(io::ErrorKind::NotFound.into()),
+        file => file?,
+    };
     let meta = file.metadata()?;
     let mut bytes = vec![];
     file.take(PICTURE_LIMIT + 1).read_to_end(&mut bytes)?;
@@ -187,16 +190,19 @@ fn name(bytes: &[u8]) -> String {
     format!("{:016x}-{}", hash.finish(), bytes.len())
 }
 
-/// Never half a copy: it gets its name when it is whole.
+/// Never half a copy: it gets its name when it is whole. One that is there but damaged is replaced.
 fn put_copy(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    if fs::metadata(dir.join(name)).is_ok_and(|m| m.len() == bytes.len() as u64) {
+    let there = dir.join(name);
+    if fs::metadata(&there).is_ok_and(|m| m.len() == bytes.len() as u64)
+        && fs::read(&there).is_ok_and(|b| b == bytes)
+    {
         return Ok(());
     }
     fs::create_dir_all(dir)?;
     let new = dir.join(format!("new-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
     files::write_flushed(&new, bytes)?;
-    fs::rename(new, dir.join(name))
+    fs::rename(new, there)
 }
 
 pub fn dir(of: &Path) -> PathBuf {
@@ -378,6 +384,8 @@ impl Core {
             .prepare_cached("DELETE FROM picture_copy WHERE name=?")?
             .execute([name])?;
         self.pictures.copies.remove(name);
+        // What it was the way back for cannot be undone any more.
+        self.delta.stale.changes = true;
         // One that stays is removed at the next start.
         let _ = fs::remove_file(dir(&self.dir).join(name));
         Ok(())
@@ -387,7 +395,9 @@ impl Core {
         self.db
             .prepare_cached("INSERT OR IGNORE INTO picture_copy VALUES(?,?)")?
             .execute(params![name, size as i64])?;
-        self.pictures.copies.insert(name.into(), size);
+        if self.pictures.copies.insert(name.into(), size).is_none() && self.pictures.ready {
+            self.delta.stale.changes = true;
+        }
         Ok(())
     }
 
@@ -396,6 +406,7 @@ impl Core {
         let now = files::nanos(std::time::SystemTime::now());
         let (mut again, rest) = (false, plan.rest || plan.got.get().is_none());
         let mut fresh = vec![];
+        let copies = dir(&self.dir);
         for (want, got) in plan
             .want
             .into_iter()
@@ -416,9 +427,10 @@ impl Core {
                     continue;
                 }
                 Err(e) => {
-                    if !matches!(e.raw_os_error(), Some(32 | 33))
-                        && e.kind() != io::ErrorKind::TimedOut
-                    {
+                    if matches!(e.raw_os_error(), Some(32 | 33)) {
+                        // Nobody tells when it is let go.
+                        again = true;
+                    } else if e.kind() != io::ErrorKind::TimedOut {
                         self.pictures.refused.insert(key.clone());
                     }
                     if had.is_some() || self.pictures.ready {
@@ -434,6 +446,11 @@ impl Core {
             };
             if !seen.copy.is_empty() {
                 self.pictures.refused.remove(&key);
+            }
+            if seen.kept && !is_there(&copies.join(&seen.copy)) {
+                // Removed to make room, after it was found there.
+                again = true;
+                continue;
             }
             if seen.kept {
                 self.has_copy(&seen.copy, seen.mark.1)?;
@@ -503,8 +520,7 @@ impl Core {
     fn lost_pictures(&self, listing: &Listing, seen: &HashSet<String>) -> R<Vec<Known>> {
         let gone = |k: &&Known| {
             let full = names::full(&self.root, &k.path);
-            !wait::is_late(&full)
-                && matches!(fs::symlink_metadata(full), Err(e) if e.kind() == io::ErrorKind::NotFound)
+            !wait::is_late(&full) && files::is_gone(&full)
         };
         let known = self.pictures.known.iter();
         let known = known.filter(|(k, _)| !seen.contains(*k) && !listing.is_unknown(k));
@@ -872,11 +888,12 @@ pub fn undo(core: &mut Core, id: i64, out: &mut Undone) -> R<()> {
             let Some(now) = now.filter(|b| name(b) == new.copy) else {
                 return refuse("touched");
             };
-            // Whatever room there is: this is what the way forward again needs.
-            if !core.pictures.copies.contains_key(&new.copy) {
-                put_copy(&copies, &new.copy, &now)?;
-                core.has_copy(&new.copy, new.size)?;
+            // Whatever room there is: this is what the way forward again needs, and soon the only one there is.
+            if let Err(e) = put_copy(&copies, &new.copy, &now) {
+                eprintln!("no copy of a picture: {e}");
+                return refuse("copy");
             }
+            core.has_copy(&new.copy, new.size)?;
             Some((full, now))
         }
         None => None,
@@ -1055,9 +1072,19 @@ impl Core {
             }
             Ok(())
         })?;
-        // What was in them has a copy.
-        for tmp in [new, old] {
-            let _ = fs::remove_file(tmp);
+        let _ = fs::remove_file(new);
+        self.clear_old(&old)
+    }
+
+    /// Removes what an undo has put aside, when it is sure that there is a copy of it. Otherwise it stays until the next start.
+    fn clear_old(&mut self, old: &Path) -> R<()> {
+        let Ok(bytes) = fs::read(old) else {
+            return Ok(());
+        };
+        let name = name(&bytes);
+        if put_copy(&dir(&self.dir), &name, &bytes).is_ok() {
+            self.has_copy(&name, bytes.len() as u64)?;
+            let _ = fs::remove_file(old);
         }
         Ok(())
     }
@@ -1080,7 +1107,7 @@ impl Core {
                 other => other?,
             }
         }
-        // Left by one that nobody could wait for, but that was done. What was in them has a copy.
+        // Left by one that nobody could wait for, but that was done.
         let mine = format!("{}-picture", self.tokens.last().map_or("", |t| t));
         let waits: Vec<[PathBuf; 2]> = begun(&self.db)?
             .iter()
@@ -1090,7 +1117,10 @@ impl Core {
             if entry.file_name().to_string_lossy().starts_with(&mine)
                 && !waits.iter().flatten().any(|w| *w == entry.path())
             {
-                let _ = fs::remove_file(entry.path());
+                match entry.file_name().to_string_lossy().ends_with(".old.tmp") {
+                    true => self.clear_old(&entry.path())?,
+                    false => drop(fs::remove_file(entry.path())),
+                }
             }
         }
         let mut there = HashSet::new();
@@ -1100,7 +1130,8 @@ impl Core {
         };
         for entry in copies.into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if self.pictures.copies.contains_key(&name) {
+            let size = entry.metadata().map_or(0, |m| m.len());
+            if self.pictures.copies.get(&name) == Some(&size) {
                 there.insert(name);
             } else {
                 let _ = fs::remove_file(entry.path());

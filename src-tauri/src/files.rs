@@ -24,6 +24,14 @@ pub fn is_there(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
+/// A file that was here is not any more, also when a folder has its name now. Unknown is not gone.
+pub fn is_gone(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => meta.is_dir(),
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
+}
+
 // ---- listing and reading
 
 /// Nanoseconds since 1970.

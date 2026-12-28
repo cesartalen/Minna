@@ -620,3 +620,261 @@ fn everything_can_be_undone_and_done_again() {
     println!("{whole} of 12 all the way");
     assert!(whole >= 6);
 }
+
+fn id_of(core: &Core, title: &str) -> String {
+    let all = list(core);
+    let one = all.iter().find(|c| c.title == title);
+    one.unwrap_or_else(|| panic!("no {title}")).id.clone()
+}
+
+fn why(undone: &Undone) -> &str {
+    assert_eq!(undone.done, []);
+    &undone.refused[0].why
+}
+
+/// The copy of what is there now is gone or damaged, and an undo is about to take that away.
+#[test]
+fn an_undo_first_makes_sure_of_a_copy_of_what_is_there() {
+    for restart in [false, true] {
+        for harm in ["damaged", "shorter", "gone"] {
+            for kind in ["edited", "new"] {
+                let what = format!("{kind}, {harm}, restart {restart}");
+                let bench = Bench::new("pictures-true-copy");
+                if kind == "edited" {
+                    bench.write("a.png", "old bytes");
+                }
+                let mut core = ready(&bench);
+                bench.write("a.png", "PRECIOUS!");
+                look(&mut core);
+                let id = id_of(&core, "a.png");
+                let at = dir(&core.dir).join(name(b"PRECIOUS!"));
+                match harm {
+                    "damaged" => fs::write(&at, "XXXXXXXXX").unwrap(),
+                    "shorter" => fs::write(&at, "PREC").unwrap(),
+                    _ => fs::remove_file(&at).unwrap(),
+                }
+                if restart {
+                    drop(core);
+                    core = ready(&bench);
+                }
+                let undone = undo(&mut core, &id);
+                assert_eq!(undone.done.len(), 1, "{what}: {undone:?}");
+                assert_ne!(bench.read("a.png").as_deref(), Some("PRECIOUS!"), "{what}");
+                assert_eq!(undo(&mut core, &undone.done[0].by).done.len(), 1, "{what}");
+                assert_eq!(bench.read("a.png").as_deref(), Some("PRECIOUS!"), "{what}");
+                check(&mut core, &bench);
+            }
+        }
+    }
+}
+
+/// Stopped when it is done but not recorded, or between the two moves: only the file that was put aside has the bytes.
+#[test]
+fn what_an_undo_has_put_aside_stays_until_it_has_a_copy() {
+    for blocked in [false, true] {
+        let bench = Bench::new("pictures-aside");
+        bench.write("a.png", "old bytes");
+        let mut core = ready(&bench);
+        bench.write("a.png", "PRECIOUS!");
+        look(&mut core);
+        let id = id_of(&core, "a.png");
+        core.test.stop = 5;
+        assert!(undo_all(&mut core, &[id]).is_err());
+        let copies = dir(&core.dir);
+        drop(core);
+        let away = bench.base.join("away");
+        fs::remove_file(copies.join(name(b"PRECIOUS!"))).unwrap();
+        if blocked {
+            fs::rename(&copies, &away).unwrap();
+            fs::write(&copies, "no folder").unwrap();
+            drop(ready(&bench));
+            assert!(tmp(&bench).iter().any(|n| n.ends_with(".old.tmp")));
+            fs::remove_file(&copies).unwrap();
+            fs::rename(&away, &copies).unwrap();
+        }
+        let mut core = ready(&bench);
+        assert_eq!(bench.read("a.png").unwrap(), "old bytes");
+        let by = list(&core)[0].undone.clone().unwrap();
+        assert_eq!(undo(&mut core, &by).done.len(), 1);
+        assert_eq!(bench.read("a.png").unwrap(), "PRECIOUS!");
+        check(&mut core, &bench);
+    }
+}
+
+#[test]
+fn without_a_way_to_keep_a_copy_nothing_is_undone() {
+    let bench = Bench::new("pictures-no-way");
+    let mut core = ready(&bench);
+    bench.write("new.png", "new");
+    look(&mut core);
+    let (copies, away) = (dir(&core.dir), bench.base.join("away"));
+    fs::rename(&copies, &away).unwrap();
+    fs::write(&copies, "no folder").unwrap();
+    let id = id_of(&core, "new.png");
+    assert_eq!(why(&undo(&mut core, &id)), "copy");
+    assert_eq!(bench.read("new.png").unwrap(), "new");
+    fs::remove_file(&copies).unwrap();
+    fs::rename(&away, &copies).unwrap();
+    assert_eq!(undo(&mut core, &id).done.len(), 1);
+    check(&mut core, &bench);
+}
+
+#[test]
+fn a_copy_that_went_while_a_look_was_reading_is_made_again() {
+    let bench = Bench::new("pictures-raced");
+    bench.write("a.png", "aaaa");
+    bench.write("b.png", "bbbb");
+    let mut core = ready(&bench);
+    bench.write("a.png", "cccc");
+    look(&mut core);
+    later(&mut core, 10 * DAY);
+    bench.write("back.png", "aaaa");
+    let plan = core.plan(&Default::default(), 100).unwrap();
+    let got = plan.read();
+    // The person puts in a picture meanwhile, and the oldest has to go.
+    core.pictures.room = 12;
+    bench.write("b.png", "dddd");
+    core.own_picture("b.png", b"dddd").unwrap();
+    assert!(!dir(&core.dir).join(name(b"aaaa")).exists());
+    core.take_in(plan, got, false).unwrap();
+    assert!(core.pictures.more);
+    core.pictures.room = ROOM;
+    check(&mut core, &bench);
+    later(&mut core, 60 * MINUTE);
+    bench.take_out("back.png");
+    look(&mut core);
+    let id = id_of(&core, "back.png");
+    assert_eq!(undo(&mut core, &id).done.len(), 1);
+    assert_eq!(bench.read("back.png").unwrap(), "aaaa");
+}
+
+#[test]
+fn a_folder_with_the_name_of_a_picture_or_a_note() {
+    let bench = Bench::new("pictures-folder");
+    for path in ["a.png", "b.png", "n.md", "m.md"] {
+        bench.write(path, format!("this is {path}"));
+    }
+    let mut core = ready(&bench);
+    bench.write("b.png", "changed");
+    bench.write("m.md", "changed");
+    look(&mut core);
+    let [b, m] = ["b.png", "m"].map(|note| {
+        let all = list(&core);
+        all.iter().find(|c| c.note == note).unwrap().id.clone()
+    });
+    later(&mut core, 60 * MINUTE);
+    for path in ["a.png", "b.png", "n.md", "m.md"] {
+        bench.take_out(path);
+        bench.write(&format!("{path}/inner.txt"), "in it");
+    }
+    // Before a look has seen it, and after.
+    assert_eq!(why(&undo(&mut core, &b)), "touched");
+    look(&mut core);
+    for id in [&b, &m] {
+        assert_eq!(why(&undo(&mut core, id)), "touched");
+    }
+    let mut removed: Vec<_> = list(&core)
+        .into_iter()
+        .filter(|c| c.kind == Did::Removed)
+        .map(|c| c.note)
+        .collect();
+    removed.sort();
+    assert_eq!(removed, ["a.png", "b.png", "m", "n"]);
+    let id = id_of(&core, "a.png");
+    assert_eq!(why(&undo(&mut core, &id)), "taken");
+    core.check_all();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_picture_that_is_held_is_looked_at_again() {
+    let bench = Bench::new("pictures-held");
+    bench.write("a.png", "one");
+    let mut core = ready(&bench);
+    bench.write("a.png", "two");
+    bench.write("c.png", "new");
+    let held = [bench.hold("a.png", 0), bench.hold("c.png", 0)];
+    core.look_once();
+    assert!(core.pictures.more, "nobody tells when it is let go");
+    assert_eq!(told(&core), []);
+    drop(held);
+    look(&mut core);
+    assert_eq!(told(&core).len(), 2);
+}
+
+#[cfg(windows)]
+#[test]
+fn each_that_cannot_be_undone_says_why() {
+    let bench = Bench::new("pictures-why");
+    for path in ["only.png", "d/link.png", "free.png", "n.md"] {
+        bench.write(path, "old");
+    }
+    let mut core = ready(&bench);
+    for path in ["only.png", "d/link.png", "free.png", "n.md"] {
+        bench.write(path, "agent");
+    }
+    look(&mut core);
+    let all = list(&core);
+    let read_only = |on: bool| {
+        for path in ["only.png", "n.md"] {
+            let full = bench.root().join(path);
+            let mut may = fs::metadata(&full).unwrap().permissions();
+            may.set_readonly(on);
+            fs::set_permissions(full, may).unwrap();
+        }
+    };
+    read_only(true);
+    let out = bench.base.join("outside");
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("link.png"), "agent").unwrap();
+    fs::rename(bench.root().join("d"), bench.base.join("d")).unwrap();
+    bench.junction("d", &out);
+    let ids: Vec<String> = all.iter().map(|c| c.id.clone()).collect();
+    let undone = undo_all(&mut core, &ids).unwrap();
+    let whys: BTreeMap<&str, &str> = undone.refused.iter().map(|r| (&*r.note, &*r.why)).collect();
+    let wanted = [
+        ("d/link.png", "outside"),
+        ("n", "readonly"),
+        ("only.png", "readonly"),
+    ];
+    assert_eq!(whys, wanted.into());
+    assert_eq!(undone.done.len(), 1);
+    assert_eq!(bench.read("free.png").unwrap(), "old");
+    assert_eq!(fs::read(out.join("link.png")).unwrap(), b"agent");
+    // One alone says the same.
+    for (path, why_not) in [("only.png", "readonly"), ("link.png", "outside")] {
+        let id = all.iter().find(|c| c.title == path).unwrap().id.clone();
+        assert_eq!(why(&undo(&mut core, &id)), why_not);
+    }
+    read_only(false);
+}
+
+#[test]
+fn the_page_is_told_when_a_copy_goes_or_comes() {
+    let bench = Bench::new("pictures-told");
+    bench.write("a.png", "aaaaaaaaaa");
+    let mut core = ready(&bench);
+    core.pictures.room = 25;
+    bench.write("a.png", "bbbbbbbbbb");
+    look(&mut core);
+    assert_eq!(told(&core)[0].3, Kept::Yes);
+    later(&mut core, 8 * DAY);
+    core.take_events(By::Index).unwrap();
+    bench.write("c.png", "cccccccccc");
+    core.own_picture("c.png", b"cccccccccc").unwrap();
+    assert_eq!(told(&core)[0].3, Kept::None);
+    let stale = |core: &mut Core| {
+        let events = core.take_events(By::App).unwrap();
+        events.iter().any(|e| e.stale.changes)
+    };
+    assert!(stale(&mut core));
+    // Found out by an undo.
+    core.pictures.room = ROOM;
+    bench.write("a.png", "dddddddddd");
+    look(&mut core);
+    let id = id_of(&core, "a.png");
+    stale(&mut core);
+    fs::remove_file(dir(&core.dir).join(name(b"bbbbbbbbbb"))).unwrap();
+    assert_eq!(why(&undo(&mut core, &id)), "lost");
+    assert!(stale(&mut core));
+}

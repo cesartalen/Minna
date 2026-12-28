@@ -550,18 +550,37 @@ pub fn undo(core: &mut Core, changes: &[String]) -> R<Undone> {
     ids.sort_unstable();
     ids.dedup();
     let mut out = Undone::default();
+    let one = ids.len() == 1;
     for (_, change) in ids.into_iter().rev() {
         match undo_one(core, change, &mut out) {
             Ok(()) => {}
             // What is done is done and must be told.
-            Err(e) if out.done.is_empty() && out.refused.is_empty() => return Err(e),
+            Err(e)
+                if out == Undone::default()
+                    && (e.is_away() || (one && why_not(e.code) == "failed")) =>
+            {
+                return Err(e);
+            }
             Err(e) => {
                 let note = e.id.clone().unwrap_or_default();
-                out.refused.push(refusal(change, &note, "busy", None, None));
+                out.refused
+                    .push(refusal(change, &note, why_not(e.code), None, None));
             }
         }
     }
     Ok(out)
+}
+
+/// What the page says of an error, when it is one of several changes.
+fn why_not(code: Code) -> &'static str {
+    match code {
+        Code::Busy => "busy",
+        Code::Readonly => "readonly",
+        Code::Full => "full",
+        Code::Name => "outside",
+        Code::Taken => "taken",
+        _ => "failed",
+    }
 }
 
 pub(crate) fn refusal(
@@ -582,8 +601,8 @@ pub(crate) fn refusal(
 }
 
 fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
-    if pictures::one(&core.db, change)?.is_some() {
-        return pictures::undo(core, change, out);
+    if let Some(picture) = pictures::one(&core.db, change)? {
+        return pictures::undo(core, change, out).map_err(|e| e.about(picture.path()));
     }
     let parts = parts(&core.db, &[change])?
         .remove(&change)
@@ -724,7 +743,14 @@ fn put_back(
             }
             Ok(Outcome::Taken) => Ok(Err("taken")),
             Ok(Outcome::Conflict) => Ok(Err("touched")),
-            Err(e) if matches!(e.code, Code::Busy | Code::Readonly) => Ok(Err("busy")),
+            Err(e)
+                if matches!(
+                    e.code,
+                    Code::Busy | Code::Readonly | Code::Full | Code::Name
+                ) =>
+            {
+                Ok(Err(why_not(e.code)))
+            }
             Err(e) => Err(e),
         };
     }
