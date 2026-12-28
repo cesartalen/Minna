@@ -742,6 +742,10 @@ fn an_id_from_before_two_changes_were_joined() {
     assert_eq!((r.done.len(), r.refused.len()), (1, 0));
     assert_eq!(b.read("a.md").as_deref(), Some(text));
     assert!(b.read("new/b.md").is_none());
+    // The answer has the id that was asked for, or the page would not know what it is about.
+    for id in &ids {
+        assert_eq!(undo_all(&mut core, &[id]).done[0].change, *id);
+    }
 }
 
 // ---- a program that ends in the middle of an undo

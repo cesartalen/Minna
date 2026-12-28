@@ -723,8 +723,8 @@ fn reasons(db: &Connection, since: i64) -> R<Vec<Reason>> {
 /// An undo of several changes, one at a time, so that others can be let in between. Each is all or nothing.
 /// What is written meanwhile is met as if it had been written before: every one looks at how its note is now.
 pub struct Undoing {
-    /// The change, and which part of it.
-    ids: Vec<(i64, Option<String>)>,
+    /// The change, which part of it, and the id that was asked for: the page knows it by that.
+    ids: Vec<(i64, Option<String>, String)>,
     one: bool,
     /// `seq` is filled in by `commands.rs`.
     pub out: Undone,
@@ -741,19 +741,20 @@ impl Undoing {
     pub fn new(core: &mut Core, changes: &[String]) -> R<Undoing> {
         // What others wrote a moment ago must be known before we say that a note was not touched.
         core.look_now()?;
-        let mut ids: Vec<(i64, i64, Option<String>)> = vec![];
+        let mut ids: Vec<(i64, i64, Option<String>, String)> = vec![];
         for change in changes {
             let end = change.find([':', '@']).unwrap_or(change.len());
             let (id, what) = change.split_at(end);
             let id = id.parse().map_err(|_| missing("change"))?;
             let (newest, id) = resolve(&core.db, id)?.ok_or_else(|| missing("change"))?;
-            ids.push((newest, id, Some(what.to_string()).filter(|w| !w.is_empty())));
+            let what = Some(what.to_string()).filter(|w| !w.is_empty());
+            ids.push((newest, id, what, change.clone()));
         }
         ids.sort_unstable();
-        ids.dedup();
+        ids.dedup_by(|a, b| (a.0, a.1, &a.2) == (b.0, b.1, &b.2));
         Ok(Undoing {
             one: ids.len() == 1,
-            ids: ids.into_iter().map(|i| (i.1, i.2)).collect(),
+            ids: ids.into_iter().map(|i| (i.1, i.2, i.3)).collect(),
             out: Undone::default(),
         })
     }
@@ -761,23 +762,14 @@ impl Undoing {
     /// The newest of those that are left. False: that was the last one.
     pub fn next(&mut self, core: &mut Core) -> R<bool> {
         let (out, one) = (&mut self.out, self.one);
-        if let Some((change, what)) = self.ids.pop() {
+        if let Some((change, what, name)) = self.ids.pop() {
             // It may have been joined with another since the last one.
             let change = resolve(&core.db, change)?.map_or(change, |c| c.1);
-            let whole = |what: &str| format!("{change}{what}");
-            let name = what.as_deref().map_or(change.to_string(), whole);
             let before = (out.done.len(), out.refused.len());
             let result = match &what {
                 Some(what) => undo_part(core, change, Which::Part(what), out),
                 None => undo_one(core, change, out),
             };
-            // Told with the part that was asked for.
-            out.done[before.0..]
-                .iter_mut()
-                .for_each(|d| d.change = name.clone());
-            out.refused[before.1..]
-                .iter_mut()
-                .for_each(|r| r.change = name.clone());
             match result {
                 Ok(()) => {}
                 // What is done is done and must be told.
@@ -800,6 +792,12 @@ impl Undoing {
 
 /// The newest version of a change, and its id. A look may join two changes, when a note turns out to have been moved and
 /// edited. Then the id the page has is still that of a version.
+            for done in &mut out.done[before.0..] {
+                done.change = name.clone();
+            }
+            for refused in &mut out.refused[before.1..] {
+                refused.change = name.clone();
+            }
 fn resolve(db: &Connection, id: i64) -> R<Option<(i64, i64)>> {
     if pictures::one(db, id)?.is_some() {
         return Ok(Some((id, id)));
