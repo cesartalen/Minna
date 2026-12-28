@@ -319,8 +319,7 @@
             const { protocol, username, password, href } = new URL(to.url);
             if (protocol === "mailto:") return say("This is an address for mail. Minna only opens links to the web.");
             if (username || password || href.length > 2000) return say("This link was not opened: it is too long, or hides where it leads.");
-            // The core stops the window, and opens the browser if a person has pressed. At once, or the press does not count.
-            return void window.open(href, "_blank", "noopener");
+            return; // the core sees the press itself, and opens the browser
           }
           const id = find(to.note);
           if (id) run("open", id);

@@ -7,6 +7,8 @@ use crate::{
     watch::lock,
 };
 use serde::Deserialize;
+#[cfg(windows)]
+use serde_json::json;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -314,35 +316,59 @@ fn web(link: &str) -> Option<String> {
     good.then(|| url.into())
 }
 
-/// A pressed link opens in the person's browser. The page asks for a new window, which it never gets, and the system tells whether a
-/// person caused it: a script alone cannot. No plugin can call this, and a small window has nothing of the kind.
+/// A pressed link opens in the person's browser. `pressed.js` sees the press in a world of its own, where no plugin reaches, and only
+/// that world can call `minnaPressed`. A page that asks for a new window gets none, whoever asks.
 #[cfg(windows)]
 pub fn links(window: &WebviewWindow) {
-    use webview2_com::{NewWindowRequestedEventHandler, take_pwstr};
+    use webview2_com::{
+        CallDevToolsProtocolMethodCompletedHandler as Done, CoTaskMemPWSTR,
+        DevToolsProtocolEventReceivedEventHandler as Heard, take_pwstr,
+    };
+    const WORLD: &str = "minna-pressed";
+    const TELL: &str = "minnaPressed";
     let _ = window.with_webview(|view| {
-        let heard = NewWindowRequestedEventHandler::create(Box::new(|_, asked| {
-            let Some(asked) = asked else { return Ok(()) };
-            let (mut pressed, mut link) = Default::default();
-            // SAFETY: both live through the calls, and the text is given back to the system by `take_pwstr`.
-            let link = unsafe {
-                asked.SetHandled(true)?;
-                asked.IsUserInitiated(&mut pressed)?;
-                asked.Uri(&mut link)?;
-                take_pwstr(link)
+        let heard = Heard::create(Box::new(|_, told| {
+            let Some(told) = told else { return Ok(()) };
+            let mut text = Default::default();
+            // SAFETY: it lives through the call, and is given back to the system by `take_pwstr`.
+            let text = unsafe {
+                told.ParameterObjectAsJson(&mut text)?;
+                take_pwstr(text)
             };
-            if let (true, Some(link)) = (pressed.as_bool(), web(&link)) {
+            let told: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            if let (true, Some(link)) = (told["name"] == TELL, told["payload"].as_str())
+                && let Some(link) = web(link)
+            {
                 std::thread::spawn(move || open(&link)); // the page waits for this
             }
             Ok(())
         }));
-        // SAFETY: called on the thread of the window, as here.
-        unsafe {
-            let page = view.controller().CoreWebView2();
-            let _ = page.map(|p| p.add_NewWindowRequested(&heard, &mut Default::default()));
-        }
+        let text = |t: &str| CoTaskMemPWSTR::from(t);
+        // SAFETY: called on the thread of the window, as here, and the texts live through the calls.
+        let _ = unsafe {
+            view.controller().CoreWebView2().and_then(|page| {
+                let event = text("Runtime.bindingCalled");
+                page.GetDevToolsProtocolEventReceiver(*event.as_ref().as_pcwstr())?
+                    .add_DevToolsProtocolEventReceived(&heard, &mut Default::default())?;
+                let binding = json!({ "name": TELL, "executionContextName": WORLD });
+                let script = json!({ "source": include_str!("pressed.js"), "worldName": WORLD, "runImmediately": true });
+                for (what, how) in [
+                    ("Runtime.enable", json!({})),
+                    ("Page.enable", json!({})),
+                    ("Runtime.addBinding", binding),
+                    ("Page.addScriptToEvaluateOnNewDocument", script),
+                ] {
+                    let (what, how) = (text(what), text(&how.to_string()));
+                    let done = Done::create(Box::new(|_, _| Ok(())));
+                    let (what, how) = (what.as_ref(), how.as_ref());
+                    page.CallDevToolsProtocolMethod(*what.as_pcwstr(), *how.as_pcwstr(), &done)?;
+                }
+                Ok(())
+            })
+        };
     });
 }
-/// Only Windows tells whether it was a person.
+/// Only Windows' browser is asked yet.
 #[cfg(not(windows))]
 pub fn links(_: &WebviewWindow) {}
 
