@@ -1405,9 +1405,9 @@ fn what_an_agent_does_to_words_is_never_half_undone() {
 #[test]
 fn ordinary_changes_have_buttons() {
     let sample = crate::folder::sample::now();
-    let texts = sample.iter().filter(|f| !names::own(&f.0));
+    let texts = sample.iter().filter(|f| !names::own(f.0));
     let mut real: Vec<&str> = texts
-        .flat_map(|f| format::paragraphs(&f.1))
+        .flat_map(|f| format::paragraphs(f.1))
         .map(|p| p.1)
         .filter(|p| !p.contains("```"))
         .collect();
