@@ -1303,7 +1303,7 @@ fn what_was_moved_or_is_half_a_block_is_not_undone_alone() {
         ],
     );
     b.write("m.md", "one\n\ntwo\n\nTHREE\n\nmine\n");
-    b.write("line.md", &format!("- a\n\none\n\n- b\n- {long}\n"));
+    b.write("line.md", format!("- a\n\none\n\n- b\n- {long}\n"));
     b.write("code.md", "ONE\n\ntwo\n");
     b.write("wave.md", "ONE\n\ntwo\n");
     core.look_now().unwrap();
@@ -1413,7 +1413,7 @@ fn a_draft_that_was_placed_is_one_new_note() {
     core.look_now().unwrap();
     later(&mut core, MINUTE);
     b.take_out("draft.md");
-    b.write("z/placed.md", &format!("{words}and more\n"));
+    b.write("z/placed.md", format!("{words}and more\n"));
     core.look_now().unwrap();
     let all = list(&core);
     assert_eq!(all.len(), 1, "{all:#?}");

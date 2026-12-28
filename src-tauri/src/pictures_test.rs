@@ -1013,7 +1013,7 @@ fn a_time_in_between_is_never_mistaken_for_another() {
     let mut core = ready(&bench);
     for what in ["two", "was", "", "four", "now", "x", "now"] {
         match what {
-            "" => _ = bench.take_out("a.png"),
+            "" => bench.take_out("a.png"),
             _ => bench.write("a.png", what),
         }
         look(&mut core);
