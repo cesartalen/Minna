@@ -1,9 +1,15 @@
+<script lang="ts" module>
+  /** Why something could not be undone, by change. `part`: only one paragraph or step was asked for. */
+  let refused = $state.raw<Record<string, Undone["refused"][number] & { part?: boolean }>>({});
+</script>
+
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { core, type Change, type Undone, type Why } from "../core.ts";
   import { changes, notes } from "../notes.svelte.ts";
   import Icon from "../Icon.svelte";
   import { run } from "../registry.svelte.ts";
-  import { say, trouble } from "../state.svelte.ts";
+  import { go, say, trouble } from "../state.svelte.ts";
   import { differing, latest, said, when } from "./said.ts";
   import Words from "./Words.svelte";
 
@@ -56,8 +62,9 @@
   /** What is folded out, or in where it would have been out. */
   let flipped = $state.raw<string[]>([]);
 
-  /** `part`: only one paragraph or step was asked for. */
-  let refused = $state.raw<Record<string, Refused & { part?: boolean }>>({});
+  /** Hundreds take a while, and one may be somewhere else when they are done. */
+  let away = false;
+  onDestroy(() => ((away = true), (refused = {})));
   let busy = $state(false);
   const undone = ({ change }: Item) => !!change.undone;
   const stuck = ({ change: c }: Item) => !c.undone && !!c.picture && c.picture !== "yes";
@@ -75,6 +82,7 @@
       const { refused: no } = await changes.undo(all.map(([id]) => id));
       const of = new Map(all.map(([id, c]) => [id, c.id]));
       refused = { ...Object.fromEntries(Object.entries(refused).filter(([id]) => !all.some(([, c]) => c.id === id))), ...Object.fromEntries(no.map((r) => [of.get(r.change)!, { ...r, part }])) };
+      if (no.length && away) say(no.length > 1 ? `${no.length} changes could not be undone.` : `“${all.find(([id]) => id === no[0]!.change)![1].title}” could not be undone.`, { title: "See why", run: () => go("form:night") });
       return !no.length;
     } catch (e) {
       trouble(e);
@@ -88,13 +96,11 @@
     const times = all.flatMap((c) => [...(c.steps ?? []).map((s) => s.at), c.back?.at ?? c.at]).sort((a, b) => b - a);
     const at = times.find((t, i) => i && times[i - 1]! - t >= 120_000);
     if (!at) return;
-    const ids = all.flatMap((c) => {
-      const step = c.steps?.findLast((s) => s.at <= at);
-      if ((c.back?.at ?? c.at) <= at) return [];
-      if (step) return [[step.id, c] as const];
-      return (c.began ?? c.at) > at ? [[c.id, c] as const] : []; // what was before that would go too
-    });
-    return { at, ids };
+    // What was before that must not go too.
+    const back = (c: Change) => c.steps?.findLast((s) => s.at <= at)?.id ?? ((c.began ?? c.at) > at ? c.id : null);
+    const some = all.filter((c) => (c.back?.at ?? c.at) > at);
+    const ids = some.map((c) => [back(c), c] as const).filter((x): x is readonly [string, Change] => !!x[0]);
+    return { at, ids, stay: some.filter((c) => !back(c)) };
   }
   const goTo = (id: string) => {
     const row = night.querySelector<HTMLElement>(`[data-change="${id}"] h2 button`);
@@ -149,10 +155,13 @@
     `in ${folder === "inbox" ? "your inbox" : (notes.parts.find((p) => p.folders.includes(folder))?.title ?? (folder || "your folder"))}`;
   const name = (id: string) => id.slice(id.lastIndexOf("/") + 1);
   /** Where it was before it was moved, or what it was called. */
-  const was = (c: Change) => {
-    const [from, there] = [name(c.from ?? ""), place(c.from ?? "")];
-    const called = from === name(c.note) ? "" : `called “${from}”`;
-    return `It was ${[called, called && there === place(c.note) ? "" : there].filter(Boolean).join(", ")}`;
+  const was = (c: Change, now = "") => {
+    const [from, to, there] = [name(c.from ?? ""), name(c.note), place(c.from ?? "")];
+    const near = there === place(c.note);
+    const is = now && `, and is ${now} now`;
+    // The heading may still say the old name.
+    if (from !== to && from === c.title) return `Its file was called “${from}”, and is “${to}” now.${near ? "" : ` It was ${there}${is}.`}`;
+    return `It was ${[from !== to && `called “${from}”`, from !== to && near ? "" : there].filter(Boolean).join(", ")}${is}.`;
   };
   const now = (id: string) => place(id, notes.get(id)?.folder);
   const plain = (text: string) => text.replace(/^---\n[^]*?\n---\n/, "").trim().split(/\n{2,}/).map(said).join("\n");
@@ -208,7 +217,10 @@
         <div>
           <h1>{(([first = "", ...rest]) => first.toUpperCase() + rest.join(""))([...when(r.at)])}</h1>
           <p class="intro">{r.agent ? "What the agent did" : "What was changed outside Minna"}: {sum(r.items)}. Undo never deletes your words.</p>
-          {#if after}<button class="link part" aria-disabled={busy} onclick={() => take(after.ids, true)}>Undo only what came after {time(after.at)}</button>{/if}
+          {#if after?.ids.length}
+            <button class="link part" aria-disabled={busy} onclick={() => take(after.ids, true)}>Undo only what came after {time(after.at)}</button>
+            {#if after.stay.length}<p class="quiet">{after.stay.length > 1 ? `${after.stay.length} of them stay as they are` : `“${after.stay[0]!.title}” stays as it is`}, since there is no copy from in between.</p>{/if}
+          {/if}
         </div>
         {#if open.length > 1}<button class="btn alt" aria-disabled={busy} onclick={() => flip(open, false)}>Undo all {open.length}</button>{/if}
       </header>
@@ -229,12 +241,13 @@
             </button></h2>
             {#if note && out}<button class="btn alt" data-note={note.id} onclick={() => run("open", note.id)}>Open note</button>{/if}
             {#if !cannot}<button class="btn alt" aria-disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>{/if}
-            <p class={["quiet", { line: !out && !off && !cannot }]} role="status">{off ? back(c) : [!out && c.back && `What came after ${time(c.back.at)} is undone.`, !out && c.kind === "moved" && `${was(c)}.`, c.why].filter(Boolean).join(" ")} {cannot}</p>
+            <p class={["quiet", { line: !out && !off && !cannot }]} role="status">{off ? back(c) : [!out && c.back && `What came after ${time(c.back.at)} is undone.`, !out && c.kind === "moved" && was(c), c.why].filter(Boolean).join(" ")} {cannot}</p>
           </div>
-          {#if out && !off && (c.back || c.steps?.length)}
+          {const steps = $derived(c.steps?.filter((s) => s.id) ?? [])}
+          {#if out && !off && (c.back || steps.length)}
             <p class="quiet more">
               {#if c.back}{const { at, by } = $derived(c.back)}What came after {time(at)} is undone. <button class="link" aria-disabled={busy} onclick={() => take([[by, c]], true)}>Redo it</button>{/if}
-              {#if c.steps?.length}Go back to how it was at {#each c.steps.slice(-5) as s, i (s.id)}{i ? ", " : ""}<button class="link" aria-disabled={busy} aria-label="Go back to how {c.title} was at {time(s.at)}" onclick={() => take([[s.id, c]], true)}>{time(s.at)}</button>{/each}.{/if}
+              {#if steps.length}Go back to how it was at {#each steps.slice(-5) as s, i (s.id)}{i ? ", " : ""}<button class="link" aria-disabled={busy} aria-label="Go back to how {c.title} was at {time(s.at)}" onclick={() => take([[s.id!, c]], true)}>{time(s.at)}</button>{/each}.{/if}
             </p>
           {/if}
           {#if problem}{@render not(problem, c, problem.part ? "done" : "undone")}{/if}
@@ -242,7 +255,7 @@
           {:else if !out}<!-- one line -->
           {:else if c.picture}
             {const there = $derived(c.kind === "removed" ? off : c.kind !== "new" || !off)}
-            <p class="quiet more">{c.kind === "moved" && !off ? `${was(c)}, and is ${place(c.note)} now.` : `The picture ${there ? "is" : "was"} ${place(c.from ?? c.note)}.`}</p>
+            <p class="quiet more">{c.kind === "moved" && !off ? was(c, place(c.note)) : `The picture ${there ? "is" : "was"} ${place(c.from ?? c.note)}.`}</p>
             {#await core.pictureSides(c.id) then [before, after]}
               <div class="sides">
                 <div><h3>Before</h3>{@render side(before, c.kind === "new" ? "Nothing. This is new." : "Not kept.", c.title)}</div>
@@ -250,7 +263,7 @@
               </div>
             {:catch}<p class="quiet more">The picture cannot be shown.</p>{/await}
           {:else if c.kind === "edited" || (c.kind === "moved" && c.pieces.length)}
-            {#if c.from && !off}<p class="quiet more">{was(c)}, and is {now(c.note)} now.</p>{/if}
+            {#if c.from && !off}<p class="quiet more">{was(c, now(c.note))}</p>{/if}
             {#each c.pieces as p, i (i)}
               {const gone = $derived(!off && p.undone)}
               <div class={{ off: gone }}>
@@ -266,7 +279,7 @@
               {#if begins(text) !== text}<p class="quiet more">There is more. Undo brings all of it back.</p>{/if}
             {/await}
           {:else}
-            {#if c.kind === "moved" && !off && name(c.from!) !== name(c.note)}<p class="quiet more">{was(c)}.</p>{/if}
+            {#if c.kind === "moved" && !off && name(c.from!) !== name(c.note)}<p class="quiet more">{was(c)}</p>{/if}
             {@render sides(c.kind === "moved" ? `Your words, ${place(c.from!)}.` : "", c.kind === "new" ? said(c.wrote) : note ? note.gist || said(note.start) || note.title : off ? c.title : "", ["Before", `After, ${now(c.note)}`], false)}
           {/if}
         </section>

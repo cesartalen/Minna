@@ -1189,18 +1189,67 @@ test("back to the version in between, of one note or of a whole run", async () =
   await asked("902,903");
 });
 
+test("what cannot go back to in between is left out, and that is said", async () => {
+  const at = new Date();
+  at.setHours(14, 0, 0, 0);
+  const min = (n) => at.getTime() + n * 60_000;
+  const lost = { id: "903", title: "Tides", at: min(9), began: min(0), steps: [{ id: "903@1", at: min(0) }, { id: null, at: min(1) }] };
+  const kept = { id: "904", title: "Both", at: min(8), began: min(1), steps: [{ id: "904@1", at: min(1) }] };
+  await told([lost, kept]);
+  await say("“Tides” stays as it is, since there is no copy from in between.");
+  const run = page.getByRole("button", { name: "Undo only what came after 14:01" });
+  await run.click();
+  await asked("904@1"); // not what it was even earlier
+  await page.getByRole("button", { name: "Tides changed" }).click();
+  await page.getByRole("button", { name: "Go back to how Tides was at 14:00" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Go back to how Tides was" }).count(), 1);
+  await page.evaluate((l) => window.tell(l), [lost, { ...lost, id: "905", title: "Third" }, kept]);
+  await say("2 of them stay as they are, since");
+  // With nothing that can go back there is no button that does nothing.
+  await page.evaluate((l) => window.tell(l), [lost]);
+  await page.waitForFunction(() => document.querySelectorAll(".night section").length === 1);
+  assert.equal(await run.count(), 0);
+});
+
+test("what could not be undone is said also to somebody who went somewhere else meanwhile", async () => {
+  await told([{ id: "901", title: "Costs" }, { id: "902", title: "Milk" }], { 902: "busy" });
+  await page.evaluate(() => {
+    const undo = minna.core.undo;
+    minna.core.undo = (ids) => new Promise((done) => (window.go = () => done(undo(ids))));
+  });
+  await page.getByRole("button", { name: "Undo all 2" }).click();
+  await page.waitForFunction(() => window.go);
+  await page.evaluate(() => minna.go("today"));
+  await page.locator(".night").waitFor({ state: "detached" });
+  await page.evaluate(() => window.go());
+  await say("“Milk” could not be undone.");
+  await page.getByRole("button", { name: "See why" }).click();
+  await say("Not everything could be done. Look at");
+  await say("Another program is using the file.");
+  // It is not there for ever.
+  await page.evaluate(() => minna.go("today"));
+  await page.locator(".night").waitFor({ state: "detached" });
+  await page.evaluate(() => minna.go("form:night"));
+  await page.locator(".night section").first().waitFor();
+  assert.equal(await page.locator(".night .refused").count(), 0);
+});
+
 test("reasons, old names and what could not be done are seen without opening anything", async () => {
   const why = "Moved next to the others, since it is about the same thing. ".repeat(5);
   await told([
     { id: "901", title: "Boiler", kind: "moved", note: "The house/Boiler", from: "The house/Heating", why },
     { id: "902", title: "Milk", kind: "moved", note: "The house/Milk", from: "inbox/Milk" },
     { id: "903", title: "Costs", kind: "moved", note: "The house/Costs", from: "inbox/Money" },
+    { id: "904", title: "Old name", kind: "moved", note: "The house/New name", from: "The house/Old name" },
+    { id: "905", title: "Old one", kind: "moved", note: "The house/New one", from: "inbox/Old one" },
     ...Array.from({ length: 30 }, (_, i) => ({ id: `${910 + i}`, title: `N ${i}`, why: "Tidied." })),
   ], { 903: "taken", 939: "touched" });
   await say("It was called “Heating”. Moved next to");
   await page.getByRole("button", { name: /^Boiler renamed/ }).waitFor();
   await say("It was in your inbox.");
   await say("It was called “Money”, in your inbox.");
+  await say("Its file was called “Old name”, and is “New name” now.");
+  await say("Its file was called “Old one”, and is “New one” now. It was in your inbox.");
   await say("Tidied.");
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 800 });
@@ -1208,7 +1257,7 @@ test("reasons, old names and what could not be done are seen without opening any
     assert.ok(row[0] < 60 && !row[2] && (width > 390 || row[1]), `two lines at ${width}: ${row}`);
   }
   assert.equal(await page.locator(".night [role=alert]").count(), 0);
-  await page.getByRole("button", { name: "Undo all 33" }).click();
+  await page.getByRole("button", { name: "Undo all 35" }).click();
   const top = page.locator(".night [role=alert]");
   await top.waitFor();
   assert.equal(await top.innerText(), "Not everything could be done. Look at Costs, N 29.");
