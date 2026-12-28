@@ -1481,19 +1481,195 @@ fn buttons_are_worked_out_again_after_each() {
         piece(&core, "a", 1),
         theirs(&core, "a").id,
     ];
-    undo_id(&mut core, &ids[0]);
+    let first = undo_id(&mut core, &ids[0]);
     // The words are there twice now: not a third time, but the last can go.
     assert_eq!(can(&core), [true, false, true]);
     // Nor by its id, as from a page that has not been told yet.
     let stale = undo_all(&mut core, &[&ids[1]]);
     assert_eq!((stale.done.len(), &*stale.refused[0].why), (0, "words"));
     let third = piece(&core, "a", 2);
-    undo_id(&mut core, &third);
+    let by = undo_id(&mut core, &third);
     assert_eq!(can(&core), [false, true, true]);
     assert_eq!(off(&core, "a").0, [true, false, true]);
+    // Nor is one done again by an id from before.
+    let stale = undo_all(&mut core, &[&first]);
+    assert_eq!((stale.done.len(), &*stale.refused[0].why), (0, "words"));
+    let by = undo_id(&mut core, &by);
+    undo_id(&mut core, &by);
     let whole = undo_id(&mut core, &ids[2]);
     assert_eq!(b.read("a.md").unwrap(), was);
     undo_id(&mut core, &whole);
+}
+
+/// Undone, done again, undone, and then back the way one came: the older redo is undone after the newer undo was.
+#[test]
+fn the_list_says_what_the_note_says_all_the_way_back() {
+    for part in [true, false] {
+        let (b, mut core) = bench("way-back", &[("a.md", "one\n\ntwo\n")]);
+        b.write("a.md", "ONE\n\nTWO\n");
+        core.look_now().unwrap();
+        let id = match part {
+            true => piece(&core, "a", 0),
+            false => theirs(&core, "a").id,
+        };
+        let is_off = |core: &Core| match part {
+            true => off(core, "a").0[0],
+            false => off(core, "a").1,
+        };
+        let first = undo_id(&mut core, &id);
+        let second = undo_id(&mut core, &first);
+        let third = undo_id(&mut core, &id);
+        for (by, gone) in [(&third, false), (&second, true), (&first, false)] {
+            undo_id(&mut core, by);
+            assert_eq!(is_off(&core), gone);
+            assert_eq!(b.read("a.md").unwrap().starts_with("one"), gone);
+        }
+        let whole = theirs(&core, "a").id;
+        undo_id(&mut core, &whole);
+        assert_eq!(b.read("a.md").unwrap(), "one\n\ntwo\n");
+    }
+}
+
+/// How a note is as its row in the list says it: before, or after, or some of each.
+fn as_listed(c: &Change, was: &str, steps: &[String]) -> String {
+    if c.undone.is_some() {
+        return was.into();
+    }
+    // The steps that are left tell which was the last.
+    let now = &steps[c.steps.len()];
+    let undone: Vec<usize> = (0..c.pieces.len())
+        .filter(|i| c.pieces[*i].undone.is_some())
+        .collect();
+    format::without(was, now, &HashSet::new(), &undone).unwrap()
+}
+
+/// A paragraph that was moved, and then also put back: with the last one undone, the first time had it nowhere.
+#[test]
+fn a_step_keeps_the_promise_too() {
+    let was = "# T\n\nmy long words here\n\nother\n\nend\n";
+    let first = "# T\n\nother\n\nend\n\nmy long words here\n";
+    let last = "# T\n\nmy long words here\n\nother\n\nend\n\nmy long words here\n\nnew\n";
+    let (b, mut core) = bench("step-words", &[("a.md", was)]);
+    for text in [first, last] {
+        b.write("a.md", text);
+        core.look_now().unwrap();
+        later(&mut core, MINUTE);
+    }
+    let step = |core: &Core| theirs(core, "a").steps[0].id.clone().unwrap();
+    let copy = piece(&core, "a", 0);
+    let by = undo_id(&mut core, &copy);
+    let now = last.replace("end\n\nmy long words here", "end");
+    assert_eq!(b.read("a.md").unwrap(), now);
+    let id = step(&core);
+    let no = undo_all(&mut core, &[&id]);
+    assert_eq!((no.done.len(), &*no.refused[0].why), (0, "words"));
+    assert_eq!(b.read("a.md").unwrap(), now);
+    undo_id(&mut core, &by);
+    undo_id(&mut core, &id);
+    assert_eq!(b.read("a.md").unwrap(), first);
+}
+
+/// When the paragraphs that came after a step are undone, there is nothing left to go back from.
+#[test]
+fn a_step_where_one_is_already_is_said_to_be() {
+    let (b, mut core) = bench("step-there", &[("a.md", "one\n\ntwo\n")]);
+    for text in ["ONE\n\ntwo\n", "ONE\n\ntwo\n\nthree\n"] {
+        b.write("a.md", text);
+        core.look_now().unwrap();
+        later(&mut core, MINUTE);
+    }
+    let last = piece(&core, "a", 1);
+    undo_id(&mut core, &last);
+    let id = theirs(&core, "a").steps[0].id.clone().unwrap();
+    let no = undo_all(&mut core, &[&id]);
+    assert_eq!((no.done.len(), &*no.refused[0].why), (0, "gone"));
+}
+
+/// Any buttons in any order, with Ctrl+Z and Ctrl+Y between them. After each the note is as its row says, Ctrl+Z and
+/// Ctrl+Y give just what was there, and nothing that is offered is refused, but for a step that would break the promise.
+#[test]
+fn whatever_is_pressed_the_list_and_the_note_agree() {
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for seed in 1..120 {
+        let mut r = Rng((seed * 7919) | 1);
+        let mut all: Vec<String> = (0..r.below(6) + 3).map(|_| a_paragraph(&mut r)).collect();
+        let was = all.join("\n\n") + "\n";
+        let (b, mut core) = bench("presses", &[("a.md", &was)]);
+        let mut steps = vec![];
+        for _ in 0..r.below(2) + 1 {
+            for _ in 0..r.below(3) + 1 {
+                agent(r.below(5), &mut all, &mut r);
+            }
+            let now = all.join("\n\n") + "\n";
+            if now != was && steps.last() != Some(&now) {
+                b.write("a.md", &now);
+                core.look_now().unwrap();
+                later(&mut core, MINUTE);
+                steps.push(now);
+            }
+        }
+        if steps.is_empty() {
+            continue;
+        }
+        // As the page has them: what to undo, and the text before it.
+        let (mut back, mut forth): (Vec<(String, String)>, Vec<(String, String)>) =
+            Default::default();
+        for n in 0..24 {
+            let text = b.read("a.md").unwrap();
+            let c = theirs(&core, "a");
+            let (what, id, to) = match r.below(6) {
+                0 | 1 if n > 4 && !back.is_empty() => {
+                    let (id, to) = back.pop().unwrap();
+                    ("back", id, Some(to))
+                }
+                2 if !forth.is_empty() => {
+                    let (id, to) = forth.pop().unwrap();
+                    ("forth", id, Some(to))
+                }
+                3 => ("whole", c.undone.unwrap_or(c.id), None),
+                4 if c.undone.is_none() && c.back.is_some() => ("step", c.back.unwrap().by, None),
+                4 if c.undone.is_none() && !c.steps.is_empty() => {
+                    ("step", c.steps[0].id.clone().unwrap(), None)
+                }
+                _ if c.undone.is_none() => {
+                    let can = c.pieces.into_iter().filter(|p| p.id.is_some());
+                    let can: Vec<String> = can.map(|p| p.undone.or(p.id).unwrap()).collect();
+                    let Some(id) = r.of(&can) else { continue };
+                    ("part", id.clone(), None)
+                }
+                _ => continue,
+            };
+            let done = undo_all(&mut core, &[&id]);
+            let now = b.read("a.md").unwrap();
+            let c = theirs(&core, "a");
+            assert_eq!(now, as_listed(&c, &was, &steps), "{seed}: {what} {id}");
+            *count.entry(what).or_default() += 1;
+            if what == "step" && done.done.is_empty() {
+                let why = &*done.refused[0].why;
+                assert!(["words", "gone"].contains(&why) && now == text, "{why}");
+                continue;
+            }
+            assert!(done.refused.is_empty(), "{seed}: {what} {done:?}");
+            let by = (done.done[0].by.clone(), text);
+            match what {
+                "back" => forth.push(by),
+                "forth" => back.push(by),
+                _ => {
+                    back.push(by);
+                    forth.clear();
+                }
+            }
+            if let Some(to) = to {
+                assert_eq!(now, to, "{seed}: {what}");
+            }
+        }
+        core.check_all();
+    }
+    println!("{count:?}");
+    assert!(
+        count.len() == 5 && count.values().all(|n| *n > 50),
+        "{count:?}"
+    );
 }
 
 #[test]
