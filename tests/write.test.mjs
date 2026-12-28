@@ -970,7 +970,7 @@ test("What changed says where a note was, also when the agent wrote in it", asyn
     minna.go("form:night");
   });
   await page.locator(".night h2 button", { hasText: "Boiler service" }).filter({ hasText: "moved" }).click();
-  await say("It was in your inbox, and is in The house now.");
+  await say("It was called “Untitled”, in your inbox, and is in The house now.");
 });
 
 test("What changed shows what the agent wrote in a new note, also when the person has written in it", async () => {
@@ -1204,8 +1204,8 @@ test("reasons, old names and what could not be done are seen without opening any
   await say("Tidied.");
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 800 });
-    const row = await page.locator('[data-change="901"] .head p').evaluate((e) => [e.offsetHeight, e.scrollWidth > e.clientWidth, document.documentElement.scrollWidth > innerWidth]);
-    assert.ok(row[0] < 30 && row[1] && !row[2], `one line at ${width}: ${row}`);
+    const row = await page.locator('[data-change="901"] .head p').evaluate((e) => [e.offsetHeight, e.scrollHeight > e.clientHeight, document.documentElement.scrollWidth > innerWidth]);
+    assert.ok(row[0] < 60 && !row[2] && (width > 390 || row[1]), `two lines at ${width}: ${row}`);
   }
   assert.equal(await page.locator(".night [role=alert]").count(), 0);
   await page.getByRole("button", { name: "Undo all 33" }).click();

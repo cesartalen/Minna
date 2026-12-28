@@ -321,7 +321,7 @@
   small { flex: none; padding-left: 8px; margin-left: auto; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--sub); }
   .head p { flex-basis: 100%; font-size: 15px; }
   .head p:empty { display: none; }
-  .head .line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .head .line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   .part { margin-top: 8px; font-size: 14px; }
   .btn { height: 34px; padding: 0 14px; font-size: 14px; }
   .btn[aria-disabled="true"] { opacity: .5; }

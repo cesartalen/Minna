@@ -771,7 +771,7 @@ impl Undoing {
                 Some(what) => undo_part(core, change, Which::Part(what), out),
                 None => undo_one(core, change, out),
             };
-            // Told as it was asked for.
+            // Told with the part that was asked for.
             out.done[before.0..]
                 .iter_mut()
                 .for_each(|d| d.change = name.clone());
