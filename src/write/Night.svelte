@@ -115,7 +115,7 @@
   };
   const WHY_PICTURE: Partial<typeof WHY> = {
     touched: "The picture has been changed since, so nothing was done.",
-    taken: "Another picture has its name now, so nothing was done.",
+    taken: "Something else has its name now, so nothing was done.",
   };
   const NOT = {
     big: "This cannot be undone: Minna keeps no copies of pictures over 10 MB.",
