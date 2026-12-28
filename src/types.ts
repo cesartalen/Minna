@@ -153,7 +153,7 @@ export interface Hand {
   readonly chosen: string;
   /** Writes Markdown at the place this was read at, instead of just what was chosen there, wherever the caret is now and
    *  whatever has changed around it. The next one goes on after it. One undo step each. Throws, and writes nothing, if those
-   *  words are gone or changed, if the note is not open for writing any more, or if it is called from `find`, `fits`, `offer`,
+   *  words are gone or changed, if the person has undone what it wrote, if only a part of a table or of code was chosen with more, if the note is not open for writing any more, or if it is called from `find`, `fits`, `offer`,
    *  `mount` or `update`. */
   put(markdown: string): void;
 }

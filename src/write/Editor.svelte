@@ -139,7 +139,14 @@
     folded = next;
     place();
   }
-  const moved = () => (folded.length || hung.length) && fold();
+  /** Drawings of what is chosen, which show no letters that the browser could colour. */
+  let taken = $state.raw<HTMLElement[]>([]);
+  function moved() {
+    if (!folded.length && !hung.length) return;
+    fold();
+    const next = folded.length && page?.contains(getSelection()!.anchorNode) ? ed!.chosen() : [];
+    if (next.length !== taken.length || next.some((e, i) => e !== taken[i])) taken = next;
+  }
   /** A drawing is pressed: its source is written in, unless it did something of its own. */
   function unfold(e: MouseEvent & { currentTarget: Element }, at: HTMLElement) {
     const own = (e.target as Element).closest("a, button, input, select, textarea, summary, [tabindex]");
@@ -189,16 +196,12 @@
 
   const plain = (s: string) => s.toLowerCase().replace(/[\u00c0-\u024f]/g, (c) => c.normalize("NFD")[0]!);
   const own: [name: string, range: Range][] = [];
+  const theirs: typeof own = []; // what plugins have marked
   /** Coloured by the browser, so that not even this puts anything into the text. */
   function colour() {
     if (!page || typeof Highlight === "undefined") return;
-    const mark = (name: string, range: Range) => {
-      if (!CSS.highlights.has(name)) CSS.highlights.set(name, new Highlight());
-      CSS.highlights.get(name)!.add(range);
-      own.push([name, range]);
-    };
     clear();
-    marks(mark);
+    marks();
     const words = plain(app.pick?.word ?? "").match(/[\p{L}\p{N}]+/gu) ?? [];
     const wanted = words.length ? new RegExp(`(?<![\\p{L}\\p{N}])(${words.join("|")})[\\p{L}\\p{N}]*`, "gu") : null;
     const walker = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
@@ -208,39 +211,57 @@
         const range = new Range();
         range.setStart(n!, from);
         range.setEnd(n!, from + length);
-        mark(name, range);
+        mark(own, name, range);
       };
       if (wanted) for (const m of plain(text).matchAll(wanted)) some("picked", m.index, m[0].length);
       if (/::|[QA]: /.test(text)) for (const m of text.matchAll(/^[QA]:(?= )| :: /gm)) some("asked", m.index, m[0].length);
     }
   }
-  function clear() {
-    for (const [name, range] of own.splice(0)) CSS.highlights.get(name)?.delete(range);
+  function mark(all: typeof own, name: string, range: Range) {
+    if (!CSS.highlights.has(name)) CSS.highlights.set(name, new Highlight());
+    CSS.highlights.get(name)!.add(range);
+    all.push([name, range]);
+  }
+  function clear(...some: (typeof own)[]) {
+    for (const all of some.length ? some : [own, theirs]) for (const [name, range] of all.splice(0)) CSS.highlights.get(name)?.delete(range);
   }
   /** What plugins have found, by the text they were asked about, until something they have read changes. */
   let found = new Map<object, Map<string, [number, number][]>>();
-  function marks(mark: (name: string, range: Range) => void) {
+  /** Only what is in sight, or a screen away: every range on the page makes each key slower. */
+  function marks() {
+    if (typeof Highlight === "undefined") return;
+    clear(theirs);
     const some = list("mark");
     if (!some.length || !ed || ed.composing()) return;
-    const lines = ed.lines();
+    const near = new Map<HTMLElement, boolean>();
+    const lines = ed.lines().filter(({ at }) => {
+      if (!near.has(at)) {
+        const { top, bottom } = at.getBoundingClientRect();
+        near.set(at, bottom > -innerHeight && top < 2 * innerHeight);
+      }
+      return near.get(at);
+    });
     const note = w?.id ?? undefined;
-    const next: typeof found = new Map();
     for (const m of some)
       tried("mark", m, () => {
-        const mine = new Map<string, [number, number][]>();
+        const mine = found.get(m) ?? new Map<string, [number, number][]>();
+        found.set(m, mine);
+        if (mine.size > 5000) mine.clear();
         for (const { type, text, range } of lines) {
           const key = `${type} ${text}`;
-          const all = mine.get(key) ?? found.get(m)?.get(key) ?? [...(m.find(text, type as TextType, note) ?? [])].map(([from, to]) => {
+          const all = mine.get(key) ?? [...(m.find(text, type as TextType, note) ?? [])].map(([from, to]) => {
             if (!Number.isInteger(from) || !Number.isInteger(to)) throw new TypeError(`mark "${m.id}": find gives pairs of numbers, [from, to]`);
             return [Math.max(0, from), Math.min(to, text.length)] as [number, number];
           });
           mine.set(key, all);
-          for (const [from, to] of all) if (from < to) mark(m.id, range(from, to));
+          for (const [from, to] of all) if (from < to) mark(theirs, m.id, range(from, to));
         }
-        next.set(m, mine);
       });
-    found = next;
   }
+  let scrolled: ReturnType<typeof setTimeout> | undefined;
+  const passed = () => {
+    if (found.size) scrolled ??= setTimeout(() => ((scrolled = undefined), marks()), 100);
+  };
   let later: ReturnType<typeof setTimeout> | undefined;
   const colourSoon = () => {
     clearTimeout(later);
@@ -341,6 +362,7 @@
       return () => {
         clear();
         clearTimeout(later);
+        clearTimeout(scrolled);
         void w.leave(field);
       };
     });
@@ -396,8 +418,8 @@
   };
 </script>
 
-<svelte:document onkeydown={stray} onkeydowncapture={stray} onselectionchange={moved} onfocusin={moved} onfocusout={() => setTimeout(moved)} />
-<svelte:window onpointerdowncapture={(e) => ((down = true), (picking = editing && !!page?.contains(e.target as Node)))} onpointerup={lift} onpointercancel={lift} />
+<svelte:document onkeydown={stray} onkeydowncapture={stray} onselectionchange={moved} onscrollcapture={passed} onfocusin={moved} onfocusout={() => setTimeout(moved)} />
+<svelte:window onresize={passed} onpointerdowncapture={(e) => ((down = true), (picking = editing && !!page?.contains(e.target as Node)))} onpointerup={lift} onpointercancel={lift} />
 
 {#snippet body(w: Writing)}
   <div class={["text", { titled: draft, picking }]}>
@@ -406,7 +428,7 @@
     {#if draft && blank}<p class="hint" aria-hidden="true">Write anything</p>{/if}
     {#each hung as h, i (h.clash ?? h.piece ?? `${h.drawn!.id} ${i}`)}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions: the arrow keys go into its source -->
-      <aside class={["hung", h.drawn ? "drawn" : "cap"]} role={h.drawn && "figure"} aria-label={h.drawn && `Drawing: ${get("drawing", h.drawn.id)?.title || h.drawn.block.name || h.drawn.block.type}`} style:user-select={h.drawn && editing ? "none" : undefined} bind:this={caps[i]} {@attach sized} onclick={(e) => h.drawn && unfold(e, h.at)}>
+      <aside class={["hung", h.drawn ? "drawn" : "cap", { taken: h.drawn && taken.includes(h.at) }]} role={h.drawn && "figure"} aria-label={h.drawn && `Drawing: ${get("drawing", h.drawn.id)?.title || h.drawn.block.name || h.drawn.block.type}`} style:user-select={h.drawn && editing ? "none" : undefined} bind:this={caps[i]} {@attach sized} onclick={(e) => h.drawn && unfold(e, h.at)}>
         {#if h.drawn}<Slot kind="drawing" id={h.drawn.id} props={h.drawn.block} />
         {:else if h.clash}
           {const [, theirs] = $derived(differing(said(h.clash.mine), said(h.clash.theirs)))}
@@ -455,6 +477,7 @@
   /* In a flow it is as high as what is in it, and not as what is around it. */
   .extra > :global(.slot), :global(.slot:has(> .text)) { height: auto; }
   .picking .drawn { pointer-events: none; }
+  .taken::after { content: ""; position: absolute; inset: 0; background: color-mix(in oklab, var(--blue) 24%, transparent); pointer-events: none; }
   .drawn { min-height: 36px; padding-bottom: 16px; overflow: auto hidden; font-family: var(--face); }
   small { display: block; padding-top: 4px; font-size: 14px; line-height: 20px; color: var(--sub); }
   .clash { margin-top: 10px; padding: 14px 16px 16px; background: var(--col); border-radius: 6px; }

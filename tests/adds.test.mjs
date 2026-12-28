@@ -377,6 +377,37 @@ test("words chosen with the pointer to a drawing or from it: nothing below it go
   assert.ok(now.includes("above words\n\n```box\none\ntwo\n```\n\nbelo"), now);
 });
 
+test("a drawing that is chosen is tinted for as long as it is, and Delete takes it", async () => {
+  await own(`minna.add("drawing", { id: "hello-d", fits: (b) => b.name === "box", mount(el) { el.append(Object.assign(document.createElement("div"), { style: "height: 80px; background: white", textContent: "drawn words" })); } });`);
+  await show("Above it\n\n```box\na\nb\n```\n\nBelow it");
+  await write();
+  const tinted = () => page.locator(beside + ".drawn").evaluate((e) => getComputedStyle(e, "::after").content !== "none");
+  assert.equal(await tinted(), false);
+  await page.keyboard.press("Shift+Home");
+  assert.equal(await tinted(), false, "only the words below");
+  for (let i = 0; i < 6 && !(await page.evaluate(() => String(getSelection()).includes("Above"))); i++) await page.keyboard.press("Shift+ArrowUp");
+  await until(() => document.querySelector("section.beside .drawn.taken"));
+  assert.equal(await tinted(), true);
+  await page.keyboard.press("ArrowRight");
+  await until(() => !document.querySelector("section.beside .drawn.taken"));
+  await page.keyboard.press("Control+a");
+  await until(() => document.querySelector("section.beside .drawn.taken"));
+  await page.keyboard.press("Delete");
+  await until(() => !document.querySelector("section.beside .drawn"));
+});
+
+test("in a long note only what is in sight is marked, also after it was scrolled", async () => {
+  await allow("adds-a");
+  await show(Array.from({ length: 600 }, (_, i) => `The bar ${i}`).join("\n\n"));
+  await until(() => CSS.highlights.get("adds-a")?.size);
+  const lines = () => page.evaluate(() => [...CSS.highlights.get("adds-a")].map((r) => r.startContainer.textContent));
+  const first = await lines();
+  assert.ok(first.length < 150 && first.includes("The bar 0"), `${first.length}`);
+  await page.evaluate(() => [...document.querySelectorAll("section.beside .ed p")].at(-1).scrollIntoView());
+  await until(() => [...CSS.highlights.get("adds-a")].some((r) => r.startContainer.textContent === "The bar 599"));
+  assert.ok((await lines()).length < 150);
+});
+
 test("a sign that AltGr writes is no key of a plugin", async () => {
   await own(`for (const key of ["Ctrl Alt @", "Ctrl Alt q"]) minna.add("command", { id: "hello-" + key.at(-1).charCodeAt(), title: key, key, run() { (window.hit ??= []).push(key); } });`);
   await show("Mail");

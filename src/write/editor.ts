@@ -71,11 +71,13 @@ export interface Editor {
   /** The element that shows this paragraph now. `at` tells which, if there are more like it. */
   shown(paragraph: string, at?: number): HTMLElement | undefined;
   /** What one reads, paragraph by paragraph and cell by cell, and where its letters are on the page. */
-  lines(): { type: Kind; text: string; range(from: number, to: number): Range }[];
+  lines(): { at: HTMLElement; type: Kind; text: string; range(from: number, to: number): Range }[];
   /** The blocks that somebody else may draw. The name of an embed is as it is written, brackets and all. */
   blocks(): (Drawn & { at: HTMLElement })[];
   /** The block the caret is in, while somebody writes. */
   here(): HTMLElement | undefined;
+  /** The blocks that are chosen from beginning to end. */
+  chosen(): HTMLElement[];
   /** The caret goes to the beginning of this block. */
   into(at: HTMLElement): void;
   /**
@@ -1671,8 +1673,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     lines: () =>
       blocks.flatMap((block, b) =>
         cells(block).map((_, c) => ({
+          at: els[b]!,
           type: kind(block),
-          text: letters(read(block, c)),
+          get text() {
+            return letters(read(block, c));
+          },
           range(from: number, to: number) {
             const range = new Range();
             range.setStart(...point({ b, c, o: from }));
@@ -1691,6 +1696,12 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     here() {
       const now = document.activeElement === root && root.isContentEditable && points();
       return now ? els[place(now[2], now[3])?.b ?? -1] : undefined;
+    },
+    chosen() {
+      const s = selection();
+      if (!s || s.empty) return [];
+      const { from, to } = s;
+      return els.slice(from.b, to.b + 1).filter((_, i, { length }) => (i || (!from.c && !from.o)) && (i < length - 1 || !order(to, endOf(to.b))));
     },
     into(at) {
       const b = els.indexOf(at);
