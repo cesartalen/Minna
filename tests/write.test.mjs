@@ -1077,3 +1077,42 @@ test("the signs of a list, typed in one, are not words, and a note is not propos
   await page.waitForTimeout(200);
   assert.equal(await page.getByRole("option", { name: /^Boiler service/ }).count(), 0);
 });
+
+test("the keyboard stays in the list after an undo, also when the button that was pressed is gone", async () => {
+  await page.evaluate(async () => {
+    const change = (id, name, picture) => ({ id, run: 900, at: Date.now(), by: "outside", note: name, title: name, kind: "edited", from: null, pieces: [], cut: false, wrote: "", why: "", undone: null, picture });
+    let list = [change("901", "stairs.png", "yes"), change("902", "roof.png", "yes"), change("903", "A note")];
+    const mine = { ...change("800", "Mine"), run: 800, by: "app", undone: "801" };
+    let own = [mine, { ...mine, id: "810", title: "Mine too", undone: "811" }];
+    minna.core.changes = async (_, by) => ({ more: false, list: by === "outside" ? list : own });
+    minna.core.pictureSides = async () => [null, null];
+    minna.core.undo = async (ids) => {
+      await new Promise((ok) => setTimeout(ok, 100));
+      list = list.map((c) => (ids.includes(c.id) ? { ...c, undone: `1${c.id}` } : ids.includes(c.undone) ? { ...c, undone: null } : c));
+      own = own.filter((c) => !ids.includes(c.undone));
+      await minna.core.create("inbox", "Something, so that the list is read again");
+      return { done: ids.map((id) => ({ change: id, by: `1${id}`, note: "x" })), refused: [], seq: 0 };
+    };
+    await minna.core.create("inbox", "Something, so that the list is read again");
+    minna.go("form:night");
+  });
+  const press = async (name) => {
+    await page.getByRole("button", { name, exact: true }).focus();
+    await page.keyboard.press("Enter");
+  };
+  const has = (label) => page.waitForFunction((l) => document.activeElement?.ariaLabel === l, label);
+  for (const what of ["stairs.png", "A note"]) {
+    await press(`Undo the change to ${what}`);
+    await has(`Redo the change to ${what}`);
+    await page.waitForTimeout(150);
+    await has(`Redo the change to ${what}`);
+    await page.keyboard.press("Enter");
+    await has(`Undo the change to ${what}`);
+    await page.waitForTimeout(150);
+  }
+  // These two go when they are pressed.
+  await press("Undo all 3");
+  await has("Redo the change to stairs.png");
+  await press("Bring back what you wrote in Mine");
+  await has("Bring back what you wrote in Mine too");
+});

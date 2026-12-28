@@ -230,10 +230,13 @@ export interface Changes {
   /** Pictures that are there and have no copy, so that a change to them could not be undone: how many, and the first by name. */
   unkept?: { count: number; some: string[] };
 }
+/** Why a change was not undone. outside: its place leads out of the folder. lost: there is no copy of the picture. copy: none
+ *  could be made of the one that is there now, which would then be gone. Nothing was done, whichever it is. */
+export type Why = "touched" | "taken" | "busy" | "readonly" | "full" | "outside" | "failed" | "lost" | "copy";
 export interface Undone extends Done {
   done: { change: string; /** The new change, for redo. */ by: string; note: NoteId }[];
   /** What was done since in other paragraphs stays as it is. In the same one it is `touched`, and all is left alone. Show both. `before`: what undo would have given, null if that is no note at all. */
-  refused: { change: string; note: NoteId; why: "touched" | "taken" | "busy" | /** A picture without a copy. */ "lost"; before: string | null; now: string | null }[];
+  refused: { change: string; note: NoteId; why: Why; before: string | null; now: string | null }[];
 }
 export interface Version { version: number; at: Time; by: "app" | "outside" | "undo" | "found"; id: NoteId; gone: boolean; size: number }
 

@@ -1,4 +1,4 @@
-import { core, type CoreError, type Json, type Part } from "./core.ts";
+import { core, type CoreError, type Json, type Part, type Why } from "./core.ts";
 import type { Arrangement, Leaf, Message, Node, Page, Pick, Sheet } from "./types.ts";
 import { isPicture } from "./ui.ts";
 
@@ -223,12 +223,19 @@ export async function together(say: string, run: () => Promise<void>) {
   }
 }
 
-const WHY = {
+const WHY: Record<Why, string> = {
   busy: "is used by another program. Try again in a moment.",
   touched: "has been changed since, so it was left as it is.",
   taken: "was left as it is, since something else has its name now.",
   lost: "could not be brought back, since there is no copy of it.",
+  readonly: "was left as it is, since it may not be changed.",
+  full: "was left as it is, since the disk is full.",
+  outside: "was left as it is, since its place leads out of your folder.",
+  copy: "was left as it is, since no copy of it could be kept.",
+  failed: "was left as it is. Try again in a moment.",
 };
+/** Trying again does not help. */
+const OVER: Why[] = ["touched", "taken", "lost"];
 async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   const s = app[from].at(-1);
   if (!s) return;
@@ -241,9 +248,9 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   if (s.changes) {
     try {
       const { done, refused } = await core.undo(s.changes);
-      busy = refused.flatMap((r) => (r.why === "busy" ? r.change : []));
+      busy = refused.flatMap((r) => (OVER.includes(r.why) ? [] : r.change));
       // Its words are in no note, so it stays, behind the others.
-      if (to === "steps") held = refused.flatMap((r) => (r.why === "busy" ? [] : r.change));
+      if (to === "steps") held = refused.flatMap((r) => (OVER.includes(r.why) ? r.change : []));
       if (refused.length) say(refused.map((r) => `“${r.note.split("/").pop()}” ${WHY[r.why]}`).join(" ") + (held.length ? " Redo still has it." : ""));
       if (busy.length && !done.length) return;
       // It may have been undone before without our knowing. If something was written after that, there is nothing to redo.

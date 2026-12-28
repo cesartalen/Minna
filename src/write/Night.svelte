@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { core, type Change, type Undone } from "../core.ts";
+  import { core, type Change, type Undone, type Why } from "../core.ts";
   import { changes, notes } from "../notes.svelte.ts";
   import Icon from "../Icon.svelte";
   import { run } from "../registry.svelte.ts";
@@ -61,7 +61,10 @@
   const undone = ({ change }: Item) => !!change.undone;
   const stuck = ({ change: c }: Item) => !c.undone && !!c.picture && c.picture !== "yes";
   async function flip(items: Item[], back: boolean) {
+    if (busy) return false;
     busy = true;
+    pressed = document.activeElement;
+    near = [pressed?.closest("section"), pressed?.closest("section, header")?.nextElementSibling, pressed?.closest("section")?.previousElementSibling, night];
     const all = items.flatMap((i) => [i.change, ...i.with]);
     try {
       const { refused: no } = await changes.undo(back ? all.flatMap((c) => c.undone ?? []).reverse() : all.map((c) => c.id));
@@ -74,6 +77,18 @@
       busy = false;
     }
   }
+  /** The button that was pressed may go with what it did. Then the keyboard goes on beside it. */
+  let night: HTMLElement;
+  let pressed: Element | null = null;
+  let near: (Element | null | undefined)[] = [];
+  $effect(() => {
+    void [runs, own];
+    if (!pressed || pressed.isConnected) return;
+    pressed = null;
+    if (document.activeElement !== document.body) return;
+    const by = near.find((el) => el?.isConnected);
+    (by?.querySelector<HTMLElement>(".head .btn[aria-label]") ?? by?.querySelector("button") ?? night).focus();
+  });
   const no = (item: Item) => [item.change, ...item.with].map((c) => refused[c.id]).find(Boolean);
   async function keepEarlier(c: Change, text: string) {
     try {
@@ -87,11 +102,16 @@
     }
   }
 
-  const WHY = {
+  const WHY: Record<Why, string> = {
     touched: "The same paragraph has been written in since, so nothing was done. Change the note yourself, or keep the earlier text.",
     taken: "Another note has its old name now, so nothing was done. Move that one to another part, and try again.",
     busy: "Another program is using the file. Try again in a moment.",
     lost: "There is no copy of the picture.",
+    readonly: "The file may not be changed, so nothing was done. It is read-only, or Windows does not let Minna write there.",
+    full: "The disk is full, so nothing was done.",
+    outside: "Its place leads out of your folder now, so nothing was done.",
+    copy: "Minna could not keep a copy of the picture that is there now, so nothing was done. The disk may be full.",
+    failed: "Nothing was done. Try again in a moment.",
   };
   const WHY_PICTURE: Partial<typeof WHY> = {
     touched: "The picture has been changed since, so nothing was done.",
@@ -144,7 +164,7 @@
 {/snippet}
 
 <div class="scroll">
-  <div class="night">
+  <div class="night" tabindex="-1" bind:this={night}>
     {#if !changes.all.length && !own.length}
       <h1>Nothing yet</h1>
       <p class="intro">What an agent or another program does to your notes is seen here, and can be undone.</p>
@@ -156,7 +176,7 @@
           <h1>{(([first = "", ...rest]) => first.toUpperCase() + rest.join(""))([...when(r.at)])}</h1>
           <p class="intro">{r.agent ? "What the agent did" : "What was changed outside Minna"}: {sum(r.items)}. Undo never deletes your words.</p>
         </div>
-        {#if open.length > 1}<button class="btn alt" disabled={busy} onclick={() => flip(open, false)}>Undo all {open.length}</button>{/if}
+        {#if open.length > 1}<button class="btn alt" aria-disabled={busy} onclick={() => flip(open, false)}>Undo all {open.length}</button>{/if}
       </header>
       {#each r.items as item (item.change.id)}
         {const c = $derived(item.change)}
@@ -171,7 +191,7 @@
               <Icon of={out ? "down" : "right"} /><span>{c.title}</span><small>{KINDS[c.kind]} {time(c.at)}</small>
             </button></h2>
             {#if note && out}<button class="btn alt" data-note={note.id} onclick={() => run("open", note.id)}>Open note</button>{/if}
-            {#if !cannot}<button class="btn alt" disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>{/if}
+            {#if !cannot}<button class="btn alt" aria-disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>{/if}
             <p class="quiet" role="status">{off ? back(c) : out ? c.why : ""} {cannot}</p>
           </div>
           {#if problem}{@render not(problem, c, "undone")}
@@ -215,7 +235,7 @@
           <div class="head">
             <h2>{c.title}</h2>
             <small>{when(c.at)}</small>
-            <button class="btn alt" disabled={busy} aria-label="Bring back what you wrote in {c.title}" onclick={() => bring(c)}>Bring it back</button>
+            <button class="btn alt" aria-disabled={busy} aria-label="Bring back what you wrote in {c.title}" onclick={() => bring(c)}>Bring it back</button>
           </div>
           {#if refused[c.id]}{@render not(refused[c.id]!, c, "brought back")}
           {:else}
@@ -253,7 +273,8 @@
   .head p { flex-basis: 100%; font-size: 15px; }
   .head p:empty { display: none; }
   .btn { height: 34px; padding: 0 14px; font-size: 14px; }
-  .btn:disabled { opacity: .5; }
+  .btn[aria-disabled="true"] { opacity: .5; }
+  .night:focus { outline: none; }
   .sides { display: grid; grid-template-columns: 2fr 3fr; gap: 16px 28px; margin-top: 12px; font-size: 17px; line-height: 26px; }
   .sides img { display: block; max-width: 100%; max-height: 260px; border-radius: 4px; }
   :global(:root[data-theme="dark"]) .drawing { filter: invert(.93); }
