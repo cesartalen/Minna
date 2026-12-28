@@ -488,7 +488,7 @@ export interface Outside { plugin: string; id: string; url: string; headers: [st
 type Told = { [K in keyof Events]: { event: K; value: Events[K] } }[keyof Events];
 const listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { changed: new Set(), status: new Set(), trouble: new Set() };
 
-const by = () => (who()?.listed ? { by: who()!.id } : {});
+const by = () => (who()?.listed ? who()!.id : undefined);
 
 /** The highest `seq` heard, and the answers that wait for theirs. */
 let heard = 0;
@@ -577,16 +577,16 @@ const tauri: Core = {
   showEndings: (endings) => call("show_endings", { endings }),
   others: () => call("others"),
   readOther: (id) => call("read_other", { id }).then((all) => new Uint8Array(all as ArrayBuffer)),
-  writeOther: (id, base, bytes) => change("write_other", bytes, { id: encodeURIComponent(id), base, by: by().by ?? "" }),
+  writeOther: (id, base, bytes) => change("write_other", bytes, { id: encodeURIComponent(id), base, by: by() ?? "" }),
   questions: () => call("questions"),
   index: () => call("index"),
   gather: (about) => call("gather", { about }),
   search: (query) => call("search", { query }),
   related: (text, count, except) => call("related", { text, count, except }),
-  write: (id, base, text, on) => change("write", { id, base, text, on, ...by() }),
-  create: (folder, text) => change("create", { folder, text, ...by() }),
-  rename: (id, to) => change("rename", { id, to, ...by() }),
-  remove: (id, base) => change("remove", { id, base, ...by() }),
+  write: (id, base, text, on) => change("write", { id, base, text, on, by: by() }),
+  create: (folder, text) => change("create", { folder, text, by: by() }),
+  rename: (id, to) => change("rename", { id, to, by: by() }),
+  remove: (id, base) => change("remove", { id, base, by: by() }),
   setParts: (base, list) => change("set_parts", { base, list }),
   forget: (key) => change("forget", { key }),
   changes: (since, by) => call("changes", { since, by }),
