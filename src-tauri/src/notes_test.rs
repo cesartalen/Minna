@@ -193,11 +193,21 @@ impl Core {
     pub fn head_of(&self, id: &str) -> i64 {
         self.state(self.note(id)).unwrap().1
     }
-    /// A save in a sitting that goes on.
+    /// A save in a sitting that goes on. Again when the computer is so busy that nobody could wait for it, as the page does.
     pub fn set(&mut self, id: &str, text: &str) -> crate::types::Saved {
-        let head = self.head_of(id);
-        let on = self.change_of(head).ok();
-        self.write_on(id, head, text, on).unwrap()
+        for _ in 0..20 {
+            let head = self.head_of(id);
+            let on = self.change_of(head).ok();
+            match self.write_on(id, head, text, on) {
+                Err(e) if e.code == Code::Busy => {
+                    over(&self.root);
+                    wait::forgive(&self.root);
+                    self.finish_late().unwrap();
+                }
+                result => return result.unwrap(),
+            }
+        }
+        panic!("{id} is still busy");
     }
     /// The number that a query gives.
     pub fn count(&self, sql: &str) -> i64 {

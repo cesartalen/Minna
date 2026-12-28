@@ -819,6 +819,7 @@ fn check_regret(
     core.check_all();
     let (now, last) = told(&core);
     let lost: Vec<_> = texts.difference(&now).collect();
+    crate::wait::forgive(&core.root);
     assert!(lost.is_empty(), "{what}: lost {lost:?}");
     assert_eq!(crate::underway::unsaved(&core.db).unwrap(), [], "{what}");
     let is = folder(&core);
@@ -837,7 +838,7 @@ fn check_regret(
     let left = std::fs::read_dir(core.root.join(".minna/tmp")).unwrap();
     assert_eq!(left.count(), 0, "{what}: something is left in tmp");
     if !what.starts_with("a rename") {
-        let r = undo_all(&mut core, &ids.iter().map(|i| &**i).collect::<Vec<_>>());
+        let r = patient_undo(&mut core, ids);
         assert_eq!(
             (r.done.len(), r.refused.len()),
             (ids.len(), 0),
@@ -851,6 +852,21 @@ fn check_regret(
 fn regret(name: &str, setup: Setup) -> (Bench, Core, Vec<String>, BTreeMap<String, String>) {
     let made = || {
         let (b, mut core) = bench(
+/// Again when the computer is so busy that nobody could wait for a file. What is done already is not done twice.
+fn patient_undo(core: &mut Core, ids: &[String]) -> Undone {
+    let mut n = 0;
+    loop {
+        crate::wait::forgive(&core.root);
+        let r = undo(core, ids).unwrap();
+        n += 1;
+        if n > 20 || r.refused.iter().all(|r| r.why != "busy") {
+            return r;
+        }
+        over(&core.root);
+        core.finish_late().unwrap();
+    }
+}
+
             name,
             &[
                 ("a.md", "first"),
@@ -864,7 +880,7 @@ fn regret(name: &str, setup: Setup) -> (Bench, Core, Vec<String>, BTreeMap<Strin
         (b, core, ids)
     };
     let (_b, mut core, ids) = made();
-    let r = undo_all(&mut core, &ids.iter().map(|i| &**i).collect::<Vec<_>>());
+    let r = patient_undo(&mut core, &ids);
     assert_eq!(r.refused, [], "{name}");
     let wanted = folder(&core);
     let (b, core, ids) = made();
