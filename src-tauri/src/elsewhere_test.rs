@@ -303,6 +303,10 @@ fn a_file_is_the_old_or_the_new_one_whenever_it_stops() {
         there.contains(&writing) && !there.contains(&ours),
         "{there:?}"
     );
+    // Whoever writes it can still put it in its place.
+    let [half, whole] = [out.join(&writing), out.join("whole")];
+    fs::rename(&half, &whole).unwrap();
+    fs::rename(&whole, &half).unwrap();
     drop(open);
     closed.write(&text(&out.join("big")), b"new").unwrap();
     assert_eq!(names().len(), 5);
