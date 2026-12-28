@@ -146,6 +146,9 @@ test("suggestions of several plugins: one is taken by the keyboard, one by the p
   await page.keyboard.press("Enter");
   await has("Well **A**");
   await list.waitFor({ state: "detached" });
+  await page.keyboard.press("Alt+q"); // no part of what was bold
+  await has("Well **A**(A)");
+  await page.keyboard.press("Control+z");
   await page.keyboard.type(" and :x");
   await list.getByRole("option", { name: "act B" }).click();
   await until(() => window.told?.length);

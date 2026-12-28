@@ -1369,7 +1369,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     let s = selection();
     if (!s) return;
     caretBefore = caret(s);
-    next = s.empty ? null : {}; // what is chosen has told its marks, so that they can be written again, or not
+    const written = next;
+    if (!s.empty) next = {}; // what is chosen has told its marks, so that they can be written again, or not
     if (instead && s.empty) {
       const from = { ...s.f, o: Math.max(0, s.f.o - instead) };
       s = { a: from, f: s.f, from, to: s.f, empty: false };
@@ -1380,7 +1381,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     data.setData("text/x-minna", `\n${text}`.replace(/\r?\n/g, file.eol)); // after an empty line nothing is front matter
     const { b, i, s: struck } = cut(read(blocks[s.from.b]!, s.from.c), s.from.o - 1, s.from.o)[0] ?? {};
     take(data, s, false);
-    next = { b, i, s: struck }; // what is written after it looks like what is before it
+    next = written ?? { b, i, s: struck }; // what is written after it looks like what is before it
   }
   function focus(at?: Caret) {
     root.focus({ preventScroll: true });
