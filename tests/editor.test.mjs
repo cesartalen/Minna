@@ -1878,8 +1878,7 @@ test("a place between two signs that look alike inside is never in the middle of
 test("the caret is not inside a sign after others have written the paragraph anew", async () => {
   await mount("abcdef\n");
   await caret("abc|def");
-  await page.evaluate(() => E.outside("👍👎👋\n"));
-  await page.keyboard.type("y");
+  await page.evaluate(() => (E.outside("👍👎👋\n"), E.type("y")));
   assert.ok((await text()).isWellFormed(), await text());
   assert.equal((await text()).replace("y", ""), "👍👎👋\n");
 });
