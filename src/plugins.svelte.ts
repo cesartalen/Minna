@@ -186,15 +186,17 @@ async function start(some: PluginInfo[]) {
 
 /** What only reads. */
 const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read"]);
+/** Outside Minna nothing is read either. */
+const POWERS = new Set<unknown>(["internet", "programs", "files", "desktop", "secrets"]);
 /** The one place that decides what a plugin can still do when it has stopped: read. All other functions fail, also those that are added later. */
-function guarded<T extends object>(what: T, id: string, signal: AbortSignal, deep = true): T {
+function guarded<T extends object>(what: T, id: string, signal: AbortSignal, deep = true, reads = READS): T {
   return new Proxy(what, {
     get(from, key) {
       const value: unknown = Reflect.get(from, key);
-      if (deep && value && typeof value === "object" && value !== app && value !== signal) return guarded(value, id, signal, false);
+      if (deep && value && typeof value === "object" && value !== app && value !== signal) return guarded(value, id, signal, false, POWERS.has(key) ? new Set() : READS);
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => {
-        if (!signal.aborted || READS.has(key)) {
+        if (!signal.aborted || reads.has(key)) {
           const answer: unknown = value.apply(from, args);
           // Given on with its error, so that the page still hears of one that the plugin does not catch.
           return answer instanceof Promise ? answer.catch((e) => {
