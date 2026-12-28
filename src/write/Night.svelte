@@ -169,7 +169,7 @@
     const end = text.lastIndexOf(" ", 280);
     return `${text.slice(0, end > 0 ? end : 280)} …`;
   }
-  const back = (c: Change) => c.picture ? { edited: "Undone. The picture is as it was.", moved: "Undone. The picture has its place and name again.", new: "Undone. The picture is away.", removed: "Undone. The picture is back." }[c.kind] : ({ edited: "Undone. That change is taken back.", moved: `Undone. ${was(c).replace("was", "is")} again.`, new: "Undone. The note is away.", removed: "Undone. The note is back." })[c.kind];
+  const back = (c: Change) => c.picture ? { edited: "Undone. The picture is as it was.", moved: "Undone. The picture has its place and name again.", new: "Undone. The picture is away.", removed: "Undone. The picture is back." }[c.kind] : ({ edited: "Undone. That change is taken back.", moved: "Undone. It has its old name and place again.", new: "Undone. The note is away.", removed: "Undone. The note is back." })[c.kind];
 </script>
 
 {#snippet sides(before: string, after: string, titles: [string, string], agent: boolean, same = false)}
@@ -225,11 +225,11 @@
         <section class={{ off }} data-change={c.id}>
           <div class="head">
             <h2><button aria-expanded={out} onclick={() => (flipped = flipped.includes(c.id) ? flipped.filter((id) => id !== c.id) : [...flipped, c.id])}>
-              <Icon of={out ? "down" : "right"} /><span>{c.title}</span><small>{KINDS[c.kind]} {time(c.at)}</small>
+              <Icon of={out ? "down" : "right"} /><span>{c.title}</span><small>{!off && c.from && place(c.from) === place(c.note) ? "renamed" : KINDS[c.kind]} {time(c.back?.at ?? c.at)}</small>
             </button></h2>
             {#if note && out}<button class="btn alt" data-note={note.id} onclick={() => run("open", note.id)}>Open note</button>{/if}
             {#if !cannot}<button class="btn alt" aria-disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>{/if}
-            <p class={["quiet", { line: !out && !off && !cannot }]} role="status">{off ? back(c) : `${out || c.kind !== "moved" ? "" : `${was(c)}.`} ${c.why}`} {cannot}</p>
+            <p class={["quiet", { line: !out && !off && !cannot }]} role="status">{off ? back(c) : [!out && c.back && `What came after ${time(c.back.at)} is undone.`, !out && c.kind === "moved" && `${was(c)}.`, c.why].filter(Boolean).join(" ")} {cannot}</p>
           </div>
           {#if out && !off && (c.back || c.steps?.length)}
             <p class="quiet more">
@@ -338,6 +338,8 @@
   .off .sides > :last-child :global(p) { text-decoration: line-through; }
   .refused { margin-top: 12px; padding: 14px 16px 16px; background: var(--col); border-radius: 6px; }
   .refused .link { margin-top: 12px; }
+  p.refused { margin-bottom: 20px; }
+  p.refused .link { margin: 0; }
   .more { margin-top: 10px; }
   .earlier { margin-top: 28px; }
   @container (max-width: 600px) {

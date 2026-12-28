@@ -1180,6 +1180,7 @@ test("back to the version in between, of one note or of a whole run", async () =
   await asked("903@1");
   await page.evaluate((l) => window.tell(l), [list[2], { ...list[1], steps: undefined, back: { at: min(0), by: "970" } }]);
   await say("What came after 14:00 is undone.");
+  await page.getByRole("button", { name: "Both changed 14:00" }).waitFor();
   assert.equal(await run.count(), 0, "nothing came later any more");
   await page.getByRole("button", { name: "Redo it" }).click();
   await asked("970");
@@ -1197,6 +1198,7 @@ test("reasons, old names and what could not be done are seen without opening any
     ...Array.from({ length: 30 }, (_, i) => ({ id: `${910 + i}`, title: `N ${i}`, why: "Tidied." })),
   ], { 903: "taken", 939: "touched" });
   await say("It was called “Heating”. Moved next to");
+  await page.getByRole("button", { name: /^Boiler renamed/ }).waitFor();
   await say("It was in your inbox.");
   await say("It was called “Money”, in your inbox.");
   await say("Tidied.");
