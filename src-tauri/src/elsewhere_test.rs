@@ -191,6 +191,11 @@ fn no_way_of_writing_a_path_leads_into_the_notes_or_minnas_own_data() {
         "\\\\.\\PhysicalDrive0",
         "NUL",
         "\\\\?\\Volume{0}\\x",
+        // This computer's disks are there under other names.
+        "\\\\wsl.localhost\\Ubuntu\\mnt\\c\\x",
+        "\\\\WSL$\\Ubuntu\\mnt\\c\\x",
+        "//wsl.localhost./Ubuntu/x",
+        "\\\\?\\UNC\\wsl$\\Ubuntu\\x",
     ] {
         assert_eq!(closed.read(way).unwrap_err().code, Code::Name, "{way}");
     }
@@ -272,6 +277,35 @@ fn a_file_is_the_old_or_the_new_one_whenever_it_stops() {
         let now = fs::read(out.join("big")).unwrap();
         assert!(now.len() == SIZE && now.iter().all(|b| *b == now[0]));
     }
+    // What was left goes with the next, and nothing that only looks like it, nor one that is being written.
+    let left = |name: &str, bytes: &str| fs::write(out.join(name), bytes).unwrap();
+    let ours = files::half_name(77, 3);
+    left(&ours, "half");
+    let writing = files::half_name(77, 4);
+    left(&writing, "half");
+    let open = fs::File::open(out.join(&writing)).unwrap();
+    for theirs in ["minna-77-3.tmp", "minna-77-3-00000000.tmp", "minna.tmp"] {
+        left(theirs, "theirs");
+    }
+    fs::create_dir(out.join(files::half_name(77, 5))).unwrap();
+    let closed = Closed::new(&[&bench.root()]);
+    closed.write(&text(&out.join("big")), b"new").unwrap();
+    let names = || -> Vec<_> {
+        fs::read_dir(&out)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect()
+    };
+    let there = names();
+    assert_eq!(there.len(), 6, "{there:?}");
+    assert!(
+        there.contains(&writing) && !there.contains(&ours),
+        "{there:?}"
+    );
+    drop(open);
+    closed.write(&text(&out.join("big")), b"new").unwrap();
+    assert_eq!(names().len(), 5);
 }
 
 /// Reads it all the while as another is put in its place: never missing, never half.
@@ -331,6 +365,8 @@ fn what_changes_is_told_and_the_notes_are_not_heard_from_above() {
         heard.extend(block_on(all.read()));
         heard.iter().any(|p| p.ends_with("two.txt")) && heard.iter().any(|p| p.ends_with("one.txt"))
     });
+    let half = |p: &&String| p.ends_with(".tmp");
+    assert_eq!(heard.iter().filter(half).count(), 0, "{heard:?}");
     let closed_ones = |p: &&String| p.contains("Boat") || p.contains("data");
     assert_eq!(heard.iter().filter(closed_ones).count(), 0, "{heard:?}");
     let only: Vec<_> = block_on(one.read());
@@ -338,6 +374,27 @@ fn what_changes_is_told_and_the_notes_are_not_heard_from_above() {
         only.len() == 1 && only[0].ends_with("one.txt") && !only[0].contains('?'),
         "{only:?}"
     );
+
+    // By way of the network they have another name.
+    let base = text(&bench.base).replace('/', "\\");
+    let share = format!("\\\\localhost\\{}$\\{}", &base[..1], &base[3..]);
+    if fs::metadata(&share).is_ok() {
+        println!("also by {share}");
+        let far = Arc::new(News::settled());
+        let _far = closed().watch(&share, true, far.clone()).unwrap();
+        bench.write("Boat.md", "again");
+        bench.write("Boat two.md", "again");
+        fs::remove_file(bench.root().join("Boat two.md")).unwrap();
+        fs::write(bench.data().join("y"), "").unwrap();
+        thread::sleep(Duration::from_millis(100));
+        fs::write(out.join("far.txt"), "").unwrap();
+        let mut heard = BTreeSet::new();
+        soon("the far one", || {
+            heard.extend(block_on(far.read()));
+            heard.iter().any(|p| p.ends_with("far.txt"))
+        });
+        assert_eq!(heard.iter().filter(closed_ones).count(), 0, "{heard:?}");
+    }
 
     drop(from_above);
     thread::sleep(Duration::from_millis(200));

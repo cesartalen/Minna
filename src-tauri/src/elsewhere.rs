@@ -54,6 +54,18 @@ fn within(path: &Path, folder: &Path) -> bool {
     Path::new(&key(path)).starts_with(key(folder))
 }
 
+/// `\\wsl$` and `\\wsl.localhost`: this computer's own disks are in there too, and Linux does not say that a file is the same.
+fn in_linux(path: &Path) -> bool {
+    let Some(Component::Prefix(p)) = path.components().next() else {
+        return false;
+    };
+    let (Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _)) = p.kind() else {
+        return false;
+    };
+    let server = server.to_string_lossy().to_lowercase();
+    matches!(server.trim_end_matches('.'), "wsl$" | "wsl.localhost")
+}
+
 /// Where it is, without links. One that is replaced in the same moment is for the system a file among the deleted ones.
 fn real(path: &Path) -> io::Result<PathBuf> {
     let mut tries = 0;
@@ -113,6 +125,10 @@ impl Closed {
             ));
         }
         let full = std::path::absolute(given).map_err(|e| told(given, e))?;
+        let linux = "Linux on this computer, which has other names for the same files";
+        if in_linux(&full) {
+            return Err(not(given, linux));
+        }
         let stream =
             |c: Component| matches!(c, Component::Normal(n) if n.to_string_lossy().contains(':'));
         if full.components().any(stream) {
@@ -122,6 +138,9 @@ impl Closed {
         for at in full.ancestors() {
             match real(at) {
                 Ok(mut real) => {
+                    if in_linux(&real) {
+                        return Err(not(given, linux)); // by way of a drive's letter or a link
+                    }
                     if fs::symlink_metadata(&real).is_ok_and(|m| !m.is_dir() && !m.is_file()) {
                         return Err(not(given, "neither a file nor a folder"));
                     }
@@ -229,6 +248,17 @@ impl Closed {
             (false, Some(up)) => (up.to_path_buf(), Some(key(&real.to_string_lossy()))),
             _ => (real.clone(), None),
         };
+        // What is closed may have another name from here, as in `\\localhost\c$`.
+        let mut closed = self.0.clone();
+        if let Ok(here) = Handle::from_path(&folder) {
+            for ours in &self.0 {
+                let same = |up: &&Path| Handle::from_path(up).is_ok_and(|h| h == here);
+                let up = ours.ancestors().find(same);
+                if let Some(rest) = up.and_then(|up| ours.strip_prefix(up).ok()) {
+                    closed.push(folder.join(rest));
+                }
+            }
+        }
         let at = folder.clone();
         let heard = move |event: notify::Result<notify::Event>| {
             let Ok(event) = event else {
@@ -242,9 +272,16 @@ impl Closed {
             }
             for path in event.paths {
                 let other = |o: &String| *o != key(&path.to_string_lossy());
-                if !only.as_ref().is_some_and(other) && !self.0.iter().any(|f| within(&path, f)) {
-                    news.tell(folder::shown(&path));
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                if only.as_ref().is_some_and(other)
+                    || files::half_written(&name)
+                    || closed.iter().any(|f| within(&path, f))
+                    // The system may tell a short name.
+                    || path.to_string_lossy().contains('~') && self.has(&path)
+                {
+                    continue;
                 }
+                news.tell(folder::shown(&path));
             }
         };
         let mut watcher = notify::recommended_watcher(heard).map_err(wrong)?;
