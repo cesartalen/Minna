@@ -995,6 +995,7 @@ fn a_picture_that_came_and_went_is_told() {
     drop(core);
     let mut core = ready(&bench);
     assert_eq!(told(&core), both);
+    assert_eq!(why(&undo(&mut core, &ids[1])), "gone");
     let by = undo(&mut core, &ids[0]).done[0].by.clone();
     assert_eq!(bench.read("mine.png").unwrap(), "my photo");
     undo(&mut core, &by);

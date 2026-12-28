@@ -183,6 +183,11 @@ impl Taken {
         }
         Ok(Taken { parts })
     }
+    /// Which of these are undone.
+    fn which(&self, names: &[String]) -> Vec<bool> {
+        let undone = |what| self.parts.contains_key(what);
+        names.iter().map(undone).collect()
+    }
     /// The step that is the last one now, and the undo that made it that.
     pub(crate) fn step(&self) -> Option<(i64, i64)> {
         let steps = self
@@ -267,6 +272,17 @@ impl Partly<'_> {
             Some((version, _)) => version_state(db, self.part.note, version),
             None => Ok(self.part.after.clone()),
         }
+    }
+
+    /// Can this paragraph be undone alone now?
+    fn alone(&self, db: &Connection, taken: &Taken, what: &str) -> R<bool> {
+        let [before, after] =
+            [&self.part.before, &self.step(db, taken)?].map(|s| encoding::text(&s.content));
+        let pieces = format::pieces(&before, &after, &self.moved);
+        let names = named(&pieces);
+        let undone = taken.which(&names);
+        let alone = format::alone(&before, &after, &self.moved, &pieces, &undone);
+        Ok(names.iter().position(|n| n == what).is_some_and(alone))
     }
 
     /// How the note is when that is undone, if nobody has touched it since. None: that cannot be. And whether nothing is left.
@@ -584,8 +600,9 @@ fn pieces(
     // Not when it is the only one.
     let part = part.filter(|_| all.len() > 1);
     let names = part.map_or(vec![], |_| named(&all));
-    let alone = part.map_or(vec![], |_| format::alone(before, after, &moved, &all));
-    for (i, (old, new)) in all.into_iter().enumerate() {
+    let undone = part.map_or(vec![], |p| p.1.which(&names));
+    let alone = format::alone(before, after, &moved, &all, &undone);
+    for (i, (old, new)) in all.iter().cloned().enumerate() {
         if out.len() == MOST_PIECES {
             cut = true;
             break;
@@ -603,7 +620,7 @@ fn pieces(
             }),
             from: new.as_ref().and_then(|p| from(p)),
             id: part
-                .filter(|_| alone[i])
+                .filter(|_| alone(i))
                 .map(|p| format!("{}{}", p.0, names[i])),
             undone: part.and_then(|p| Some(p.1.parts.get(&names[i])?.to_string())),
             before: old.map(&mut short),
@@ -893,7 +910,10 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
 
     let (mut free, touched) = untouched(core, parts)?;
     if let Some(p) = touched.iter().find(|p| needed(p)) {
-        out.refused.push(refused(core, p, "touched")?);
+        // A new one that is to be taken away.
+        let gone = !crossed && p.before.gone && state(&core.db, p.note)?.gone;
+        out.refused
+            .push(refused(core, p, if gone { "gone" } else { "touched" })?);
         return Ok(());
     }
     // First those that come back: if one cannot, nothing has been taken away.
@@ -934,14 +954,26 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
 
 /// How the note is with that undone, and whether nothing of the change is left.
 fn partly(db: &Connection, change: i64, part: &Part, taken: &Taken) -> R<(Option<State>, bool)> {
+    if !taken.parts.keys().any(|w| w.starts_with(':')) {
+        let moved = HashSet::new();
+        return Partly { part, moved }.state(db, taken);
+    }
+    with_moved(db, change, part, taken, |p| p.state(db, taken))
+}
+
+/// With the paragraphs that came from other notes.
+fn with_moved<T>(
+    db: &Connection,
+    change: i64,
+    part: &Part,
+    taken: &Taken,
+    run: impl Fn(&Partly) -> R<T>,
+) -> R<T> {
     let after = text(&part.after);
     let mut query = db.prepare_cached("SELECT max(run) FROM version WHERE change=?")?;
-    let run: i64 = query.query_row([change], |r| r.get(0))?;
-    let left = match taken.parts.keys().any(|w| w.starts_with(':')) {
-        true => left_behind(db, &BTreeSet::from([run]))?,
-        false => Left::new(),
-    };
-    let left = left.get(&run);
+    let last: i64 = query.query_row([change], |r| r.get(0))?;
+    let left = left_behind(db, &BTreeSet::from([last]))?;
+    let left = left.get(&last);
     let came = |p: &str| left.is_some_and(|l| l.get(p).is_some_and(|l| l.1 != change));
     // Also those of an earlier step.
     let earlier = match taken.step() {
@@ -955,7 +987,7 @@ fn partly(db: &Connection, change: i64, part: &Part, taken: &Taken) -> R<(Option
         .map(|p| p.1)
         .filter(|p| came(p))
         .collect();
-    Partly { part, moved }.state(db, taken)
+    run(&Partly { part, moved })
 }
 
 enum Which<'a> {
@@ -1012,6 +1044,14 @@ fn undo_part(core: &mut Core, id: i64, which: Which, out: &mut Undone) -> R<()> 
         out.refused.push(refused("touched", None));
         return Ok(());
     }
+    if let Which::Part(what) = which
+        && what.starts_with(':')
+        && !with_moved(&core.db, change, &main, &taken, |p| {
+            p.alone(&core.db, &taken, what)
+        })?
+    {
+        return Err(missing("paragraph"));
+    }
     let (after, _) = partly(&core.db, change, &main, &taken)?;
     if taken.parts.remove(&what).is_none() {
         taken.parts.insert(what.clone(), 0);
@@ -1020,9 +1060,6 @@ fn undo_part(core: &mut Core, id: i64, which: Which, out: &mut Undone) -> R<()> 
     if let Which::Part(what) = which {
         if none_left {
             return undo_one(core, change, out);
-        }
-        if what.starts_with(':') && before == after {
-            return Err(missing("paragraph"));
         }
         undoes = part(core, change, what)?;
     }

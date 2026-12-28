@@ -1221,73 +1221,293 @@ fn paragraphs_that_cannot_go_alone_have_no_id() {
     );
 }
 
-/// Of any text that is moved, cut up or taken away: what can be undone alone never takes words away that were there both
-/// before and after, never gives them twice, and leaves nothing of a ``` block. All that can be undone can be undone together.
-#[test]
-fn a_paragraph_undone_alone_keeps_every_word() {
-    let mut offered = 0;
-    for seed in 1..1500 {
-        let mut r = Rng((seed * 7919) | 1);
-        let mut n = 0;
-        let mut block = |r: &mut Rng| {
-            n += 1;
-            match r.below(7) {
-                0 => format!("- a thing to buy in town number {n}\n- two {n}"),
-                1 => format!("```js\nlet a = {n};\n\nlet b{n};\n```"),
-                2 => format!("~~~\na{n}\n\nb{n}\n\nc{n}\n~~~"),
-                3 => format!("```\nwhole {n}\n```"),
-                4 => "Same words twice.".into(),
-                5 => format!("# Head {n}\nand some words below it, {n}"),
-                _ => format!("Words number {n}."),
+/// The promise of "Undo only this", said in another way than in `format::alone`: every run of three words in a line, and
+/// every shorter line without the signs before it, is there at least as often as the lower and at most as often as the higher
+/// of what it was before and after.
+fn broken_promise(was: &str, now: &str, is: &str) -> Option<String> {
+    let count = |t: &str| {
+        let mut all: BTreeMap<String, usize> = BTreeMap::new();
+        for line in t.lines().filter(|l| !l.starts_with(['`', '~'])) {
+            let line = line.trim_start_matches([' ', '-', '>', '#']);
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let words = match words.split_first() {
+                Some((n, rest)) if n.ends_with('.') && n[..n.len() - 1].parse::<u32>().is_ok() => {
+                    rest
+                }
+                _ => &words[..],
+            };
+            let runs = words.windows(3.min(words.len()).max(1));
+            for run in runs {
+                *all.entry(run.join(" ")).or_default() += 1;
             }
-        };
-        let was: Vec<String> = (0..r.below(7) + 1).map(|_| block(&mut r)).collect();
-        let mut now = was.clone();
-        for _ in 0..r.below(5) + 1 {
-            let i = r.below(now.len());
-            match r.below(5) {
-                0 => now[i] = block(&mut r),
-                1 => now.insert(i, block(&mut r)),
-                2 if now.len() > 1 => _ = now.remove(i),
-                3 if !now[i].contains("```") => now[i] = now[i].replace('\n', "\n\n"),
-                _ => {
-                    let one = now.remove(i);
-                    now.insert(r.below(now.len() + 1), one);
+        }
+        all
+    };
+    let [was, now, is] = [was, now, is].map(count);
+    let mut all = was.keys().chain(now.keys());
+    all.find_map(|run| {
+        let [a, b, n] = [&was, &now, &is].map(|t| t.get(run).copied().unwrap_or(0));
+        let kept = (a.min(b)..=a.max(b)).contains(&n);
+        (!kept).then(|| {
+            format!("{run:?} {n} times, before {a} and after {b}\n{was:?}\n{now:?}\n{is:?}")
+        })
+    })
+}
+
+fn sentence(r: &mut Rng) -> String {
+    const WORDS: &str = "the roof leaks near chimney when it rains from west and a plumber comes on Monday with new pipes for our kitchen we pay him in May if bill is right Lena asks about stove green tent attic";
+    let words: Vec<&str> = WORDS.split(' ').collect();
+    let all: Vec<&str> = (0..r.below(9) + 2)
+        .map(|_| *r.of(&words).unwrap())
+        .collect();
+    all.join(" ") + "."
+}
+fn a_paragraph(r: &mut Rng) -> String {
+    let all: Vec<String> = (0..r.below(3) + 1).map(|_| sentence(r)).collect();
+    match r.below(8) {
+        0 => format!("- {}", all.join("\n- ")),
+        1 => format!("1. {}\n2. {}", all[0], sentence(r)),
+        2 => format!("```js\n{}\n\n{}\n```", all[0], sentence(r)),
+        3 => format!("## {}", all[0]),
+        _ => all.join(" "),
+    }
+}
+fn reworded(text: &str, r: &mut Rng) -> String {
+    let mut words: Vec<&str> = text.split(' ').collect();
+    let i = r.below(words.len());
+    words[i] = "instead";
+    words.join(" ")
+}
+/// What an agent does to the paragraphs of a note. The first three are the ordinary things.
+fn agent(what: usize, all: &mut Vec<String>, r: &mut Rng) {
+    let i = r.below(all.len());
+    let other = |all: &Vec<String>, r: &mut Rng| r.below(all.len() + 1);
+    match what {
+        0 => all[i] = reworded(&all[i], r),
+        1 => all.insert(i, a_paragraph(r)),
+        2 if all.len() > 1 => _ = all.remove(i),
+        3..=5 => {
+            let one = all.remove(i);
+            let one = match what {
+                3 => one,
+                4 => reworded(&one, r),
+                _ => format!("- {one}"),
+            };
+            all.insert(other(all, r), one);
+        }
+        6 if i > 0 => {
+            let one = all.remove(i);
+            all[i - 1] = format!("{} {one}", all[i - 1]);
+        }
+        7 | 8 => {
+            if let Some((a, b)) = all[i].clone().split_once(". ") {
+                all[i] = format!("{a}.");
+                let to = r.below(all.len());
+                match what {
+                    7 => all.insert(i + 1, b.into()),
+                    _ if to != i => all[to] = format!("{} {b}", all[to]),
+                    _ => {}
                 }
             }
         }
-        let [was, now] = [was, now].map(|t| t.join("\n\n") + "\n");
+        9 => *all = vec![format!("- {}", all.join("\n- "))],
+        10 => all[i] = all[i].replace('\n', "\n\n"),
+        _ => {}
+    }
+}
+
+/// Whatever was done to a text, and whatever is undone and done again in turn, by the buttons that are there each time.
+#[test]
+fn a_paragraph_undone_alone_keeps_every_word() {
+    let (mut done, mut some) = (0, 0);
+    for seed in 1..4000 {
+        let mut r = Rng((seed * 7919) | 1);
+        let mut all: Vec<String> = (0..r.below(8) + 1).map(|_| a_paragraph(&mut r)).collect();
+        let was = all.join("\n\n") + "\n";
+        for _ in 0..r.below(5) + 1 {
+            agent(r.below(11), &mut all, &mut r);
+        }
+        let now = all.join("\n\n") + "\n";
         let none = HashSet::new();
         let pieces = format::pieces(&was, &now, &none);
-        let alone = format::alone(&was, &now, &none, &pieces);
-        let can: Vec<usize> = (0..pieces.len()).filter(|i| alone[*i]).collect();
-        offered += can.len();
-        let count = |t: &str| {
-            let mut all: BTreeMap<String, usize> = BTreeMap::new();
-            for line in t
-                .lines()
-                .filter(|l| !l.is_empty() && !l.starts_with(['`', '~']))
-            {
-                *all.entry(line.to_string()).or_default() += 1;
-            }
-            all
-        };
-        let all = [&was, &now].map(|t| count(t));
-        for which in can.iter().map(|i| vec![*i]).chain([can.clone()]) {
+        let mut undone = vec![false; pieces.len()];
+        for _ in 0..8 {
+            let alone = format::alone(&was, &now, &none, &pieces, &undone);
+            let can: Vec<usize> = (0..pieces.len()).filter(|i| alone(*i)).collect();
+            drop(alone);
+            let Some(i) = r.of(&can) else { break };
+            undone[*i] = !undone[*i];
+            let which: Vec<usize> = (0..pieces.len()).filter(|i| undone[*i]).collect();
             let is = format::without(&was, &now, &none, &which)
                 .unwrap_or_else(|| panic!("{seed}: {which:?} of {was:?} {now:?}"));
-            let there = count(&is);
-            for line in all.iter().flat_map(|a| a.keys()) {
-                let [a, b] = [0, 1].map(|i| all[i].get(line).copied().unwrap_or(0));
-                let n = there.get(line).copied().unwrap_or(0);
-                assert!(
-                    (a.min(b)..=a.max(b)).contains(&n),
-                    "{seed}: {line:?} {n} times, {a} and {b} before: {which:?} of {was:?} {now:?}"
-                );
+            if let Some(broken) = broken_promise(&was, &now, &is) {
+                panic!("{seed}: {which:?} of {pieces:#?}: {broken}");
             }
+            (done, some) = (done + 1, some + usize::from(which.len() > 1));
         }
     }
-    assert!(offered > 1000, "{offered}");
+    assert!(done > 5000 && some > 1000, "{done} {some}");
+}
+
+/// By the way that a person goes, with the files. What moves words has no button, and ordinary changes have nearly all.
+#[test]
+fn what_an_agent_does_to_words_is_never_half_undone() {
+    for what in 0..=10 {
+        let (mut pieces, mut buttons) = (0, 0);
+        for seed in 1..15 {
+            let mut r = Rng(((seed * 31 + what as u64) * 7919) | 1);
+            let mut n = 0;
+            let mut sentences = |count: usize| {
+                let one = |_| {
+                    n += 1;
+                    format!("s{n}a s{n}b s{n}c s{n}d.")
+                };
+                (0..count).map(one).collect::<Vec<_>>().join(" ")
+            };
+            let mut all: Vec<String> = (0..6).map(|i| sentences(i % 3 + 1)).collect();
+            let was = all.join("\n\n");
+            for _ in 0..if what < 3 { 3 } else { 1 } {
+                agent(what, &mut all, &mut r);
+            }
+            let now = all.join("\n\n");
+            if was == now {
+                continue;
+            }
+            let (b, mut core) = bench("words", &[("a.md", &was)]);
+            b.write("a.md", &now);
+            core.look_now().unwrap();
+            let list = theirs(&core, "a").pieces;
+            // A single one is undone with the whole.
+            pieces += if list.len() > 1 { list.len() } else { 0 };
+            for id in list.iter().filter_map(|p| p.id.as_ref()) {
+                buttons += 1;
+                let by = undo_id(&mut core, id);
+                let is = b.read("a.md").unwrap();
+                assert_eq!(broken_promise(&was, &now, &is), None, "{what} {seed}");
+                undo_id(&mut core, &by);
+                assert_eq!(b.read("a.md").unwrap(), now);
+            }
+        }
+        match what {
+            0..=2 => assert!(
+                buttons * 10 >= pieces * 8 && pieces > 10,
+                "{what}: {buttons} of {pieces}"
+            ),
+            // Four words with one of them changed have no three in a row left.
+            4 => assert!(buttons * 4 <= pieces, "{buttons} of {pieces}"),
+            10 => {}
+            _ => assert_eq!(buttons, 0, "{what}: of {pieces}"),
+        }
+    }
+}
+
+/// A few ordinary changes to the texts of the sample folder have their buttons, also when the note is long, and quickly.
+#[test]
+fn ordinary_changes_have_buttons() {
+    let sample = crate::folder::sample::now();
+    let texts = sample.iter().filter(|f| !names::own(&f.0));
+    let mut real: Vec<&str> = texts
+        .flat_map(|f| format::paragraphs(&f.1))
+        .map(|p| p.1)
+        .filter(|p| !p.contains("```"))
+        .collect();
+    real.sort_unstable();
+    real.dedup();
+    for (blocks, changes, rounds) in [(12, 4, 300), (1500, 20, 3)] {
+        let (mut pieces, mut buttons) = (0, 0);
+        let mut slowest = std::time::Duration::ZERO;
+        for seed in 1..=rounds {
+            let mut r = Rng((seed * 7919) | 1);
+            let mut n = r.below(real.len());
+            let mut next = || {
+                n += 1;
+                let again = n / real.len();
+                format!(
+                    "{}{}",
+                    real[n % real.len()],
+                    if again > 0 {
+                        format!(" {again}")
+                    } else {
+                        String::new()
+                    }
+                )
+            };
+            let mut all: Vec<String> = (0..blocks).map(|_| next()).collect();
+            // With a block it takes the longest.
+            let end = if blocks > 100 {
+                "\n\n```\na\n\nb\n```\n"
+            } else {
+                "\n"
+            };
+            let was = all.join("\n\n") + end;
+            for _ in 0..changes {
+                match r.below(3) {
+                    0 => all.insert(r.below(blocks - changes), next()),
+                    what => agent(what * 2 - 2, &mut all, &mut r),
+                }
+            }
+            let now = all.join("\n\n") + end;
+            let none = HashSet::new();
+            let list = format::pieces(&was, &now, &none);
+            let start = std::time::Instant::now();
+            let undone = vec![false; list.len()];
+            let alone = format::alone(&was, &now, &none, &list, &undone);
+            pieces += list.len();
+            buttons += (0..list.len()).filter(|i| alone(*i)).count();
+            slowest = slowest.max(start.elapsed());
+        }
+        println!("{blocks} blocks: {buttons} buttons on {pieces} pieces, at most {slowest:?}");
+        // One that is reworded beside one that is taken away may be taken for that one: then it has none.
+        assert!(buttons * 10 >= pieces * 8, "{buttons} of {pieces}");
+        assert!(slowest.as_secs() < 10, "{slowest:?}");
+    }
+}
+
+/// Two that could each be undone alone, but not both.
+#[test]
+fn buttons_are_worked_out_again_after_each() {
+    let was = "the roof leaks a\n\nhere\n\nthe roof leaks b\n\nthere\n\nc\n";
+    let now = "x\n\nhere\n\ny\n\nthere\n\nthe roof leaks c\n";
+    let (b, mut core) = bench("again", &[("a.md", was)]);
+    b.write("a.md", now);
+    core.look_now().unwrap();
+    let can = |core: &Core| -> Vec<bool> {
+        let all = theirs(core, "a").pieces.into_iter();
+        all.map(|p| p.id.is_some()).collect()
+    };
+    assert_eq!(can(&core), [true, true, false]);
+    let ids = [
+        piece(&core, "a", 0),
+        piece(&core, "a", 1),
+        theirs(&core, "a").id,
+    ];
+    undo_id(&mut core, &ids[0]);
+    // The words are there twice now: not a third time, but the last can go.
+    assert_eq!(can(&core), [true, false, true]);
+    // Nor by its id, as from a page that has not been told yet.
+    let stale = undo(&mut core, std::slice::from_ref(&ids[1]));
+    assert_eq!(stale.unwrap_err().code, Code::Missing);
+    let third = piece(&core, "a", 2);
+    undo_id(&mut core, &third);
+    assert_eq!(can(&core), [false, true, true]);
+    assert_eq!(off(&core, "a").0, [true, false, true]);
+    let whole = undo_id(&mut core, &ids[2]);
+    assert_eq!(b.read("a.md").unwrap(), was);
+    undo_id(&mut core, &whole);
+}
+
+#[test]
+fn a_new_note_that_is_gone_already_is_said_to_be() {
+    let (b, mut core) = bench("gone-already", &[("a.md", "a\n")]);
+    b.write("mine.md", "words\n");
+    core.look_now().unwrap();
+    later(&mut core, MINUTE);
+    b.take_out("mine.md");
+    core.look_now().unwrap();
+    let all = list(&core);
+    assert_eq!(all[1].kind, Did::New);
+    let r = undo_all(&mut core, &[&all[1].id]);
+    assert_eq!((r.done.len(), &*r.refused[0].why), (0, "gone"));
 }
 
 #[test]

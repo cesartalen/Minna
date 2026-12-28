@@ -987,6 +987,9 @@ fn take_back(core: &mut Core, change: Change, out: &mut Undone) -> R<()> {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => None,
                 now => now?,
             };
+            if now.is_none() && change.old.is_none() {
+                return refuse("gone");
+            }
             let Some(now) = now.filter(|b| name(b) == new.copy) else {
                 return refuse("touched");
             };

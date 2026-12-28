@@ -1307,58 +1307,141 @@ pub fn same_front(a: &str, b: &str) -> bool {
     a[..front(a).body] == b[..front(b).body]
 }
 
-/// Which of these `pieces` can be undone without the others. Not lines of front matter, nor what came from another note.
-/// Nor where a line went from one piece to another: undone alone it would be there twice, or not at all. Nor what is a
-/// part of a ``` block with empty lines in it, or would come into one.
+/// Whether one of the `pieces`, by its place among them, can be undone now, or done again if it is one of `undone`. That is
+/// a promise: no words that are in the note both before and after would be gone or there more often than in either, so the
+/// phrases of the note as it would be are counted. Not lines of front matter, nor what came from another note, nor a part
+/// of a ``` block with empty lines in it, nor what would come into one.
 pub fn alone<'a>(
-    before: &str,
-    after: &str,
-    moved: &HashSet<&str>,
+    before: &'a str,
+    after: &'a str,
+    moved: &'a HashSet<&str>,
     pieces: &'a [(Option<String>, Option<String>)],
-) -> Vec<bool> {
-    let can = |i: usize| without(before, after, moved, &[i]).is_some();
+    undone: &'a [bool],
+) -> impl Fn(usize) -> bool + 'a {
     let both = [before, after].map(parted);
-    let all = || both.iter().flat_map(|p| &p.all);
-    if !can(0) && !all().any(|p| p.code) {
-        return vec![false; pieces.len()];
-    }
-    let split: HashSet<&str> = all()
+    let texts = |p: &Parted<'a>| -> Vec<&'a str> { p.all.iter().map(|p| p.text.trim()).collect() };
+    let front = texts(&both[0]) == texts(&both[1]);
+    let split: HashSet<&str> = both
+        .iter()
+        .flat_map(|p| &p.all)
         .filter(|p| p.split)
         .map(|p| p.text.trim_start())
         .collect();
-    // The lines that went with each piece and that came with it. Signs alone are no words.
-    let lines = |side: &'a Option<String>| -> HashSet<&'a str> {
-        let words = |l: &&str| {
-            !l.starts_with(['`', '~']) && l.contains(|c: char| !c.is_ascii() || c.is_alphanumeric())
+    let code = both.iter().flat_map(|p| &p.all).any(|p| p.code || p.split);
+    // Every other paragraph is in all of them, so it makes no difference.
+    let lines = front_pieces(before, after);
+    let mut short = HashSet::new();
+    for text in pieces
+        .iter()
+        .chain(&lines)
+        .flat_map(|p| [&p.0, &p.1])
+        .flatten()
+    {
+        let all = text.lines().map(words).filter(|w| matches!(w.len(), 1 | 2));
+        short.extend(all.map(|w| phrase(SOME, &w)));
+    }
+    let count = |side: &Option<String>| phrases(side.as_deref().unwrap_or(""), &short);
+    let counts = |all: &[(Option<String>, Option<String>)]| -> Vec<[HashMap<u64, i32>; 2]> {
+        all.iter()
+            .map(|(old, new)| [count(old), count(new)])
+            .collect()
+    };
+    let [each, lines] = [pieces, &lines].map(counts);
+    let mut all: HashMap<u64, [i32; 3]> = HashMap::new();
+    let still = lines.iter().map(|l| (l, false));
+    for (sides, undone) in each.iter().zip(undone.iter().copied()).chain(still) {
+        for (side, phrases) in sides.iter().enumerate() {
+            for (phrase, n) in phrases {
+                let [was, is, now] = all.entry(*phrase).or_default();
+                *(if side == 0 { was } else { is }) += n;
+                *now += if (side == 0) == undone { *n } else { 0 };
+            }
+        }
+    }
+    move |i| {
+        let (old, new) = &pieces[i];
+        let [was, is] = &each[i];
+        let kept = |phrase: &u64| {
+            let [a, b, now] = all[phrase];
+            let [was, is] = [was, is].map(|c| c.get(phrase).copied().unwrap_or(0));
+            let then = now + if undone[i] { is - was } else { was - is };
+            (a.min(b)..=a.max(b)).contains(&then)
         };
-        let all = side.iter().flat_map(|s| s.lines()).map(str::trim);
-        all.filter(words).collect()
-    };
-    let [mut went, mut came]: [HashMap<&str, HashSet<usize>>; 2] = Default::default();
-    for (i, (old, new)) in pieces.iter().enumerate() {
-        let (old, new) = (lines(old), lines(new));
-        for l in old.difference(&new) {
-            went.entry(l).or_default().insert(i);
+        let which = || -> Vec<usize> {
+            (0..pieces.len())
+                .filter(|j| undone[*j] != (*j == i))
+                .collect()
+        };
+        !front
+            && !new.as_ref().is_some_and(|p| moved.contains(&**p))
+            && !old.iter().chain(new).any(|p| split.contains(&**p))
+            && was.keys().chain(is.keys()).all(kept)
+            // What is there now and is no part of a block does not stand in one.
+            && (!code || new.is_some() || without(before, after, moved, &which()).is_some())
+    }
+}
+
+/// Kinds of phrases, which are counted each for itself.
+const RUN: u64 = 1;
+const ACROSS: u64 = 2;
+const WHOLE: u64 = 3;
+const SOME: u64 = 4;
+
+fn phrase(kind: u64, words: &[u64]) -> u64 {
+    let one =
+        |hash: u64, word: &u64| (hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    words.iter().fold(kind, one)
+}
+
+/// How often each run of three words is in a paragraph, line by line and across them. A shorter line counts as a whole, and
+/// wherever it is a part of another line, if it is one of the `short`.
+fn phrases(t: &str, short: &HashSet<u64>) -> HashMap<u64, i32> {
+    let mut out: HashMap<u64, i32> = HashMap::new();
+    let mut add = |phrase| *out.entry(phrase).or_default() += 1;
+    let mut all = vec![];
+    let fence = |l: &&str| ["```", "~~~"].iter().any(|f| l.trim_start().starts_with(f));
+    for line in t.lines().filter(|l| !fence(l)) {
+        let words = words(line);
+        words.windows(3).for_each(|w| add(phrase(RUN, w)));
+        if matches!(words.len(), 1 | 2) {
+            add(phrase(WHOLE, &words));
         }
-        for l in new.difference(&old) {
-            came.entry(l).or_default().insert(i);
+        let some = [1, 2].into_iter().flat_map(|n| words.windows(n));
+        some.map(|w| phrase(SOME, w))
+            .filter(|w| short.contains(w))
+            .for_each(&mut add);
+        all.extend(words);
+    }
+    all.windows(3).for_each(|w| add(phrase(ACROSS, w)));
+    out
+}
+
+/// The words of a line, small or capital, as numbers. Without what makes it a list, a task, a quote or a heading. Signs that
+/// stand for themselves, and letters of languages without spaces, are a word each.
+fn words(line: &str) -> Vec<u64> {
+    let s = line.trim_start_matches([' ', '\t', '-', '*', '+', '>', '#']);
+    let rest = s.trim_start_matches(|c: char| c.is_ascii_digit());
+    let numbered = rest.len() < s.len() && (rest.starts_with(". ") || rest.starts_with(") "));
+    let s = if numbered { rest[1..].trim_start() } else { s };
+    let s = ["[x] ", "[X] "]
+        .iter()
+        .find_map(|x| s.strip_prefix(x))
+        .unwrap_or(s);
+    let alone = |c: char| matches!(c as u32, 0xe00..0x1100 | 0x1780..0x1800 | 0x2190..);
+    let mut out = vec![];
+    let mut word = 0;
+    for c in s.chars().flat_map(char::to_lowercase) {
+        if (alone(c) || !c.is_alphanumeric()) && word != 0 {
+            out.push(std::mem::take(&mut word));
+        }
+        if alone(c) {
+            out.push(phrase(0, &[c as u64]));
+        } else if c.is_alphanumeric() {
+            word = phrase(word + 1, &[c as u64]);
         }
     }
-    let mut moving: HashSet<usize> = HashSet::new();
-    for (line, from) in &went {
-        if let Some(to) = came.get(line) {
-            moving.extend(from.iter().chain(to));
-        }
-    }
-    let code = all().any(|p| p.code);
-    let one = |(i, (old, new)): (usize, &(Option<String>, Option<String>))| {
-        let mut texts = [old, new].into_iter().flatten().map(|s| &**s);
-        !new.as_ref().is_some_and(|p| moved.contains(&**p))
-            && !texts.any(|t| split.contains(t))
-            && !moving.contains(&i)
-            && (!code || can(i))
-    };
-    pieces.iter().enumerate().map(one).collect()
+    out.extend(Some(word).filter(|w| *w != 0));
+    out
 }
 
 fn fields(t: &str) -> Vec<&str> {
