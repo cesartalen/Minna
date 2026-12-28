@@ -345,7 +345,7 @@ export interface Core {
 
   /** Answers from the database at once, before the folder is looked at. Call again after a reload of the page. */
   start(): Promise<Start>;
-  /** The first frame with plugins has stood for three seconds. Until then the next start is a safe one. */
+  /** Three seconds have gone since the last plugin began or failed, or the window is closed as usual. Until then the next start is a safe one. */
   started(): Promise<void>;
   /** Shows the window. */
   painted(): Promise<void>;

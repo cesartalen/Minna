@@ -726,9 +726,12 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
         (p.state, p.had.join(" "))
     };
     // What has no power, and what comes with Minna, is as before.
-    while page.heard.recv_timeout(Duration::from_millis(500)).is_ok() {} // what the first reading told
+    page.heard();
     person.allow(&page, "plain", false).unwrap();
-    page.until("changed", |v| v["stale"]["plugins"] == true); // told to the page, whoever asked
+    // Told to the page, whoever asked. The look at the folder can still come to tell of the files, but that is "outside".
+    page.until("changed", |v| {
+        v["stale"]["plugins"] == true && v["by"] == "app"
+    });
     person.allow(&page, "flashcards", false).unwrap();
     assert_eq!(person.asked(), 0);
 
