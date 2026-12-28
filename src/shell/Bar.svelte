@@ -3,7 +3,7 @@
   import Menu from "../Menu.svelte";
   import { opened, stage } from "../page/open.svelte.ts";
   import { pageName } from "../page/sheets.ts";
-  import { list, run } from "../registry.svelte.ts";
+  import { list, placed, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
   import { notes } from "../notes.svelte.ts";
   import { app, openPage } from "../state.svelte.ts";
@@ -21,6 +21,7 @@
   const part = $derived(notes.part(page.id.replace("part:", "")));
   const free = $derived(page.layout === "free");
   const layouts = $derived(list("layout"));
+  const extras = $derived(list("extra").filter((x) => x.at === "bar"));
   /** Something lies over or beside the page, so there is a way back. */
   const back = $derived(!!(opened().fill || opened().beside));
   shell.adding = null; // asked for while another bar was here
@@ -53,6 +54,13 @@
     <button class="tool sq" aria-label="Find" onclick={() => run("find")}><Icon of="find" /></button>
     <button class="tool sq" aria-label="Write" onclick={() => run("write")}><Icon of="pen" /></button>
   {:else}
+    {#if placed("bar").length || extras.length}
+      <!-- What has no room is not shown at all. The commands are among the dots too. -->
+      <div class="more">
+        {#each extras as x (x.id)}<Slot kind="extra" id={x.id} />{/each}
+        {#each placed("bar") as c (c.id)}<button class="tool" onclick={() => c.run()}>{c.title}</button>{/each}
+      </div>
+    {/if}
     <button class="tool sq" aria-label="Undo" title={app.steps.length ? `Undo: ${app.steps.at(-1)!.say} (Ctrl Z)` : "Nothing to undo"} disabled={!app.steps.length} onclick={() => run("undo")}><Icon of="undo" /></button>
     <button class="tool sq" aria-label="Redo" title={app.undone.length ? `Redo: ${app.undone.at(-1)!.say} (Ctrl Y)` : "Nothing to redo"} disabled={!app.undone.length} onclick={() => run("redo")}><Icon of="redo" /></button>
     {#if layouts.length > 1}
@@ -68,6 +76,7 @@
   <Menu title="More for this page" kind="sq">
     {#snippet button()}<Icon of="dots" />{/snippet}
     {#snippet children(close, line)}
+      {#if shell.phone && extras.length}{#each extras as x (x.id)}<div class="extra"><Slot kind="extra" id={x.id} /></div>{/each}<hr />{/if}
       {#if shell.phone}
         {#if stage.choices}{@render stage.choices(close)}<hr /><h2>The whole page, {name}</h2>{/if}
         {@render line("undo", "Undo", () => run("undo"), app.steps.at(-1)?.say, !app.steps.length)}
@@ -82,6 +91,7 @@
       {/if}
       {@render line(own ? "copy" : "plus", own ? "Make a copy of this page" : "Keep this as a page", () => duplicate(page))}
       {#if named}{@render line("pen", "Rename", () => requestAnimationFrame(() => title?.select()))}{/if}
+      {#each new Set([...placed("page"), ...placed("bar")]) as c, i (c.id)}{#if !i}<hr />{/if}{@render line("none", c.title, () => c.run())}{/each}
       {#if own && pages().length > 1}<hr />{@render line("close", "Remove this page", () => remove(page))}
       {:else if !own && part && removable(part, notes.parts)}<hr />{@render line("close", "Remove this part", () => remove(part))}{/if}
     {/snippet}
@@ -105,6 +115,11 @@
   /* A field that would cut its own words is only its pencil. */
   @container jot (max-width: 177px) { .jot :global(input) { visibility: hidden; } }
   .seg { margin: 0 4px; }
+  .more { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; max-width: 30cqi; height: 36px; overflow: clip; }
+  .more::before { content: ""; height: 100%; }
+  .more > :global(*) { max-height: 36px; flex: none; }
+  .more > :global(.slot) { height: auto; }
+  .extra { padding: 4px 10px; }
   .bar > :global(.add) { margin: 0 2px 0 4px; padding: 0 12px 0 9px; background: var(--ink); color: var(--bg); font-weight: 600; }
   .bar > :global(.add:hover), .bar > :global(.add[aria-expanded="true"]) { background: var(--ink); opacity: .86; }
   .picked :is(.date, .seg) { display: none; }

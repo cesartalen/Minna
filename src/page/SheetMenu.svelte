@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
-  import { get, run } from "../registry.svelte.ts";
+  import { get, placed, run } from "../registry.svelte.ts";
   import { app, change as changeAll, changePage, go, leaf, openPage, say, uid } from "../state.svelte.ts";
   import type { Leaf, Page } from "../types.ts";
   import Forms from "./Forms.svelte";
@@ -115,6 +115,7 @@
   {#if l.tabs.length > 1}{@render line("same", "Give it its own place", apart)}{/if}
   {@render line("beside", "Make a copy beside", copy)}
   {@render line("leave", "Move to a page…", () => (choosing = "page"))}
+  {#each placed("sheet") as c (c.id)}{@render line("none", c.title, then(() => c.run(sheet)))}{/each}
   <hr />
   <button class="mi del" onclick={then(() => takeAway(l))}><Icon of="close" /><span>Take away {nameOf(sheet)}</span><small>Del</small></button>
 {/if}

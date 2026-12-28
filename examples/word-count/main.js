@@ -17,26 +17,19 @@ function make(tag, name, ...inside) {
 export function start(minna) {
   const { notes, state } = minna;
 
-  // The line lives inside the editor's own piece, so it follows the note wherever a note is shown and covers nothing.
-  const editor = minna.get("piece", "editor"); // Minna's own, fetched before ours takes its place
-  minna.add("piece", {
-    id: "editor",
-    title: "Editor with a word count",
+  minna.add("extra", {
+    id: "word-count",
+    at: "note",
     mount(el, props) {
       let now = props;
-      const open = () => notes.get(now.note ?? now.draft?.id); // a draft gets its id when it is first kept
-      const page = make("div", "page"), line = make("p", "line");
-      const box = el.appendChild(make("div", props.flow ? "flow" : "fill", page, line));
+      const line = el.appendChild(make("p", "line"));
+      const count = () => notes.get(now.note)?.words; // a note that is being begun has no id yet
       const draw = () => {
-        const note = open();
-        line.textContent = note?.words ? `${words(note.words)}, ${Math.ceil(note.words / PACE)} min to read` : "";
+        const n = count();
+        line.textContent = n ? `${words(n)}, ${Math.ceil(n / PACE)} min to read` : "";
       };
-      const inner = editor.mount(page, props);
-      const stop = minna.watch(() => open()?.words, draw);
-      return {
-        update(props) { now = props; inner.update(props); draw(); },
-        stop() { stop(); inner.stop(); box.remove(); },
-      };
+      const stop = minna.watch(count, draw);
+      return { update(props) { now = props; draw(); }, stop() { stop(); line.remove(); } };
     },
   });
 

@@ -22,7 +22,7 @@
   import Menu from "../Menu.svelte";
   import { opened, undoing } from "../page/open.svelte.ts";
   import { leaves, shown } from "../page/tree.ts";
-  import { get, run } from "../registry.svelte.ts";
+  import { get, placed, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
   import { app, change, openPage, remember, say, trouble, zoom } from "../state.svelte.ts";
   import type { Json, Note, NoteId, Part, Sheet } from "../types.ts";
@@ -211,10 +211,11 @@
           </nav>
         {/each}
       </div>
-      {#if !news}
+      {#if !news || placed("note").length}
         <footer>
           {#if asked}<button class="link" onclick={() => run("quiz", notes.partOf(note)?.id)}>Five questions</button>{/if}
-          <button class="link away" onclick={remove}>Remove this note</button>
+          {#each placed("note") as c (c.id)}<button class="link" onclick={() => c.run(note.id)}>{c.title}</button>{/each}
+          {#if !news}<button class="link away" onclick={remove}>Remove this note</button>{/if}
         </footer>
       {/if}
     </div>

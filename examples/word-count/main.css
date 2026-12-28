@@ -1,7 +1,4 @@
-.word-count-fill { height: 100%; display: flex; flex-direction: column; }
-.word-count-fill > .word-count-page { flex: 1; min-height: 0; }
-.word-count-line { margin: 0; padding: 8px var(--p); color: var(--sub); font-size: 13px; }
-.word-count-flow .word-count-line { padding: 8px 0; }
+.word-count-line { margin: 0; padding: 8px 0; color: var(--sub); font-size: 13px; }
 .word-count-line:empty { display: none; }
 
 /* zoom: the size of text the person chose. The room at the sides is not to grow with it. */
