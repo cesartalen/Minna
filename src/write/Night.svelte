@@ -108,10 +108,10 @@
     busy: "Another program is using the file. Try again in a moment.",
     lost: "There is no copy of the picture.",
     readonly: "The file may not be changed, so nothing was done. It is read-only, or Windows does not let Minna write there.",
-    full: "The disk is full, so nothing was done.",
+    full: "The disk is full. Make room, and then look here again: it may have been done all the same.",
     outside: "Its place leads out of your folder now, so nothing was done.",
     copy: "Minna could not keep a copy of the picture that is there now, so nothing was done. The disk may be full.",
-    failed: "Nothing was done. Try again in a moment.",
+    failed: "Something went wrong. Look here again in a moment: it may have been done all the same.",
   };
   const WHY_PICTURE: Partial<typeof WHY> = {
     touched: "The picture has been changed since, so nothing was done.",

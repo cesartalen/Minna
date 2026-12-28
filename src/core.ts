@@ -236,7 +236,8 @@ export interface Changes {
   unkept?: { count: number; some: string[] };
 }
 /** Why a change was not undone. outside: its place leads out of the folder. lost: there is no copy of the picture. copy: none
- *  could be made of the one that is there now, which would then be gone. Nothing was done, whichever it is. */
+ *  could be made of the one that is there now, which would then be gone.
+ *  Nothing was done, but after full and failed the file may be put back before the history knows, which the next look tells. */
 export type Why = "touched" | "taken" | "busy" | "readonly" | "full" | "outside" | "failed" | "lost" | "copy";
 export interface Undone extends Done {
   done: { change: string; /** The new change, for redo. */ by: string; note: NoteId }[];

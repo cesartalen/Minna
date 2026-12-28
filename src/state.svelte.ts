@@ -229,10 +229,10 @@ const WHY: Record<Why, string> = {
   taken: "was left as it is, since something else has its name now.",
   lost: "could not be brought back, since there is no copy of it.",
   readonly: "was left as it is, since it may not be changed.",
-  full: "was left as it is, since the disk is full.",
+  full: "may not be done, since the disk is full. Make room, and then look at it again.",
   outside: "was left as it is, since its place leads out of your folder.",
   copy: "was left as it is, since no copy of it could be kept.",
-  failed: "was left as it is. Try again in a moment.",
+  failed: "may not be done, since something went wrong. Look at it again in a moment.",
 };
 /** Trying again does not help. */
 const OVER: Why[] = ["touched", "taken", "lost"];
