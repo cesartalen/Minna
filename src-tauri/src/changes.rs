@@ -172,7 +172,7 @@ pub(crate) fn undone(db: &Connection, change: i64) -> R<Option<i64>> {
             all.push((by?, !odd));
         }
     }
-    Ok(Some(newest.0).filter(|_| newest.1 != odd))
+    Ok((newest.1 != odd).then_some(newest.0))
 }
 
 // ---------------------------------------------------------------- parts of a change
