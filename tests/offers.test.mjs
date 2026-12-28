@@ -32,7 +32,8 @@ const suggest = (text) => page.evaluate(async (text) => {
   const [now] = await minna.core.read([".minna/pages"]);
   await minna.core.write(".minna/pages", now?.head ?? 0, text);
 }, text);
-const told = (words) => until((words) => window.pages?.includes(words), words);
+/** Until Minna has answered, `window.pages` is the heading with that id. */
+const told = (words) => until((words) => typeof window.pages === "string" && window.pages.includes(words), words);
 const shape = () => page.evaluate(() => JSON.stringify(minna.app.arrangement));
 const LISBON = `## Going to Lisbon
 why: You leave on Friday, and these are what you have looked at most.
