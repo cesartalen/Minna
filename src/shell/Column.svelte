@@ -3,6 +3,8 @@
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
   import { changes, notes } from "../notes.svelte.ts";
+  import Map from "../page/Map.svelte";
+  import { offers } from "../page/offers.svelte.ts";
   import { run } from "../registry.svelte.ts";
   import { app, remember, spaceOf } from "../state.svelte.ts";
   import Find from "./Find.svelte";
@@ -45,6 +47,10 @@
       </div>
       <ul aria-labelledby="pages" {@attach arrows}>
         {#each pages() as page, i (page.id)}<Item id={page.id} name={page.name} {page} at={i} of={pages().length} />{/each}
+        {#each offers.list as { page }, i (page.id)}
+          {#if !i}<li class="none">Suggested by an agent</li>{/if}
+          <li><button class="offer" aria-current={app.page === page.id ? "page" : undefined} onclick={() => visit(page.id)}><Map root={page.root} /><b>{page.name}</b></button></li>
+        {/each}
       </ul>
       <div class="head">
         <h2 id="parts">Parts</h2>
@@ -81,6 +87,10 @@
   header { flex: none; display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 12px 0 20px; }
   header > .tool { color: var(--sub); }
   .none { padding: 12px 8px 4px; font-size: 13px; color: var(--sub); }
+  .offer { width: 100%; display: flex; align-items: center; gap: 11px; height: 36px; padding: 0 8px; border-radius: 5px; font-size: 16px; color: var(--sub); }
+  .offer b { font-weight: 550; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .offer:hover { background: var(--hover); }
+  .offer[aria-current] { background: var(--soft); color: var(--blue); }
   nav { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 0 12px 12px; overflow: auto; scrollbar-width: none; }
   .head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 32px; margin-top: 12px; padding-left: 8px; color: var(--sub); }
   .head:first-child { margin-top: 0; }
@@ -97,6 +107,7 @@
     aside.finding { bottom: 0; z-index: 21; }
     header > .tool { width: 44px; height: 44px; }
     .head :global(.tool) { width: 44px; height: 40px; }
+    .offer { height: 46px; font-size: 18px; }
     .foot button { height: 44px; font-size: 16px; }
   }
 </style>

@@ -11,6 +11,7 @@
   const some = $derived({
     tidy: { title: "Tidy my notes", after: UNDO, text: `. ${FIRST} Start by looking through my notes and telling me what you would tidy. Don't change anything until I say yes.` },
     questions: { title: "Make questions from my notes", after: UNDO, text: `. ${FIRST} Suggest up to ten questions worth remembering from my notes, and show me which note each belongs in. Add them only when I say yes, and don't change my own words.` },
+    page: { title: "Suggest a page", after: "The page is yours only if you keep it.", text: `. ${FIRST} Look at what I have been writing about lately, and suggest one page that gathers it, as it says under “Suggest a page”. Don't change my notes.` },
     plugin: {
       title: "Change how Minna looks or works",
       after: "The plugin does nothing until you turn it on in Settings, and you can turn it off again there.",

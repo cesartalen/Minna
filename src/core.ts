@@ -420,8 +420,9 @@ export interface Core {
    *  three noes in a row not again until Minna is restarted. Errors: changed (the folder differs now), power (they said no). */
   pluginAllow(id: string, offer: string): Promise<PluginInfo>;
   pluginDeny(id: string): Promise<PluginInfo>;
-  /** How the plugins are doing, for whoever makes them: `.minna/errors.txt`. "" when there are none. */
-  pluginReport(text: string): Promise<void>;
+  /** For agents to read. How the plugins are doing: `.minna/errors.txt`. "" when there are none. Or what has become of the pages they
+   *  have suggested: `.minna/pages.txt`. "" when there are none, and then the core says so if it is because the file cannot be read. */
+  pluginReport(text: string, which?: "pages"): Promise<void>;
   /** The small window over any program and its key, for the plugin `quick-capture`. Error "taken" if another program has the key. */
   capture(how: "on" | "off" | "hide"): Promise<void>;
 
@@ -549,7 +550,7 @@ const tauri: Core = {
   plugins: () => call("plugins"),
   pluginAllow: (id, offer) => call("plugin_allow", { id, offer }),
   pluginDeny: (id) => change("plugin_deny", { id }),
-  pluginReport: (text) => call("plugin_report", { text }),
+  pluginReport: (text, which) => call("plugin_report", { text, which }),
   capture: (how) => call("capture", { how }),
   http: (ask, body) => call("http", body, { ask: encodeURIComponent(JSON.stringify({ ...ask, page }).toWellFormed()) }),
   socket: (ask) => call("socket", { ask, page }),

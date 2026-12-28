@@ -2,12 +2,14 @@
   import { core, type Unsaved } from "../core.ts";
   import { notes } from "../notes.svelte.ts";
   import { run } from "../registry.svelte.ts";
-  import { app, trouble } from "../state.svelte.ts";
+  import { app, offers, trouble } from "../state.svelte.ts";
   import { count } from "./wishes.ts";
 
   const left = $derived(notes.status.total - notes.status.done);
   const reading = $derived(["names", "reading"].includes(notes.status.phase) && left > 100);
   const lost = $derived(notes.unsaved[0]);
+
+  const offer = $derived(offers.get(app.page));
 
   let busy = $state(false);
   /** One at a time: a second click before the first is done would make a second note. */
@@ -41,13 +43,18 @@
     <p class="reading"><b>Reading your notes.</b> <span>{count(left, "note")} left, newest first. You can begin already.</span>
       <progress max={notes.status.total} value={notes.status.done} aria-label="Notes read"></progress></p>
   {/if}
+  {#if offer}
+    <p><b>An agent suggests this page.</b> <span>{offer.why || "It is yours if you keep it or change anything on it."}</span>
+      <button class="tool" onclick={() => run("keep-page")}>Keep it</button>
+      <button class="tool" onclick={() => run("decline-page")}>No thanks</button></p>
+  {/if}
 </div>
 
 <style>
   div { grid-row: 2; }
   p { display: flex; align-items: center; gap: 4px 10px; min-height: 44px; padding: 5px 10px 5px var(--p); background: var(--soft); border-bottom: 1px solid var(--line); }
   b { font-weight: 650; white-space: nowrap; }
-  span { flex: 1; min-width: 0; }
+  span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tool { color: var(--blue); font-weight: 650; }
   progress { width: 140px; height: 4px; margin-right: 12px; appearance: none; border: 0; border-radius: 2px; overflow: hidden; background: var(--line); }

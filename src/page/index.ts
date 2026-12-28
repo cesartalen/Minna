@@ -2,6 +2,7 @@ import { view } from "../registry.svelte.ts";
 import { changePage } from "../state.svelte.ts";
 import type { Entry } from "../types.ts";
 import Layouts from "./Layouts.svelte";
+import { offers, start } from "./offers.svelte.ts";
 import { back, closeNote, even, fill, here, keepNote, look, openNote, put, size, step, type Put } from "./open.svelte.ts";
 import Tidy from "./Tidy.svelte";
 import { layouts, leaves, type Side } from "./tree.ts";
@@ -14,6 +15,7 @@ const ways: [Side, key: string, where: string, change: string][] = [
   ["bottom", "ArrowDown", "below", "taller"],
 ];
 
+export { start };
 export default [
   ["layout", view("tidy", "Tidy", Tidy)],
   ["piece", view("layouts", "Ready-made layouts", Layouts)],
@@ -21,6 +23,8 @@ export default [
   ["command", { id: "back", title: "Back", key: "Escape", run: back }],
   ["command", { id: "close-note", title: "Close the note beside the page", run: closeNote }],
   ["command", { id: "keep-note", title: "Keep the note on the page", run: keepNote }],
+  ["command", { id: "keep-page", title: "Keep the suggested page", run: offers.keep }],
+  ["command", { id: "decline-page", title: "No to the suggested page", run: offers.decline }],
   ["command", { id: "put", title: "Put something on the page", run: (arg) => put(arg as string | Put) }],
   ["command", { id: "fill", title: "Fill the page with a sheet", key: "f", run: (leaf) => fill(id(leaf)) }],
   ["command", {

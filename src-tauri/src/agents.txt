@@ -96,6 +96,26 @@ why: Looked up in a hurry, read once.
 - `form` is how it is shown: `list`, `newspaper`, `phrasebook`, `year` or `index`.
 - `lang: it` if the fronts of its questions are in another language, here Italian.
 
+## Suggest a page: `.minna/pages.md`
+
+A page shows notes and parts side by side. You can suggest one when you are asked to, or when you have done something that is best seen together. The person finds it in the left column, looks at it, and keeps it, changes it or says no. Nothing of theirs is moved.
+
+```
+## Going to Lisbon
+why: You leave on Friday.
+lay: one large
+- [[People and places/A week in Lisbon]]
+- part:italian as phrasebook
+- form:night
+```
+
+- The name comes after `##`. `why` is one sentence to the person.
+- Each `-` is one thing on the page: a note, a part by its `id` or name, in another form if you write `as`, or `form:` and one of `night` (what changed), `index`, `quiz` and `write`.
+- `lay` is `one large` (the first one is the large one), `large on top`, `side by side`, `even grid` or `wall`. On a wall things lie anywhere, and each can have a place in pixels, from the left, from the top, wide and high: `- part:diary at 0 0 480 420`. Those without one are put where there is room.
+- Three to five things are enough, and one or two pages at a time.
+- A moment later `.minna/pages.txt` says what became of it: shown, kept or not wanted, and which lines were not understood. Read it, and mend those.
+- A page that is kept belongs to the person, and the file no longer changes it. What they said no to is not to be suggested again. Take away what is answered when you write in the file the next time.
+
 ## Say why
 
 When you are done, write a file `.minna/runs/2026-12-22.md` (today's date, and add to it if it is there) with one line for each note you changed, moved or made, by the name it has now:

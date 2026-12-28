@@ -195,11 +195,26 @@ export function sharing<T>(was: T, draft: T): T {
   return keep(was, draft) as T;
 }
 
+/** A page that an agent has suggested. `by` stands for its name and `mark` for exactly what was suggested. */
+export interface Offer { page: Page; by: string; mark: string; why: string }
+/** Like "part:diary" they join `pages` when they are first changed, and that is a yes. `page/offers.svelte.ts` knows which there are. */
+export const offers: { get(id: string): Offer | undefined } = { get: () => undefined };
+
 /** The one way to change the arrangement. `say` names the undo step. Empty: not worth one, such as which of two sheets shows. */
 export function change(say: string, edit: (draft: Arrangement) => void) {
   const { arrangement: was, page } = app;
   const draft = structuredClone(was);
+  const offer = offers.get(page);
+  if (offer) draft.pages.push(structuredClone(offer.page));
   edit(draft);
+  if (offer) {
+    // As it was, and nobody has said yes: it is still only suggested. `edit` may have gone to another space.
+    const { by, mark } = offer;
+    const same = JSON.stringify(offer.page);
+    const now = allPages(draft).find((p) => p.id === page);
+    if (now && (draft.answered?.[by] === mark || JSON.stringify(now) !== same)) draft.answered = { ...draft.answered, [by]: mark };
+    else for (const s of [draft, ...(draft.spaces ?? [])]) s.pages &&= s.pages.filter((p) => p.id !== page);
+  }
   if (JSON.stringify(draft) === JSON.stringify(was)) return;
   lay(sharing(was, draft));
   if (say) step({ say, page, space: was.space, was });
@@ -354,7 +369,7 @@ function made(id: string): Page {
   const sheet: Sheet = kind === "part" ? { id, part: ref } : { id, form: ref };
   return { id, name: "", layout: "tidy", root: { t: "leaf", id, on: 0, tabs: [sheet] } };
 }
-const find = (a: Arrangement, id: string) => a.pages.find((p) => p.id === id) ?? (/^(part|form):/.test(id) ? made(id) : (a.pages[0] ?? made("form:list")));
+const find = (a: Arrangement, id: string) => a.pages.find((p) => p.id === id) ?? (/^(part|form):/.test(id) ? made(id) : (offers.get(id)?.page ?? a.pages[0] ?? made("form:list")));
 
 export function openPage(): Page {
   const page = find(app.arrangement, app.page);

@@ -822,8 +822,9 @@ pub fn plugin_deny(app: Now, id: String) -> R<PluginInfo> {
 }
 
 #[tauri::command(async)]
-pub fn plugin_report(app: Now, text: String) -> R<()> {
-    app.ask(|f, _| plugins::report(&f.root, &text))
+pub fn plugin_report(app: Now, text: String, which: Option<String>) -> R<()> {
+    let pages = which.is_some_and(|w| w == "pages");
+    app.ask(|f, _| plugins::report(&f.root, &text, pages))
 }
 
 /// `how`: "on", "off" or "hide".

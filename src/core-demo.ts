@@ -510,7 +510,7 @@ export const demo: Core = {
   plugins: async () => plugins(),
   pluginAllow: async (id) => allow(id, Date.now()),
   pluginDeny: async (id) => allow(id, -1),
-  pluginReport: async (text) => void Object.assign(window, { report: text }),
+  pluginReport: async (text, which) => void Object.assign(globalThis, { [which ?? "report"]: text }),
   capture: async (how) => void Object.assign(window, { capture: how }),
 
   /** Answers with what it was asked, in two pieces. "/slow" never ends, "/never" never begins and "/cut" breaks after the first. */

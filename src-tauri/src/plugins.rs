@@ -425,9 +425,18 @@ pub fn serve(db: &Connection, path: &str) -> R<Option<Vec<u8>>> {
         .optional()?)
 }
 
-/// How they are doing, for the agent that makes them. Not made when there is nothing to say, and never listed as a note.
-pub fn report(root: &Path, text: &str) -> R<()> {
-    let path = names::inside(root, ".minna/errors.txt")?;
+/// How they are doing, for the agent that makes them, or what became of the `pages` an agent has suggested. Not made when there is
+/// nothing to say, and never listed as a note.
+pub fn report(root: &Path, text: &str, pages: bool) -> R<()> {
+    let name = if pages { "pages" } else { "errors" };
+    let path = names::inside(root, &format!(".minna/{name}.txt"))?;
+    let mut text = text;
+    if pages && text.is_empty() {
+        let asked = fs::metadata(names::inside(root, ".minna/pages.md")?);
+        if asked.is_ok_and(|a| a.len() > crate::files::LIMIT) {
+            text = "Nothing in pages.md is shown, since the file is too large. Write a few lines for each page.\n";
+        }
+    }
     if !text.is_empty() || path.exists() {
         fs::write(path, text)?;
     }
@@ -664,16 +673,27 @@ mod tests {
         lamp(&bench, "one");
         let core = bench.open();
         let before = get(list(&core.db, &core.root), "lamp");
-        report(&core.root, "").unwrap();
+        report(&core.root, "", false).unwrap();
         assert_eq!(bench.read(".minna/errors.txt"), None);
-        report(&core.root, "Lamp (lamp): runs.").unwrap();
+        report(&core.root, "Lamp (lamp): runs.", false).unwrap();
         assert_eq!(
             bench.read(".minna/errors.txt").unwrap(),
             "Lamp (lamp): runs."
         );
         assert_eq!(get(list(&core.db, &core.root), "lamp").offer, before.offer);
-        report(&core.root, "").unwrap();
+        report(&core.root, "", false).unwrap();
         assert_eq!(bench.read(".minna/errors.txt").unwrap(), "");
+
+        // What became of suggested pages is another file. That theirs is too large only the core knows.
+        let told = || bench.read(".minna/pages.txt");
+        report(&core.root, "", true).unwrap();
+        assert_eq!(told(), None);
+        bench.write(".minna/pages.md", "x".repeat(5_000_000));
+        report(&core.root, "", true).unwrap();
+        assert!(told().unwrap().contains("too large"));
+        bench.write(".minna/pages.md", "");
+        report(&core.root, "", true).unwrap();
+        assert_eq!(told().unwrap(), "");
     }
 
     #[test]
