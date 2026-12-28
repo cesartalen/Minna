@@ -81,3 +81,5 @@ export function hex(colour: string) {
   c.fillRect(0, 0, 1, 1);
   return `#${[...c.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
 }
+/** "a, b and c" */
+export const and = (some: string[]) => some.join(", ").replace(/, ([^,]*)$/, " and $1");

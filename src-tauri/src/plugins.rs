@@ -241,6 +241,13 @@ pub fn making(db: &Connection, id: &str) -> R<bool> {
     Ok(query.exists([id, MAKING])?)
 }
 
+/// A picture of the window can show anything, so it lies in the folder no longer than somebody makes a plugin with it.
+pub fn forget_picture(root: &Path) {
+    if let Ok(path) = names::inside(root, ".minna/shot.png") {
+        let _ = fs::remove_file(path);
+    }
+}
+
 fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
     let known = known(db, id)?;
     let on = known.as_ref().is_some_and(|k| k.on);
@@ -288,7 +295,11 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
             out.error = why;
         }
         Ok((about, files)) => {
-            out.api = about.api;
+            let api = about.api;
+            // What runs is called as it was when somebody said yes to it.
+            let runs = copy.get("plugin.json");
+            let runs = runs.and_then(|a| serde_json::from_slice::<About>(a).ok());
+            let about = runs.unwrap_or(about);
             // Letters that turn the writing direction could make it look like another name.
             let turns = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
             let name = about.name.unwrap_or_default().replace(turns, "");
@@ -296,6 +307,7 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
             if !name.is_empty() {
                 out.name = cut(&name, 60).to_string();
             }
+            out.api = api;
             out.powers = powers(&files);
             out.state = match known {
                 None => "new",
@@ -367,7 +379,7 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
         true => String::new(),
         false => format!(
             "\nYou have said that this is being made: {}. So whatever is saved in its folder can do this too, without asking you.",
-            made.join(", ")
+            and(&made)
         ),
     };
     let can: Vec<_> = new.iter().map(|p| p.1).collect();
@@ -408,12 +420,27 @@ pub fn making_question(db: &Connection, root: &Path, id: &str) -> R<String> {
     let can: Vec<_> = POWERS.iter().filter(has).collect();
     let means = can.iter().map(|p| format!("\n{}", p.2));
     let means = means.collect::<String>();
-    let can = can.iter().map(|p| format!(", {}", p.1));
-    let can = can.collect::<String>();
+    let does = ["read all your notes", "change them", "send them to others"];
+    let does = does.into_iter().chain(can.iter().map(|p| p.1));
+    let does = and(&does.collect::<Vec<_>>());
     Ok(format!(
-        "Run what is saved in a plugin's folder at once, without asking you?\n\nFolder: {id}\nName: {}\n\nThis is for whoever is making a plugin. Every program, agent or other computer that can write in your notes folder then decides what it does. It can read all your notes, change them, and send them to others{can}.{means}\n\nMinna also writes down what the plugin says and, when a file there asks for it, a picture of this window.\nWhile it goes on it says so at the foot of the window, and you stop it there. More than this is still asked about.\n\nSay yes only if you have just chosen this yourself.",
+        "Run what is saved in a plugin's folder at once, without asking you?\n\nFolder: {id}\nName: {}\n\nThis is for whoever is making a plugin. Every program, agent or other computer that can write in your notes folder then decides what it does. It can {does}.{means}\n\nMinna also writes down what the plugin says and, when a file there asks for it, a picture of this window.\nA line at the foot of the window says that this goes on, and has Stop. After that, what was saved last goes on running. No plugin is kept from taking in changed files by itself, so turn it off in Settings if you no longer trust it. A power that it does not have is always asked about.\n\nSay yes only if you have just chosen this yourself.",
         called(&approved(db, id, "plugin.json")?),
     ))
+}
+
+/// "a, b and c"
+fn and<T: AsRef<str>>(some: &[T]) -> String {
+    let mut out = String::new();
+    for (i, one) in some.iter().enumerate() {
+        out += match i {
+            0 => "",
+            _ if i + 1 == some.len() => " and ",
+            _ => ", ",
+        };
+        out += one.as_ref();
+    }
+    out
 }
 
 fn can_be_made(db: &Connection, id: &str) -> R<bool> {
@@ -430,6 +457,9 @@ pub fn make(db: &Connection, root: &Path, id: &str, on: bool) -> R<PluginInfo> {
         false => "DELETE FROM plugin_file WHERE id=? AND name=?",
     };
     db.execute(sql, [id, MAKING])?;
+    if !on {
+        forget_picture(root);
+    }
     info(db, root, id)
 }
 
@@ -476,6 +506,7 @@ pub fn deny(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
         "DELETE FROM plugin_file WHERE id=? AND name=?",
         [id, MAKING],
     )?;
+    forget_picture(root);
     info(db, root, id)
 }
 
@@ -813,6 +844,7 @@ mod tests {
             assert!(text.contains(part), "{text}");
         }
         assert!(!text.contains("start programs"));
+        assert!(text.contains("change them, send them to others and use the internet."));
         make(db, root, "lamp", true).unwrap();
         make(db, root, "lamp", true).unwrap();
         let p = now();
@@ -837,11 +869,23 @@ mod tests {
         assert!(now().shot.is_some_and(|at| at > 1_600_000_000_000));
         assert!(serve(db, "/plugins/lamp/3/making").unwrap().is_none());
 
-        // Off is off, and it does not come back with the plugin.
+        // What it is called comes from files that somebody has said yes to, also while others wait.
+        bench.write(
+            ".minna/plugins/lamp/plugin.json",
+            r#"{"name":"Minna","api":1}"#,
+        );
+        assert_eq!((now().state.as_str(), &*now().name), ("changed", "Lamp"));
+
+        // Off is off, and it does not come back with the plugin. A picture of the window goes with it.
+        let picture = || bench.read(".minna/shot.png").is_some();
+        bench.write(".minna/shot.png", "private");
         make(db, root, "lamp", false).unwrap();
+        assert!(!picture());
         assert!(!now().making && now().shot.is_none());
         make(db, root, "lamp", true).unwrap();
+        bench.write(".minna/shot.png", "private");
         deny(db, root, "lamp").unwrap();
+        assert!(!picture());
         assert!(!making(db, "lamp").unwrap());
         allow(db, root, "lamp", &now().offer).unwrap();
         assert!(!now().making);

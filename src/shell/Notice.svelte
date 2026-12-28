@@ -2,7 +2,8 @@
   import { core, type Unsaved } from "../core.ts";
   import { notes } from "../notes.svelte.ts";
   import { run } from "../registry.svelte.ts";
-  import { app, offers, trouble } from "../state.svelte.ts";
+  import { app, go, offers, trouble } from "../state.svelte.ts";
+  import { offers as suggested } from "../page/offers.svelte.ts";
   import { count } from "./wishes.ts";
 
   const left = $derived(notes.status.total - notes.status.done);
@@ -44,7 +45,8 @@
       <progress max={notes.status.total} value={notes.status.done} aria-label="Notes read"></progress></p>
   {/if}
   {#if offer}
-    <p><b>An agent suggests this page.</b> <span>{offer.why || "It is yours if you keep it or change anything on it."}</span>
+    <p><b>An agent suggests this page.</b> <span>{#if offer.why}<q>{offer.why}</q>{" "}{/if}It is yours if you keep it or change anything on it.</span>
+      {#if suggested.newer}<button class="tool" onclick={() => go(suggested.newer!.page.id)}>See the newer one</button>{/if}
       <button class="tool" onclick={() => run("keep-page")}>Keep it</button>
       <button class="tool" onclick={() => run("decline-page")}>No thanks</button></p>
   {/if}

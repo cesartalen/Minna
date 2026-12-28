@@ -5,11 +5,11 @@
   import Icon from "./Icon.svelte";
   import { making } from "./making.svelte.ts";
   import { notes } from "./notes.svelte.ts";
-  import { uncaught } from "./plugins.svelte.ts";
+  import { plugins, uncaught } from "./plugins.svelte.ts";
   import { get, list, ownerOf } from "./registry.svelte.ts";
   import Slot from "./Slot.svelte";
   import { app, FIRST, trouble, zoom } from "./state.svelte.ts";
-  import { hex } from "./ui.ts";
+  import { and, hex } from "./ui.ts";
 
   const night = new MediaQuery("prefers-color-scheme: dark");
   const serif = '"Text Serif", Georgia, serif';
@@ -79,7 +79,8 @@
 <!-- Outside the shell, so that no shell can lose them. -->
 {#if making.list.length}
   <div class="making" role="status">
-    <span><b>{making.list.map((p) => p.name).join(" and ")}</b> {making.list.length > 1 ? "are" : "is"} being made. What is saved there runs at once.</span>
+    <!-- The folder's name, since what a plugin calls itself comes from files that nobody has said yes to. -->
+    <span><b>{and(making.list.map((p) => p.id))}</b> {making.list.length > 1 ? "are" : "is"} being made. {plugins.safe ? "Plugins are off this time, so nothing that is saved there runs." : "What is saved there runs at once."}</span>
     <button onclick={() => making.list.forEach((p) => void making.set(p.id, false))}>Stop</button>
   </div>
 {/if}
@@ -113,9 +114,9 @@
   dialog:focus-visible { outline: 0; }
   .sq { float: right; position: sticky; z-index: 1; top: -12px; margin: -12px -16px 0 8px; background: var(--bg); }
   dialog::backdrop { background: #0a142870; }
-  .making { zoom: var(--tz); display: flex; align-items: center; justify-content: center; gap: 4px 8px; min-height: 32px; padding: 3px 12px; background: var(--pen); color: var(--ink); font-size: 14px; line-height: 19px; }
+  .making { position: relative; z-index: 2147483647; zoom: var(--tz); display: flex; align-items: center; justify-content: center; gap: 4px 8px; min-height: 32px; padding: 3px 12px; background: var(--pen); color: var(--ink); font-size: 14px; line-height: 19px; }
   .making span { min-width: 0; overflow-wrap: anywhere; }
-  .making b { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+  .making b { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
   .making button { padding: 3px 8px; font-weight: 700; }
   .making button:hover { text-decoration: underline; }
   .message { zoom: var(--ui, var(--tz)); position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 40px; max-width: calc((100vw - 24px) / var(--tz)); padding: 3px 6px 3px 16px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }

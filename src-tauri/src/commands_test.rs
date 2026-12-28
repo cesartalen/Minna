@@ -807,6 +807,14 @@ fn only_a_person_can_say_that_a_plugin_is_being_made() {
     assert!(person.allow(&page, "lamp", false).unwrap().making);
     assert!(!make(false, false).unwrap());
     assert_eq!(person.asked(), 2);
+    // Neither closing nor a start leaves a picture of the window in the folder.
+    for forget in [App::forget_picture, |app: &App| {
+        app.start(channel().0).unwrap();
+    }] {
+        bench.write(".minna/shot.png", "private");
+        forget(&page.app);
+        assert_eq!(bench.read(".minna/shot.png"), None);
+    }
     // Nobody is worn down.
     for _ in 0..5 {
         assert!(make(true, false).is_err());

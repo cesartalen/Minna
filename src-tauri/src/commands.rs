@@ -264,6 +264,7 @@ impl App {
         if self.safe.is_empty() && on && !self.kept().starting {
             self.keep(|k| k.starting = true)?;
         }
+        plugins::forget_picture(&folder.root);
         let repaired = folder.repaired;
         // Whatever was made ready is right as long as nothing has been told since.
         let ready = lock(&folder.ready).take().filter(|r| r.0 == seq);
@@ -531,6 +532,13 @@ impl App {
         plugins::may(&self.chosen()?.reader().db, plugin, power)
     }
 
+    /// When the window closes, and at a start, since the last one may have ended in another way.
+    fn forget_picture(&self) {
+        if let Ok(folder) = self.chosen() {
+            plugins::forget_picture(&folder.root);
+        }
+    }
+
     /// For the wrapper around the app's own files in `main.rs`.
     pub fn plugin_file(&self, path: &str) -> Option<Vec<u8>> {
         let there = self.ask(|_, r| plugins::serve(&r.db, path)).ok()?;
@@ -567,7 +575,8 @@ pub fn painted(app: Now, window: WebviewWindow) {
 }
 
 #[tauri::command(async)]
-pub fn closed(window: WebviewWindow) {
+pub fn closed(app: Now, window: WebviewWindow) {
+    app.forget_picture();
     let _ = window.destroy();
 }
 
@@ -837,6 +846,9 @@ pub fn plugin_shot(app: Now, window: WebviewWindow, id: String) -> R<()> {
         return Err(fail(Code::Power, "nobody is making this plugin").about(&id));
     }
     let picture = shot::take(&window)?;
+    if !plugins::making(&folder.reader().db, &id)? {
+        return Err(fail(Code::Power, "it was stopped meanwhile").about(&id));
+    }
     // Whoever waits for it never sees half of it.
     let new = names::inside(&folder.root, ".minna/tmp/shot.tmp")?;
     files::write_flushed(&new, &picture)?;

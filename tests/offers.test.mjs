@@ -138,6 +138,35 @@ test("a wall lies as it was written, and only looking at it keeps nothing", asyn
   await until((was) => JSON.stringify(minna.app.arrangement) === was, was);
 });
 
+test("a click that brings up a sheet is no yes, and the page is still while it is looked at", async () => {
+  await start();
+  await suggest("## Desk\nwhy: Everything for the desk.\nlay: wall\n- part:diary at 0 0 480 420\n- part:house at 300 60 420 420\n");
+  const was = await shape();
+  await button("Desk").click();
+  const line = page.getByRole("status").filter({ hasText: "An agent suggests this page." });
+  assert.match(await line.innerText(), /Everything for the desk\.\s*It is yours if you keep it or change anything on it\./);
+  const under = page.locator("[data-leaf]").first();
+  const on = () => page.evaluate(() => {
+    const { x, y } = document.querySelector("[data-leaf]").getBoundingClientRect();
+    return !!document.elementFromPoint(x + 400, y + 200)?.closest("[data-leaf]:first-child, [data-leaf]")?.isSameNode(document.querySelector("[data-leaf]"));
+  });
+  const before = await on();
+  await under.click({ position: { x: 200, y: 20 } });
+  await page.waitForTimeout(400);
+  assert.deepEqual([before, await on()], [false, true], "it comes up");
+  assert.equal(await shape(), was);
+  await line.waitFor();
+  await suggest("## Desk\n- part:italian\n");
+  await button("See the newer one").waitFor();
+  assert.equal(await page.locator("[data-leaf]").count(), 2);
+  assert.equal(await button("Desk").count(), 1);
+  await shot("offer-newer");
+  await button("See the newer one").click();
+  await until(() => document.querySelectorAll("main [data-leaf]").length === 1);
+  assert.equal(await button("See the newer one").count(), 0);
+  assert.equal(await shape(), was);
+});
+
 test("going to another space is no answer, and a half-written or hostile file does no harm", async () => {
   await start();
   await suggest(LISBON);

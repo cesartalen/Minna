@@ -14,7 +14,7 @@ const { offers } = await load("page/offers.svelte.ts");
 
 test("a page is read, and a line that is wrong affects only itself", () => {
   const { list, faults } = read("\uFEFF# Pages\r\n\r\n## Going to  Lisbon\u202E\r\nwhy: You leave on Friday.\r\nlay: Wall\r\n- [[A as b]] at 0 -10, 460 520\r\n* part:italian as phrasebook\r\nhello\r\n- form:night at 1 2\r\nlay: round\r\n## \r\nwhy: lost\r\n## going to lisbon\r\n- x\r\n");
-  assert.deepEqual(list.map(({ text, ...s }) => s), [{
+  assert.deepEqual(list, [{
     name: "Going to Lisbon", why: "You leave on Friday.", lay: "wall",
     things: [{ line: 6, what: "[[A as b]]", form: undefined, at: [0, -10, 460, 520] }, { line: 7, what: "part:italian", form: "phrasebook" }, { line: 9, what: "form:night at 1 2", form: undefined }],
   }]);
@@ -95,12 +95,9 @@ test("what is kept is never touched by the file again, and what comes later is a
   assert.equal(JSON.stringify(app.arrangement.pages.at(-1)), kept);
   await redo();
   assert.deepEqual(names(), ["Other"]);
-  // The first one again: neither is lost.
+  // The first one again: that has been answered.
   await suggest(LISBON);
-  const again = offers.list[0].page.id;
-  go(again);
-  offers.keep();
-  assert.equal(new Set(app.arrangement.pages.map((p) => p.id)).size, app.arrangement.pages.length);
+  assert.deepEqual(names(), []);
 });
 
 test("a change is a yes, in one step, and one that is taken back while it is looked at stays", async () => {
@@ -111,7 +108,7 @@ test("a change is a yes, in one step, and one that is taken back while it is loo
   go(page.id);
   assert.equal(openPage().name, "Work"); // as the window asks for it
   await suggest("");
-  assert.deepEqual([names(), openPage().name], [[], "Work"]);
+  assert.deepEqual([names(), openPage().name], [["Work"], "Work"]);
   const was = shape();
   changePage("The name", (p) => void (p.name = "My work"));
   assert.deepEqual([app.arrangement.pages.at(-1).name, openPage().name], ["My work", "My work"]);
@@ -121,6 +118,57 @@ test("a change is a yes, in one step, and one that is taken back while it is loo
   assert.notEqual(openPage().name, "Work");
   await suggest("## Empty\nwhy: x\n- form:nothing\n");
   assert.deepEqual(names(), []);
+});
+
+test("a no is for what is on the page, whatever the reason given, and every no lasts", async () => {
+  const trip = (why, ...things) => `## Trip\nwhy: ${why}\n${things.map((t) => `- ${t}\n`).join("")}`;
+  const A = ["form:night", "part:diary"];
+  const no = async (text) => {
+    await suggest(text);
+    go(offers.list[0].page.id);
+    offers.decline();
+    assert.deepEqual(names(), []);
+  };
+  await no(trip("one", ...A));
+  await suggest(trip("two", ...A));
+  assert.deepEqual(names(), [], "other words are no other page");
+  await no(trip("two", "form:night"));
+  await no(trip("three", ...A, "part:italian"));
+  for (const things of [A, ["form:night"], [...A, "part:italian"]]) {
+    await suggest(trip("again", ...things));
+    assert.deepEqual(names(), [], `${things}`);
+  }
+  for (const other of [trip("x", ...A.toReversed()), `${trip("x", ...A)}lay: even grid\n`, trip("x", "part:italian")]) {
+    await suggest(other);
+    assert.deepEqual(names(), ["Trip"], other);
+  }
+  await suggest("");
+});
+
+test("what cannot be undone is no yes, and what is looked at stays as it is until it is left", async () => {
+  await suggest("## Wall\nlay: wall\n- part:diary at 0 0 500 400\n- form:night at 100 100 500 400\n");
+  const { id } = offers.list[0].page;
+  go(id);
+  assert.equal(openPage().name, "Wall");
+  const [was, steps] = [shape(), app.steps.length];
+  changePage("", (p) => void (p.data.free.at[Object.keys(p.data.free.at)[0]].z = 9)); // as a click on a sheet does
+  assert.deepEqual([shape(), app.steps.length, names()], [was, steps, ["Wall"]]);
+  assert.equal(Object.values(openPage().data.free.at)[0].z, 9, "but it is seen");
+  // The file has another now.
+  const page = JSON.stringify(openPage());
+  await suggest("## Wall\n- part:italian\n");
+  assert.deepEqual([JSON.stringify(openPage()), names(), offers.list[0].page.id], [page, ["Wall"], id]);
+  assert.equal(offers.newer.page.layout, "tidy");
+  offers.keep();
+  assert.equal(app.steps.length, steps + 1);
+  assert.equal(JSON.stringify(app.arrangement.pages.at(-1)), page, "yes is for what was seen");
+  assert.deepEqual([names(), offers.newer], [["Wall"], undefined]);
+  await undo();
+  assert.deepEqual([shape(), JSON.stringify(openPage())], [was, page]);
+  go(offers.newer.page.id);
+  assert.equal(openPage().layout, "tidy");
+  await suggest("");
+  go("today");
 });
 
 test("the example in the text for agents is right", async () => {

@@ -1,7 +1,7 @@
 import { core } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { get, watch } from "../registry.svelte.ts";
-import { allPages, app, atEnd, change, go, type Offer, offers as asked, say } from "../state.svelte.ts";
+import { allPages, answer, app, atEnd, change, go, type Offer, offers as asked, say } from "../state.svelte.ts";
 import type { Json, Leaf, Sheet } from "../types.ts";
 import { around, type Free, GAP, LEAST, put, spot } from "../wall/wall.ts";
 import { find } from "../write/links.ts";
@@ -41,13 +41,14 @@ const all = $derived.by(() => {
   const lines = (section?: Section) => faults.filter((f) => f.section === section).map((f) => `line ${f.line}: ${f.why}`);
   if (lines().length) now.told.push({ name: "The file", says: "has something that is on no page", faults: lines() });
   for (const s of list) {
-    const [by, mark] = [hash(s.name.toLowerCase()), hash(s.text)];
-    const answered = app.arrangement.answered?.[by];
+    // What is on it, and not why: other words about the same page are no other page.
+    const [by, mark] = [s.name, JSON.stringify([s.lay, s.things.map((t) => [t.what, t.form])])].map((x) => hash(x.toLowerCase())) as [string, string];
+    const answered = app.arrangement.answered?.[by] ?? [];
+    const kept = (mark = "") => allPages(app.arrangement).some((p) => p.id.startsWith(`offer-${by}-${mark}`));
     const told: Told = { name: s.name, says: "", faults: lines(s) };
     now.told.push(told);
-    // Another page than the one that was answered, so that what is suggested later never takes its place.
-    let id = `offer-${by}${answered ? `-${answered}` : ""}`;
-    while (allPages(app.arrangement).some((p) => p.id === id)) id += "-";
+    // Another page for everything else that is suggested under that name, so that it never takes the place of one that was kept.
+    const id = `offer-${by}-${mark}`;
     const some: Leaf[] = [];
     const places: Record<string, NonNullable<Thing["at"]>> = {};
     for (const thing of s.things) {
@@ -62,16 +63,15 @@ const all = $derived.by(() => {
         else if (thing.at) bad(`"at" is only for a page with lay: ${WALL}, so the place is not used`);
       }
     }
-    if (answered === mark) {
-      const kept = allPages(app.arrangement).some((p) => p.id.startsWith(`offer-${by}`));
-      told.says = kept ? "is kept. It belongs to the person now, and changes in the file no longer reach it" : "is not wanted. Do not suggest it again unless you are asked to";
+    if (answered.includes(mark)) {
+      told.says = kept(mark) ? "is kept. It belongs to the person now, and changes in the file no longer reach it" : "is not wanted. Do not suggest it again unless you are asked to";
       continue;
     }
     if (!some.length) {
       told.says = "is not shown to the person, since there is nothing on it";
       continue;
     }
-    told.says = "is shown to the person, who has not answered";
+    told.says = `is shown to the person, who has not answered${kept() ? ". Another page with this name, from before, is kept" : ""}`;
     now.list.push({ by, mark, why: s.why, page: {
       id,
       name: s.name,
@@ -99,37 +99,55 @@ function walled(some: Leaf[], places: Record<string, NonNullable<Thing["at"]>>):
 }
 
 export const offers = {
-  /** Those that wait for an answer. */
+  /** Those that wait for an answer. The one that is looked at stays as it is, also when the file has another by now. */
   get list() {
-    return all.list;
+    const now = held();
+    const i = all.list.findIndex((o) => o.by === now?.by);
+    return !now ? all.list : i < 0 ? [...all.list, now] : all.list.with(i, now);
+  },
+  /** What the file has instead of the one that is looked at. */
+  get newer() {
+    const now = held();
+    return all.list.find((o) => o.by === now?.by && o.mark !== now.mark);
   },
   /** Yes, just as it is. Changing anything on it is a yes too. */
   keep() {
     const offer = asked.get(app.page);
     if (!offer) return;
-    const { by, mark, page } = offer;
-    change(`Keeping the page ${page.name}`, (draft) => void (draft.answered = { ...draft.answered, [by]: mark }));
+    const { page } = offer;
+    change(`Keeping the page ${page.name}`, (draft) => answer(draft, offer));
     say(`${page.name} is your page now.`, undoing);
   },
   decline() {
     const offer = asked.get(app.page);
     if (!offer) return;
-    const { by, mark, page } = offer;
+    const { page } = offer;
     change(`No to the page ${page.name}`, (draft) => {
       draft.pages = draft.pages.filter((p) => p.id !== page.id);
-      draft.answered = { ...draft.answered, [by]: mark };
+      answer(draft, offer);
     });
     go(null);
     say(`${page.name} is gone. You will not be asked about it again.`, undoing);
   },
 };
 
-/** The one that is open stays while it is looked at, also when it is taken out of the file. */
+/** The one that is open stays as it is while it is looked at, whatever happens to the file. */
 let open: Offer | undefined;
+/** How often it has been changed by what is no answer, such as bringing up a sheet. */
+let turned = $state(0);
+function held(id = app.page) {
+  void turned;
+  return open?.page.id === id && !app.arrangement.answered?.[open.by]?.includes(open.mark) ? open : undefined;
+}
 asked.get = (id) => {
-  const offer = all.list.find((o) => o.page.id === id);
+  const offer = held(id) ?? all.list.find((o) => o.page.id === id);
   if (offer && id === app.page) open = offer;
-  return offer ?? (open?.page.id === id && app.arrangement.answered?.[open.by] !== open.mark ? open : undefined);
+  return offer;
+};
+asked.hold = (page) => {
+  if (open?.page.id !== page.id) return;
+  open = { ...open, page };
+  turned++;
 };
 
 /** The answer that the agent can read, in `.minna/pages.txt`. */

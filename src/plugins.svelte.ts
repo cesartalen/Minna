@@ -32,6 +32,10 @@ const wrong = new Map<string, Map<string, string>>();
 const away = new Map<string, Set<string>>();
 /** Still run in the version before, since the new one could not be read. */
 const old = new Set<string>();
+/** Did not start, so that what is said of it is about these files and no later ones. */
+const failing = new Set<string>();
+/** Whose main.js has not come to its end. */
+const loading = new Set<string>();
 let telling: ReturnType<typeof setTimeout> | undefined;
 let told: string | undefined;
 /** Not begun in a safe start: what broke the last one is still in the file. */
@@ -61,12 +65,14 @@ function state(p: PluginInfo) {
   const error = p.error.replace(/\.$/, "");
   if (p.state === "broken" && !p.url) return `cannot be used: ${error}`;
   if (!allowed(p)) return p.state === "off" ? "is turned off" : "waits for the person to turn it on";
-  if (!plugins.running.includes(p.id)) return plugins.safe && !wrong.has(p.id) ? "is off this time, since Minna was started without plugins" : "did not start";
+  const newer = p.state !== "changed" ? "" : error ? `The new ones cannot be used: ${error}` : !p.making ? 'The person has not pressed "Use the new one"' : p.powers.some((x) => !p.had.includes(x)) ? 'They ask for a power that the person has not said yes to. They can press "Use the new one"' : "The new ones begin when the person has stopped writing";
+  const slow = loading.has(p.id) && "main.js has not come to its end yet";
+  if (!plugins.running.includes(p.id)) return plugins.safe && !wrong.has(p.id) ? "is off this time, since Minna was started without plugins" : slow ? `has not started: ${slow}` : newer ? `did not start, and its files have changed since. ${newer}` : "did not start";
   const lost = away.get(p.id);
   return [
     p.making ? `runs since ${since.get(p.id)}. It begins again by itself when its files are saved` : "runs",
-    lost?.size && `without the ${[...lost].join(" and the ")}, taken away because of an error until the person turns the plugin on again`,
-    p.state !== "changed" ? old.has(p.id) && "as it was before: the new files did not start" : `as it was before the files were last changed. ${error ? `The new ones cannot be used: ${error}` : p.making && p.powers.some((x) => !p.had.includes(x)) ? 'They ask for a power that the person has not said yes to. They can press "Use the new one"' : 'The person has not pressed "Use the new one"'}`,
+    lost?.size && `without the ${[...lost].join(" and the ")}, taken away because of an error until ${p.making ? "its files are saved again" : "the person turns the plugin on again"}`,
+    newer ? `as it was before the files were last changed. ${newer}` : slow ? `as it was before: in the new files ${slow}` : old.has(p.id) && "as it was before: the new files did not start",
   ].filter(Boolean).join(", but ");
 }
 /** Soon, and once for all that happens together. */
@@ -161,25 +167,53 @@ async function load(p: PluginInfo) {
   if (p.api !== 1) throw new Error(`it is made for another version of Minna (${p.api})`);
   const inside = bundled[`./plugins/${p.id}/main.ts`];
   if (inside) return { code: inside };
-  const [code, link] = await Promise.all([import(/* @vite-ignore */ `${p.url}main.js`) as Promise<Plugin>, p.css ? css(`${p.url}main.css`) : undefined]);
-  return { code, link };
+  const link = p.css ? css(`${p.url}main.css`) : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => (timer = setTimeout(no, 10_000, new Error("main.js has not come to its end in 10 seconds. It waits at its top for something that does not come"))));
+  try {
+    const [code, style] = await Promise.race([late, Promise.all([import(/* @vite-ignore */ `${p.url}main.js`) as Promise<Plugin>, link])]);
+    return { code, link: style };
+  } catch (e) {
+    link?.then((l) => l.remove(), () => {});
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-/** Fetches all at once, then starts them one at a time in the order they were turned on, so the order decides who wins. */
-async function start(some: PluginInfo[]) {
-  const got = await Promise.allSettled(some.map(load));
-  got.forEach((result, i) => {
-    const p = some[i]!;
-    if (result.status === "rejected") {
-      if (stops.has(p.id)) old.add(p.id);
-      return failed(p.id, result.reason);
-    }
+/** Fetches all at once, then starts them one at a time in the order they were turned on, so the order decides who wins. Those that are
+ *  not here within `patience` start when they come: none holds up another, or the window. */
+async function start(some: PluginInfo[], patience?: number) {
+  const got: PromiseSettledResult<Awaited<ReturnType<typeof load>>>[] = [];
+  let late = false;
+  const begin = (p: PluginInfo, result: (typeof got)[number]) => {
+    const now = plugins.list.find((x) => x.id === p.id);
+    const link = result.status === "fulfilled" ? result.value.link : undefined;
+    if (!now || !allowed(now) || now.url !== p.url) return link?.remove(); // turned off, or newer files came instead
+    loading.delete(p.id);
     try {
-      run(p, result.value.code, result.value.link);
+      if (result.status === "rejected") {
+        if (stops.has(p.id)) old.add(p.id);
+        throw result.reason;
+      }
+      run(p, result.value.code, link);
     } catch (e) {
+      failing.add(p.id);
       failed(p.id, e);
     }
+    tell();
+  };
+  const all = some.map(async (p, i) => {
+    loading.add(p.id);
+    const [result] = await Promise.allSettled([load(p)]);
+    if (!late) return void (got[i] = result!);
+    begin(p, result!);
+    flushSync();
   });
+  tell();
+  await Promise.race([Promise.all(all), ...(patience ? [new Promise((ok) => setTimeout(ok, patience))] : [])]);
+  late = true;
+  some.forEach((p, i) => got[i] && begin(p, got[i]));
   flushSync();
 }
 
@@ -228,6 +262,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
   wrong.delete(id);
   away.delete(id);
   old.delete(id);
+  failing.delete(id);
   since.set(id, now());
   const abort = new AbortController();
   const ends = new Set<() => void>();
@@ -342,7 +377,21 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
 export const stop = (id: string) => stops.get(id)?.();
 
 /** Asks the core again, for example when a plugin's files have changed. */
-export const refresh = async () => void (plugins.list = await core.plugins());
+let asks = 0;
+let newest = 0;
+export async function refresh() {
+  const mine = ++asks;
+  const list = await core.plugins();
+  if (mine < newest) return; // what was asked for later is here already
+  newest = mine;
+  for (const p of list) {
+    const was = plugins.list.find((x) => x.id === p.id);
+    if (p.state === "changed" && failing.delete(p.id)) wrong.delete(p.id);
+    // Any plugin can say yes to the files of another, or of its own, as long as they ask for no more. So a person is told, whoever did it.
+    if (p.had.length && !p.making && was?.url && p.url && was.url !== p.url) say(`Other files are in use now in the plugin ${p.id}, with all that it may do outside Minna.`, { title: "Look", run: () => registry.run("settings") });
+  }
+  plugins.list = list;
+}
 
 /** A person has said yes to it, also when its files have changed since. */
 export const allowed = (p: PluginInfo) => p.state === "on" || (p.state === "changed" && !!p.url);
@@ -351,27 +400,28 @@ export async function open(safe: boolean) {
   await refresh();
   if (!safe) begin();
   const some = plugins.list.filter((p) => allowed(p) && (p.bundled || !safe));
-  await start(some.sort((a, b) => (a.since ?? 0) - (b.since ?? 0)));
+  await start(some.sort((a, b) => (a.since ?? 0) - (b.since ?? 0)), 1000);
 }
 /** One that hangs the window is off at the next start, as after a start that failed. Not when the window is closed as usual meanwhile. */
 let fine: ReturnType<typeof setTimeout> | undefined;
 async function isFine() {
   clearTimeout(fine);
-  if (fine) await core.started();
+  if (!fine) return;
   fine = undefined;
+  await core.started();
 }
 atEnd(isFine);
 /** A person has said yes to exactly this offer. */
 export async function allow(id: string, offer: string) {
   const { [id]: _, ...others } = plugins.errors;
   plugins.errors = others;
-  wrong.delete(id);
   begin();
   const p = await core.pluginAllow(id, offer);
-  await refresh();
-  await start([p]);
+  wrong.delete(id);
   clearTimeout(fine);
   if (!p.bundled) fine = setTimeout(() => void isFine().catch(trouble), 3000);
+  await refresh();
+  await start([p]);
 }
 export async function deny(id: string) {
   wrong.delete(id);

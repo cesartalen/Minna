@@ -11,6 +11,7 @@
   import type { PluginInfo } from "../types.ts";
   import Folder from "./Folder.svelte";
   import { shell } from "./shell.svelte.ts";
+  import { and } from "../ui.ts";
   import { count } from "./wishes.ts";
 
   /** The plugin a person has begun to turn on, and exactly which code the question is about. It runs only after a second yes. */
@@ -18,7 +19,7 @@
   let busy = $state("");
   /** What each power lets a plugin do, after "It can" and "It asks to". */
   const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer" };
-  const can = (powers: string[]) => powers.map((x) => CAN[x] ?? x).join(" and ");
+  const can = (powers: string[]) => and(powers.map((x) => CAN[x] ?? x));
   /** The other plugins that are on and can do what `p` does not ask for itself. They all share one page, so it can do that through them. */
   const through = (p: PluginInfo) => plugins.list.filter((o) => o.id !== p.id && o.had.some((x) => !p.powers.includes(x)));
   const who = (by: string) => (by === "minna" ? "Minna" : (plugins.list.find((p) => p.id === by)?.name ?? by));
@@ -89,13 +90,13 @@
       <li id="plugin-{p.id}">
         <div>
           <b>{p.name}</b>
-          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? "Comes with Minna" : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On. It can ${can(p.had)}.` : "On"}</span>
+          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? "Comes with Minna" : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On, with its files as they were ${new Date(p.since!).toLocaleString("sv").slice(0, 16)}. It can ${can(p.had)}.` : "On"}</span>
           {#if p.state === "changed"}<button class="btn alt" disabled={!!busy} onclick={() => (asking = p)}>Use the new one</button>{/if}
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken" && asking?.id !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, p.offer) : (asking = p))}>Turn on</button>{/if}
         </div>
         {#if on && !p.bundled}
-          <p class="own">{p.making ? "It is being made: what is saved in its folder runs at once." : "Making it yourself, or with an agent?"}
+          <p class="own">{p.making ? `It is being made: what is saved in its folder runs at once${plugins.safe ? " when plugins are on again" : ""}.` : "Making it yourself, or with an agent?"}
             <button class="link" disabled={!!busy} onclick={async () => { busy = p.id; await making.set(p.id, !p.making); busy = ""; }}>{p.making ? "Stop that" : "Run each save at once"}</button></p>
         {/if}
         {#if asking?.id === p.id}{#key asking}
@@ -108,7 +109,7 @@
             {/if}
             {const others = $derived(through(p))}
             {const theirs = $derived(Object.keys(CAN).filter((x) => !p.powers.includes(x) && others.some((o) => o.had.includes(x))))}
-            {#if others.length}<p>There is no wall between plugins, so it will also be able to <b>{can(theirs)}</b> by way of {others.map((o) => o.name).join(" and ")}.</p>{/if}
+            {#if others.length}<p>There is no wall between plugins, so it will also be able to <b>{can(theirs)}</b> by way of {and(others.map((o) => o.name))}.</p>{/if}
             {#if p.powers.includes("programs") || theirs.includes("programs")}<p>A program that a plugin starts can do anything you can do on this computer: read, change and delete any file, and install things.</p>{/if}
             <button class="btn" disabled={!!busy} onclick={(e) => yes(e, p)}>I trust it, turn it on</button>
             <button class="btn alt" onclick={() => { asking = null; void back(p.id); }} {@attach (el) => el.focus()}>Not now</button>

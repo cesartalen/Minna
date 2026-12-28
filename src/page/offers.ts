@@ -11,7 +11,7 @@ import { layouts } from "./tree.ts";
  * kinds of lines, and so can the wall as it is, written in the same way.
  */
 export interface Thing { line: number; what: string; form?: string; at?: [x: number, y: number, w: number, h: number] }
-export interface Section { name: string; why: string; lay: string; things: Thing[]; /** All of it, to know it again. */ text: string }
+export interface Section { name: string; why: string; lay: string; things: Thing[] }
 /** What is told to the agent about a line. */
 export interface Fault { line: number; section?: Section; why: string }
 
@@ -47,7 +47,7 @@ export function read(text: string): { list: Section[]; faults: Fault[] } {
       else {
         skips = false;
         names.add(name.toLowerCase());
-        list.push((now = { name, why: "", lay: "one large", things: [], text: "" }));
+        list.push((now = { name, why: "", lay: "one large", things: [] }));
       }
       continue;
     }
@@ -57,7 +57,6 @@ export function read(text: string): { list: Section[]; faults: Fault[] } {
       skips = true; // once is enough
       continue;
     }
-    now.text += `${l}\n`;
     if (l.length > LINE) bad("the line is too long");
     else if (/^[-*]\s/.test(l)) {
       const [, what, form, x, y, w, h] = /^[-*]\s+(.+?)(?:\s+as\s+([\w/-]+))?(?:\s+at\s+(-?\d+)[\s,]+(-?\d+)[\s,]+(\d+)[\s,]+(\d+))?$/.exec(l) ?? [];
