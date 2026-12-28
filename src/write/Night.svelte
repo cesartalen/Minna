@@ -99,8 +99,7 @@
   };
   const NOT = {
     big: "This cannot be undone: Minna keeps no copies of pictures over 10 MB.",
-    room: "This cannot be undone: there was no room for a copy among the 500 MB of pictures that Minna keeps.",
-    unread: "This cannot be undone: Minna could not read the picture before it was changed.",
+    none: "This cannot be undone: Minna had no copy of the picture. It keeps at most 500 MB of them, and none that are only in the cloud.",
   };
   const place = (id: string, folder = id.slice(0, Math.max(0, id.lastIndexOf("/")))) =>
     `in ${folder === "inbox" ? "your inbox" : (notes.parts.find((p) => p.folders.includes(folder))?.title ?? (folder || "your folder"))}`;

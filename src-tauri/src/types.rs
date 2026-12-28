@@ -375,8 +375,7 @@ pub struct Change {
 pub enum Kept {
     Yes,
     Big,
-    Room,
-    Unread,
+    None,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -384,7 +384,7 @@ fn there_is_room_for_so_much_and_what_is_old_goes_first() {
     look(&mut core);
     assert_eq!(
         told(&core).iter().map(|c| c.3).collect::<Vec<_>>(),
-        [Kept::Room, Kept::Yes]
+        [Kept::None, Kept::Yes]
     );
     let last = list(&core)[0].id.clone();
     assert_eq!(undo(&mut core, &last).refused[0].why, "lost");
@@ -393,8 +393,48 @@ fn there_is_room_for_so_much_and_what_is_old_goes_first() {
     look(&mut core);
     let all = changes(&core.db, 0, None).unwrap();
     assert_eq!(all.unkept, None);
-    assert!(all.list.iter().all(|c| c.picture == Some(Kept::Room)));
+    assert!(all.list.iter().all(|c| c.picture == Some(Kept::None)));
     assert_eq!(core.pictures.copies.values().sum::<u64>(), 80);
+    check(&mut core, &bench);
+}
+
+#[test]
+fn those_that_there_is_no_room_for_are_known_by_time_and_size() {
+    let bench = Bench::new("pictures-no-room");
+    for i in 0..4 {
+        bench.write(&format!("{i}.png"), [i; 60]);
+    }
+    let mut core = bench.open();
+    core.pictures.room = 130;
+    core.test.clock = Some(T0);
+    core.recover().unwrap();
+    while core.look_once().1 {}
+    core.set_indexed().unwrap();
+    look(&mut core);
+    let unkept = |core: &Core| {
+        changes(&core.db, 0, None)
+            .unwrap()
+            .unkept
+            .map_or(0, |u| u.count)
+    };
+    assert_eq!((unkept(&core), list(&core).len()), (2, 0));
+    let without = core.pictures.known.values().filter(|k| k.copy.is_empty());
+    let without: Vec<String> = without.map(|k| k.path.clone()).collect();
+    assert_eq!(without.len(), 2);
+    bench.rename(&without[0], "x/moved.png");
+    bench.write(&without[1], [9; 61]);
+    look(&mut core);
+    let from = Some(without[0].clone());
+    let mut all = [
+        (Did::Moved, "x/moved.png".to_string(), from, Kept::None),
+        (Did::Edited, without[1].clone(), None, Kept::None),
+    ];
+    all.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(told(&core), all);
+    // With room they get copies, and that is no change.
+    core.pictures.room = 1000;
+    look(&mut core);
+    assert_eq!((unkept(&core), list(&core).len()), (0, 2));
     check(&mut core, &bench);
 }
 
@@ -412,13 +452,13 @@ fn a_copy_that_is_gone_or_damaged_gives_nothing_back() {
     let id = |core: &Core, title: &str| list(core).into_iter().find(|c| c.title == title).unwrap();
     let a = id(&core, "a.png");
     assert_eq!(undo(&mut core, &a.id).refused[0].why, "lost");
-    assert_eq!(id(&core, "a.png").picture, Some(Kept::Room));
+    assert_eq!(id(&core, "a.png").picture, Some(Kept::None));
     fs::remove_file(copies.join(name(b"two"))).unwrap();
     fs::remove_file(copies.join(name(b"two more"))).unwrap();
     fs::write(copies.join("new-9"), "half").unwrap();
     drop(core);
     let mut core = ready(&bench);
-    assert_eq!(id(&core, "b.png").picture, Some(Kept::Room));
+    assert_eq!(id(&core, "b.png").picture, Some(Kept::None));
     assert!(!copies.join("new-9").exists());
     assert!(
         copies.join(name(b"two more")).exists(),

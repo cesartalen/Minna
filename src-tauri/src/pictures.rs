@@ -111,7 +111,10 @@ struct Want {
     entry: Entry,
     full: PathBuf,
     had: Option<Known>,
+    /// Make a copy.
     keep: bool,
+    /// Otherwise its time and size are all that is known of it.
+    read: bool,
 }
 
 struct Seen {
@@ -140,7 +143,7 @@ impl Plan {
 
 fn read(dir: &Path, want: &Want) -> io::Result<Seen> {
     let Entry { mtime, size, .. } = want.entry;
-    if want.entry.cloud || size > PICTURE_LIMIT {
+    if !want.read {
         return Ok(Seen {
             mark: (mtime, size),
             copy: String::new(),
@@ -270,25 +273,26 @@ impl Core {
             let had = self.pictures.known.get(&key);
             let same =
                 had.is_some_and(|k| k.path == entry.path && k.mark == (entry.mtime, entry.size));
-            if same {
-                let copy = had.map_or("", |k| &k.copy);
-                let again = force.contains(&key)
-                    || (copy.is_empty() && !self.pictures.refused.contains(&key));
-                let unkept = !copy.is_empty() && !self.pictures.copies.contains_key(copy);
-                if !can || !(again || unkept) {
-                    continue;
-                }
-            }
             let copy = had.map_or("", |k| &k.copy);
-            // Only to get a copy: there was no room for one before.
-            let only = same && !copy.is_empty() && !force.contains(&key);
+            let kept = self.pictures.copies.contains_key(copy);
+            // Without room for a copy one that nobody has changed is not read, since there may be very many.
+            let must = can
+                && match same {
+                    true => !copy.is_empty() && force.contains(&key),
+                    false => self.pictures.ready,
+                };
+            let keep = can && !(same && (kept || self.pictures.refused.contains(&key)));
+            if same && !must && !keep {
+                continue;
+            }
             let one = Want {
-                keep: can && !(same && self.pictures.copies.contains_key(copy)),
+                keep,
+                read: must,
                 had: had.cloned(),
                 entry,
                 full,
             };
-            want.push((only, one));
+            want.push((same, one));
         }
         want.sort_by_key(|w| std::cmp::Reverse(w.1.entry.mtime));
         let all = want
@@ -298,19 +302,20 @@ impl Core {
             .sum::<u64>();
         let mut left = self.make_room(all.min(BATCH_SIZE))?;
         let (mut out, mut size, mut rest) = (vec![], 0, false);
-        for (only, mut w) in want {
+        for (same, mut w) in want {
             w.keep &= w.entry.size <= left;
-            if only && !w.keep {
+            w.read |= w.keep;
+            if same && !w.read {
                 continue;
             }
-            if out.len() == BATCH || (size > 0 && size + w.entry.size > BATCH_SIZE) {
+            if out.len() == BATCH || (w.read && size > 0 && size + w.entry.size > BATCH_SIZE) {
                 rest = true;
                 break;
             }
             if w.keep {
                 left -= w.entry.size;
             }
-            if !w.entry.cloud && w.entry.size <= PICTURE_LIMIT {
+            if w.read {
                 size += w.entry.size;
             }
             out.push(w);
@@ -456,7 +461,10 @@ impl Core {
         let mut lost = self.lost_pictures(listing, &plan.seen)?;
         for (path, seen) in fresh {
             // The same picture at a new place is a new name. If several were the same, the one that had this name.
-            let same = |k: &Known| !seen.copy.is_empty() && k.copy == seen.copy;
+            let same = |k: &Known| match k.copy.is_empty() {
+                true => k.mark == seen.mark,
+                false => k.copy == seen.copy,
+            };
             let leaf = |p: &str| key(names::leaf(p));
             let named = lost
                 .iter()
@@ -750,7 +758,7 @@ impl Change {
             return Ok(Kept::Big);
         }
         if both.any(|s| s.copy.is_empty()) {
-            return Ok(Kept::Unread);
+            return Ok(Kept::None);
         }
         let Some(old) = &self.old else {
             return Ok(Kept::Yes);
@@ -758,7 +766,7 @@ impl Change {
         let mut query = db.prepare_cached("SELECT 1 FROM picture_copy WHERE name=?")?;
         Ok(match query.exists([&old.copy])? {
             true => Kept::Yes,
-            false => Kept::Room,
+            false => Kept::None,
         })
     }
 

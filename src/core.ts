@@ -220,9 +220,9 @@ export interface Change {
   /** The change that undid this one. Undo that one to redo. */
   undone: string | null;
   /** Only for a picture, whose `note` and `from` are its path, "The house/pictures/tides.png". yes: undo gives the same bytes back.
-   *  Otherwise why it cannot. big: it is, or was, over 10 MB. room: there was no place for a copy among the 500 MB that are kept.
-   *  unread: it was only in the cloud, or could not be read. */
-  picture?: "yes" | "big" | "room" | "unread";
+   *  Otherwise why it cannot. big: it is, or was, over 10 MB. none: there is no copy, for want of room
+   *  among the 500 MB that are kept, or because it was only in the cloud or could not be read. */
+  picture?: "yes" | "big" | "none";
 }
 export interface Changes {
   list: Change[];
