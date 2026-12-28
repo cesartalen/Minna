@@ -725,6 +725,33 @@ test("a run of 620 notes can be undone whole, and older changes that are not lis
   await page.waitForFunction(() => window.asked === 620);
 });
 
+test("changed pictures are shown before and after, and one without a copy says that it cannot be undone", async () => {
+  await page.evaluate(async () => {
+    const change = (id, kind, name, picture, more) => ({ id, run: 900, at: Date.now(), by: "outside", note: `The house/pictures/${name}`, title: name, kind, from: null, pieces: [], cut: false, wrote: "", why: "", undone: null, picture, ...more });
+    const list = [change("901", "edited", "stairs.png", "yes"), change("902", "removed", "roof.png", "yes"), change("903", "edited", "huge.jpg", "big"), change("904", "new", "door.png", "yes"), change("905", "moved", "wall.png", "yes", { from: "wall.png" })];
+    minna.core.changes = async (_, by) => ({ more: false, list: by === "outside" ? list : [], unkept: { count: 5, some: ["The house/pictures/huge.jpg", "a.png", "b.png"] } });
+    const dot = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5IiBoZWlnaHQ9IjkiLz4=";
+    minna.core.pictureSides = async (id) => ((window.sides = id), { 902: [dot, null], 904: [null, dot] }[id] ?? [dot, dot]);
+    minna.core.undo = async (ids) => ((window.asked = ids), { done: [], refused: ids.filter((id) => id === "901").map((id) => ({ change: id, note: "The house/pictures/stairs.png", why: "touched", before: null, now: null })), seq: 0 });
+    await minna.core.create("inbox", "Something, so that the list is read again");
+    minna.go("form:night");
+  });
+  await say("This cannot be undone: Minna keeps no copies of pictures over 10 MB.");
+  await say("but has none of huge.jpg, a.png, b.png and 2 more.");
+  assert.equal(await page.getByRole("button", { name: "the change to huge.jpg" }).count(), 0);
+  await page.getByRole("button", { name: "roof.png removed" }).click();
+  await say("The picture was in The house/pictures.");
+  await say("Taken away.");
+  assert.equal(await page.locator(".night img").count(), 1);
+  await page.getByRole("button", { name: "wall.png moved" }).click();
+  await say("It was in your folder, and is in The house/pictures now.");
+  assert.equal(await page.locator(".night img").count(), 3);
+  // Only what can be undone.
+  await page.getByRole("button", { name: "Undo all 4" }).click();
+  await page.waitForFunction(() => window.asked?.join() === "901,902,904,905");
+  await say("The picture has been changed since, so nothing was done.");
+});
+
 test("a removed note is not shown whole, and one change alone is open", async () => {
   await page.evaluate(async () => {
     const { id, head } = await minna.core.create("The house", `# Long\n\nFirst of all. ${"Many words. ".repeat(200)}The end.`);

@@ -5,6 +5,7 @@ use crate::{
     encoding, files, folder,
     names::{self, Names},
     notes::Delta,
+    pictures::{self, Pictures},
     repair,
     save::Late,
     search,
@@ -135,6 +136,7 @@ pub struct Core {
     pub(crate) fresh_index: bool,
     /// To do at the end of a look: pair notes that went with notes that came.
     pub(crate) came_or_went: bool,
+    pub pictures: Pictures,
     #[cfg(test)]
     pub(crate) test: crate::notes::Test,
     pub(crate) lock: Arc<fs::File>,
@@ -197,7 +199,7 @@ impl Core {
         self.names = Names::of(self.files.values().map(|r| (&*r.path, &*r.was)));
         self.indexed = get(&self.db, "core", "indexed")?.is_some();
         (self.fresh_names, self.fresh_index) = (false, false);
-        Ok(())
+        self.reload_pictures()
     }
 }
 
@@ -240,6 +242,7 @@ pub fn connect(path: &Path) -> R<Connection> {
         from_1(&db)?;
     }
     db.execute_batch(DOING)?;
+    db.execute_batch(pictures::SCHEMA)?;
     Ok(db)
 }
 
@@ -336,6 +339,7 @@ fn open_now(data: &Path, path: &Path) -> R<Core> {
         fresh_names: false,
         fresh_index: false,
         came_or_went: false,
+        pictures: Pictures::default(),
         #[cfg(test)]
         test: Default::default(),
         lock: Arc::new(lock),

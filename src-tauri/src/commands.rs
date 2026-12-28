@@ -1,7 +1,7 @@
 //! What the page can call, one command for each call in `src/core.ts`, and the events it hears.
 
 use crate::{
-    capture, changes, edit, files, folder, format, names, plugins, search,
+    capture, changes, edit, files, folder, format, names, pictures, plugins, search,
     store::{self, Core},
     types::*,
     underway, wait,
@@ -390,7 +390,9 @@ impl App {
         let there = self.ask(|_, r| plugins::serve(&r.db, path)).ok()?;
         // Otherwise it would be answered with the app's page, and the error would be about a "<".
         there.or_else(|| {
-            let missing = path.ends_with(".js").then(|| format!("the plugin has no file {path}"))?;
+            let missing = path
+                .ends_with(".js")
+                .then(|| format!("the plugin has no file {path}"))?;
             Some(format!("throw new Error({})", serde_json::json!(missing)).into())
         })
     }
@@ -603,6 +605,11 @@ pub fn forget(app: Now, key: String) -> R<()> {
 #[tauri::command(async)]
 pub fn changes(app: Now, since: i64, by: Option<String>) -> R<Changes> {
     app.ask(|_, r| changes::changes(&r.db, since, by.as_deref()))
+}
+
+#[tauri::command(async)]
+pub fn picture_sides(app: Now, change: String) -> R<Vec<Option<String>>> {
+    app.ask(|f, r| pictures::sides(&r.db, &f.dir, &change))
 }
 
 #[tauri::command(async)]

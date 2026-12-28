@@ -8,6 +8,7 @@ use crate::{
     files::{self, Entry, Listing, Mark, OnDisk},
     names::{self, id, key},
     notes::{self, Author, Put, State, UNSURE},
+    pictures,
     store::{self, Core, Row},
     types::{Problem, R, Rename},
     wait,
@@ -37,10 +38,15 @@ pub struct Plan {
     seen: Option<HashSet<String>>,
     /// There are files left for the next plan.
     pub more: bool,
+    /// When there are no notes left. None: not looked at.
+    pictures: Option<pictures::Plan>,
 }
 
 impl Plan {
     pub fn read(&self) -> Vec<io::Result<OnDisk>> {
+        if let Some(pictures) = &self.pictures {
+            pictures.read();
+        }
         let paths: Vec<PathBuf> = self.want.iter().map(|w| w.full.clone()).collect();
         files::read_all(&paths)
     }
@@ -94,11 +100,16 @@ impl Core {
         };
         let more = count < want.len();
         want.truncate(count);
+        let pictures = match more {
+            true => None,
+            false => self.plan_pictures(&mut listing, force)?,
+        };
         Ok(Plan {
             want,
             listing,
             seen: Some(seen),
             more,
+            pictures,
         })
     }
 
@@ -186,6 +197,9 @@ impl Core {
         let lost = self.renamed_outside(lost, fresh)?;
         again |= self.record_lost(lost, plan.more, grace, again)?;
         self.moved_and_edited()?;
+        if let Some(pictures) = plan.pictures {
+            self.take_pictures(pictures, &plan.listing, grace)?;
+        }
         Ok(again)
     }
 
@@ -420,13 +434,14 @@ impl Core {
     }
 
     /// Records what others have done to the folder, now, without waiting for files to settle. Call before deciding on an undo.
-    /// Texts never read before are left to the first reading.
+    /// Texts never read before are left to the first reading, and pictures to the next look: they are compared when undone.
     pub fn look_now(&mut self) -> R<()> {
         let mut plan = self.plan(&HashSet::new(), usize::MAX)?;
         let indexed = self.indexed;
         plan.want
             .retain(|w| !w.entry.cloud && (indexed || w.had.is_some_and(|h| h.1 > 0)));
         plan.more = false;
+        plan.pictures = None;
         let got = plan.read();
         self.take_in(plan, got, false)?;
         Ok(())
@@ -461,6 +476,7 @@ impl Core {
             listing: Listing::default(),
             seen: None,
             more: false,
+            pictures: None,
         }
     }
 

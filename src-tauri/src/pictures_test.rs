@@ -1,0 +1,582 @@
+use super::*;
+use crate::{
+    changes::{changes, undo as undo_all},
+    notes::tests::{Bench, Rng},
+    types::{self, By, Unkept},
+};
+use std::collections::BTreeMap;
+
+const T0: i64 = 1_766_400_000_000;
+const MINUTE: i64 = 60 * 1000;
+const DAY: i64 = 24 * 60 * MINUTE;
+
+fn ready(bench: &Bench) -> Core {
+    let mut core = bench.ready();
+    look(&mut core);
+    core.test.clock = Some(T0);
+    core
+}
+
+fn look(core: &mut Core) {
+    for _ in 0..50 {
+        core.look_once();
+        if !core.pictures.more {
+            return;
+        }
+    }
+    panic!("never done");
+}
+
+fn later(core: &mut Core, by: i64) {
+    core.test.clock = core.test.clock.map(|t| t + by);
+}
+
+fn list(core: &Core) -> Vec<types::Change> {
+    changes(&core.db, 0, None).unwrap().list
+}
+
+/// (kind, note, from, can it be undone), newest first, in the order of names within one moment.
+fn told(core: &Core) -> Vec<(Did, String, Option<String>, Kept)> {
+    let all = list(core).into_iter().filter(|c| c.picture.is_some());
+    let mut all: Vec<_> = all
+        .map(|c| (-c.at, c.note, c.kind, c.from, c.picture.unwrap()))
+        .collect();
+    all.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    all.into_iter().map(|c| (c.2, c.1, c.3, c.4)).collect()
+}
+
+fn undo(core: &mut Core, id: &str) -> Undone {
+    undo_all(core, &[id.to_string()]).unwrap()
+}
+
+/// All pictures in the folder.
+fn folder(bench: &Bench) -> BTreeMap<String, Vec<u8>> {
+    let root = bench.root();
+    let all = files::list(&root).unwrap().pictures.into_iter();
+    all.map(|e| (e.path.clone(), fs::read(root.join(e.path)).unwrap()))
+        .collect()
+}
+
+fn tmp(bench: &Bench) -> Vec<String> {
+    let all = fs::read_dir(bench.root().join(".minna/tmp")).unwrap();
+    all.map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+/// Memory, tables and copies say the same as the folder.
+fn check(core: &mut Core, bench: &Bench) {
+    look(core);
+    let known: BTreeMap<String, String> = core
+        .pictures
+        .known
+        .values()
+        .map(|k| (k.path.clone(), k.copy.clone()))
+        .collect();
+    let there: BTreeMap<String, String> = folder(bench)
+        .into_iter()
+        .map(|(p, b)| (p, name(&b)))
+        .collect();
+    assert_eq!(known, there);
+    let copies = core.pictures.copies.clone();
+    core.reload().unwrap();
+    assert_eq!(copies, core.pictures.copies);
+    for name in copies.keys() {
+        assert!(copy(&dir(&core.dir), name).is_some(), "{name}");
+    }
+    assert!(
+        !tmp(bench).iter().any(|n| n.contains("picture")),
+        "{:?}",
+        tmp(bench)
+    );
+}
+
+#[test]
+fn a_changed_a_removed_a_new_and_a_moved_picture_are_listed_and_undone() {
+    let bench = Bench::new("pictures-all");
+    bench.write("The house/n.md", "a note");
+    bench.write("The house/pictures/a.png", b"one\0\xff");
+    bench.write("The house/pictures/b.jpg", "two");
+    bench.write("c.svg", "<svg/>");
+    bench.write("same.webp", "same");
+    let mut core = ready(&bench);
+    assert_eq!(told(&core), [], "those that were here are nobody's change");
+    let was = folder(&bench);
+
+    bench.write("The house/pictures/a.png", b"other\0\xfe");
+    bench.write("The house/n.md", "a note, changed");
+    bench.take_out("The house/pictures/b.jpg");
+    bench.write("new/d.GIF", "new");
+    bench.rename("c.svg", "drawings/c.svg");
+    bench.write(
+        ".minna/runs/1.md",
+        "- [[The house/pictures/a.png]]: Sharper.\n- [[The house/n]]: Said so.\n",
+    );
+    core.take_events(By::App).unwrap();
+    look(&mut core);
+    let events = core.take_events(By::Outside).unwrap();
+    assert!(events[0].stale.changes);
+    for path in [
+        "The house/pictures/a.png",
+        "The house/pictures/b.jpg",
+        "c.svg",
+        "drawings/c.svg",
+    ] {
+        assert!(events[0].files.contains(&path.to_string()), "{path}");
+    }
+    let one = |kind, note: &str, from: Option<&str>| {
+        (kind, note.to_string(), from.map(String::from), Kept::Yes)
+    };
+    let all = [
+        one(Did::Edited, "The house/pictures/a.png", None),
+        one(Did::Removed, "The house/pictures/b.jpg", None),
+        one(Did::Moved, "drawings/c.svg", Some("c.svg")),
+        one(Did::New, "new/d.GIF", None),
+    ];
+    assert_eq!(told(&core), all);
+    let changes = list(&core);
+    assert_eq!(changes.len(), 5);
+    assert!(
+        changes.iter().all(|c| c.run == changes[0].run),
+        "{changes:#?}"
+    );
+    let a = changes.iter().find(|c| c.title == "a.png").unwrap();
+    assert_eq!(a.why, "Sharper.");
+    let sides = sides(&core.db, &core.dir, &a.id).unwrap();
+    let shown = |b: &[u8]| files::address("a.png", b);
+    assert_eq!(sides, [shown(b"one\0\xff"), shown(b"other\0\xfe")]);
+
+    // The whole run back, and forward again, twice.
+    let is = folder(&bench);
+    let mut ids: Vec<String> = changes.iter().map(|c| c.id.clone()).collect();
+    for _ in 0..2 {
+        let undone = undo_all(&mut core, &ids).unwrap();
+        assert_eq!(
+            (undone.done.len(), undone.refused.len()),
+            (5, 0),
+            "{undone:?}"
+        );
+        assert_eq!(folder(&bench), was);
+        assert!(list(&core).iter().all(|c| c.undone.is_some()));
+        check(&mut core, &bench);
+        ids = undone.done.iter().rev().map(|d| d.by.clone()).collect();
+        let redone = undo_all(&mut core, &ids).unwrap();
+        assert_eq!(
+            (redone.done.len(), redone.refused.len()),
+            (5, 0),
+            "{redone:?}"
+        );
+        assert_eq!(folder(&bench), is);
+        assert!(list(&core).iter().all(|c| c.undone.is_none()));
+        check(&mut core, &bench);
+        ids = redone.done.iter().rev().map(|d| d.by.clone()).collect();
+    }
+    assert_eq!(told(&core), all, "an undo is nobody else's change");
+    // The same after a restart.
+    drop(core);
+    let mut core = ready(&bench);
+    assert_eq!(told(&core), all);
+    undo_all(
+        &mut core,
+        &changes.iter().map(|c| c.id.clone()).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    assert_eq!(folder(&bench), was);
+}
+
+#[test]
+fn an_undo_never_takes_what_has_come_since() {
+    let bench = Bench::new("pictures-since");
+    for name in ["edited", "removed"] {
+        bench.write(&format!("{name}.png"), "old");
+    }
+    bench.write("moved.png", "moved");
+    let mut core = ready(&bench);
+    bench.write("edited.png", "agent");
+    bench.write("new.png", "new");
+    bench.take_out("removed.png");
+    bench.rename("moved.png", "x/moved.png");
+    look(&mut core);
+    let all = list(&core);
+    assert_eq!(all.len(), 4);
+    let id = |name: &str| all.iter().find(|c| c.title == name).unwrap().id.clone();
+    // Not seen yet by a look, which is the hardest.
+    bench.write("edited.png", "mine 1");
+    bench.write("new.png", "mine 2");
+    bench.write("removed.png", "mine 3");
+    bench.write("moved.png", "mine 4");
+    let mine = folder(&bench);
+    for seen in [false, true] {
+        for (name, why) in [
+            ("edited", "touched"),
+            ("new", "touched"),
+            ("removed", "taken"),
+            ("moved", "taken"),
+        ] {
+            let undone = undo(&mut core, &id(&format!("{name}.png")));
+            assert_eq!(undone.done, []);
+            assert_eq!(undone.refused[0].why, why, "{name}, seen {seen}");
+        }
+        assert_eq!(folder(&bench), mine);
+        later(&mut core, 60 * MINUTE);
+        check(&mut core, &bench);
+    }
+    // Theirs is a change of its own, and undoing that leaves the agent's.
+    let last = list(&core)
+        .into_iter()
+        .find(|c| c.title == "edited.png")
+        .unwrap();
+    assert_eq!(undo(&mut core, &last.id).done.len(), 1);
+    assert_eq!(bench.read("edited.png").unwrap(), "agent");
+    assert_eq!(undo(&mut core, &id("edited.png")).done.len(), 1);
+    assert_eq!(bench.read("edited.png").unwrap(), "old");
+    check(&mut core, &bench);
+}
+
+#[test]
+fn somebody_who_writes_in_the_middle_of_an_undo_keeps_what_they_wrote() {
+    for out_at in 1..=5 {
+        for kind in ["edited", "new", "removed"] {
+            let bench = Bench::new("pictures-middle");
+            if kind != "new" {
+                bench.write("a.png", "old");
+            }
+            let mut core = ready(&bench);
+            match kind {
+                "removed" => bench.take_out("a.png"),
+                _ => bench.write("a.png", "agent"),
+            }
+            look(&mut core);
+            let id = list(&core)[0].id.clone();
+            core.test.out_at = out_at;
+            *core.test.out.lock().unwrap() = Some(Some("THEIRS"));
+            let _ = undo_all(&mut core, &[id]).unwrap();
+            let wrote = core.test.out.lock().unwrap().is_none();
+            check(&mut core, &bench);
+            assert_eq!(
+                bench.read("a.png").as_deref() == Some("THEIRS"),
+                wrote,
+                "{kind} at {out_at}"
+            );
+        }
+    }
+}
+
+/// Stopped after every step, and started again: the picture is as before the undo or as after it, and both ways are open.
+#[test]
+fn an_undo_that_is_cut_off_is_done_or_not() {
+    for stop in 1..=5 {
+        for kind in ["edited", "new", "removed", "moved", "moved and edited"] {
+            let what = format!("{kind}, stopped at {stop}");
+            let bench = Bench::new("pictures-stop");
+            if kind != "new" {
+                bench.write("a.png", "old");
+            }
+            let mut core = ready(&bench);
+            let was = folder(&bench);
+            match kind {
+                "removed" => bench.take_out("a.png"),
+                "edited" | "new" => bench.write("a.png", "agent"),
+                _ => bench.rename("a.png", "b/c.png"),
+            }
+            look(&mut core);
+            if kind == "moved and edited" {
+                bench.write("b/c.png", "agent");
+                look(&mut core);
+            }
+            let is = folder(&bench);
+            let all = list(&core);
+            assert_eq!(all.len(), 1, "{what}");
+            core.test.stop = stop;
+            let cut = undo_all(&mut core, &[all[0].id.clone()]);
+            let stopped = cut.is_err();
+            drop(core);
+            let mut core = ready(&bench);
+            check(&mut core, &bench);
+            assert_eq!(list(&core).len(), 1, "{what}: nobody else did it");
+            let now = folder(&bench);
+            let undone = list(&core)[0].undone.clone();
+            assert!(stopped || undone.is_some(), "{what}");
+            match undone {
+                Some(by) => {
+                    // The agent's may still be there under its other name.
+                    assert!(was.iter().all(|w| now.get(w.0) == Some(w.1)), "{what}");
+                    if now == was {
+                        assert_eq!(undo(&mut core, &by).done.len(), 1, "{what}");
+                        assert_eq!(folder(&bench), is, "{what}");
+                    }
+                }
+                None => {
+                    assert_eq!(now, is, "{what}");
+                    assert_eq!(undo(&mut core, &all[0].id).done.len(), 1, "{what}");
+                    assert_eq!(folder(&bench), was, "{what}");
+                }
+            }
+            check(&mut core, &bench);
+        }
+    }
+}
+
+#[test]
+fn what_has_no_copy_is_told() {
+    let bench = Bench::new("pictures-big");
+    let big = vec![7; PICTURE_LIMIT as usize + 1];
+    for name in ["edited", "removed", "still"] {
+        bench.write(&format!("{name}.png"), &big);
+    }
+    let limit = &big[1..];
+    bench.write("just.png", limit);
+    let mut core = ready(&bench);
+    let unkept = |core: &Core| changes(&core.db, 0, None).unwrap().unkept;
+    let some = ["edited.png", "removed.png", "still.png"]
+        .map(String::from)
+        .to_vec();
+    assert_eq!(unkept(&core), Some(Unkept { count: 3, some }));
+    bench.write("edited.png", "small now");
+    bench.write("grows.png", &big);
+    bench.take_out("removed.png");
+    bench.take_out("just.png");
+    look(&mut core);
+    let one = |kind, note: &str, kept| (kind, note.to_string(), None, kept);
+    assert_eq!(
+        told(&core),
+        [
+            one(Did::Edited, "edited.png", Kept::Big),
+            one(Did::New, "grows.png", Kept::Big),
+            one(Did::Removed, "just.png", Kept::Yes),
+            one(Did::Removed, "removed.png", Kept::Big),
+        ]
+    );
+    let now = folder(&bench);
+    for c in list(&core).iter().filter(|c| c.picture == Some(Kept::Big)) {
+        let undone = undo(&mut core, &c.id);
+        assert_eq!((undone.done.len(), &*undone.refused[0].why), (0, "lost"));
+    }
+    assert_eq!(folder(&bench), now);
+    let just = list(&core)
+        .into_iter()
+        .find(|c| c.title == "just.png")
+        .unwrap();
+    undo(&mut core, &just.id);
+    assert_eq!(fs::read(bench.root().join("just.png")).unwrap(), limit);
+}
+
+#[test]
+fn there_is_room_for_so_much_and_what_is_old_goes_first() {
+    let bench = Bench::new("pictures-room");
+    bench.write("a.png", [1; 60]);
+    let mut core = ready(&bench);
+    core.pictures.room = 100;
+    // The copy of what it was stays, since it may be wanted back. So there is none of the new one.
+    bench.write("a.png", [2; 70]);
+    look(&mut core);
+    let all = changes(&core.db, 0, None).unwrap();
+    assert_eq!(
+        all.unkept,
+        Some(Unkept {
+            count: 1,
+            some: vec!["a.png".into()]
+        })
+    );
+    assert_eq!(all.list[0].picture, Some(Kept::Yes));
+    // One more change in another run cannot be undone, and says why.
+    later(&mut core, 60 * MINUTE);
+    bench.write("a.png", [3; 80]);
+    look(&mut core);
+    assert_eq!(
+        told(&core).iter().map(|c| c.3).collect::<Vec<_>>(),
+        [Kept::Room, Kept::Yes]
+    );
+    let last = list(&core)[0].id.clone();
+    assert_eq!(undo(&mut core, &last).refused[0].why, "lost");
+    // After a week the old one makes room for the one that is there.
+    later(&mut core, 8 * DAY);
+    look(&mut core);
+    let all = changes(&core.db, 0, None).unwrap();
+    assert_eq!(all.unkept, None);
+    assert!(all.list.iter().all(|c| c.picture == Some(Kept::Room)));
+    assert_eq!(core.pictures.copies.values().sum::<u64>(), 80);
+    check(&mut core, &bench);
+}
+
+#[test]
+fn a_copy_that_is_gone_or_damaged_gives_nothing_back() {
+    let bench = Bench::new("pictures-damaged");
+    bench.write("a.png", "one");
+    bench.write("b.png", "two");
+    let mut core = ready(&bench);
+    bench.write("a.png", "one more");
+    bench.write("b.png", "two more");
+    look(&mut core);
+    let copies = dir(&core.dir);
+    fs::write(copies.join(name(b"one")), "eno").unwrap();
+    let id = |core: &Core, title: &str| list(core).into_iter().find(|c| c.title == title).unwrap();
+    let a = id(&core, "a.png");
+    assert_eq!(undo(&mut core, &a.id).refused[0].why, "lost");
+    assert_eq!(id(&core, "a.png").picture, Some(Kept::Room));
+    fs::remove_file(copies.join(name(b"two"))).unwrap();
+    fs::remove_file(copies.join(name(b"two more"))).unwrap();
+    fs::write(copies.join("new-9"), "half").unwrap();
+    drop(core);
+    let mut core = ready(&bench);
+    assert_eq!(id(&core, "b.png").picture, Some(Kept::Room));
+    assert!(!copies.join("new-9").exists());
+    assert!(
+        copies.join(name(b"two more")).exists(),
+        "made again, since it is there"
+    );
+    assert_eq!(bench.read("a.png").unwrap(), "one more");
+    check(&mut core, &bench);
+}
+
+#[test]
+fn ones_own_picture_is_no_change() {
+    let bench = Bench::new("pictures-own");
+    bench.write("The house/n.md", "a note");
+    let mut core = ready(&bench);
+    let link = core.save_picture("The HOUSE/n", b"GIF89a own").unwrap();
+    let path = format!("The house/{link}");
+    look(&mut core);
+    assert_eq!(list(&core), []);
+    // But what somebody does to it is, and it can be had back.
+    bench.take_out(&path);
+    look(&mut core);
+    let all = list(&core);
+    assert_eq!((all.len(), all[0].kind), (1, Did::Removed));
+    undo(&mut core, &all[0].id);
+    assert_eq!(bench.read(&path).unwrap(), "GIF89a own");
+    check(&mut core, &bench);
+}
+
+#[test]
+fn a_history_from_before_a_lost_one_and_a_copied_one() {
+    // The notes were known before the pictures were: nothing is listed.
+    let bench = Bench::new("pictures-before");
+    bench.write("a.png", "one");
+    bench.write("n.md", "n");
+    let core = ready(&bench);
+    core.db
+        .execute_batch(
+            "DROP TABLE picture; DROP TABLE picture_copy; DROP TABLE picture_change;
+             DELETE FROM setting WHERE key='pictures'",
+        )
+        .unwrap();
+    drop(core);
+    bench.write("b.png", "came with the new version");
+    let mut core = ready(&bench);
+    assert_eq!(list(&core), []);
+    bench.write("a.png", "two");
+    look(&mut core);
+    let id = list(&core)[0].id.clone();
+    // A folder that is copied has the history and its copies.
+    let there = bench.base.join("there");
+    fs::create_dir_all(there.join(".minna")).unwrap();
+    for name in ["a.png", "b.png", "n.md", ".minna/id"] {
+        fs::copy(bench.root().join(name), there.join(name)).unwrap();
+    }
+    let mut other = store::open(&bench.data(), &there).unwrap();
+    assert_ne!(other.folder_id, core.folder_id);
+    other.recover().unwrap();
+    while other.look_once().1 {}
+    other.set_indexed().unwrap();
+    look(&mut other);
+    assert_eq!(undo(&mut other, &id).done.len(), 1);
+    assert_eq!(fs::read(there.join("a.png")).unwrap(), b"one");
+    assert_eq!(bench.read("a.png").unwrap(), "two");
+    drop(other);
+    // And from yesterday's copy of the database, what differs is nobody's change.
+    crate::repair::daily(&core.dir).unwrap();
+    bench.write("b.png", "after the copy");
+    look(&mut core);
+    let path = core.dir.join("minna.db");
+    drop(core);
+    fs::write(&path, "no database").unwrap();
+    let mut core = ready(&bench);
+    assert_eq!(core.repaired, types::Repaired::Backup);
+    assert_eq!(list(&core).len(), 1);
+    assert_eq!(undo(&mut core, &id).done.len(), 1);
+    assert_eq!(bench.read("a.png").unwrap(), "one");
+    check(&mut core, &bench);
+}
+
+#[test]
+fn a_folder_that_cannot_be_listed_has_lost_no_picture() {
+    let bench = Bench::new("pictures-unlisted");
+    bench.write("a.md", "a");
+    bench.write("b/c.png", "c");
+    let mut core = ready(&bench);
+    bench.take_out("b/c.png");
+    let mut listing = files::list(&core.root).unwrap();
+    let plan = core
+        .plan_pictures(&mut listing, &HashSet::new())
+        .unwrap()
+        .unwrap();
+    plan.read();
+    listing.unknown.push("b/".into());
+    core.within(|c| c.take_pictures(plan, &listing, false))
+        .unwrap();
+    assert_eq!(list(&core), []);
+    // Just gone: it may be on its way back.
+    let plan = core.plan(&HashSet::new(), 200).unwrap();
+    let got = plan.read();
+    core.take_in(plan, got, true).unwrap();
+    assert!(core.pictures.more && list(&core).is_empty());
+    bench.write("b/c.png", "c");
+    look(&mut core);
+    assert_eq!(list(&core), []);
+}
+
+/// Anything others may do in many runs, undone from the last to the first, and done again.
+#[test]
+fn everything_can_be_undone_and_done_again() {
+    let mut whole = 0;
+    for seed in 1..=12 {
+        let bench = Bench::new("pictures-random");
+        let mut rng = Rng(seed * 7919);
+        let names = ["a.png", "b.PNG", "x/a.png", "x/y/c.svg", "x/d.webp"];
+        for name in &names[..3] {
+            bench.write(name, format!("first {name}"));
+        }
+        let mut core = ready(&bench);
+        let first = folder(&bench);
+        for i in 0..25 {
+            let (one, two) = (names[rng.below(5)], names[rng.below(5)]);
+            let there = |n: &str| bench.root().join(n).exists();
+            match rng.below(4) {
+                0 if there(one) => bench.take_out(one),
+                1 if there(one) && !there(two) => bench.rename(one, two),
+                2 => bench.write(one, format!("text {}", rng.below(4))),
+                _ => bench.write(one, format!("text {i}")),
+            }
+            if rng.below(3) > 0 {
+                look(&mut core);
+            }
+            if rng.below(3) == 0 {
+                look(&mut core);
+                later(&mut core, 11 * MINUTE);
+            }
+        }
+        check(&mut core, &bench);
+        let last = folder(&bench);
+        let mut ids: Vec<i64> = list(&core).iter().map(|c| c.id.parse().unwrap()).collect();
+        ids.sort();
+        let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+        let undone = undo_all(&mut core, &ids).unwrap();
+        if !undone.refused.is_empty() {
+            // Within one run two pictures may have changed places. Then the names are taken until the other is undone.
+            assert!(
+                undone.refused.iter().all(|r| r.why != "lost"),
+                "{seed}: {undone:?}"
+            );
+            continue;
+        }
+        assert_eq!(folder(&bench), first, "{seed}");
+        check(&mut core, &bench);
+        let back: Vec<String> = undone.done.iter().map(|d| d.by.clone()).collect();
+        let redone = undo_all(&mut core, &back).unwrap();
+        assert_eq!(redone.refused, [], "{seed}");
+        assert_eq!(folder(&bench), last, "{seed}");
+        whole += 1;
+    }
+    println!("{whole} of 12 all the way");
+    assert!(whole >= 6);
+}

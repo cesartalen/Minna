@@ -1,6 +1,7 @@
 import { core, type CoreError } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { say } from "../state.svelte.ts";
+import { isPicture } from "../ui.ts";
 import type { Note, NoteId } from "../types.ts";
 
 const last = (id: string) => id.slice(id.lastIndexOf("/") + 1).toLowerCase();
@@ -30,22 +31,31 @@ export function titled(words: string, not?: NoteId | null) {
 /** How a link to a note is written: by its title when that leads there. */
 export const nameOf = ({ id, title }: Note) => [title, id.split("/").pop()!].find((name) => !/[[\]|#/]/.test(name) && find(name) === id) ?? id;
 
-let wanted: { note: NoteId; link: string; img: HTMLImageElement }[] = [];
+interface Wanted { note: NoteId; link: string; img: HTMLImageElement }
+let wanted: Wanted[] = [];
+const shown = new Set<Wanted>();
 /** Shows a picture of the folder. Those asked for in the same moment are fetched together. */
 export function picture(note: NoteId, written: string, img: HTMLImageElement) {
   const link = /^!\[\[([^\]|]+)/.exec(written)?.[1] ?? /\]\(\s*(?:<([^>]*)>|([^\s)]+))/.exec(written)?.slice(1).find(Boolean) ?? "";
   if (!link || /^[a-z]+:/i.test(link)) return; // nothing is fetched from the web
   if (wanted.push({ note, link: link.replace(/(%[\da-f]{2})+/gi, (s) => { try { return decodeURIComponent(s); } catch { return s; } }), img }) === 1) queueMicrotask(show);
 }
+// A picture that is another now is drawn anew.
+core.on("changed", ({ files }) => {
+  if (files.some(isPicture) && shown.size && wanted.push(...shown) === shown.size) queueMicrotask(show);
+});
 async function show() {
   const some = wanted;
   wanted = [];
-  const got = await core.pictures(some.map(({ note, link }) => ({ note, link }))).catch(() => []); // its name is shown instead
+  const got = await core.pictures(some.map(({ note, link }) => ({ note, link }))).catch(() => null);
+  if (!got) return; // its name is shown instead, or what was there
+  for (const one of some) shown.add(one);
+  for (const one of shown) if (!one.img.isConnected) shown.delete(one);
   some.forEach(({ img }, i) => {
+    img.hidden = !got[i];
     if (!got[i]) return;
     img.src = got[i]!;
     img.classList.toggle("drawing", got[i]!.startsWith("data:image/svg"));
-    img.hidden = false;
   });
 }
 /** Keeps a picture beside the note, and gives how it is written. */

@@ -157,6 +157,7 @@ fn replace(dir: &Path) -> R<(Connection, Repaired)> {
     }
     let db = store::connect(&path)?;
     store::set(&db, "core", "indexed", None)?;
+    store::set(&db, "core", "pictures", None)?;
     // Yesterday's copy may have been made in the middle of something.
     db.execute("DELETE FROM doing", [])?;
     if aside.exists() {

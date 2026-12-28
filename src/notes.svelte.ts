@@ -1,5 +1,6 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
 import { app, inTurn, keep, spaceOf, step, trouble, where } from "./state.svelte.ts";
+import { isPicture } from "./ui.ts";
 
 /**
  * What is fetched when somebody first reads it. `get` gives undefined until it is here, and then all that read it run again.
@@ -212,6 +213,8 @@ class Notes {
     this.#byId = new Map(start.notes.map((n) => [n.id, n]));
     this.#parts = start.parts;
   }
+  /** How many times pictures in the folder have become others. */
+  redrawn = $state(0);
   apply(c: Changed) {
     const byId = new Map(this.#byId);
     for (const { from } of c.renamed) byId.delete(from);
@@ -224,6 +227,7 @@ class Notes {
     if (c.stale.questions) asked.stale();
     if (c.stale.index) terms.stale();
     if (c.stale.changes) outside.stale();
+    if (c.files.some(isPicture)) this.redrawn++;
   }
 }
 export const notes = new Notes();
@@ -254,6 +258,9 @@ export const changes = {
   /** There are older ones, which are not in `all`. */
   get more() {
     return !!outside.get("")?.more;
+  },
+  get unkept() {
+    return outside.get("")?.unkept;
   },
   undo: (ids: string[]) =>
     inTurn(async () => {

@@ -364,12 +364,33 @@ pub struct Change {
     pub wrote: String,
     pub why: String,
     pub undone: Option<String>,
+    /// Only for a picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Kept>,
+}
+
+/// Can a change to a picture be undone, and if not, why?
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kept {
+    Yes,
+    Big,
+    Room,
+    Unread,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Unkept {
+    pub count: usize,
+    pub some: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Changes {
     pub list: Vec<Change>,
     pub more: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unkept: Option<Unkept>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -383,7 +404,7 @@ pub struct UndoneOne {
 pub struct Refused {
     pub change: String,
     pub note: String,
-    /// "touched", "taken" or "busy"
+    /// "touched", "taken", "busy" or "lost"
     pub why: String,
     pub before: Option<String>,
     pub now: Option<String>,

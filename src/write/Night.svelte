@@ -27,7 +27,7 @@
       return {
         id,
         at: list[0]!.at,
-        agent: told.every((c) => c.why),
+        agent: told.some((c) => c.why) && told.every((c) => c.why || c.picture),
         items: told.map((change) => ({ change, with: list.filter((c) => folded(c) && into.get(c.note) === change) })),
       };
     });
@@ -59,6 +59,7 @@
   let refused = $state.raw<Record<string, Refused>>({});
   let busy = $state(false);
   const undone = ({ change }: Item) => !!change.undone;
+  const stuck = ({ change: c }: Item) => !c.undone && !!c.picture && c.picture !== "yes";
   async function flip(items: Item[], back: boolean) {
     busy = true;
     const all = items.flatMap((i) => [i.change, ...i.with]);
@@ -90,6 +91,16 @@
     touched: "The same paragraph has been written in since, so nothing was done. Change the note yourself, or keep the earlier text.",
     taken: "Another note has its old name now, so nothing was done. Move that one to another part, and try again.",
     busy: "Another program is using the file. Try again in a moment.",
+    lost: "There is no copy of the picture.",
+  };
+  const WHY_PICTURE: Partial<typeof WHY> = {
+    touched: "The picture has been changed since, so nothing was done.",
+    taken: "Another picture has its name now, so nothing was done.",
+  };
+  const NOT = {
+    big: "This cannot be undone: Minna keeps no copies of pictures over 10 MB.",
+    room: "This cannot be undone: there was no room for a copy among the 500 MB of pictures that Minna keeps.",
+    unread: "This cannot be undone: Minna could not read the picture before it was changed.",
   };
   const place = (id: string, folder = id.slice(0, Math.max(0, id.lastIndexOf("/")))) =>
     `in ${folder === "inbox" ? "your inbox" : (notes.parts.find((p) => p.folders.includes(folder))?.title ?? (folder || "your folder"))}`;
@@ -108,7 +119,7 @@
     const end = text.lastIndexOf(" ", 280);
     return `${text.slice(0, end > 0 ? end : 280)} …`;
   }
-  const back = (c: Change) => ({ edited: "Undone. That change is taken back.", moved: `Undone. It is ${place(c.from ?? c.note)} again.`, new: "Undone. The note is away.", removed: "Undone. The note is back." })[c.kind];
+  const back = (c: Change) => c.picture ? { edited: "Undone. The picture is as it was.", moved: "Undone. The picture is where it was.", new: "Undone. The picture is away.", removed: "Undone. The picture is back." }[c.kind] : ({ edited: "Undone. That change is taken back.", moved: `Undone. It is ${place(c.from ?? c.note)} again.`, new: "Undone. The note is away.", removed: "Undone. The note is back." })[c.kind];
 </script>
 
 {#snippet sides(before: string, after: string, titles: [string, string], agent: boolean, same = false)}
@@ -119,9 +130,13 @@
   </div>
 {/snippet}
 
+{#snippet side(address: string | null | undefined, none: string, title: string)}
+  {#if address}<img class={{ drawing: address.startsWith("data:image/svg") }} src={address} alt={title} />{:else}<p class="quiet">{none}</p>{/if}
+{/snippet}
+
 {#snippet not(problem: Refused, c: Change, done: string)}
   <div class="refused">
-    <p><b>This could not be {done}.</b> {WHY[problem.why]}</p>
+    <p><b>This could not be {done}.</b> {(c.picture && WHY_PICTURE[problem.why]) || WHY[problem.why]}</p>
     {#if problem.why === "touched" && problem.before !== null && problem.now !== null}
       {@render sides(plain(problem.before), plain(problem.now), ["Before, what undo would bring back", "Now"], false, true)}
       <button class="link" onclick={() => keepEarlier(c, problem.before!)}>Keep the earlier text as a note of its own</button>
@@ -136,7 +151,7 @@
       <p class="intro">What an agent or another program does to your notes is seen here, and can be undone.</p>
     {/if}
     {#each runs.shown as r (r.id)}
-      {const open = $derived(r.items.filter((i) => !undone(i)))}
+      {const open = $derived(r.items.filter((i) => !undone(i) && !stuck(i)))}
       <header>
         <div>
           <h1>{(([first = "", ...rest]) => first.toUpperCase() + rest.join(""))([...when(r.at)])}</h1>
@@ -149,6 +164,7 @@
         {const off = $derived(undone(item))}
         {const problem = $derived(no(item))}
         {const note = $derived(notes.get(c.note))}
+        {const cannot = $derived(stuck(item) ? NOT[c.picture as keyof typeof NOT] : "")}
         {const out = $derived(!!problem || (r.items.length < 2) !== flipped.includes(c.id))}
         <section class={{ off }}>
           <div class="head">
@@ -156,11 +172,20 @@
               <Icon of={out ? "down" : "right"} /><span>{c.title}</span><small>{KINDS[c.kind]} {time(c.at)}</small>
             </button></h2>
             {#if note && out}<button class="btn alt" data-note={note.id} onclick={() => run("open", note.id)}>Open note</button>{/if}
-            <button class="btn alt" disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>
-            <p class="quiet" role="status">{off ? back(c) : out ? c.why : ""}</p>
+            {#if !cannot}<button class="btn alt" disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>{/if}
+            <p class="quiet" role="status">{off ? back(c) : out ? c.why : ""} {cannot}</p>
           </div>
           {#if problem}{@render not(problem, c, "undone")}
           {:else if !out}<!-- one line -->
+          {:else if c.picture}
+            {const there = $derived(c.kind === "removed" ? off : c.kind !== "new" || !off)}
+            <p class="quiet more">{c.kind === "moved" && !off ? `It was ${place(c.from!)}, and is ${place(c.note)} now.` : `The picture ${there ? "is" : "was"} ${place(c.from ?? c.note)}.`}</p>
+            {#await core.pictureSides(c.id) then [before, after]}
+              <div class="sides">
+                <div><h3>Before</h3>{@render side(before, c.kind === "new" ? "Nothing. This is new." : "Not kept.", c.title)}</div>
+                <div><h3>After</h3>{@render side(after, c.kind === "removed" ? "Taken away." : "Not kept.", c.title)}</div>
+              </div>
+            {:catch}<p class="quiet more">The picture cannot be shown.</p>{/await}
           {:else if c.kind === "edited" || (c.kind === "moved" && c.pieces.length)}
             {#if c.from && !off}<p class="quiet more">It was {place(c.from)}, and is {now(c.note)} now.</p>{/if}
             {#each c.pieces as p, i (i)}
@@ -205,6 +230,10 @@
     {/if}
     {#if runs.more > 0 || own.length > 5 * count}<button class="link earlier" onclick={() => count++}>Earlier changes</button>
     {:else if changes.more}<p class="quiet earlier">There are older changes that are not shown here.</p>{/if}
+    {#if changes.unkept}
+      {const { count, some } = $derived(changes.unkept)}
+      <p class="quiet earlier">Minna keeps copies of your pictures, so that changes to them can be undone, but has none of {some.map((p) => p.split("/").pop()).join(", ")}{count > some.length ? ` and ${count - some.length} more` : ""}. Pictures over 10 MB, or beyond 500 MB in all, are not kept, nor those that are only in the cloud.</p>
+    {/if}
   </div>
 </div>
 
@@ -227,6 +256,8 @@
   .btn { height: 34px; padding: 0 14px; font-size: 14px; }
   .btn:disabled { opacity: .5; }
   .sides { display: grid; grid-template-columns: 2fr 3fr; gap: 16px 28px; margin-top: 12px; font-size: 17px; line-height: 26px; }
+  .sides img { display: block; max-width: 100%; max-height: 260px; border-radius: 4px; }
+  :global(:root[data-theme="dark"]) .drawing { filter: invert(.93); }
   h3 { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
   .agent { position: relative; }
   .agent::before { content: ""; position: absolute; left: -19px; top: 0; bottom: 0; border-left: 5px double var(--blue); }

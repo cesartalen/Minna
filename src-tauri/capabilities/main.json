@@ -30,6 +30,7 @@
     "allow-set-parts",
     "allow-forget",
     "allow-changes",
+    "allow-picture-sides",
     "allow-undo",
     "allow-history",
     "allow-version-text",

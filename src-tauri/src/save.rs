@@ -301,7 +301,8 @@ impl Core {
                 other => other?,
             }
         }
-        self.tidy()
+        self.tidy()?;
+        self.recover_pictures()
     }
 
     /// Nobody waits for an undo any more. What was done to the disk is recorded as what it is, and the rest is left undone.

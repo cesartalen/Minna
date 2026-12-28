@@ -27,6 +27,7 @@ const COMMANDS: &[&str] = &[
     "set_parts",
     "forget",
     "changes",
+    "picture_sides",
     "undo",
     "history",
     "version_text",

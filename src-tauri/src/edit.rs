@@ -216,7 +216,8 @@ impl Core {
         }
         let folder = path[..path.len() - names::leaf(&path).len()].to_string();
         let day = store::day(&self.db, self.now() / 1000)?;
-        let (tmp, root, bytes) = (self.tmp(0, "new"), self.root.clone(), bytes.to_vec());
+        let (tmp, root, kept) = (self.tmp(0, "new"), self.root.clone(), bytes);
+        let (bytes, at) = (bytes.to_vec(), folder.clone());
         let placed = wait::timed(&tmp.clone(), move |go| {
             files::write_flushed(&tmp, &bytes)?;
             go.on()?;
@@ -226,10 +227,15 @@ impl Core {
             }
             Ok(result)
         });
-        placed
+        let link = placed
             .map_err(CoreError::from)
             .flatten()
-            .map_err(|e| e.about(note))
+            .map_err(|e| e.about(note))?;
+        // Otherwise it would look like somebody else's.
+        if let Err(e) = self.own_picture(&format!("{at}{link}"), kept) {
+            eprintln!("a picture of one's own: {}", e.message);
+        }
+        Ok(link)
     }
 
     pub fn set_parts(&mut self, base: i64, list: &[Part]) -> R<Saved> {

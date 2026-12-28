@@ -48,6 +48,7 @@ pub struct Entry {
 #[derive(Default, Debug)]
 pub struct Listing {
     pub files: Vec<Entry>,
+    pub pictures: Vec<Entry>,
     /// Keys of files, or of folders with a last "/", that could not be looked at. Nothing is known about what is there.
     pub unknown: Vec<String>,
 }
@@ -59,7 +60,7 @@ impl Listing {
     }
 }
 
-/// Every text in the folder. Error `folder` if the folder itself cannot be listed.
+/// Every text and picture in the folder. Error `folder` if the folder itself cannot be listed.
 pub fn list(root: &Path) -> R<Listing> {
     let mut all = Listing::default();
     let mut todo = vec![(root.to_path_buf(), String::new())];
@@ -94,9 +95,20 @@ pub fn list(root: &Path) -> R<Listing> {
                 if enter(&at, &key(&name)) {
                     todo.push((entry.path(), path + "/"));
                 }
-            } else if kind.is_file() && wanted(&at, &key(&name)) {
+            } else if kind.is_file() {
+                let to = match key(&name) {
+                    name if wanted(&at, &name) => &mut all.files,
+                    // Minna's own places have none.
+                    name if !at.starts_with('.')
+                        && !name.starts_with('.')
+                        && address_of(&name).is_some() =>
+                    {
+                        &mut all.pictures
+                    }
+                    _ => continue,
+                };
                 match entry.metadata() {
-                    Ok(meta) => all.files.push(describe(path, &meta)),
+                    Ok(meta) => to.push(describe(path, &meta)),
                     Err(_) => all.unknown.push(key(&path)),
                 }
             }
@@ -488,13 +500,7 @@ pub fn picture(root: &Path, note: &str, link: &str) -> Option<String> {
 
 fn picture_now(root: &Path, note: &str, link: &str) -> Option<String> {
     let link = format::unescape(link.split(['?', '#']).next()?);
-    let ending = key(link.rsplit_once('.')?.1);
-    let kind = match &*ending {
-        "png" | "gif" | "webp" | "avif" => &*ending,
-        "jpg" | "jpeg" => "jpeg",
-        "svg" => "svg+xml",
-        _ => return None,
-    };
+    address_of(&link)?;
     let folder = names::folder(note);
     let (near, top) = (format::join(folder, &link), format::join("", &link));
     let bytes = [near, top].into_iter().flatten().find_map(|path| {
@@ -506,7 +512,23 @@ fn picture_now(root: &Path, note: &str, link: &str) -> Option<String> {
         file.take(PICTURE_LIMIT).read_to_end(&mut bytes).ok()?;
         Some(bytes)
     })?;
-    Some(format!("data:image/{kind};base64,{}", base64(&bytes)))
+    address(&link, &bytes)
+}
+
+pub fn address(name: &str, bytes: &[u8]) -> Option<String> {
+    Some(format!("{}{}", address_of(name)?, base64(bytes)))
+}
+
+/// How the address of a picture with this name begins. None: it is not one that we show.
+fn address_of(name: &str) -> Option<String> {
+    let ending = key(name.rsplit_once('.')?.1);
+    let kind = match &*ending {
+        "png" | "gif" | "webp" | "avif" => &*ending,
+        "jpg" | "jpeg" => "jpeg",
+        "svg" => "svg+xml",
+        _ => return None,
+    };
+    Some(format!("data:image/{kind};base64,"))
 }
 
 /// What a picture really is, by its first bytes: the ending for its name. None: not one we save.
@@ -616,8 +638,8 @@ mod tests {
     #[test]
     fn unknown_covers_what_is_below() {
         let listing = Listing {
-            files: vec![],
             unknown: vec!["the house/".into(), "a.md".into()],
+            ..Listing::default()
         };
         assert!(listing.is_unknown("the house/x/y.md") && listing.is_unknown("a.md"));
         assert!(!listing.is_unknown("the houses.md") && !listing.is_unknown("a.md.md"));

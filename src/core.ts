@@ -219,11 +219,21 @@ export interface Change {
   why: string;
   /** The change that undid this one. Undo that one to redo. */
   undone: string | null;
+  /** Only for a picture, whose `note` and `from` are its path, "The house/pictures/tides.png". yes: undo gives the same bytes back.
+   *  Otherwise why it cannot. big: it is, or was, over 10 MB. room: there was no place for a copy among the 500 MB that are kept.
+   *  unread: it was only in the cloud, or could not be read. */
+  picture?: "yes" | "big" | "room" | "unread";
+}
+export interface Changes {
+  list: Change[];
+  more: boolean;
+  /** Pictures that are there and have no copy, so that a change to them could not be undone: how many, and the first by name. */
+  unkept?: { count: number; some: string[] };
 }
 export interface Undone extends Done {
   done: { change: string; /** The new change, for redo. */ by: string; note: NoteId }[];
   /** What was done since in other paragraphs stays as it is. In the same one it is `touched`, and all is left alone. Show both. `before`: what undo would have given, null if that is no note at all. */
-  refused: { change: string; note: NoteId; why: "touched" | "taken" | "busy"; before: string | null; now: string | null }[];
+  refused: { change: string; note: NoteId; why: "touched" | "taken" | "busy" | /** A picture without a copy. */ "lost"; before: string | null; now: string | null }[];
 }
 export interface Version { version: number; at: Time; by: "app" | "outside" | "undo" | "found"; id: NoteId; gone: boolean; size: number }
 
@@ -284,7 +294,7 @@ export interface Changed {
   removed: NoteId[];
   /** New and changed ones, whole. Also those whose `near` or `was` changed because of another note. At most 500 per event. */
   notes: Note[];
-  /** Ids of the core's own files that changed: ".minna/index", ".minna/data/atlas/places.json". */
+  /** Ids of the core's own files that changed: ".minna/index", ".minna/data/atlas/places.json". And pictures, by their path. */
   files: NoteId[];
   /** Set when parts changed. */
   parts: Parts | null;
@@ -361,7 +371,9 @@ export interface Core {
   forget(key: string): Promise<void>;
 
   /** Newest first, about 500, but a run from outside is always whole when `by` is "outside"; `more` if there are older ones. */
-  changes(since: Time, by?: "app" | "outside"): Promise<{ list: Change[]; more: boolean }>;
+  changes(since: Time, by?: "app" | "outside"): Promise<Changes>;
+  /** A picture before and after such a change, as data: addresses. null: it was not there, or has no copy. */
+  pictureSides(change: string): Promise<(string | null)[]>;
   /** One, several, or a whole run. Newest first inside, each note by itself. A removed note comes back; a taken name gets " 2". */
   undo(changes: string[]): Promise<Undone>;
   /** All versions of a note, newest first, also of a removed one. */
@@ -478,6 +490,7 @@ const tauri: Core = {
   setParts: (base, list) => change("set_parts", { base, list }),
   forget: (key) => change("forget", { key }),
   changes: (since, by) => call("changes", { since, by }),
+  pictureSides: (change) => call("picture_sides", { change }),
   undo: (changes) => change("undo", { changes }),
   history: (id) => call("history", { id }),
   versionText: (version) => call("version_text", { version }),

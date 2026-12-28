@@ -428,6 +428,7 @@ export const demo: Core = {
     const undos = Object.values(world.undid ?? {});
     return { list: world.changes.filter((c) => c.at >= since && (!by || c.by === by) && !undos.includes(c.id)), more: false };
   },
+  pictureSides: async () => [null, null],
   async undo(ids) {
     const answer: Awaited<ReturnType<Core["undo"]>> = { done: [], refused: [], seq };
     for (const id of ids) {

@@ -19,7 +19,7 @@ use std::{
 };
 
 /// A run of outside changes ends after 10 minutes of quiet.
-const QUIET: i64 = 10 * 60 * 1000;
+pub(crate) const QUIET: i64 = 10 * 60 * 1000;
 
 /// One change holds at most what was written in 10 minutes, and takes away fewer bytes than this.
 const SITTING: i64 = 10 * 60 * 1000;
@@ -243,16 +243,7 @@ impl Core {
         let mut change = put.part_of.unwrap_or(version);
         let mut run = change;
         if put.author == Author::Outside {
-            let last: Option<(i64, i64)> = self
-                .db
-                .prepare_cached("SELECT run,at FROM version WHERE author='outside' AND id<? ORDER BY id DESC LIMIT 1")?
-                .query_row([version], |r| Ok((r.get(0)?, r.get(1)?)))
-                .optional()?;
-            if let Some((last, then)) = last
-                && at - then < QUIET
-            {
-                run = last;
-            }
+            run = self.run_now(version, at)?.unwrap_or(run);
             // Not over what the person wrote in between: then it is another change, with its own before and after.
             let same: Option<i64> = self
                 .db
@@ -922,7 +913,7 @@ pub(crate) fn read(path: &Path) -> io::Result<Option<OnDisk>> {
 
 /// To the bin. Where there is none (a network drive, a very long path) the file is just removed: the history has its text.
 #[cfg(not(test))]
-fn discard(path: &Path) -> io::Result<()> {
+pub(crate) fn discard(path: &Path) -> io::Result<()> {
     if files::bin(path).is_err() && is_there(path) {
         files::patiently(|| fs::remove_file(path))?;
     }
@@ -930,7 +921,7 @@ fn discard(path: &Path) -> io::Result<()> {
 }
 /// Tests remove thousands of files. Only the one in `files.rs` that is about the bin uses it.
 #[cfg(test)]
-fn discard(path: &Path) -> io::Result<()> {
+pub(crate) fn discard(path: &Path) -> io::Result<()> {
     files::patiently(|| fs::remove_file(path))
 }
 

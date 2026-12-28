@@ -1,4 +1,5 @@
 import { core } from "../core.ts";
+import { notes } from "../notes.svelte.ts";
 import { trouble } from "../state.svelte.ts";
 import type { Note } from "../types.ts";
 
@@ -15,7 +16,7 @@ async function fetch() {
 /** The first picture of a note as an address, or null. Those asked for in the same moment are fetched together. */
 export function picture(note: Note): Promise<string | null> {
   const link = note.picture!.link;
-  const key = `${note.id} ${note.head} ${link}`; // a changed note may have drawn it anew
+  const key = `${note.id} ${note.head} ${notes.redrawn} ${link}`; // a changed note may have drawn it anew
   let address = kept.get(key);
   if (!address) {
     address = new Promise((answer) => {

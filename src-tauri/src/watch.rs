@@ -370,9 +370,11 @@ impl Watching {
             force.extend(self.compare.drain(rest..));
         }
         let mut again = false;
+        let hold = self.holds_back();
         loop {
             let plan = {
                 let mut core = folder.core()?;
+                core.pictures.hold = hold;
                 let plan = core.plan(&force, BATCH)?;
                 folder.tell(&mut core, By::Index)?;
                 if plan.more {
@@ -403,7 +405,7 @@ impl Watching {
                     core.set_indexed()?;
                 }
                 self.report(count(&core, Phase::Ready), true);
-                return Ok(again);
+                return Ok(again || core.pictures.more);
             }
             force.clear();
             drop(core);

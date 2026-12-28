@@ -41,7 +41,7 @@ A: The water pressure is too low.
 - `inbox/` holds what is not placed yet. Move each note to the folder it belongs in, give it a good name, write that name as a heading (`# Boiler service`) at the top if it has none, and add `question`, `gist` and `near`. Folders are topics in plain words, such as `The house`. Use one that exists before you make a new one.
 - Moving and editing in one go is fine. Do not leave a copy behind.
 - A diary day is a file whose name begins with its date: `Diary/2026-12-20.md`.
-- Pictures go in any folder and are shown with `![What it shows](../drawings/tides.svg)`, written from the note's own folder. Use png, jpg, gif, webp, avif or svg.
+- Pictures go in any folder and are shown with `![What it shows](../drawings/tides.svg)`, written from the note's own folder. Use png, jpg, gif, webp, avif or svg, of at most 10 MB: the app keeps the old one when you change or remove a picture, but not of larger ones.
 
 ## Questions to practise
 
@@ -104,4 +104,4 @@ When you are done, write a file `.minna/runs/2026-12-22.md` (today's date, and a
 - [[The house/Boiler service]]: Merged with a note you wrote on 14 October.
 ```
 
-The person sees this beside the change. Speak to them, in one sentence, and say what was hard to know.
+The person sees this beside the change. Speak to them, in one sentence, and say what was hard to know. For a picture, write its name with the ending: `[[drawings/tides.svg]]`.

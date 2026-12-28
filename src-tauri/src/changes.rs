@@ -5,9 +5,11 @@ use crate::{
     encoding, format,
     names::{self, Names},
     notes::{self, Author, Outcome, Put, State, unpatch},
+    pictures,
     store::Core,
     types::{
-        By, Change, Changes, Code, Did, Note, Piece, R, Refused, Undone, UndoneOne, Version, fail,
+        By, Change, Changes, Code, Did, Note, Piece, R, Refused, Undone, UndoneOne, Unkept,
+        Version, fail,
     },
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -138,8 +140,11 @@ fn text(state: &State) -> String {
 }
 
 /// The undo that holds, if this change is undone now: the one to undo to have it back.
-fn undone(db: &Connection, change: i64) -> R<Option<i64>> {
-    let mut query = db.prepare_cached("SELECT max(change) FROM version WHERE undoes=?")?;
+pub(crate) fn undone(db: &Connection, change: i64) -> R<Option<i64>> {
+    let mut query = db.prepare_cached(
+        "SELECT max(id) FROM (SELECT change AS id FROM version WHERE undoes=?1
+         UNION ALL SELECT id FROM picture_change WHERE undoes=?1 AND done=1)",
+    )?;
     let mut chain = vec![];
     let mut last = change;
     while let Some(by) = query.query_row([last], |r| r.get::<_, Option<i64>>(0))? {
@@ -253,6 +258,7 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             undone: undone(db, change)?.map(|by| by.to_string()),
             wrote: String::new(),
             note: id,
+            picture: None,
         };
         if what.kind == Did::New {
             let n = format::parse(names::id(&what.to.after.path), &text(&what.to.after), "").note;
@@ -285,7 +291,63 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
         }
         out.list.push(one);
     }
+    if by != Some("app") {
+        add_pictures(db, since, &mut out)?;
+    }
     Ok(out)
+}
+
+/// What was done to pictures, in its place among the notes: a run is still whole.
+fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
+    let notes = std::mem::take(&mut out.list);
+    let runs: HashSet<i64> = notes.iter().map(|c| c.run).collect();
+    // What is older than the last note is left out if older notes are.
+    let from = notes.last().filter(|_| out.more).map_or(0, |c| c.at);
+    let mut found = vec![];
+    for c in pictures::list(db, since)? {
+        let left_out = c.at < from && !runs.contains(&c.run);
+        let last: Option<&pictures::Change> = found.last();
+        if left_out || (found.len() >= MOST_CHANGES && last.is_some_and(|l| l.run != c.run)) {
+            out.more = true;
+            break;
+        }
+        found.push(c);
+    }
+    let reasons = reasons(db, found.iter().map(|c| c.at).min().unwrap_or(i64::MAX))?;
+    let mut notes = notes.into_iter().peekable();
+    for c in found {
+        let Some(kind) = c.kind() else { continue };
+        while let Some(note) = notes.next_if(|n| n.at >= c.at) {
+            out.list.push(note);
+        }
+        let path = c.path().to_string();
+        let from = c.old.as_ref().map(|s| s.path.clone());
+        let from = from.filter(|_| kind == Did::Moved);
+        let same = |r: &&Reason| {
+            let named = names::key(&r.note);
+            named == names::key(&path) || from.as_ref().is_some_and(|f| names::key(f) == named)
+        };
+        out.list.push(Change {
+            id: c.id.to_string(),
+            run: c.run,
+            at: c.at,
+            by: By::Outside,
+            title: names::leaf(&path).to_string(),
+            kind,
+            pieces: vec![],
+            cut: false,
+            why: why(reasons.iter().filter(same), c.run, c.at, 0, true),
+            undone: undone(db, c.id)?.map(|by| by.to_string()),
+            wrote: String::new(),
+            picture: Some(c.kept(db)?),
+            from,
+            note: path,
+        });
+    }
+    out.list.extend(notes);
+    let (count, some) = pictures::unkept(db)?;
+    out.unkept = (count > 0).then_some(Unkept { count, some });
+    Ok(())
 }
 
 /// The reasons written in the same run, in their order: the first change to a note (`turn` 0) has the first, and the
@@ -461,6 +523,12 @@ pub fn undo(core: &mut Core, changes: &[String]) -> R<Undone> {
     core.look_now()?;
     let mut ids: Vec<(i64, i64)> = vec![];
     for change in changes {
+        if let Ok(id) = change.parse()
+            && pictures::one(&core.db, id)?.is_some()
+        {
+            ids.push((id, id));
+            continue;
+        }
         // A look may join two changes, when a note turns out to have been moved and edited. Then the id the page has is
         // still that of a version.
         let found: Option<(Option<i64>, Option<i64>)> = match change.parse::<i64>() {
@@ -496,7 +564,7 @@ pub fn undo(core: &mut Core, changes: &[String]) -> R<Undone> {
     Ok(out)
 }
 
-fn refusal(
+pub(crate) fn refusal(
     change: i64,
     note: &str,
     why: &str,
@@ -514,6 +582,9 @@ fn refusal(
 }
 
 fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
+    if pictures::one(&core.db, change)?.is_some() {
+        return pictures::undo(core, change, out);
+    }
     let parts = parts(&core.db, &[change])?
         .remove(&change)
         .unwrap_or_default();

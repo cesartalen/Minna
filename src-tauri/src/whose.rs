@@ -1,7 +1,7 @@
 //! Which history belongs to a folder.
 
 use crate::{
-    files, names, repair,
+    files, names, pictures, repair,
     store::{connect, is_id, new_id, odd, read_id, version},
     types::{Code, CoreError, R},
 };
@@ -234,6 +234,7 @@ pub fn copy(from: &Path, dir: &Path) -> R<()> {
             "UPDATE unsaved SET stuck=1; DELETE FROM doing; DELETE FROM setting WHERE owner='core'",
         )?;
         drop(db);
+        pictures::share(from, dir);
         return Ok(fs::rename(&new, dir.join("minna.db"))?);
     }
     Ok(())

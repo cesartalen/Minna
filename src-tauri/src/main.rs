@@ -11,6 +11,7 @@ mod format;
 mod look;
 mod names;
 mod notes;
+mod pictures;
 mod plugins;
 mod repair;
 mod save;
@@ -257,6 +258,7 @@ fn main() {
             commands::set_parts,
             commands::forget,
             commands::changes,
+            commands::picture_sides,
             commands::undo,
             commands::history,
             commands::version_text,

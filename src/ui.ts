@@ -36,6 +36,8 @@ export const icons = {
 
 const two = (n: number) => String(n).padStart(2, "0");
 /** The person's own day, not the one in London. */
+/** Is this file a picture, by its name? */
+export const isPicture = (path: string) => /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path);
 export const today = (now = new Date()): Day => `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
 // Making a format takes far longer than using it, and a year has hundreds of days.
 const formats = new Map<string, Intl.DateTimeFormat>();
