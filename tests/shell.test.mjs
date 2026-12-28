@@ -864,6 +864,50 @@ test("quick capture is off until somebody wants it, and then a line from its sma
   await until((n) => minna.notes.all.filter((x) => x.folder === "inbox").length === n, before.length);
 });
 
+test("a plugin that waits for a yes is told of in a quiet line, until it is answered or put away", async () => {
+  await start();
+  const line = page.locator(".waits");
+  const told = () => line.getByText("is off until you say what it may do.").waitFor();
+  const gone = () => line.waitFor({ state: "detached" });
+  const upgraded = () => page.evaluate(() => computer.upgraded("quick-capture"));
+  assert.equal(await line.count(), 0);
+  // It comes while one writes in the search, and takes neither the keyboard nor a letter.
+  await page.keyboard.press("Control+f");
+  await page.keyboard.type("boil");
+  await upgraded();
+  await told();
+  await page.keyboard.type("er ");
+  assert.equal(await page.evaluate(() => document.activeElement.value), "boiler ");
+  assert.equal(await page.locator("dialog").count(), 0);
+  await page.evaluate(() => minna.run("settings"));
+  await page.locator("#plugin-quick-capture").getByText("Off until you say what it may do. It can read what you copy").waitFor();
+  await page.keyboard.press("Escape");
+  // A question that went away without an answer leaves it.
+  await page.evaluate(() => { window.real = minna.core.pluginAllow; minna.core.pluginAllow = async () => { throw { code: "power", message: "The question went away." }; }; });
+  await button("See what it asks").click();
+  await page.getByText("The question went away.").waitFor();
+  await told();
+  // Put away, also after a new start, and in the settings all the time.
+  await line.getByRole("button", { name: "Not now" }).click();
+  await gone();
+  await page.waitForTimeout(600);
+  await page.reload();
+  await page.waitForFunction(() => window.minna?.notes.all.length);
+  await page.evaluate(() => computer.upgraded("quick-capture"));
+  await page.evaluate(() => minna.run("settings"));
+  await page.locator("#plugin-quick-capture").getByText("Off until you say what it may do").waitFor();
+  assert.equal(await line.count(), 0);
+  await button("Turn on Quick capture (Alt Shift N)").click();
+  await page.locator("#plugin-quick-capture").getByText("Comes with Minna. It can").waitFor();
+  await until(() => computer.windows["capture.html"] === "hide");
+  // A yes from the line itself.
+  await start();
+  await upgraded();
+  await button("See what it asks").click();
+  await gone();
+  await until(() => computer.windows["capture.html"] === "hide");
+});
+
 test("a dialog closes when one presses outside it, not inside it or while marking words", async () => {
   await start();
   const dialog = page.locator("dialog");

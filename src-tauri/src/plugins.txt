@@ -253,6 +253,8 @@ const key = await minna.secrets.get("key"); // null if there is none
 
 At most 250 things go on at once for one plugin, and 50 of them programs. More than that fails with the code `big`. A few programs start at a time, and the others wait for their turn.
 
+A web link needs no power: `window.open("https://...")` in the press on it opens the person's browser, once for each press, with at most 2,000 letters. A script by itself opens nothing. So any plugin that is on could send something from the notes along with a press. Never open an address that the person does not expect.
+
 Everything you have going stops when the plugin stops, also what your programs have started. For both, `catch` the errors and tell the person with `minna.say`. The codes are `power`, `outside` (no connection, cut off, could not be started), `late` (no answer in time), `missing` (no such program or folder, or it has been stopped) and `name` (a wrong address or header). Work that `signal` stopped fails with its reason.
 
 ## How it should look

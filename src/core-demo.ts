@@ -28,6 +28,8 @@ interface World extends Demo {
   settings: Record<string, Record<string, Json>>;
   log: Record<string, LogEntry[]>;
   allowed: Record<string, number>;
+  /** One that was on before it had to be asked about. */
+  waits?: string;
   folder: string | null;
 }
 
@@ -304,7 +306,7 @@ const plugins = (): PluginInfo[] =>
     const bundled = path.startsWith("./");
     const since = world.allowed[p.id] ?? (bundled && p.on !== false ? 0 : -1); // -1: off
     const on = since >= 0;
-    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null, powers: p.powers ?? [], had: (on && p.powers) || [] };
+    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null, powers: p.powers ?? [], had: (on && p.powers) || [], waits: world.waits === p.id && !(p.id in world.allowed) };
   });
 function allow(id: string, since: number) {
   world.allowed[id] = since;
@@ -342,6 +344,11 @@ const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwA
 const letters = (s: string) => new TextEncoder().encode(s);
 /** What tests look at and press, in place of the computer's own: nothing here touches the real clipboard, keys or windows. */
 const outside = {
+  /** As after an upgrade. */
+  upgraded(id: string) {
+    world.waits = id;
+    emit({}, { changes: false, plugins: true });
+  },
   windows: {} as Record<string, string>,
   copied: "",
   secrets: {} as Record<string, string>,

@@ -304,6 +304,8 @@ export interface PluginInfo {
   powers: string[];
   /** What the approved copy that runs has. With `state` changed it may differ from what the new one asks for. */
   had: string[];
+  /** It comes with Minna and was turned on before it had to be asked about: off until the person has said what it may do. */
+  waits: boolean;
 }
 export interface LogEntry { id: number; at: Time; data: Json }
 
@@ -341,8 +343,7 @@ export interface Core {
 
   /** Answers from the database at once, before the folder is looked at. Call again after a reload of the page. */
   start(): Promise<Start>;
-  /** The first frame with plugins has stood for three seconds. Until then the next start is a safe one. What comes with Minna and is on,
-   *  but has powers that nobody has said yes to, is asked about now. */
+  /** The first frame with plugins has stood for three seconds. Until then the next start is a safe one. */
   started(): Promise<void>;
   /** Shows the window. */
   painted(): Promise<void>;

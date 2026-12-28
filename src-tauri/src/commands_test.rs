@@ -840,27 +840,23 @@ fn a_page_that_was_loaded_again_while_the_question_was_open_is_told_of_the_yes()
 }
 
 #[test]
-fn what_was_on_before_it_had_to_be_asked_about_is_asked_about_once() {
+fn what_was_on_before_it_had_to_be_asked_about_waits_for_the_person() {
     let bench = Bench::new("upgrade");
     let capture = "quick-capture";
+    // Does it wait, and may it?
     let now = |page: &Page| {
         let list = page.app.ask(|f, r| plugins::list(&r.db, &f.root)).unwrap();
         let p = list.into_iter().find(|p| p.id == capture).unwrap();
-        (p.state, page.app.may(capture, "desktop").is_ok())
+        assert_eq!(p.state == "on", page.app.may(capture, "desktop").is_ok());
+        (p.waits, p.state == "on")
     };
-    let ask = |page: &Page, said: Option<bool>| {
-        let asked = std::cell::Cell::new(0);
-        block_on(page.app.ask_waiting(async |text| {
-            assert!(text.contains("show windows over other programs?"), "{text}");
-            asked.set(asked.get() + 1);
+    let answer = |page: &Page, said: Option<bool>| {
+        let ask = async |text: String| {
+            assert!(text.contains("turned it on before"), "{text}");
             said
-        }));
-        asked.get()
+        };
+        block_on(page.app.allow(capture.into(), String::new(), ask)).is_ok()
     };
-    let (on, off) = (("on".to_string(), true), ("off".to_string(), false));
-    let page = Page::open(&bench);
-    assert_eq!(ask(&page, Some(true)), 0, "it is off as it comes");
-
     // As a Minna from before the powers left it.
     let old = |page: &Page| {
         let old = "INSERT INTO plugin VALUES('quick-capture','on',1,5) ON CONFLICT(id) DO UPDATE SET state='on'";
@@ -871,44 +867,39 @@ fn what_was_on_before_it_had_to_be_asked_about_is_asked_about_once() {
         };
         page.app.change(old).unwrap();
     };
+    let told = |page: &Page| {
+        std::iter::from_fn(|| page.heard.try_recv().ok())
+            .any(|e| e["value"]["stale"]["plugins"] == true)
+    };
+    let page = Page::open(&bench);
+    assert_eq!(now(&page), (false, false), "it is off as it comes");
     old(&page);
     drop(page);
     let page = Page::open(&bench);
-    assert_eq!(now(&page), off, "closed until there is a yes");
+    assert_eq!(now(&page), (true, false), "closed until there is a yes");
 
-    // Another question is open, or it was closed without an answer, or they have said no too often: it waits for a later start.
+    // The question went away, or could not be asked: it waits, also after a new start.
+    assert!(!answer(&page, None));
     let other = page.app.asked.try_lock().unwrap();
-    assert_eq!((ask(&page, Some(true)), now(&page)), (0, off.clone()));
+    assert!(!answer(&page, Some(true)));
     drop(other);
-    assert_eq!((ask(&page, None), now(&page)), (1, off.clone()));
-    *page.app.asked.try_lock().unwrap() = 3;
-    assert_eq!((ask(&page, Some(true)), now(&page)), (0, off.clone()));
-    drop(page);
-
-    // A no is kept, also over a new start.
-    let page = Page::open(&bench);
-    assert_eq!((ask(&page, Some(false)), now(&page)), (1, off.clone()));
-    assert_eq!(ask(&page, Some(true)), 0);
     drop(page);
     let page = Page::open(&bench);
-    assert_eq!((ask(&page, Some(true)), now(&page)), (0, off.clone()));
+    assert_eq!(now(&page), (true, false));
 
-    // The same when they pressed the button themselves before they were asked.
-    old(&page);
-    let person = Person(Default::default());
-    assert!(person.allow(&page, capture, false).is_err());
-    assert_eq!((ask(&page, Some(true)), now(&page)), (0, off));
+    // A no is kept, and it is not told of any more.
+    told(&page);
+    assert!(!answer(&page, Some(false)) && told(&page));
+    drop(page);
+    let page = Page::open(&bench);
+    assert_eq!(now(&page), (false, false));
 
     // And a yes.
     old(&page);
-    while page.heard.try_recv().is_ok() {}
-    assert_eq!((ask(&page, Some(true)), now(&page)), (1, on.clone()));
-    let told = std::iter::from_fn(|| page.heard.try_recv().ok())
-        .any(|e| e["value"]["stale"]["plugins"] == true);
-    assert!(told, "the page starts it");
+    told(&page);
+    assert!(answer(&page, Some(true)) && told(&page));
     drop(page);
-    let page = Page::open(&bench);
-    assert_eq!((ask(&page, Some(false)), now(&page)), (0, on));
+    assert_eq!(now(&Page::open(&bench)), (false, true));
 }
 
 #[test]

@@ -251,15 +251,9 @@ fn on(db: &Connection, id: &str) -> R<(bool, bool)> {
     ))
 }
 
-/// Those that come with Minna and are on, but wait for a yes to what they can do.
-pub fn waiting(db: &Connection) -> R<Vec<String>> {
-    let mut all = vec![];
-    for (id, ..) in BUNDLED {
-        if on(db, id)? == (true, false) {
-            all.push(id.to_string());
-        }
-    }
-    Ok(all)
+/// It comes with Minna and was turned on, but waits for a yes to what it can do.
+pub fn waits(db: &Connection, id: &str) -> R<bool> {
+    Ok(on(db, id)? == (true, false))
 }
 
 /// Has a person said yes to this power for this plugin? Asked before each use, of the approved copy and never of the folder.
@@ -290,6 +284,7 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
             since: known.filter(|_| on).and_then(|k| k.since),
             powers: words(powers),
             had: if on { words(powers) } else { vec![] },
+            waits: waits(db, id)?,
             ..PluginInfo::default()
         });
     }
@@ -877,22 +872,23 @@ mod tests {
         assert_eq!(question(db, root, capture, "").unwrap(), None);
         assert!(!any_on(db).unwrap(), "no reason for a safe start");
         // On since before it had to be asked about, or with less than it has now: closed until there is a yes.
-        assert!(waiting(db).unwrap().is_empty());
+        assert!(!waits(db, capture).unwrap());
         for old in [
             "UPDATE plugin_file SET bytes=CAST('files' AS BLOB) WHERE id='quick-capture'",
             "DELETE FROM plugin_file WHERE id='quick-capture'",
         ] {
             db.execute(old, []).unwrap();
-            assert_eq!(waiting(db).unwrap(), [capture]);
+            assert!(waits(db, capture).unwrap());
             assert!(may(db, capture, "desktop").is_err());
             let p = info(db, root, capture).unwrap();
             assert_eq!((&*p.state, p.had.len(), p.since), ("off", 0, None));
+            assert!(p.waits && !info(db, root, id).unwrap().waits);
             let asks = question(db, root, capture, "").unwrap().unwrap();
             assert!(asks.contains("turned it on before") && !asks.contains("just chosen"));
         }
         allow(db, root, capture, "").unwrap();
         may(db, capture, "desktop").unwrap();
-        assert!(waiting(db).unwrap().is_empty());
+        assert!(!waits(db, capture).unwrap());
         assert!(may(db, capture, "internet").is_err(), "only what it names");
         assert!(may(db, id, "desktop").is_err());
         deny(db, root, capture).unwrap();

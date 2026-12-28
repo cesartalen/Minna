@@ -94,7 +94,7 @@
       <li id="plugin-{p.id}">
         <div>
           <b>{p.name}</b>
-          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? `Comes with Minna${p.powers.length ? `. It can ${can(p.powers)}.` : ""}` : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On. It can ${can(p.had)}.` : "On"}</span>
+          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? `${p.waits ? "Off until you say what it may do" : "Comes with Minna"}${p.powers.length ? `. It can ${can(p.powers)}.` : ""}` : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On. It can ${can(p.had)}.` : "On"}</span>
           {#if p.state === "changed"}<button class="btn alt" disabled={!!busy} onclick={() => (asking = p)}>Use the new one</button>{/if}
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken" && asking?.id !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, p.offer) : (asking = p))}>Turn on</button>{/if}

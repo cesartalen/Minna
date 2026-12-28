@@ -1,7 +1,7 @@
 //! What the page can call, one command for each call in `src/core.ts`, and the events it hears.
 
 use crate::{
-    changes,
+    ask, changes,
     desktop::{self, How, Small},
     edit,
     elsewhere::{Closed, Listed},
@@ -488,7 +488,10 @@ impl App {
                 if said.is_some() {
                     self.keep_off(id.clone()).await?;
                 }
-                return Err(not("You said no, so nothing was changed."));
+                return Err(not(match said {
+                    Some(_) => "You said no, so nothing was changed.",
+                    None => "The question went away without an answer, so nothing was changed.",
+                }));
             }
             *refused = 0;
         }
@@ -514,23 +517,13 @@ impl App {
     async fn keep_off(self: &Arc<App>, id: String) -> R<()> {
         let app = self.clone();
         let off = move |c: &mut Core| {
-            if plugins::waiting(&c.db)?.contains(&id) {
+            if plugins::waits(&c.db, &id)? {
                 plugins::deny(&c.db, &c.root, &id)?;
+                c.delta.stale.plugins = true; // it is not told of any more
             }
             Ok(((), By::App))
         };
         powers::off(move || app.change(off)).await.map(|_| ())
-    }
-
-    /// Asks about those that wait for a yes. What cannot be asked now waits for a later start.
-    async fn ask_waiting<Answer: Future<Output = Option<bool>>>(
-        self: &Arc<App>,
-        ask: impl Fn(String) -> Answer,
-    ) {
-        let waiting = self.ask(|_, r| plugins::waiting(&r.db));
-        for id in waiting.unwrap_or_default() {
-            let _ = self.allow(id, String::new(), &ask).await;
-        }
     }
 
     /// Not `ask`: without a folder nobody has said yes to anything.
@@ -564,16 +557,10 @@ pub fn start(app: Now, events: Channel<Event>) -> R<Start> {
 }
 
 #[tauri::command(async)]
-pub fn started(app: Now, window: WebviewWindow) -> R<()> {
+pub fn started(app: Now) -> R<()> {
     if app.kept().starting {
         app.keep(|k| k.starting = false)?;
     }
-    let app = app.inner().clone();
-    tauri::async_runtime::spawn(async move {
-        // They have not chosen this just now, so an answer counts only if they can have read what was asked.
-        app.ask_waiting(|question| said(window.clone(), question, true))
-            .await;
-    });
     Ok(())
 }
 
@@ -831,39 +818,10 @@ pub async fn plugin_allow(
     id: String,
     offer: String,
 ) -> R<PluginInfo> {
-    app.allow(id, offer, |question| said(window, question, false))
-        .await
-}
-
-/// A question that no plugin can answer, since it is the system's own and not in the page. `sure`: a no has to be meant too.
-async fn said(window: WebviewWindow, question: String, sure: bool) -> Option<bool> {
-    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
-    let _alone = desktop::Alone::new(window.app_handle());
-    const YES: &str = "Yes, let it";
-    const NO: &str = "No";
-    // The first button is the one that Enter presses. Theirs have no letter that presses them either, as "Yes" and "No" of the system's
-    // have, or it could be answered by somebody who is writing. Where another system gives them in its own words, no is no.
-    let buttons = MessageButtons::OkCancelCustom(NO.into(), YES.into());
-    for _ in 0..5 {
-        if !window.is_visible().unwrap_or(false) {
-            return None;
-        }
-        let start = Instant::now();
-        let dialog = AsyncMessageDialog::new()
-            .set_title("Minna")
-            .set_description(&question)
-            .set_level(MessageLevel::Warning)
-            .set_buttons(buttons.clone())
-            .set_parent(&window);
-        let answer = dialog.show().await;
-        let yes = answer == MessageDialogResult::Custom(YES.into());
-        // Nobody has read it so soon: it was a press that was meant for what lay there before. So it is asked again.
-        if start.elapsed() > Duration::from_millis(700) || !(yes || sure) {
-            // Without its window it was closed and not answered.
-            return window.is_visible().is_ok_and(|v| v).then_some(yes);
-        }
-    }
-    None
+    app.allow(id, offer, async |question| {
+        ask::ask(&window, question).await
+    })
+    .await
 }
 
 #[tauri::command(async)]
