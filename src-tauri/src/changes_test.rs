@@ -819,11 +819,11 @@ fn check_regret(
         .collect();
     drop(core);
     let mut core = bench.ready();
+    crate::wait::forgive(&core.root);
     core.look_now().unwrap();
     core.check_all();
     let (now, last) = told(&core);
     let lost: Vec<_> = texts.difference(&now).collect();
-    crate::wait::forgive(&core.root);
     assert!(lost.is_empty(), "{what}: lost {lost:?}");
     assert_eq!(crate::underway::unsaved(&core.db).unwrap(), [], "{what}");
     let is = folder(&core);
@@ -852,10 +852,6 @@ fn check_regret(
     }
 }
 
-/// The folder with something in it to regret, and how it looks when that has been undone.
-fn regret(name: &str, setup: Setup) -> (Bench, Core, Vec<String>, BTreeMap<String, String>) {
-    let made = || {
-        let (b, mut core) = bench(
 /// Again when the computer is so busy that nobody could wait for a file. What is done already is not done twice.
 fn patient_undo(core: &mut Core, ids: &[String]) -> Undone {
     let mut n = 0;
@@ -871,6 +867,10 @@ fn patient_undo(core: &mut Core, ids: &[String]) -> Undone {
     }
 }
 
+/// The folder with something in it to regret, and how it looks when that has been undone.
+fn regret(name: &str, setup: Setup) -> (Bench, Core, Vec<String>, BTreeMap<String, String>) {
+    let made = || {
+        let (b, mut core) = bench(
             name,
             &[
                 ("a.md", "first"),
@@ -1221,6 +1221,229 @@ fn paragraphs_that_cannot_go_alone_have_no_id() {
     );
 }
 
+/// Of any text that is moved, cut up or taken away: what can be undone alone never takes words away that were there both
+/// before and after, never gives them twice, and leaves nothing of a ``` block. All that can be undone can be undone together.
+#[test]
+fn a_paragraph_undone_alone_keeps_every_word() {
+    let mut offered = 0;
+    for seed in 1..1500 {
+        let mut r = Rng((seed * 7919) | 1);
+        let mut n = 0;
+        let mut block = |r: &mut Rng| {
+            n += 1;
+            match r.below(7) {
+                0 => format!("- a thing to buy in town number {n}\n- two {n}"),
+                1 => format!("```js\nlet a = {n};\n\nlet b{n};\n```"),
+                2 => format!("~~~\na{n}\n\nb{n}\n\nc{n}\n~~~"),
+                3 => format!("```\nwhole {n}\n```"),
+                4 => "Same words twice.".into(),
+                5 => format!("# Head {n}\nand some words below it, {n}"),
+                _ => format!("Words number {n}."),
+            }
+        };
+        let was: Vec<String> = (0..r.below(7) + 1).map(|_| block(&mut r)).collect();
+        let mut now = was.clone();
+        for _ in 0..r.below(5) + 1 {
+            let i = r.below(now.len());
+            match r.below(5) {
+                0 => now[i] = block(&mut r),
+                1 => now.insert(i, block(&mut r)),
+                2 if now.len() > 1 => _ = now.remove(i),
+                3 if !now[i].contains("```") => now[i] = now[i].replace('\n', "\n\n"),
+                _ => {
+                    let one = now.remove(i);
+                    now.insert(r.below(now.len() + 1), one);
+                }
+            }
+        }
+        let [was, now] = [was, now].map(|t| t.join("\n\n") + "\n");
+        let none = HashSet::new();
+        let pieces = format::pieces(&was, &now, &none);
+        let alone = format::alone(&was, &now, &none, &pieces);
+        let can: Vec<usize> = (0..pieces.len()).filter(|i| alone[*i]).collect();
+        offered += can.len();
+        let count = |t: &str| {
+            let mut all: BTreeMap<String, usize> = BTreeMap::new();
+            for line in t
+                .lines()
+                .filter(|l| !l.is_empty() && !l.starts_with(['`', '~']))
+            {
+                *all.entry(line.to_string()).or_default() += 1;
+            }
+            all
+        };
+        let all = [&was, &now].map(|t| count(t));
+        for which in can.iter().map(|i| vec![*i]).chain([can.clone()]) {
+            let is = format::without(&was, &now, &none, &which)
+                .unwrap_or_else(|| panic!("{seed}: {which:?} of {was:?} {now:?}"));
+            let there = count(&is);
+            for line in all.iter().flat_map(|a| a.keys()) {
+                let [a, b] = [0, 1].map(|i| all[i].get(line).copied().unwrap_or(0));
+                let n = there.get(line).copied().unwrap_or(0);
+                assert!(
+                    (a.min(b)..=a.max(b)).contains(&n),
+                    "{seed}: {line:?} {n} times, {a} and {b} before: {which:?} of {was:?} {now:?}"
+                );
+            }
+        }
+    }
+    assert!(offered > 1000, "{offered}");
+}
+
+#[test]
+fn what_was_moved_or_is_half_a_block_is_not_undone_alone() {
+    let long = "Mine, a long line that is known again.";
+    let (b, mut core) = bench(
+        "not-alone",
+        &[
+            ("m.md", "mine\n\none\n\ntwo\n\nthree\n"),
+            ("line.md", &format!("- a\n- {long}\n\none\n\n- b\n")),
+            ("code.md", "one\n\n```\na\n\nb\n```\n\ntwo\n"),
+            ("wave.md", "one\n\n~~~\na\n\nb\n~~~\n\ntwo\n"),
+        ],
+    );
+    b.write("m.md", "one\n\ntwo\n\nTHREE\n\nmine\n");
+    b.write("line.md", &format!("- a\n\none\n\n- b\n- {long}\n"));
+    b.write("code.md", "ONE\n\ntwo\n");
+    b.write("wave.md", "ONE\n\ntwo\n");
+    core.look_now().unwrap();
+    let can = |core: &Core, note: &str| -> Vec<(Option<String>, bool)> {
+        let all = theirs(core, note).pieces.into_iter();
+        all.map(|p| (p.after, p.id.is_some())).collect()
+    };
+    let after = |s: &str| Some(s.to_string());
+    assert_eq!(
+        can(&core, "m"),
+        [
+            (None, false),
+            (after("THREE"), true),
+            (after("mine"), false)
+        ]
+    );
+    assert!(
+        can(&core, "line").iter().all(|p| !p.1),
+        "{:?}",
+        can(&core, "line")
+    );
+    for note in ["code", "wave"] {
+        assert_eq!(
+            can(&core, note),
+            [(after("ONE"), true), (None, false), (None, false)]
+        );
+        let id = piece(&core, note, 0);
+        undo_id(&mut core, &id);
+        assert_eq!(b.read(&format!("{note}.md")).unwrap(), "one\n\ntwo\n");
+    }
+    let whole = theirs(&core, "m").id;
+    undo_id(&mut core, &whole);
+    assert_eq!(b.read("m.md").unwrap(), "mine\n\none\n\ntwo\n\nthree\n");
+}
+
+/// Front matter that was changed as well does not go with the last paragraph. It is shown when it is all that is left.
+#[test]
+fn front_matter_stays_when_every_paragraph_is_undone() {
+    let was = "---\ngist: a\n---\none\n\ntwo\n";
+    let (b, mut core) = bench("front-stays", &[("a.md", was)]);
+    b.write("a.md", "---\ngist: b\n---\nONE\n\nTWO\n");
+    core.look_now().unwrap();
+    let ids = [piece(&core, "a", 0), piece(&core, "a", 1)];
+    undo_id(&mut core, &ids[0]);
+    assert_eq!(theirs(&core, "a").pieces.len(), 2);
+    let by = undo_id(&mut core, &ids[1]);
+    let left = "---\ngist: b\n---\none\n\ntwo\n";
+    assert_eq!(b.read("a.md").unwrap(), left);
+    assert_eq!(off(&core, "a"), (vec![true, true, false], false));
+    let front = theirs(&core, "a").pieces.pop().unwrap();
+    assert_eq!(
+        (front.before.as_deref(), front.after.as_deref(), front.id),
+        (Some("gist: a"), Some("gist: b"), None)
+    );
+    drop(core);
+    let mut core = b.ready();
+    undo_id(&mut core, &by);
+    assert_eq!(off(&core, "a"), (vec![true, false], false));
+    let whole = theirs(&core, "a").id;
+    let by = undo_id(&mut core, &whole);
+    assert_eq!(b.read("a.md").unwrap(), was);
+    undo_id(&mut core, &by);
+    assert_eq!(b.read("a.md").unwrap(), left.replace("two", "TWO"));
+    core.check_all();
+}
+
+/// A note that came in a run and went in the same run: it is told, and can be had back, also after a restart.
+#[test]
+fn a_note_that_came_and_went_is_told() {
+    let (b, mut core) = bench("came-went", &[("a.md", "a\n")]);
+    b.write("mine.md", "my own words\n");
+    b.write("short.md", "a moment\n");
+    core.look_now().unwrap();
+    later(&mut core, 5000);
+    b.take_out("short.md");
+    core.look_now().unwrap();
+    later(&mut core, 5000);
+    b.take_out("mine.md");
+    core.look_now().unwrap();
+    let told = |core: &Core| -> Vec<(String, Did)> {
+        list(core).into_iter().map(|c| (c.note, c.kind)).collect()
+    };
+    let both = [("mine".into(), Did::Removed), ("mine".into(), Did::New)];
+    assert_eq!(told(&core), both);
+    let ids: Vec<String> = list(&core).iter().map(|c| c.id.clone()).collect();
+    drop(core);
+    let mut core = b.ready();
+    assert_eq!(told(&core), both);
+    let by = undo_id(&mut core, &ids[0]);
+    assert_eq!(b.read("mine.md").unwrap(), "my own words\n");
+    undo_id(&mut core, &by);
+    assert!(b.read("mine.md").is_none());
+    // The whole run: as before it.
+    let r = undo_all(&mut core, &[&ids[1], &ids[0]]);
+    assert_eq!((r.done.len(), r.refused.len()), (2, 0), "{r:?}");
+    assert!(b.read("mine.md").is_none());
+    core.check_all();
+}
+
+/// A draft that is written, looked at, and then placed under another name with some more in it is one new note.
+#[test]
+fn a_draft_that_was_placed_is_one_new_note() {
+    let words =
+        "A line that is long enough to be known.\nAnd another one that is as long as that.\n";
+    let (b, mut core) = bench("draft", &[("a.md", "a\n")]);
+    b.write("draft.md", words);
+    core.look_now().unwrap();
+    later(&mut core, MINUTE);
+    b.take_out("draft.md");
+    b.write("z/placed.md", &format!("{words}and more\n"));
+    core.look_now().unwrap();
+    let all = list(&core);
+    assert_eq!(all.len(), 1, "{all:#?}");
+    assert_eq!((&*all[0].note, all[0].kind), ("z/placed", Did::New));
+    undo_id(&mut core, &all[0].id);
+    assert!(b.read("z/placed.md").is_none() && b.read("draft.md").is_none());
+    core.check_all();
+}
+
+/// When it was gone in between, one cannot go back to that, and it is said.
+#[test]
+fn a_step_when_it_was_gone_has_no_id() {
+    let (b, mut core) = bench("step-gone", &[("a.md", "one\n")]);
+    b.write("a.md", "two\n");
+    core.look_now().unwrap();
+    later(&mut core, 2 * MINUTE);
+    b.take_out("a.md");
+    core.look_now().unwrap();
+    later(&mut core, 2 * MINUTE);
+    b.write("a.md", "three\n");
+    core.look_now().unwrap();
+    let c = theirs(&core, "a");
+    let steps: Vec<_> = c
+        .steps
+        .iter()
+        .map(|s| (s.at - T0, s.id.is_some()))
+        .collect();
+    assert_eq!(steps, [(0, true), (2 * MINUTE, false)]);
+}
+
 /// Two jobs that are one change: back to between them, on from there, and all of it.
 #[test]
 fn back_to_the_version_in_between() {
@@ -1247,9 +1470,9 @@ fn back_to_the_version_in_between() {
     );
     // The person has written somewhere else since.
     core.set("a", "ONE!\n\nTWO!\n\nTHREE\n\nmine\n");
-    let last = undo_id(&mut core, &c.steps[1].id);
+    let last = undo_id(&mut core, c.steps[1].id.as_ref().unwrap());
     assert_eq!(b.read("a.md").unwrap(), "ONE\n\nTWO!\n\nTHREE\n\nmine\n");
-    let back = undo_id(&mut core, &c.steps[0].id);
+    let back = undo_id(&mut core, c.steps[0].id.as_ref().unwrap());
     assert_eq!(b.read("a.md").unwrap(), "ONE\n\ntwo\n\nTHREE\n\nmine\n");
     let now = theirs(&core, "a");
     assert_eq!(now.back.as_ref().map(|b| (b.at, &b.by)), Some((T0, &back)));
@@ -1291,7 +1514,7 @@ fn steps_of_notes_that_are_new_or_renamed() {
     // One that is removed comes back as it was just before, or whole.
     let gone = theirs(&core, "gone");
     assert_eq!((gone.kind, gone.steps.len()), (Did::Removed, 1));
-    undo_id(&mut core, &gone.steps[0].id);
+    undo_id(&mut core, gone.steps[0].id.as_ref().unwrap());
     assert_eq!(b.read("gone.md").unwrap(), "G\n");
     let now = theirs(&core, "gone");
     assert_eq!((now.kind, now.pieces.len()), (Did::Edited, 1));
@@ -1302,11 +1525,11 @@ fn steps_of_notes_that_are_new_or_renamed() {
     assert!(b.read("gone.md").is_none());
     let new = theirs(&core, "n");
     assert_eq!((new.kind, new.steps.len()), (Did::New, 1));
-    undo_id(&mut core, &new.steps[0].id);
+    undo_id(&mut core, new.steps[0].id.as_ref().unwrap());
     assert_eq!(b.read("n.md").unwrap(), "first\n");
     let moved = theirs(&core, "z/r");
     assert_eq!((moved.kind, moved.steps.len()), (Did::Moved, 1));
-    let by = undo_id(&mut core, &moved.steps[0].id);
+    let by = undo_id(&mut core, moved.steps[0].id.as_ref().unwrap());
     assert_eq!(b.read("r.md").unwrap(), "R\n\nsome words of it\n");
     assert!(b.read("z/r.md").is_none());
     undo_id(&mut core, &by);
@@ -1331,7 +1554,7 @@ fn a_part_that_is_cut_off_is_whole_or_not_at_all() {
             core.look_now().unwrap();
             let c = theirs(&core, "a");
             let id = if step {
-                c.steps[0].id.clone()
+                c.steps[0].id.clone().unwrap()
             } else {
                 piece(&core, "a", 0)
             };

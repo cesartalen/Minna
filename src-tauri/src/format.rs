@@ -32,30 +32,32 @@ fn lines(t: &str, from: usize) -> impl Iterator<Item = Line<'_>> {
     })
 }
 
-/// The lines outside ``` blocks. A block that never ends goes on to the end of the note.
+/// The lines outside ``` blocks.
 fn prose(t: &str, from: usize) -> impl Iterator<Item = Line<'_>> {
+    let outside = fenced(t, from).filter(|l| l.1 == [false, false]);
+    outside.map(|l| l.0)
+}
+
+/// The lines, and whether each begins and ends in a ``` block. One that never ends goes on to the end of the note.
+fn fenced(t: &str, from: usize) -> impl Iterator<Item = (Line<'_>, [bool; 2])> {
     let mut fence: Option<(char, usize)> = None;
-    lines(t, from).filter(move |l| {
+    lines(t, from).map(move |l| {
+        let before = fence.is_some();
         let s = l.text.trim_start();
-        let mark = s.chars().next().filter(|c| matches!(c, '`' | '~'));
-        let Some(mark) = mark else {
-            return fence.is_none();
-        };
-        let rest = s.trim_start_matches(mark);
-        let count = s.len() - rest.len();
-        match fence {
-            Some((open, least)) => {
-                if open == mark && count >= least && rest.trim().is_empty() {
+        if let Some(mark) = s.chars().next().filter(|c| matches!(c, '`' | '~')) {
+            let rest = s.trim_start_matches(mark);
+            let count = s.len() - rest.len();
+            match fence {
+                Some((open, least)) if open == mark && count >= least && rest.trim().is_empty() => {
                     fence = None;
                 }
-                false
+                None if count >= 3 && !(mark == '`' && rest.contains('`')) => {
+                    fence = Some((mark, count));
+                }
+                _ => {}
             }
-            None if count >= 3 && !(mark == '`' && rest.contains('`')) => {
-                fence = Some((mark, count));
-                false
-            }
-            None => true,
         }
+        (l, [before, fence.is_some()])
     })
 }
 
@@ -1290,11 +1292,73 @@ pub fn paragraphs(t: &str) -> Vec<(usize, &str)> {
 pub fn pieces(a: &str, b: &str, moved: &HashSet<&str>) -> Vec<(Option<String>, Option<String>)> {
     let texts = |t| paragraphs(t).into_iter().map(|p| p.1).collect::<Vec<_>>();
     let out = differ(&texts(a), &texts(b), moved);
-    if !out.is_empty() {
-        return out;
+    match out.is_empty() {
+        true => front_pieces(a, b),
+        false => out,
     }
-    let (a, b) = (fields(a), fields(b));
-    differ(&a, &b, moved)
+}
+
+/// The lines of front matter that differ.
+pub fn front_pieces(a: &str, b: &str) -> Vec<(Option<String>, Option<String>)> {
+    differ(&fields(a), &fields(b), &HashSet::new())
+}
+
+pub fn same_front(a: &str, b: &str) -> bool {
+    a[..front(a).body] == b[..front(b).body]
+}
+
+/// Which of these `pieces` can be undone without the others. Not lines of front matter, nor what came from another note.
+/// Nor where a line went from one piece to another: undone alone it would be there twice, or not at all. Nor what is a
+/// part of a ``` block with empty lines in it, or would come into one.
+pub fn alone<'a>(
+    before: &str,
+    after: &str,
+    moved: &HashSet<&str>,
+    pieces: &'a [(Option<String>, Option<String>)],
+) -> Vec<bool> {
+    let can = |i: usize| without(before, after, moved, &[i]).is_some();
+    let both = [before, after].map(parted);
+    let all = || both.iter().flat_map(|p| &p.all);
+    if !can(0) && !all().any(|p| p.code) {
+        return vec![false; pieces.len()];
+    }
+    let split: HashSet<&str> = all()
+        .filter(|p| p.split)
+        .map(|p| p.text.trim_start())
+        .collect();
+    // The lines that went with each piece and that came with it. Signs alone are no words.
+    let lines = |side: &'a Option<String>| -> HashSet<&'a str> {
+        let words = |l: &&str| {
+            !l.starts_with(['`', '~']) && l.contains(|c: char| !c.is_ascii() || c.is_alphanumeric())
+        };
+        let all = side.iter().flat_map(|s| s.lines()).map(str::trim);
+        all.filter(words).collect()
+    };
+    let [mut went, mut came]: [HashMap<&str, HashSet<usize>>; 2] = Default::default();
+    for (i, (old, new)) in pieces.iter().enumerate() {
+        let (old, new) = (lines(old), lines(new));
+        for l in old.difference(&new) {
+            went.entry(l).or_default().insert(i);
+        }
+        for l in new.difference(&old) {
+            came.entry(l).or_default().insert(i);
+        }
+    }
+    let mut moving: HashSet<usize> = HashSet::new();
+    for (line, from) in &went {
+        if let Some(to) = came.get(line) {
+            moving.extend(from.iter().chain(to));
+        }
+    }
+    let code = all().any(|p| p.code);
+    let one = |(i, (old, new)): (usize, &(Option<String>, Option<String>))| {
+        let mut texts = [old, new].into_iter().flatten().map(|s| &**s);
+        !new.as_ref().is_some_and(|p| moved.contains(&**p))
+            && !texts.any(|t| split.contains(t))
+            && !moving.contains(&i)
+            && (!code || can(i))
+    };
+    pieces.iter().enumerate().map(one).collect()
 }
 
 fn fields(t: &str) -> Vec<&str> {
@@ -1361,6 +1425,8 @@ struct Paragraph<'a> {
     gap: Option<&'a str>,
     /// It begins in a ``` block, or with one.
     code: bool,
+    /// It is a part of such a block, which goes on before it or after it.
+    split: bool,
 }
 
 /// A text in paragraphs, so that some can be exchanged and every other byte stays.
@@ -1378,7 +1444,8 @@ fn parted(t: &str) -> Parted<'_> {
     let line = |at: usize| t[body..at].rfind('\n').map_or(body, |i| body + i + 1);
     let at = paragraphs(t);
     let at: Vec<_> = at.iter().map(|(a, s)| (line(*a), a + s.len())).collect();
-    let outside: HashSet<usize> = prose(t, body).map(|l| l.start).collect();
+    let fenced: HashMap<usize, [bool; 2]> = fenced(t, body).map(|l| (l.0.start, l.1)).collect();
+    let fenced = |at: usize| fenced.get(&at).copied().unwrap_or_default();
     let next = at.iter().skip(1).map(|n| Some(n.0)).chain([None]);
     Parted {
         front: &t[..body],
@@ -1389,7 +1456,8 @@ fn parted(t: &str) -> Parted<'_> {
             .map(|(p, next)| Paragraph {
                 text: &t[p.0..p.1],
                 gap: next.map(|n| &t[p.1..n]),
-                code: !outside.contains(&p.0),
+                code: fenced(p.0) != [false, false],
+                split: fenced(p.0)[0] || fenced(line(p.1))[1],
             })
             .collect(),
         tail: at.last().map_or("", |p| &t[p.1..]),

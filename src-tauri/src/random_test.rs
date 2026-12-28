@@ -275,7 +275,7 @@ impl World {
             .pieces
             .iter()
             .filter_map(|p| p.undone.as_ref().or(p.id.as_ref()));
-        let steps = one.steps.iter().map(|s| &s.id);
+        let steps = one.steps.iter().filter_map(|s| s.id.as_ref());
         let parts: Vec<&String> = paragraphs
             .chain(steps)
             .chain(one.back.iter().map(|b| &b.by))

@@ -1,6 +1,7 @@
 //! Notes and their versions: recording, saving, recovery. What the page asks for is in `edit.rs`, what others do in `look.rs`.
 
 use crate::{
+    changes::CLOSE,
     encoding,
     files::{self, Mark, OnDisk, is_there},
     format,
@@ -250,7 +251,18 @@ impl Core {
                 .prepare_cached("SELECT change FROM version WHERE id=(SELECT max(id) FROM version WHERE note=? AND id<?) AND run=? AND author='outside'")?
                 .query_row([note, version, run], |r| r.get(0))
                 .optional()?;
-            change = same.unwrap_or(change);
+            // One that came with that change and goes after a while: both are told, or nobody would know of it.
+            let came_and_went = |same: &i64| -> R<bool> {
+                let mut first = self.db.prepare_cached(
+                    "SELECT old_gone AND ?-at>=? FROM version WHERE change=? AND note=? ORDER BY id LIMIT 1",
+                )?;
+                Ok(put.to.gone && first.query_row([at, CLOSE, *same, note], |r| r.get(0))?)
+            };
+            if let Some(same) = same
+                && !came_and_went(&same)?
+            {
+                change = same;
+            }
         }
         self.db
             .prepare_cached("UPDATE version SET run=?, change=? WHERE id=?")?

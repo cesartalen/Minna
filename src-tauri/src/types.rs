@@ -340,10 +340,11 @@ pub struct Piece {
     pub undone: Option<String>,
 }
 
-/// How a note or a picture was in the middle of a change. `undo` of the id goes back to it.
+/// How a note or a picture was in the middle of a change. `undo` of the id goes back to it. None: one cannot, since it was
+/// not there, or there is no copy.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Between {
-    pub id: String,
+    pub id: Option<String>,
     pub at: i64,
 }
 

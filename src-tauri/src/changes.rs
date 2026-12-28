@@ -241,17 +241,16 @@ fn named(pieces: &[(Option<String>, Option<String>)]) -> Vec<String> {
     pieces.iter().map(one).collect()
 }
 
-/// The versions in the middle of a change that one can go back to, oldest first, with their times.
-fn steps(db: &Connection, change: i64, note: i64) -> R<Vec<(i64, i64)>> {
+/// The versions in the middle of a change, oldest first, with their times, and whether one can go back to them: not to
+/// when the note was gone.
+fn steps(db: &Connection, change: i64, note: i64) -> R<Vec<(i64, i64, bool)>> {
     let mut query = db.prepare_cached(
         "SELECT id,at,old_gone FROM version WHERE change=? AND note=? ORDER BY id",
     )?;
     let rows = query.query_map([change, note], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let all: Vec<(i64, i64, bool)> = rows.collect::<Result<_, _>>()?;
-    let between = all
-        .windows(2)
-        .filter(|w| w[1].1 - w[0].1 >= CLOSE && !w[1].2);
-    Ok(between.map(|w| (w[0].0, w[0].1)).collect())
+    let between = all.windows(2).filter(|w| w[1].1 - w[0].1 >= CLOSE);
+    Ok(between.map(|w| (w[0].0, w[0].1, !w[1].2)).collect())
 }
 
 /// One note's part of a change, some of which is undone.
@@ -288,7 +287,9 @@ impl Partly<'_> {
         let which: Vec<usize> = (0..names.len())
             .filter(|i| taken.parts.contains_key(&names[*i]))
             .collect();
-        if which.len() == names.len() && !which.is_empty() {
+        // Front matter is not among them, so it stays as it is when that was changed too.
+        let whole = which.len() == names.len() && !which.is_empty();
+        if whole && format::same_front(&before, &after) {
             return Ok((Some(self.part.before.clone()), true));
         }
         let content = format::without(&before, &after, &self.moved, &which);
@@ -475,8 +476,8 @@ fn taken_back(
             *parts = then;
         }
     }
-    let between = |s: &(i64, i64)| Between {
-        id: format!("{change}@{}", s.0),
+    let between = |s: &(i64, i64, bool)| Between {
+        id: s.2.then(|| format!("{change}@{}", s.0)),
         at: s.1,
     };
     Ok((taken, all.iter().map(between).collect(), back))
@@ -580,11 +581,10 @@ fn pieces(
     let mut cut = false;
     let mut out = vec![];
     let all = format::pieces(before, after, &moved);
-    // Not when it is the only one, nor lines of the front matter, nor what would take a ``` block apart.
-    let alone = |i| format::without(before, after, &moved, &[i]).is_some();
-    let code = before.contains("```") || after.contains("```");
-    let part = part.filter(|_| all.len() > 1 && (code || alone(0)));
+    // Not when it is the only one.
+    let part = part.filter(|_| all.len() > 1);
     let names = part.map_or(vec![], |_| named(&all));
+    let alone = part.map_or(vec![], |_| format::alone(before, after, &moved, &all));
     for (i, (old, new)) in all.into_iter().enumerate() {
         if out.len() == MOST_PIECES {
             cut = true;
@@ -603,14 +603,21 @@ fn pieces(
             }),
             from: new.as_ref().and_then(|p| from(p)),
             id: part
-                .filter(|_| {
-                    new.as_ref().is_none_or(|p| !moved.contains(&**p)) && (!code || alone(i))
-                })
+                .filter(|_| alone[i])
                 .map(|p| format!("{}{}", p.0, names[i])),
             undone: part.and_then(|p| Some(p.1.parts.get(&names[i])?.to_string())),
             before: old.map(&mut short),
             after: new.map(&mut short),
         });
+    }
+    // When every paragraph is undone, this is what is left of it.
+    if !cut && !out.is_empty() && out.iter().all(|p| p.undone.is_some()) {
+        let left = |(before, after)| Piece {
+            before,
+            after,
+            ..Piece::default()
+        };
+        out.extend(format::front_pieces(before, after).into_iter().map(left));
     }
     (out, cut)
 }
@@ -785,6 +792,12 @@ impl Undoing {
                         .push(refusal(change, &note, why_not(e.code), None, None));
                 }
             }
+            for done in &mut out.done[before.0..] {
+                done.change = name.clone();
+            }
+            for refused in &mut out.refused[before.1..] {
+                refused.change = name.clone();
+            }
         }
         Ok(!self.ids.is_empty())
     }
@@ -792,12 +805,6 @@ impl Undoing {
 
 /// The newest version of a change, and its id. A look may join two changes, when a note turns out to have been moved and
 /// edited. Then the id the page has is still that of a version.
-            for done in &mut out.done[before.0..] {
-                done.change = name.clone();
-            }
-            for refused in &mut out.refused[before.1..] {
-                refused.change = name.clone();
-            }
 fn resolve(db: &Connection, id: i64) -> R<Option<(i64, i64)>> {
     if pictures::one(db, id)?.is_some() {
         return Ok(Some((id, id)));
@@ -988,7 +995,7 @@ fn undo_part(core: &mut Core, id: i64, which: Which, out: &mut Undone) -> R<()> 
         if let Some(step) = what.strip_prefix('@') {
             let all = steps(&core.db, change, main.note)?;
             all.iter()
-                .find(|s| s.0.to_string() == step)
+                .find(|s| s.2 && s.0.to_string() == step)
                 .ok_or_else(|| missing("step"))?;
         }
         if let Some(by) = taken.parts.get(what) {

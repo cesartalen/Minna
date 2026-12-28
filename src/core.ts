@@ -235,8 +235,8 @@ export interface Change {
   /** When it began, if that was some seconds before `at`. */
   began?: Time;
   /** How it was in the middle of the change, oldest first, when that took more than some seconds. `undo` of an id goes back to
-   *  it, and leaves the rest of the change as it is. */
-  steps?: { id: string; at: Time }[];
+   *  it, and leaves the rest of the change as it is. null: one cannot, since it was not there then, or there is no copy. */
+  steps?: { id: string | null; at: Time }[];
   /** What came after that time is undone, by that change, and is not in `pieces` or `steps`. Undo `by` to redo. */
   back?: { at: Time; by: string };
 }

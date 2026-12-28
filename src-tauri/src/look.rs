@@ -539,11 +539,15 @@ impl Core {
         self.db
             .prepare_cached("UPDATE note SET info=? WHERE id=?")?
             .execute(rusqlite::params![info, to])?;
-        // One change for both, so that undoing it puts the old one back and takes the new one away.
+        // One change for both, so that undoing it puts the old one back and takes the new one away. Also with the one that the
+        // old one came with, if that was in the same run: then the new one is what came.
         self.db
             .prepare_cached(
                 "UPDATE version SET change=(SELECT change FROM version WHERE id=?1)
-                 WHERE change IN (SELECT v.change FROM version v JOIN note n ON n.head=v.id WHERE n.id=?2)",
+                 WHERE change IN (SELECT v.change FROM version v JOIN note n ON n.head=v.id WHERE n.id=?2)
+                 OR change=(SELECT o.change FROM version v JOIN note n ON n.head=v.id JOIN version o ON o.id=
+                      (SELECT max(id) FROM version WHERE note=?2 AND id<n.head)
+                    WHERE n.id=?2 AND v.author='outside' AND o.author='outside' AND o.run=v.run)",
             )?
             .execute([head, from])?;
         let mut was = self.earlier_of(to)?;

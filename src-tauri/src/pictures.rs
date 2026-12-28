@@ -599,14 +599,24 @@ impl Core {
             )?
             .query_row([same], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .optional()?;
+        // One that came with that change and goes after a while: both are told, or nobody would know of it.
+        let came_and_went = |id: i64| -> R<bool> {
+            let mut query = self.db.prepare_cached(
+                "SELECT old_key IS NULL AND ?2-min(at,ifnull((SELECT min(at) FROM picture_step WHERE change=id),at))>=?3
+                 FROM picture_change WHERE id=?1",
+            )?;
+            Ok(new.is_none() && query.query_row([id, at, changes::CLOSE], |r| r.get(0))?)
+        };
         if let Some((id, its, author, true)) = last
             && author == "outside"
             && run == Some(its)
+            && !came_and_went(id)?
         {
             self.db
                 .prepare_cached(
-                    "INSERT INTO picture_step(change,at,key,path,size,copy) SELECT id,at,new_key,new_path,new_size,new_copy
-                     FROM picture_change WHERE id=? AND ?-at>=? AND new_copy<>''",
+                    "INSERT INTO picture_step(change,at,key,path,size,copy)
+                     SELECT id,at,ifnull(new_key,old_key),ifnull(new_path,old_path),ifnull(new_size,0),ifnull(new_copy,'')
+                     FROM picture_change WHERE id=? AND ?-at>=?",
                 )?
                 .execute(params![id, at, changes::CLOSE])?;
             let [k, p, s, c] = columns(new);
@@ -851,7 +861,7 @@ struct Step {
     id: i64,
     at: i64,
     was: Side,
-    /// There is a copy, so that one can go back to it.
+    /// There is a copy, so that one can go back to it. Not when it was gone then.
     kept: bool,
 }
 
@@ -896,13 +906,15 @@ pub fn partly(db: &Connection, mut change: Change) -> R<(Change, Vec<Between>, O
         back = Some(Back { at, by });
     }
     let between = |s: &Step| Between {
-        id: format!("{}@{}", change.id, s.id),
+        id: match () {
+            _ if !s.kept || change.new.as_ref() == Some(&s.was) => None,
+            // As it was before: that is all of it.
+            _ if change.old.as_ref() == Some(&s.was) => Some(change.id.to_string()),
+            _ => Some(format!("{}@{}", change.id, s.id)),
+        },
         at: s.at,
     };
-    // Not to what it was before, or is: that would be no change.
-    let ends = [&change.old, &change.new];
-    let other = |s: &&Step| s.kept && !ends.into_iter().flatten().any(|e| *e == s.was);
-    let steps = all.iter().filter(other).map(between).collect();
+    let steps = all.iter().map(between).collect();
     Ok((change, steps, back))
 }
 

@@ -911,8 +911,11 @@ fn back_to_the_picture_in_between() {
     assert_eq!((all.len(), all[0].steps.len()), (1, 1), "{all:#?}");
     let one = all[0].clone();
     assert_eq!(one.steps[0].at, T0);
-    let r = undo(&mut core, &one.steps[0].id);
-    assert_eq!((r.done.len(), &r.done[0].change), (1, &one.steps[0].id));
+    let r = undo(&mut core, one.steps[0].id.as_ref().unwrap());
+    assert_eq!(
+        (r.done.len(), &r.done[0].change),
+        (1, one.steps[0].id.as_ref().unwrap())
+    );
     let by = r.done[0].by.clone();
     assert_eq!(bench.read("a.png").unwrap(), "agent's");
     let now = list(&core)[0].clone();
@@ -923,7 +926,10 @@ fn back_to_the_picture_in_between() {
     // The rest of it, and all the way back.
     let whole = undo(&mut core, &one.id).done[0].by.clone();
     assert_eq!(bench.read("a.png").unwrap(), "was");
-    assert_eq!(why(&undo(&mut core, &one.steps[0].id)), "touched");
+    assert_eq!(
+        why(&undo(&mut core, one.steps[0].id.as_ref().unwrap())),
+        "touched"
+    );
     undo(&mut core, &whole);
     assert_eq!(bench.read("a.png").unwrap(), "agent's");
     undo(&mut core, &by);
@@ -948,7 +954,7 @@ fn a_step_of_a_picture_that_is_cut_off_is_whole_or_not_at_all() {
         later(&mut core, 2 * MINUTE);
         bench.write("a.png", "mine");
         look(&mut core);
-        let step = list(&core)[0].steps[0].id.clone();
+        let step = list(&core)[0].steps[0].id.clone().unwrap();
         core.test.stop = stop;
         let _ = undo_all(&mut core, std::slice::from_ref(&step));
         drop(core);
@@ -962,6 +968,66 @@ fn a_step_of_a_picture_that_is_cut_off_is_whole_or_not_at_all() {
         check(&mut core, &bench);
     }
     assert_eq!(seen.len(), 2);
+}
+
+#[test]
+fn a_picture_that_came_and_went_is_told() {
+    let bench = Bench::new("pictures-came-went");
+    let mut core = ready(&bench);
+    bench.write("mine.png", "my photo");
+    bench.write("short.png", "a moment");
+    look(&mut core);
+    later(&mut core, 5000);
+    bench.take_out("short.png");
+    look(&mut core);
+    later(&mut core, 5000);
+    bench.take_out("mine.png");
+    look(&mut core);
+    let told = |core: &Core| -> Vec<(String, Did)> {
+        list(core).into_iter().map(|c| (c.note, c.kind)).collect()
+    };
+    let both = [
+        ("mine.png".into(), Did::Removed),
+        ("mine.png".into(), Did::New),
+    ];
+    assert_eq!(told(&core), both);
+    let ids: Vec<String> = list(&core).iter().map(|c| c.id.clone()).collect();
+    drop(core);
+    let mut core = ready(&bench);
+    assert_eq!(told(&core), both);
+    let by = undo(&mut core, &ids[0]).done[0].by.clone();
+    assert_eq!(bench.read("mine.png").unwrap(), "my photo");
+    undo(&mut core, &by);
+    assert!(bench.read("mine.png").is_none());
+    let r = undo_all(&mut core, &ids).unwrap();
+    assert_eq!((r.done.len(), r.refused.len()), (2, 0), "{r:?}");
+    assert!(bench.read("mine.png").is_none());
+    check(&mut core, &bench);
+}
+
+/// In between it was as before the run, gone, without a copy, and as it is now.
+#[test]
+fn a_time_in_between_is_never_mistaken_for_another() {
+    let bench = Bench::new("pictures-steps-all");
+    bench.write("a.png", "was");
+    let mut core = ready(&bench);
+    for what in ["two", "was", "", "four", "now", "x", "now"] {
+        match what {
+            "" => _ = bench.take_out("a.png"),
+            _ => bench.write("a.png", what),
+        }
+        look(&mut core);
+        later(&mut core, 2 * MINUTE);
+    }
+    let one = list(&core).pop().unwrap();
+    let ids: Vec<_> = one.steps.iter().map(|s| s.id.as_deref()).collect();
+    assert_eq!(ids.len(), 6, "{one:#?}");
+    let can: Vec<bool> = ids.iter().map(|i| i.is_some()).collect();
+    assert_eq!(can, [true, true, false, true, false, true]);
+    assert_eq!(ids[1], Some(&*one.id), "all of it");
+    undo(&mut core, ids[3].unwrap());
+    assert_eq!(bench.read("a.png").unwrap(), "four");
+    check(&mut core, &bench);
 }
 
 /// What there was in between is as young as when it was made, and counts among the 500 MB.
@@ -983,6 +1049,11 @@ fn the_picture_in_between_keeps_its_copy() {
     later(&mut core, 8 * DAY);
     bench.write("c.png", "6666");
     look(&mut core);
-    assert_eq!(steps(&core), 0, "old enough to go, and then not offered");
+    let last = list(&core).last().unwrap().steps.clone();
+    assert_eq!(
+        (last.len(), &last[0].id),
+        (1, &None),
+        "old enough to go, and then not offered"
+    );
     check(&mut core, &bench);
 }
