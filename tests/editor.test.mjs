@@ -14,11 +14,23 @@ let browser, page, errors;
 before(async () => {
   const [{ output }] = await build({ configFile: false, logLevel: "warn", build: { write: false, minify: false, lib: { entry: "tests/editor.ts", formats: ["es"] } } });
   browser = await chromium.connect(process.env.BROWSER, { timeout: 15_000 });
-  const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, permissions: ["clipboard-read", "clipboard-write"] });
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 } });
   page = await context.newPage();
   page.setDefaultTimeout(5000);
   page.on("pageerror", (e) => errors.push(e.message));
   await serve(page, "Editor", output[0].code);
+  // A clipboard of its own, since the real one is shared with every other test and program on the computer.
+  await page.evaluate(() => {
+    let kept = new DataTransfer();
+    addEventListener("keydown", (e) => {
+      const type = { c: "copy", x: "cut", v: "paste" }[e.key];
+      if (!type || !e.ctrlKey || e.shiftKey || e.altKey || e.defaultPrevented) return;
+      e.preventDefault();
+      const clipboardData = type === "paste" ? kept : new DataTransfer();
+      document.activeElement.dispatchEvent(new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }));
+      if (clipboardData.types.length) kept = clipboardData;
+    });
+  });
 });
 after(() => browser?.close()); // only our connection to it
 beforeEach(() => (errors = []));
