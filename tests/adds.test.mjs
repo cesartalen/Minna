@@ -302,6 +302,13 @@ test("additions in the bar without room are among the dots, and not on the way o
   const menu = page.getByRole("dialog", { name: "More for this page" });
   for (const name of ["first extra", "second extra", "Long button 3"]) assert.ok(reached.has(name) || (await menu.getByRole("button", { name }).count()), name);
   await page.keyboard.press("Escape");
+  // What is searched for needs the room more.
+  await page.evaluate(() => minna.choose({ label: "Boiler", notes: ["The house/Boiler service"] }));
+  await page.locator(".bar .more").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await menu.getByRole("button", { name: "first extra" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => minna.choose(null));
   await page.setViewportSize({ width: 1900, height: 800 });
   await until(() => !document.querySelectorAll(".bar .more > :nth-child(2)")[0].inert);
 });

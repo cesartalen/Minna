@@ -120,6 +120,7 @@
   .sheet { flex: none; display: flex; }
   /* What is searched for needs the room more. */
   @container bar (max-width: 960px) { .picked .sheet { display: none; } }
+  @container bar (max-width: 700px) { .picked .more { display: none; } }
   .title input { height: 40px; min-width: 40px; max-width: min(300px, 100% + 8px); margin-left: -8px; padding: 0 8px; field-sizing: content; letter-spacing: 0; text-overflow: ellipsis; }
   .title input:hover { background: var(--hover); }
   .title input:focus { outline: 2px solid var(--blue); }
