@@ -1186,3 +1186,30 @@ test("back to the version in between, of one note or of a whole run", async () =
   await page.getByRole("button", { name: "Undo all 2" }).click();
   await asked("902,903");
 });
+
+test("reasons, old names and what could not be done are seen without opening anything", async () => {
+  const why = "Moved next to the others, since it is about the same thing. ".repeat(5);
+  await told([
+    { id: "901", title: "Boiler", kind: "moved", note: "The house/Boiler", from: "The house/Heating", why },
+    { id: "902", title: "Milk", kind: "moved", note: "The house/Milk", from: "inbox/Milk" },
+    { id: "903", title: "Costs", kind: "moved", note: "The house/Costs", from: "inbox/Money" },
+    ...Array.from({ length: 30 }, (_, i) => ({ id: `${910 + i}`, title: `N ${i}`, why: "Tidied." })),
+  ], { 903: "taken", 939: "touched" });
+  await say("It was called “Heating”. Moved next to");
+  await say("It was in your inbox.");
+  await say("It was called “Money”, in your inbox.");
+  await say("Tidied.");
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const row = await page.locator('[data-change="901"] .head p').evaluate((e) => [e.offsetHeight, e.scrollWidth > e.clientWidth, document.documentElement.scrollWidth > innerWidth]);
+    assert.ok(row[0] < 30 && row[1] && !row[2], `one line at ${width}: ${row}`);
+  }
+  assert.equal(await page.locator(".night [role=alert]").count(), 0);
+  await page.getByRole("button", { name: "Undo all 33" }).click();
+  const top = page.locator(".night [role=alert]");
+  await top.waitFor();
+  assert.equal(await top.innerText(), "Not everything could be done. Look at Costs, N 29.");
+  await top.getByRole("button", { name: "N 29" }).click();
+  assert.ok(await page.locator('[data-change="939"] h2 button').evaluate((b) => b === document.activeElement && b.getBoundingClientRect().top < innerHeight));
+  await say("The same paragraph has been written in since");
+});

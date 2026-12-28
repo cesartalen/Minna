@@ -94,6 +94,11 @@
     });
     return { at, ids };
   }
+  const goTo = (id: string) => {
+    const row = night.querySelector<HTMLElement>(`[data-change="${id}"] h2 button`);
+    row?.focus();
+    row?.scrollIntoView({ block: "center" });
+  };
   /** The button that was pressed may go with what it did. Then the keyboard goes on beside it. */
   let night: HTMLElement;
   let pressed: Element | null = null;
@@ -140,6 +145,13 @@
   };
   const place = (id: string, folder = id.slice(0, Math.max(0, id.lastIndexOf("/")))) =>
     `in ${folder === "inbox" ? "your inbox" : (notes.parts.find((p) => p.folders.includes(folder))?.title ?? (folder || "your folder"))}`;
+  const name = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+  /** Where it was before it was moved, or what it was called. */
+  const was = (c: Change) => {
+    const [from, there] = [name(c.from ?? ""), place(c.from ?? "")];
+    const called = from === name(c.note) ? "" : `called “${from}”`;
+    return `It was ${[called, called && there === place(c.note) ? "" : there].filter(Boolean).join(", ")}`;
+  };
   const now = (id: string) => place(id, notes.get(id)?.folder);
   const plain = (text: string) => text.replace(/^---\n[^]*?\n---\n/, "").trim().split(/\n{2,}/).map(said).join("\n");
 
@@ -155,7 +167,7 @@
     const end = text.lastIndexOf(" ", 280);
     return `${text.slice(0, end > 0 ? end : 280)} …`;
   }
-  const back = (c: Change) => c.picture ? { edited: "Undone. The picture is as it was.", moved: "Undone. The picture is where it was.", new: "Undone. The picture is away.", removed: "Undone. The picture is back." }[c.kind] : ({ edited: "Undone. That change is taken back.", moved: `Undone. It is ${place(c.from ?? c.note)} again.`, new: "Undone. The note is away.", removed: "Undone. The note is back." })[c.kind];
+  const back = (c: Change) => c.picture ? { edited: "Undone. The picture is as it was.", moved: "Undone. The picture has its place and name again.", new: "Undone. The picture is away.", removed: "Undone. The picture is back." }[c.kind] : ({ edited: "Undone. That change is taken back.", moved: `Undone. ${was(c).replace("was", "is")} again.`, new: "Undone. The note is away.", removed: "Undone. The note is back." })[c.kind];
 </script>
 
 {#snippet sides(before: string, after: string, titles: [string, string], agent: boolean, same = false)}
@@ -189,6 +201,7 @@
     {#each runs.shown as r (r.id)}
       {const open = $derived(r.items.filter((i) => !undone(i) && !stuck(i)))}
       {const after = $derived(late(open))}
+      {const left = $derived(r.items.length > 1 ? r.items.filter(no) : [])}
       <header>
         <div>
           <h1>{(([first = "", ...rest]) => first.toUpperCase() + rest.join(""))([...when(r.at)])}</h1>
@@ -197,6 +210,9 @@
         </div>
         {#if open.length > 1}<button class="btn alt" aria-disabled={busy} onclick={() => flip(open, false)}>Undo all {open.length}</button>{/if}
       </header>
+      {#if left.length}
+        <p class="refused" role="alert"><b>Not everything could be done.</b> Look at {#each left.slice(0, 5) as { change: c }, i (c.id)}{i ? ", " : ""}<button class="link" onclick={() => goTo(c.id)}>{c.title}</button>{/each}{left.length > 5 ? ` and ${left.length - 5} more` : ""}.</p>
+      {/if}
       {#each r.items as item (item.change.id)}
         {const c = $derived(item.change)}
         {const off = $derived(undone(item))}
@@ -211,7 +227,7 @@
             </button></h2>
             {#if note && out}<button class="btn alt" data-note={note.id} onclick={() => run("open", note.id)}>Open note</button>{/if}
             {#if !cannot}<button class="btn alt" aria-disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>{/if}
-            <p class="quiet" role="status">{off ? back(c) : out ? c.why : ""} {cannot}</p>
+            <p class={["quiet", { line: !out && !off && !cannot }]} role="status">{off ? back(c) : `${out || c.kind !== "moved" ? "" : `${was(c)}.`} ${c.why}`} {cannot}</p>
           </div>
           {#if out && !off && (c.back || c.steps?.length)}
             <p class="quiet more">
@@ -224,7 +240,7 @@
           {:else if !out}<!-- one line -->
           {:else if c.picture}
             {const there = $derived(c.kind === "removed" ? off : c.kind !== "new" || !off)}
-            <p class="quiet more">{c.kind === "moved" && !off ? `It was ${place(c.from!)}, and is ${place(c.note)} now.` : `The picture ${there ? "is" : "was"} ${place(c.from ?? c.note)}.`}</p>
+            <p class="quiet more">{c.kind === "moved" && !off ? `${was(c)}, and is ${place(c.note)} now.` : `The picture ${there ? "is" : "was"} ${place(c.from ?? c.note)}.`}</p>
             {#await core.pictureSides(c.id) then [before, after]}
               <div class="sides">
                 <div><h3>Before</h3>{@render side(before, c.kind === "new" ? "Nothing. This is new." : "Not kept.", c.title)}</div>
@@ -232,7 +248,7 @@
               </div>
             {:catch}<p class="quiet more">The picture cannot be shown.</p>{/await}
           {:else if c.kind === "edited" || (c.kind === "moved" && c.pieces.length)}
-            {#if c.from && !off}<p class="quiet more">It was {place(c.from)}, and is {now(c.note)} now.</p>{/if}
+            {#if c.from && !off}<p class="quiet more">{was(c)}, and is {now(c.note)} now.</p>{/if}
             {#each c.pieces as p, i (i)}
               {const gone = $derived(!off && p.undone)}
               <div class={{ off: gone }}>
@@ -248,6 +264,7 @@
               {#if begins(text) !== text}<p class="quiet more">There is more. Undo brings all of it back.</p>{/if}
             {/await}
           {:else}
+            {#if c.kind === "moved" && !off && name(c.from!) !== name(c.note)}<p class="quiet more">{was(c)}.</p>{/if}
             {@render sides(c.kind === "moved" ? `Your words, ${place(c.from!)}.` : "", c.kind === "new" ? said(c.wrote) : note ? note.gist || said(note.start) || note.title : off ? c.title : "", ["Before", `After, ${now(c.note)}`], false)}
           {/if}
         </section>
@@ -302,6 +319,7 @@
   small { flex: none; padding-left: 8px; margin-left: auto; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--sub); }
   .head p { flex-basis: 100%; font-size: 15px; }
   .head p:empty { display: none; }
+  .head .line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .part { margin-top: 8px; font-size: 14px; }
   .btn { height: 34px; padding: 0 14px; font-size: 14px; }
   .btn[aria-disabled="true"] { opacity: .5; }
