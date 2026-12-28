@@ -3,7 +3,7 @@
 
 use crate::{
     format::cut,
-    names,
+    names, secrets,
     store::clock,
     types::{Code, PluginInfo, R, fail},
     wait,
@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path, sync::Mutex};
 
-/// Come with the app: id, name, whether they are on until somebody turns them off, and their powers, which nobody is asked about. Their code is in the page, so they have no `url`.
+/// Come with the app: id, name, whether they are on until somebody turns them off, and their powers. Their code is in the page, so they have no `url`.
 /// `build.rs` lists what is in `src/plugins`.
 const BUNDLED: &[(&str, &str, bool, &str)] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 const API: i64 = 1;
@@ -350,16 +350,24 @@ pub fn list(db: &Connection, root: &Path) -> R<Vec<PluginInfo>> {
 /// What has to be asked outside the page before `allow`, since the offer has a power that the approved copy lacks. Everything in the
 /// page can press what the page shows, also a plugin.
 pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option<String>> {
-    if BUNDLED.iter().any(|b| b.0 == id) {
-        return Ok(None);
-    }
-    let changed = || fail(Code::Changed, "not what was last shown").about(id);
-    let files = offered(root, id, offer).ok_or_else(changed)?;
-    let had = match known(db, id)?.is_some_and(|k| k.on) {
+    let known = known(db, id)?;
+    let own = BUNDLED.iter().find(|b| b.0 == id);
+    let on = known.map_or(own.is_some_and(|b| b.2), |k| k.on);
+    let (files, new) = match own {
+        // One that is on already stays so, also when a new Minna gives it more.
+        Some(_) if on => return Ok(None),
+        Some(own) => (Files::new(), words(own.3)),
+        None => {
+            let changed = || fail(Code::Changed, "not what was last shown").about(id);
+            let files = offered(root, id, offer).ok_or_else(changed)?;
+            let new = powers(&files);
+            (files, new)
+        }
+    };
+    let had = match on {
         true => powers(&approved(db, id, HAS)?),
         false => vec![],
     };
-    let new = powers(&files);
     let new =
         |p: &&(&str, &str, &str)| new.iter().any(|q| q == p.0) && !had.iter().any(|q| q == p.0);
     let new: Vec<_> = POWERS.iter().filter(new).collect();
@@ -369,7 +377,8 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
     // The name is the plugin's own words: short, on a line by itself, and with nothing that could end the text or look like ours.
     let about = files.get("plugin.json");
     let about = about.and_then(|a| serde_json::from_slice::<About>(a).ok());
-    let name = about.and_then(|a| a.name).unwrap_or_default();
+    let name = about.and_then(|a| a.name);
+    let name = name.or(own.map(|b| b.1.into())).unwrap_or_default();
     let plain = |c: char| {
         if c.is_alphanumeric() || "-_.+&'".contains(c) {
             c
@@ -380,9 +389,16 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
     let name = name.chars().map(plain).collect::<String>();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let can: Vec<_> = new.iter().map(|p| p.1).collect();
-    let means: Vec<_> = new.iter().map(|p| p.2).collect();
+    let mut means: Vec<_> = new.iter().map(|p| p.2).collect();
+    if secrets::any(id)? {
+        means.push("A plugin with this folder's name has kept passwords or keys here before, and this one can read them.");
+    }
+    let maker = match own {
+        Some(_) => " It comes with Minna.",
+        None => " Say yes only if you trust whoever made it.",
+    };
     Ok(Some(format!(
-        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.\n\nSay yes only if you have just chosen this yourself, and trust whoever made it.",
+        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.\n\nSay yes only if you have just chosen this yourself.{maker}",
         match can.split_last() {
             Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
             _ => can.concat(),
@@ -456,9 +472,9 @@ pub fn serve(db: &Connection, path: &str) -> R<Option<Vec<u8>>> {
         .optional()?)
 }
 
-/// Where the page of a small window is: a file in the approved copy, or for one that comes with the app a page of the app's.
+/// Where the page of a small window is: a file in the approved copy, or for quick capture its page in the app.
 pub fn page(db: &Connection, id: &str, name: &str) -> R<String> {
-    if BUNDLED.iter().any(|b| b.0 == id) {
+    if (id, name) == ("quick-capture", "capture.html") {
         return Ok(name.into());
     }
     let rev = known(db, id)?.map_or(0, |k| k.rev);
@@ -809,10 +825,28 @@ mod tests {
         let capture = "quick-capture";
         assert_eq!(info(db, root, capture).unwrap().state, "off");
         assert!(may(db, capture, "desktop").is_err());
-        assert_eq!(question(db, root, capture, "").unwrap(), None);
+        let asks = question(db, root, capture, "").unwrap().unwrap();
+        assert!(
+            asks.contains("show windows over other programs?")
+                && asks.contains("Name: Quick capture")
+                && asks.contains("It comes with Minna."),
+            "{asks}"
+        );
+        assert_eq!(question(db, root, id, "").unwrap(), None);
+        // Its own page, and no address.
+        assert_eq!(page(db, capture, "capture.html").unwrap(), "capture.html");
+        for other in ["index.html", "http://minna.test/capture.html", "/", ""] {
+            assert_eq!(
+                page(db, capture, other).unwrap_err().code,
+                Code::Missing,
+                "{other}"
+            );
+        }
         let on = allow(db, root, capture, "").unwrap();
         assert_eq!((&*on.state, &*on.had), ("on", &["desktop".into()][..]));
         may(db, capture, "desktop").unwrap();
+        // It was on already, as when a new Minna comes: nobody is asked again.
+        assert_eq!(question(db, root, capture, "").unwrap(), None);
         assert!(may(db, capture, "internet").is_err(), "only what it names");
         assert!(may(db, id, "desktop").is_err());
         deny(db, root, capture).unwrap();

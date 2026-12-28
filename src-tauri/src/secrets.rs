@@ -21,6 +21,11 @@ pub fn get(plugin: &str, name: &str) -> R<Option<String>> {
     text.map_err(|_| fail(Code::Outside, "another program has changed it").about(plugin))
 }
 
+/// Has a plugin with this id kept any, now or before? They stay when it is removed.
+pub fn any(plugin: &str) -> R<bool> {
+    system::any(&target(plugin, "*")?)
+}
+
 /// None takes it away.
 pub fn set(plugin: &str, name: &str, value: Option<&str>) -> R<()> {
     let target = target(plugin, name)?;
@@ -64,7 +69,13 @@ mod system {
         fn CredReadW(target: *const u16, kind: u32, flags: u32, to: *mut *mut Credential) -> i32;
         fn CredWriteW(what: *const Credential, flags: u32) -> i32;
         fn CredDeleteW(target: *const u16, kind: u32, flags: u32) -> i32;
-        fn CredFree(what: *mut Credential);
+        fn CredEnumerateW(
+            which: *const u16,
+            flags: u32,
+            count: *mut u32,
+            to: *mut *mut *mut Credential,
+        ) -> i32;
+        fn CredFree(what: *mut std::ffi::c_void);
     }
     /// Any text, and not the password of a computer or a site.
     const GENERIC: u32 = 1;
@@ -103,8 +114,22 @@ mod system {
             } else {
                 from_raw_parts(at, size).to_vec()
             };
-            CredFree(it);
+            CredFree(it.cast());
             Ok(Some(bytes))
+        }
+    }
+
+    /// `which` ends in "*".
+    pub fn any(which: &str) -> R<bool> {
+        let which = wide(which);
+        let (mut count, mut all) = (0, null_mut());
+        // SAFETY: the text ends with a zero, and what is given is not read, only given back.
+        unsafe {
+            let there = done(CredEnumerateW(which.as_ptr(), 0, &mut count, &mut all))?;
+            if there {
+                CredFree(all.cast());
+            }
+            Ok(there)
         }
     }
 
@@ -144,6 +169,9 @@ mod system {
     }
     pub fn get(_: &str) -> R<Option<Vec<u8>>> {
         none()
+    }
+    pub fn any(_: &str) -> R<bool> {
+        Ok(false)
     }
     pub fn set(_: &str, _: &str, _: &[u8]) -> R<()> {
         none()
@@ -192,6 +220,8 @@ mod tests {
         assert_eq!(get(one, "other/key").unwrap().unwrap(), "2");
         assert_eq!(get(one, "empty").unwrap().unwrap(), "");
         assert_eq!(get(two, "key").unwrap(), None, "not another plugin's");
+        assert!(any(one).unwrap() && !any(two).unwrap());
+        assert!(!any(&one[..one.len() - 2]).unwrap(), "nor of a longer name");
         std::fs::write(bench.base.join("plugin"), one).unwrap();
         let other = bench
             .process("secrets::tests::a_secret_is_kept_for_its_plugin_until_it_is_taken_away")

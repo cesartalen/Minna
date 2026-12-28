@@ -723,10 +723,20 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
         let p = list.into_iter().find(|p| p.id == id).unwrap();
         (p.state, p.had.join(" "))
     };
-    // What has no power, and what comes with Minna, is as before.
+    // What has no power is as before.
     person.allow(&page, "plain", false).unwrap();
     person.allow(&page, "flashcards", false).unwrap();
     assert_eq!(person.asked(), 0);
+
+    // What comes with Minna is asked about too, or any plugin could turn it on and act in its name. Once is enough.
+    let own = "quick-capture";
+    assert!(person.allow(&page, own, false).is_err() && person.asked() == 1);
+    assert!(page.app.may(own, "desktop").is_err());
+    person.allow(&page, own, true).unwrap();
+    page.app.may(own, "desktop").unwrap();
+    person.allow(&page, own, false).unwrap();
+    assert_eq!(person.asked(), 2);
+    person.0.borrow_mut().clear();
 
     assert_eq!(
         person.allow(&page, "lamp", false).unwrap_err().code,
@@ -767,6 +777,30 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
     person.allow(&page, "lamp", true).unwrap();
     let text = person.0.borrow().last().unwrap().clone();
     assert!(text.contains("Let a plugin use the internet and start programs on this computer?"));
+
+    // Old secrets under the same name are told of. Made up, and gone again when this ends.
+    #[cfg(windows)]
+    {
+        struct Gone(String);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = secrets::set(&self.0, "key", None);
+            }
+        }
+        let id = format!("minna-test-{}-old", std::process::id());
+        lamp(&id, "Old", "secrets");
+        assert!(person.allow(&page, &id, false).is_err());
+        let text = person.0.borrow().last().unwrap().clone();
+        assert!(!text.contains("before"), "{text}");
+        let own = Gone(id);
+        secrets::set(&own.0, "key", Some("made up")).unwrap();
+        assert!(person.allow(&page, &own.0, false).is_err());
+        let text = person.0.borrow().last().unwrap().clone();
+        assert!(
+            text.contains("has kept passwords or keys here before"),
+            "{text}"
+        );
+    }
 
     // An offer that nobody has been shown asks nothing.
     let asked = person.asked();
@@ -849,6 +883,9 @@ fn only_the_page_of_minna_itself_may_call() {
     let allowed: Value = serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
     // By the view and not the window: a page from the internet that is shown inside the window may call nothing.
     assert_eq!(allowed["webviews"], json!(["main"]));
+    // A worker is not bound by the page's policy.
+    let app: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert_eq!(app["app"]["security"]["csp"]["worker-src"], json!("'none'"));
     assert!(allowed.get("windows").is_none() && allowed.get("remote").is_none());
     let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
     let rules = &conf["app"]["security"]["csp"];
