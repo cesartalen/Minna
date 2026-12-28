@@ -680,3 +680,15 @@ fn powers_are_refused_without_a_yes_and_end_with_the_page() {
     page.app.start(channel().0).unwrap();
     assert_eq!(page.app.powers.count(), 0);
 }
+
+#[test]
+fn only_the_page_of_minna_itself_may_call() {
+    let allowed: Value = serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+    // By the view and not the window: a page from the internet that is shown inside the window may call nothing.
+    assert_eq!(allowed["webviews"], json!(["main"]));
+    assert!(allowed.get("windows").is_none() && allowed.get("remote").is_none());
+    let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let rules = &conf["app"]["security"]["csp"];
+    assert_eq!(rules["script-src"], "'self'");
+    assert_eq!(rules["connect-src"], "ipc: http://ipc.localhost");
+}
