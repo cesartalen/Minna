@@ -25,14 +25,14 @@ fn outside(what: &str) -> crate::types::CoreError {
 
 // ---- a small window
 
-/// Does the system ask the person something just now?
-static ASKS: Mutex<bool> = Mutex::new(false);
+/// Is there while the system asks the person something: the small windows that come back afterwards.
+static ASKS: Mutex<Option<Vec<WebviewWindow>>> = Mutex::new(None);
 
 /// While this is held no small window is seen, since one could cover what is asked and leave the answer. Those that stay come back.
-pub struct Alone(Vec<WebviewWindow>);
+pub struct Alone(());
 impl Alone {
     pub fn new(app: &AppHandle) -> Alone {
-        *lock(&ASKS) = true;
+        let mut asks = lock(&ASKS); // held to the end, so that none is hidden or shown in between
         let all = app.webview_windows().into_iter();
         let small = all.filter(|w| w.0 != "main" && w.1.is_visible().unwrap_or(true));
         let small: Vec<_> = small.collect();
@@ -41,23 +41,24 @@ impl Alone {
             let _ = window.is_visible(); // answered when it is hidden
         }
         let stays = small.into_iter().filter(|w| w.0.starts_with(STAYS));
-        Alone(stays.map(|w| w.1).collect())
+        *asks = Some(stays.map(|w| w.1).collect());
+        Alone(())
     }
 }
 impl Drop for Alone {
     fn drop(&mut self) {
-        *lock(&ASKS) = false;
-        for window in &self.0 {
+        let mut asks = lock(&ASKS);
+        for window in asks.take().into_iter().flatten() {
             let _ = window.show();
         }
     }
 }
 /// A window may be shown for as long as what is given is held.
-fn may_show() -> R<MutexGuard<'static, bool>> {
+fn may_show() -> R<MutexGuard<'static, Option<Vec<WebviewWindow>>>> {
     let asks = lock(&ASKS);
     match *asks {
-        true => Err(fail(Code::Busy, "the person is asked something just now")),
-        false => Ok(asks),
+        Some(_) => Err(fail(Code::Busy, "the person is asked something just now")),
+        None => Ok(asks),
     }
 }
 
@@ -130,7 +131,12 @@ impl Small {
         match how {
             "show" => self.show()?,
             "toggle" if !there() => self.show()?,
-            "toggle" | "hide" => drop(self.0.hide()),
+            "toggle" | "hide" => {
+                if let Some(back) = &mut *lock(&ASKS) {
+                    back.retain(|w| w.label() != self.0.label());
+                }
+                let _ = self.0.hide();
+            }
             _ => return Err(fail(Code::Name, format!("a window cannot {how}"))),
         }
         Ok(())

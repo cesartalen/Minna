@@ -38,7 +38,7 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    Assets, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry,
+    Assets, Manager, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry,
     http::header::{CONTENT_SECURITY_POLICY, HeaderValue},
     utils::assets::{AssetKey, AssetsIter, CspHash},
     window::Color,
@@ -121,6 +121,22 @@ const NO_INTERNET: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenP
     --host-resolver-rules=\"MAP * ~NOTFOUND\" --proxy-server=socks5://127.0.0.1:9 --proxy-bypass-list=<-loopback> \
     --webrtc-ip-handling-policy=disable_non_proxied_udp --force-webrtc-ip-handling-policy=disable_non_proxied_udp";
 
+/// Is it the one page of a window? The same name with another port, or with https, is somebody else's server.
+fn is_page(to: &Url, page: &str, developing: Option<&Url>) -> bool {
+    let own = match cfg!(any(windows, target_os = "android")) {
+        true => "http://tauri.localhost/",
+        false => "tauri://localhost/",
+    };
+    let mut to = to.clone();
+    to.set_query(None);
+    to.set_fragment(None);
+    let own = Url::parse(own).ok();
+    own.iter().chain(developing).any(|own| {
+        let first = page == "index.html" && to == *own;
+        first || own.join(page).is_ok_and(|own| to == own)
+    })
+}
+
 /// A window with a page of Minna's own in it, or of a plugin's, which it never leaves. Not shown yet.
 fn own_window<'a, M: Manager<Wry>>(
     app: &'a M,
@@ -128,14 +144,13 @@ fn own_window<'a, M: Manager<Wry>>(
     page: &str,
     data: &Path,
 ) -> WebviewWindowBuilder<'a, Wry, M> {
+    let developing = app.config().build.dev_url.clone();
+    let developing = developing.filter(|_| cfg!(debug_assertions));
+    let own = page.to_string();
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .visible(false)
         .data_directory(data.into())
-        .on_navigation(|to| {
-            to.scheme() == "tauri"
-                || to.host_str() == Some("tauri.localhost")
-                || cfg!(debug_assertions)
-        })
+        .on_navigation(move |to| is_page(to, &own, developing.as_ref()))
         // Only pages have the policy from Tauri. Without one a script that is started as a worker would have none.
         .on_web_resource_request(|_, answer| {
             let none = HeaderValue::from_static("default-src 'none'");
@@ -398,4 +413,50 @@ fn main() {
                 let _ = only.unlock();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_stays_on_its_one_page() {
+        let url = |u: &str| Url::parse(u).unwrap();
+        let own = match cfg!(windows) {
+            true => "http://tauri.localhost",
+            false => "tauri://localhost",
+        };
+        let stays = |to: &str, page: &str| is_page(&url(to), page, None);
+        for to in ["", "/", "/index.html", "/?a#b"] {
+            assert!(stays(&format!("{own}{to}"), "index.html"), "{to}");
+        }
+        assert!(stays(&format!("{own}/capture.html"), "capture.html"));
+        let small = "plugins/a/1/a b/\u{e5}.html";
+        assert!(stays(&format!("{own}/{small}"), small));
+        for to in [
+            "http://tauri.localhost:8080/",
+            "https://tauri.localhost/",
+            "http://me@tauri.localhost/",
+            "http://tauri.localhost./",
+            "http://tauri.localhost.minna.test/",
+            "http://localhost:5199/",
+            "http://minna.test/",
+            "about:blank",
+            "data:text/html,x",
+            &format!("{own}/capture.html"),
+            &format!("{own}/{small}"),
+        ] {
+            assert!(!stays(to, "index.html"), "{to}");
+        }
+        assert!(!stays(&format!("{own}/"), "capture.html"));
+        let server = url("http://localhost:5199");
+        for (to, page, may) in [
+            ("http://localhost:5199/", "index.html", true),
+            ("http://localhost:5199/capture.html", "capture.html", true),
+            ("http://localhost:5199/capture.html", "index.html", false),
+            ("http://localhost:5200/", "index.html", false),
+        ] {
+            assert_eq!(is_page(&url(to), page, Some(&server)), may, "{to}");
+        }
+    }
 }

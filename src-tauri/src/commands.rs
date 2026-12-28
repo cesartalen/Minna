@@ -458,7 +458,8 @@ impl App {
 
     /// A person says yes to an offer. The page's word is enough for most of them, but not for a new power: any plugin can call this
     /// or press what the page shows. Then `ask` asks them outside the page. It cannot be used to bother somebody.
-    async fn allow<Answer: Future<Output = bool>>(
+    /// None: they gave no answer.
+    async fn allow<Answer: Future<Output = Option<bool>>>(
         self: &Arc<App>,
         id: String,
         offer: String,
@@ -481,8 +482,12 @@ impl App {
                     "You have said no three times. Minna asks again after it has been restarted.",
                 ));
             }
-            if !ask(asks).await {
+            let said = ask(asks).await;
+            if said != Some(true) {
                 *refused += 1;
+                if said.is_some() {
+                    self.keep_off(id.clone()).await?;
+                }
                 return Err(not("You said no, so nothing was changed."));
             }
             *refused = 0;
@@ -503,6 +508,29 @@ impl App {
             Ok(allowed)
         })
         .await
+    }
+
+    /// One that was on and waited for a yes has got a no, which is kept.
+    async fn keep_off(self: &Arc<App>, id: String) -> R<()> {
+        let app = self.clone();
+        let off = move |c: &mut Core| {
+            if plugins::waiting(&c.db)?.contains(&id) {
+                plugins::deny(&c.db, &c.root, &id)?;
+            }
+            Ok(((), By::App))
+        };
+        powers::off(move || app.change(off)).await.map(|_| ())
+    }
+
+    /// Asks about those that wait for a yes. What cannot be asked now waits for a later start.
+    async fn ask_waiting<Answer: Future<Output = Option<bool>>>(
+        self: &Arc<App>,
+        ask: impl Fn(String) -> Answer,
+    ) {
+        let waiting = self.ask(|_, r| plugins::waiting(&r.db));
+        for id in waiting.unwrap_or_default() {
+            let _ = self.allow(id, String::new(), &ask).await;
+        }
     }
 
     /// Not `ask`: without a folder nobody has said yes to anything.
@@ -536,10 +564,16 @@ pub fn start(app: Now, events: Channel<Event>) -> R<Start> {
 }
 
 #[tauri::command(async)]
-pub fn started(app: Now) -> R<()> {
+pub fn started(app: Now, window: WebviewWindow) -> R<()> {
     if app.kept().starting {
         app.keep(|k| k.starting = false)?;
     }
+    let app = app.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        // They have not chosen this just now, so an answer counts only if they can have read what was asked.
+        app.ask_waiting(|question| said(window.clone(), question, true))
+            .await;
+    });
     Ok(())
 }
 
@@ -797,12 +831,12 @@ pub async fn plugin_allow(
     id: String,
     offer: String,
 ) -> R<PluginInfo> {
-    app.allow(id, offer, |question| said_yes(window, question))
+    app.allow(id, offer, |question| said(window, question, false))
         .await
 }
 
-/// A question that no plugin can answer, since it is the system's own and not in the page.
-async fn said_yes(window: WebviewWindow, question: String) -> bool {
+/// A question that no plugin can answer, since it is the system's own and not in the page. `sure`: a no has to be meant too.
+async fn said(window: WebviewWindow, question: String, sure: bool) -> Option<bool> {
     use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
     let _alone = desktop::Alone::new(window.app_handle());
     const YES: &str = "Yes, let it";
@@ -810,7 +844,10 @@ async fn said_yes(window: WebviewWindow, question: String) -> bool {
     // The first button is the one that Enter presses. Theirs have no letter that presses them either, as "Yes" and "No" of the system's
     // have, or it could be answered by somebody who is writing. Where another system gives them in its own words, no is no.
     let buttons = MessageButtons::OkCancelCustom(NO.into(), YES.into());
-    loop {
+    for _ in 0..5 {
+        if !window.is_visible().unwrap_or(false) {
+            return None;
+        }
         let start = Instant::now();
         let dialog = AsyncMessageDialog::new()
             .set_title("Minna")
@@ -821,10 +858,12 @@ async fn said_yes(window: WebviewWindow, question: String) -> bool {
         let answer = dialog.show().await;
         let yes = answer == MessageDialogResult::Custom(YES.into());
         // Nobody has read it so soon: it was a press that was meant for what lay there before. So it is asked again.
-        if !yes || start.elapsed() > Duration::from_millis(700) {
-            return yes;
+        if start.elapsed() > Duration::from_millis(700) || !(yes || sure) {
+            // Without its window it was closed and not answered.
+            return window.is_visible().is_ok_and(|v| v).then_some(yes);
         }
     }
+    None
 }
 
 #[tauri::command(async)]

@@ -341,7 +341,8 @@ export interface Core {
 
   /** Answers from the database at once, before the folder is looked at. Call again after a reload of the page. */
   start(): Promise<Start>;
-  /** The first frame with plugins has stood for three seconds. Until then the next start is a safe one. */
+  /** The first frame with plugins has stood for three seconds. Until then the next start is a safe one. What comes with Minna and is on,
+   *  but has powers that nobody has said yes to, is asked about now. */
   started(): Promise<void>;
   /** Shows the window. */
   painted(): Promise<void>;

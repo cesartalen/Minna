@@ -694,7 +694,7 @@ impl Person {
         let offer = list.into_iter().find(|p| p.id == id).unwrap().offer;
         let ask = async |text| {
             self.0.borrow_mut().push(text);
-            yes
+            Some(yes)
         };
         block_on(page.app.allow(id.into(), offer, ask))
     }
@@ -800,6 +800,13 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
             text.contains("has kept passwords or keys here before"),
             "{text}"
         );
+        // One that asks for something else cannot read them, so it says nothing of them.
+        lamp(&own.0, "Old", "internet");
+        page.app.asked.try_lock().map(|mut n| *n = 0).unwrap();
+        assert!(person.allow(&page, &own.0, false).is_err());
+        let text = person.0.borrow().last().unwrap().clone();
+        assert!(!text.contains("before"), "{text}");
+        page.app.asked.try_lock().map(|mut n| *n = 0).unwrap();
     }
 
     // An offer that nobody has been shown asks nothing.
@@ -824,12 +831,84 @@ fn a_page_that_was_loaded_again_while_the_question_was_open_is_told_of_the_yes()
     let (to, heard) = channel();
     let ask = async |_| {
         page.app.start(to.clone()).unwrap();
-        true
+        Some(true)
     };
     block_on(page.app.allow("lamp".into(), offer, ask)).unwrap();
     let told = std::iter::from_fn(|| heard.try_recv().ok())
         .any(|e| e["value"]["stale"]["plugins"] == true);
     assert!(told);
+}
+
+#[test]
+fn what_was_on_before_it_had_to_be_asked_about_is_asked_about_once() {
+    let bench = Bench::new("upgrade");
+    let capture = "quick-capture";
+    let now = |page: &Page| {
+        let list = page.app.ask(|f, r| plugins::list(&r.db, &f.root)).unwrap();
+        let p = list.into_iter().find(|p| p.id == capture).unwrap();
+        (p.state, page.app.may(capture, "desktop").is_ok())
+    };
+    let ask = |page: &Page, said: Option<bool>| {
+        let asked = std::cell::Cell::new(0);
+        block_on(page.app.ask_waiting(async |text| {
+            assert!(text.contains("show windows over other programs?"), "{text}");
+            asked.set(asked.get() + 1);
+            said
+        }));
+        asked.get()
+    };
+    let (on, off) = (("on".to_string(), true), ("off".to_string(), false));
+    let page = Page::open(&bench);
+    assert_eq!(ask(&page, Some(true)), 0, "it is off as it comes");
+
+    // As a Minna from before the powers left it.
+    let old = |page: &Page| {
+        let old = "INSERT INTO plugin VALUES('quick-capture','on',1,5) ON CONFLICT(id) DO UPDATE SET state='on'";
+        let old = |c: &mut Core| {
+            c.db.execute("DELETE FROM plugin_file WHERE id=?", [capture])?;
+            c.db.execute(old, [])?;
+            Ok(((), By::App))
+        };
+        page.app.change(old).unwrap();
+    };
+    old(&page);
+    drop(page);
+    let page = Page::open(&bench);
+    assert_eq!(now(&page), off, "closed until there is a yes");
+
+    // Another question is open, or it was closed without an answer, or they have said no too often: it waits for a later start.
+    let other = page.app.asked.try_lock().unwrap();
+    assert_eq!((ask(&page, Some(true)), now(&page)), (0, off.clone()));
+    drop(other);
+    assert_eq!((ask(&page, None), now(&page)), (1, off.clone()));
+    *page.app.asked.try_lock().unwrap() = 3;
+    assert_eq!((ask(&page, Some(true)), now(&page)), (0, off.clone()));
+    drop(page);
+
+    // A no is kept, also over a new start.
+    let page = Page::open(&bench);
+    assert_eq!((ask(&page, Some(false)), now(&page)), (1, off.clone()));
+    assert_eq!(ask(&page, Some(true)), 0);
+    drop(page);
+    let page = Page::open(&bench);
+    assert_eq!((ask(&page, Some(true)), now(&page)), (0, off.clone()));
+
+    // The same when they pressed the button themselves before they were asked.
+    old(&page);
+    let person = Person(Default::default());
+    assert!(person.allow(&page, capture, false).is_err());
+    assert_eq!((ask(&page, Some(true)), now(&page)), (0, off));
+
+    // And a yes.
+    old(&page);
+    while page.heard.try_recv().is_ok() {}
+    assert_eq!((ask(&page, Some(true)), now(&page)), (1, on.clone()));
+    let told = std::iter::from_fn(|| page.heard.try_recv().ok())
+        .any(|e| e["value"]["stale"]["plugins"] == true);
+    assert!(told, "the page starts it");
+    drop(page);
+    let page = Page::open(&bench);
+    assert_eq!((ask(&page, Some(false)), now(&page)), (0, on));
 }
 
 #[test]
@@ -852,7 +931,7 @@ fn nobody_is_flooded_with_questions_and_a_name_cannot_change_what_they_say() {
         let never = async |_| panic!("two at once");
         let second = page.app.allow("calc".into(), offer.clone(), never).await;
         assert_eq!(second.unwrap_err().code, Code::Power);
-        false
+        Some(false)
     };
     assert!(block_on(page.app.allow("calc".into(), offer.clone(), ask)).is_err());
     for _ in 0..5 {

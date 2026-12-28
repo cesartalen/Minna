@@ -1,5 +1,6 @@
 use super::*;
 use crate::notes::tests::Bench;
+use std::io::Write;
 use tauri::async_runtime::block_on;
 
 #[test]
@@ -107,6 +108,19 @@ fn with_a_clipboard_of_its_own() {
 fn a_text_goes_to_the_clipboard_and_back() {
     if Bench::given().is_some() {
         with_a_clipboard_of_its_own();
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn OpenClipboard(window: isize) -> i32;
+            fn CloseClipboard() -> i32;
+        }
+        const DENIED: i32 = 5;
+        // SAFETY: they take no pointer.
+        if unsafe { OpenClipboard(0) } != 0 {
+            unsafe { CloseClipboard() };
+        } else if std::io::Error::last_os_error().raw_os_error() == Some(DENIED) {
+            let _ = std::io::stdout().write_all(b"SKIPPED\n"); // `println` is not heard from a test that passes
+            return;
+        }
         let long = "\u{e5}\u{1f600} ".repeat(100_000);
         for text in ["one\ntwo", "\u{e5}\u{1f600}", "", &long, "last\r\nline"] {
             copy(text).unwrap();
@@ -126,6 +140,13 @@ fn a_text_goes_to_the_clipboard_and_back() {
         .unwrap();
     let said = String::from_utf8_lossy(&done.stdout).to_string();
     assert!(done.status.success() && said.contains("1 passed"), "{said}");
+    if said.contains("SKIPPED") {
+        let why = "SKIPPED, not tested: Windows denies every clipboard just now (error 5), as while the computer is locked";
+        let _ = writeln!(
+            std::io::stderr(),
+            "\na_text_goes_to_the_clipboard_and_back: {why}"
+        );
+    }
 }
 
 /// Hidden, so nobody sees it. That a message is shown, and what a press on it does, no test can see without showing one.
@@ -143,8 +164,8 @@ fn the_system_takes_the_icon_that_a_message_comes_from() {
 #[test]
 fn no_small_window_is_shown_while_the_person_is_asked_something() {
     drop(may_show().unwrap());
-    let alone = Alone(vec![]);
-    *lock(&ASKS) = true;
+    let alone = Alone(());
+    *lock(&ASKS) = Some(vec![]);
     assert_eq!(may_show().err().unwrap().code, Code::Busy);
     drop(alone);
     drop(may_show().unwrap());
