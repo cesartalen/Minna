@@ -54,7 +54,7 @@ export interface Powers {
     /** A small window of its own that shows a page of the plugin's, "window.html". It is hidden until `show`. The page is not in Minna: it has no
      *  `minna`, and talks with the plugin over a `BroadcastChannel`. */
     window(page: string, how?: Shape): Promise<Small>;
-    /** Opens a file, a folder or an address (https: or mailto:) with its usual program. Not what is a program itself. */
+    /** Opens an address (https:), or a document, picture, sound or film, with its usual program. A folder, and any other file, is shown in Explorer. */
     open(what: string): Promise<void>;
   };
   /** Keys and passwords, in Windows' own store for them and never in the notes folder. Each plugin has its own names. */
@@ -66,7 +66,7 @@ export interface Powers {
   };
 }
 export interface Small {
-  /** On the screen where the mouse is, with the keyboard in it. */
+  /** On the screen where the mouse is, with the keyboard in it. Error "busy" while the system asks the person about a plugin. */
   show(): Promise<void>;
   /** What is in it stays as it was. It also hides when the person closes it, and unless it has `stay` when they go on with something else. */
   hide(): Promise<void>;

@@ -194,6 +194,7 @@ const tides = await answer.json();
 - An answer that comes little by little: `for await (const text of answer.body.pipeThrough(new TextDecoderStream())) { ... }`. A piece can end in the middle of a line. `break` ends the request. When you stop a request that is sending something, the rest of it is not sent, but what has gone cannot be taken back.
 - `img.src = await minna.internet.picture("https://...")` shows a picture. An address straight in `<img>` is blocked. What you get has the picture in it, at most 10 MB, so keep it while you need it rather than ask again.
 - A font: `const face = new FontFace("Tide", await answer.arrayBuffer()); await face.load(); document.fonts.add(face);`, and `document.fonts.delete(face)` in the function that `start` returns.
+- There are no workers (`Worker`, `SharedWorker`, service workers), and no page or file of yours reaches the internet by itself. Do heavy work in pieces, with `await new Promise(requestAnimationFrame)` between them.
 - A page from the internet cannot be shown inside Minna. Show what you need of it yourself, as text.
 - `const socket = await minna.internet.socket("wss://...", { protocols, headers })`. Then `socket.send(textOrBytes)`, in the order you call it, also without `await`. `for await (const message of socket.messages) { ... }`, `socket.close(code, reason)`, where the code is 1000 or from 3000 to 4999, and `await socket.closed` gives `{ code, reason }`. Read `messages`, or the end is not heard either. If you stop reading them the socket is closed, and one that does not answer `close()` is cut off after five seconds, with the code 1006.
 
@@ -222,7 +223,7 @@ const stop = await minna.files.watch("C:/Users/me/Documents", (paths) => show(pa
 - These are for files outside the notes folder, by their whole path. The notes, the plugins beside them and Minna's own data are refused with `name`, however the path is written: use `minna.notes` for notes, so that they have their history.
 - `read(path)` gives a `Uint8Array` and `text(path)` the same as text, at most 100 MB. `list(path)` gives `{ name, path, folder, size, changed }` for each thing in a folder.
 - `write(path, textOrBytes)` replaces the whole file and makes the folders that are missing. It is the old file or the new one, never half, also if the computer stops. But there is no history and no undo, and it does not look whether somebody else has changed the file: read it again just before.
-- `watch` tells the paths that have changed, a moment after, also when you changed them yourself. If too much changes at once it tells only the folder, so look through it again.
+- `watch` tells the paths that have changed, a moment after, also when you changed them yourself. If too much changes at once it tells only the folder, so look through it again. If the folder itself is renamed it is still told of under its old name, so when `list` fails, stop and choose it again.
 - `bin(path)` moves a file or a folder to the system's bin. There is no way to delete for good. It fails where there is no bin, as on a network drive.
 - Ask the person with `choose` rather than guess where things are, and keep what they chose with `minna.remember`. The codes are also `readonly`, `full` (the disk) and `busy` (another program holds the file).
 
@@ -238,7 +239,8 @@ await minna.desktop.copy("a line");
 - `window(page, { width, height, title, frame, top, stay })` makes a small window that shows an HTML file of yours. It is hidden until `show()`, and there are `hide()`, `toggle()` and `close()`. It goes away when the person goes on with something else, unless you say `stay: true`, and what is in it is as it was the next time. It has no `minna`: let the page and the plugin talk over a `BroadcastChannel` with your id as its name. Its scripts and CSS are files of yours too, `<script type="module" src="small.js">`. It can only show your own pages.
 - `notify(title, text)` shows a message from the system, also when Minna is behind other windows. It answers `true` when the person presses it, and `false` when it has gone. The system may be told to show none. Use `minna.say` for what only matters in Minna.
 - `copy(text)` and `copied()` are the clipboard, only text. Read it only when the person asks for it.
-- `open(what)` opens a file, a folder or an address (`https:`, `mailto:`) with its usual program, and never a program itself.
+- `open(what)` opens an address (`https:`), or a document, picture, sound or film, with its usual program. A folder, and a file of any other kind, is shown in Explorer. The two old kinds `.doc` and `.xls`, `.svg` and `.html` are among the others.
+- While the system asks the person about a plugin, small windows are hidden and `show` fails with the code `busy`.
 
 ```js
 // "secrets"

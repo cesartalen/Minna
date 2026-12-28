@@ -4,17 +4,18 @@
 use crate::{
     powers::News,
     types::{Code, R, fail},
+    watch::lock,
 };
 use serde::Deserialize;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicUsize, Ordering},
     },
     thread::JoinHandle,
 };
-use tauri::{AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewWindow};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 fn outside(what: &str) -> crate::types::CoreError {
@@ -23,6 +24,42 @@ fn outside(what: &str) -> crate::types::CoreError {
 }
 
 // ---- a small window
+
+/// Does the system ask the person something just now?
+static ASKS: Mutex<bool> = Mutex::new(false);
+
+/// While this is held no small window is seen, since one could cover what is asked and leave the answer. Those that stay come back.
+pub struct Alone(Vec<WebviewWindow>);
+impl Alone {
+    pub fn new(app: &AppHandle) -> Alone {
+        *lock(&ASKS) = true;
+        let all = app.webview_windows().into_iter();
+        let small = all.filter(|w| w.0 != "main" && w.1.is_visible().unwrap_or(true));
+        let small: Vec<_> = small.collect();
+        for (_, window) in &small {
+            let _ = window.hide();
+            let _ = window.is_visible(); // answered when it is hidden
+        }
+        let stays = small.into_iter().filter(|w| w.0.starts_with(STAYS));
+        Alone(stays.map(|w| w.1).collect())
+    }
+}
+impl Drop for Alone {
+    fn drop(&mut self) {
+        *lock(&ASKS) = false;
+        for window in &self.0 {
+            let _ = window.show();
+        }
+    }
+}
+/// A window may be shown for as long as what is given is held.
+fn may_show() -> R<MutexGuard<'static, bool>> {
+    let asks = lock(&ASKS);
+    match *asks {
+        true => Err(fail(Code::Busy, "the person is asked something just now")),
+        false => Ok(asks),
+    }
+}
 
 /// Its name begins with one of these: it goes away when one goes on with something else, or it stays.
 pub const LEAVES: &str = "leaves-";
@@ -73,21 +110,13 @@ impl Small {
                 40.0
             }
         };
-        let made = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        let made = crate::own_window(app, &label, page, data)
             .title(how.title)
             .inner_size(within(how.width), within(how.height))
             .decorations(how.frame)
             .resizable(how.frame)
             .always_on_top(how.top)
             .skip_taskbar(!how.frame)
-            .visible(false)
-            .data_directory(data.into())
-            // Pages from the internet have no place in Minna's own windows.
-            .on_navigation(|to| {
-                to.scheme() == "tauri"
-                    || to.host_str() == Some("tauri.localhost")
-                    || cfg!(debug_assertions)
-            })
             .build();
         Ok(Small(
             made.map_err(|e| fail(Code::Inside, e.to_string()))?,
@@ -99,8 +128,8 @@ impl Small {
     pub fn turn(&self, how: &str) -> R<()> {
         let there = || self.0.is_visible().unwrap_or(false);
         match how {
-            "show" => self.show(),
-            "toggle" if !there() => self.show(),
+            "show" => self.show()?,
+            "toggle" if !there() => self.show()?,
             "toggle" | "hide" => drop(self.0.hide()),
             _ => return Err(fail(Code::Name, format!("a window cannot {how}"))),
         }
@@ -108,7 +137,8 @@ impl Small {
     }
 
     /// On the screen where the mouse is, a little above the middle.
-    fn show(&self) {
+    fn show(&self) -> R<()> {
+        let _free = may_show()?;
         let window = &self.0;
         let at = window.cursor_position().ok();
         let screen = at.and_then(|p| window.monitor_from_point(p.x, p.y).ok().flatten());
@@ -125,6 +155,7 @@ impl Small {
             let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
         }
         crate::show(window);
+        Ok(())
     }
 }
 impl Drop for Small {
@@ -227,33 +258,54 @@ pub fn copy(text: &str) -> R<()> {
 
 // ---- opening something
 
-/// With the program that the person has chosen for it. Never something that is a program itself: that is another power.
+/// What is opened with its usual program. All else could be a program, or make one start, and is shown in its folder: a list of what is
+/// dangerous would never be whole. Without the old kinds of Office, which can have macros, and `svg` and `html`, which have scripts.
+const KNOWN: &[&str] = &[
+    "txt", "md", "csv", "tsv", "log", "pdf", "epub", "rtf", "docx", "xlsx", "pptx", "odt", "ods",
+    "odp", // documents
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif", // pictures
+    "mp3", "wav", "flac", "ogg", "opus", "m4a", "aac", // sound
+    "mp4", "m4v", "mov", "mkv", "webm", "avi", // film
+];
+
+#[derive(Debug, PartialEq)]
+enum Way {
+    /// An address or a file, with its usual program.
+    Open(String),
+    /// A folder, or a file in its folder.
+    Show(PathBuf),
+}
+
 pub fn open(what: &str) -> R<()> {
-    let what = openable(what)?;
-    match crate::commands::is_test() {
-        true => Ok(()),
-        false => system::open(&what),
+    match way(what)? {
+        _ if crate::commands::is_test() => Ok(()),
+        Way::Open(what) => system::open(&what),
+        Way::Show(path) => crate::folder::show(&path),
     }
 }
 
-fn openable(what: &str) -> R<String> {
+fn way(what: &str) -> R<Way> {
     let not = |why: &str| Err(fail(Code::Name, format!("{what}: {why}")));
     if let Ok(url) = reqwest::Url::parse(what)
-        && matches!(url.scheme(), "http" | "https" | "mailto")
+        && matches!(url.scheme(), "http" | "https")
     {
-        return Ok(url.into());
+        return Ok(Way::Open(url.into()));
     }
     let path = Path::new(what);
     if !path.is_absolute() || what.starts_with(r"\\.\") {
-        return not("neither a whole path nor an address with https: or mailto:");
+        return not("neither a whole path nor an address with https:");
     }
     // The real one: a name can end in a dot, or lead somewhere else.
     let real = std::fs::canonicalize(path)?;
-    let name = crate::folder::shown(&real);
-    if !real.is_dir() && system::is_program(&name) {
-        return not("it is a program, or could start one, which needs the power \"programs\"");
-    }
-    Ok(name)
+    // "a.exe:b.txt" is a part of a.exe.
+    let name = real.file_name().map(|n| n.to_string_lossy());
+    let ending = name.as_ref().filter(|n| !n.contains(':'));
+    let ending = ending.and_then(|n| Some(n.rsplit_once('.')?.1.to_lowercase()));
+    let known = ending.is_some_and(|e| KNOWN.contains(&&*e));
+    Ok(match known && real.is_file() {
+        true => Way::Open(crate::folder::shown(&real)),
+        false => Way::Show(real),
+    })
 }
 
 #[cfg(windows)]
@@ -346,10 +398,6 @@ mod system {
             folder: *const u16,
             show: i32,
         ) -> isize;
-    }
-    #[link(name = "shlwapi")]
-    unsafe extern "system" {
-        fn AssocIsDangerous(ending: *const u16) -> i32;
     }
 
     const PRESSED: u32 = 0x312;
@@ -624,51 +672,6 @@ mod system {
         Ok(())
     }
 
-    pub fn is_program(path: &str) -> bool {
-        // Windows' own list, and what runs where its program is installed.
-        const MORE: &[&str] = &[
-            "py",
-            "pyw",
-            "pyz",
-            "rb",
-            "pl",
-            "php",
-            "lua",
-            "sh",
-            "ahk",
-            "au3",
-            "jar",
-            "ps1xml",
-            "psd1",
-            "psm1",
-            "wsh",
-            "wsc",
-            "sct",
-            "msix",
-            "appx",
-            "msixbundle",
-            "appxbundle",
-            "appinstaller",
-            "appref-ms",
-            "application",
-            "library-ms",
-            "search-ms",
-            "settingcontent-ms",
-            "website",
-            "xll",
-            "iso",
-            "img",
-            "vhd",
-            "vhdx",
-        ];
-        let Some((_, ending)) = path.rsplit_once('.').filter(|e| !e.1.contains('\\')) else {
-            return false;
-        };
-        let dot = wide(&format!(".{ending}"));
-        // SAFETY: the text ends with a zero and lives through the call.
-        MORE.contains(&&*ending.to_lowercase()) || unsafe { AssocIsDangerous(dot.as_ptr()) } != 0
-    }
-
     pub fn open(what: &str) -> R<()> {
         const NORMAL: i32 = 1;
         let (how, name) = (wide("open"), wide(what));
@@ -706,10 +709,6 @@ mod system {
     }
     pub fn copy(_: &str) -> R<()> {
         none()
-    }
-    pub fn is_program(path: &str) -> bool {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
     }
     pub fn open(what: &str) -> R<()> {
         crate::folder::show(Path::new(what))

@@ -141,27 +141,38 @@ fn the_system_takes_the_icon_that_a_message_comes_from() {
 }
 
 #[test]
-fn what_is_opened_is_never_a_program() {
+fn no_small_window_is_shown_while_the_person_is_asked_something() {
+    drop(may_show().unwrap());
+    let alone = Alone(vec![]);
+    *lock(&ASKS) = true;
+    assert_eq!(may_show().err().unwrap().code, Code::Busy);
+    drop(alone);
+    drop(may_show().unwrap());
+}
+
+#[test]
+fn only_what_is_known_is_opened_and_the_rest_is_shown_in_its_folder() {
     let bench = Bench::new("open");
     let file = |name: &str| {
         let path = bench.base.join(name);
         std::fs::write(&path, "").unwrap();
         path.to_string_lossy().into_owned()
     };
-    for good in [
-        "https://minna.test/a?b=c,d",
-        "mailto:a@b.test",
-        "HTTP://a.test/\"x\"",
-    ] {
-        assert!(!openable(good).unwrap().contains('"'), "{good}");
+    let opened = |what: &str| matches!(way(what).unwrap(), Way::Open(_));
+    for good in ["https://minna.test/a?b=c,d", "HTTP://a.test/\"x\""] {
+        assert!(
+            matches!(way(good).unwrap(), Way::Open(url) if !url.contains('"')),
+            "{good}"
+        );
     }
-    openable(&bench.base.to_string_lossy()).unwrap();
-    for good in ["a.txt", "b.pdf", "c.jpg", "no ending", "d.docx", "e.html"] {
-        assert!(openable(&file(good)).is_ok(), "{good}");
+    assert!(!opened(&bench.base.to_string_lossy()));
+    for good in ["a.txt", "b.PDF", "c.d.jpg", "d.docx", "e.mp3", "f.webm"] {
+        assert!(opened(&file(good)), "{good}");
     }
     for bad in [
         "file:///C:/a.txt",
         "ms-settings:about",
+        "mailto:a@b.test",
         "a.txt",
         "javascript:1",
         "calc",
@@ -169,44 +180,27 @@ fn what_is_opened_is_never_a_program() {
         "https:",
         "\\\\.\\C:",
     ] {
-        assert_eq!(openable(bad).unwrap_err().code, Code::Name, "{bad}");
+        assert_eq!(way(bad).unwrap_err().code, Code::Name, "{bad}");
     }
     let none = bench.base.join("none.txt");
-    let none = openable(&none.to_string_lossy()).unwrap_err();
+    let none = way(&none.to_string_lossy()).unwrap_err();
     assert_eq!(none.code, Code::Missing);
+    // Programs, what makes one start, and what nobody has heard of.
+    for name in "x.exe x.bat x.cmd x.ps1 x.vbs x.js x.lnk x.url x.reg x.py x.pyc x.pyo x.pyzw x.jar x.jnlp x.vsto x.diagcab x.chm x.docm \
+                 x.doc x.svg x.html x.none x txt .txt.exe x.txt.lnk"
+        .split_whitespace()
+    {
+        assert!(!opened(&file(name)), "{name}");
+    }
+    let folder = bench.base.join("a folder.txt");
+    std::fs::create_dir(&folder).unwrap();
+    assert!(!opened(&folder.to_string_lossy()));
     if cfg!(windows) {
-        for ending in [
-            "exe",
-            "EXE",
-            "com",
-            "bat",
-            "cmd",
-            "ps1",
-            "vbs",
-            "js",
-            "jse",
-            "wsf",
-            "hta",
-            "msi",
-            "scr",
-            "pif",
-            "lnk",
-            "url",
-            "reg",
-            "cpl",
-            "msc",
-            "py",
-            "jar",
-            "sh",
-            "chm",
-            "iso",
-            "application",
-        ] {
-            let done = openable(&file(&format!("x.{ending}")));
-            assert_eq!(done.err().map(|e| e.code), Some(Code::Name), "{ending}");
-        }
-        let dotted = file("y.bat");
-        assert!(openable(&format!("{dotted}.")).is_err());
-        assert!(openable(&format!("{dotted} ")).is_err());
+        let program = file("y.bat");
+        assert!(!opened(&format!("{program}.")));
+        assert!(!opened(&format!("{program} ")));
+        // What is hidden in a program is a part of it.
+        let hidden = file("y.bat:z.txt");
+        assert!(way(&hidden).map_or(true, |w| !matches!(w, Way::Open(_))));
     }
 }

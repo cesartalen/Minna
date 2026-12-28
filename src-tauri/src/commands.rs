@@ -804,6 +804,7 @@ pub async fn plugin_allow(
 /// A question that no plugin can answer, since it is the system's own and not in the page.
 async fn said_yes(window: WebviewWindow, question: String) -> bool {
     use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
+    let _alone = desktop::Alone::new(window.app_handle());
     const YES: &str = "Yes, let it";
     const NO: &str = "No";
     // The first button is the one that Enter presses. Theirs have no letter that presses them either, as "Yes" and "No" of the system's

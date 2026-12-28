@@ -22,6 +22,6 @@ export function start({ desktop, notes }: Minna) {
     }
   };
   // The key closes it again too.
-  void small.then(({ toggle }) => desktop.key("Alt Shift N", toggle));
+  void small.then(({ toggle }) => desktop.key("Alt Shift N", () => void toggle().catch(() => {}))); // not while the system asks something
   return () => field.close();
 }

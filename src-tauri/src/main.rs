@@ -39,6 +39,7 @@ use std::{
 };
 use tauri::{
     Assets, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry,
+    http::header::{CONTENT_SECURITY_POLICY, HeaderValue},
     utils::assets::{AssetKey, AssetsIter, CspHash},
     window::Color,
 };
@@ -111,6 +112,42 @@ fn paint_as_kept(window: &WebviewWindow, app: &App, theme: Theme) {
 fn show(window: &WebviewWindow) {
     let _ = window.show();
     let _ = window.set_focus();
+}
+
+/// The page has nothing to do on the internet: all that goes there goes through the core. The content policy says so too, but does not
+/// stop a page that sends itself elsewhere, nor WebRTC. So no name leads anywhere, and all else goes to a proxy that is not there. The
+/// first part is what `wry` has when nothing is said.
+const NO_INTERNET: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --host-resolver-rules=\"MAP * ~NOTFOUND\" --proxy-server=socks5://127.0.0.1:9 --proxy-bypass-list=<-loopback> \
+    --webrtc-ip-handling-policy=disable_non_proxied_udp --force-webrtc-ip-handling-policy=disable_non_proxied_udp";
+
+/// A window with a page of Minna's own in it, or of a plugin's, which it never leaves. Not shown yet.
+fn own_window<'a, M: Manager<Wry>>(
+    app: &'a M,
+    label: &str,
+    page: &str,
+    data: &Path,
+) -> WebviewWindowBuilder<'a, Wry, M> {
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        .visible(false)
+        .data_directory(data.into())
+        .on_navigation(|to| {
+            to.scheme() == "tauri"
+                || to.host_str() == Some("tauri.localhost")
+                || cfg!(debug_assertions)
+        })
+        // Only pages have the policy from Tauri. Without one a script that is started as a worker would have none.
+        .on_web_resource_request(|_, answer| {
+            let none = HeaderValue::from_static("default-src 'none'");
+            answer
+                .headers_mut()
+                .entry(CONTENT_SECURITY_POLICY)
+                .or_insert(none);
+        });
+    match cfg!(debug_assertions) {
+        true => window, // the page is on a server while one develops
+        false => window.additional_browser_args(NO_INTERNET),
+    }
 }
 
 /// Plugins' files come from the app's own address, so the content policy needs no exception.
@@ -297,12 +334,10 @@ fn main() {
             commands::power_stop,
         ])
         .setup(move |tauri| {
-            let window = WebviewWindowBuilder::new(tauri, "main", WebviewUrl::default())
+            let window = own_window(tauri, "main", "index.html", &data)
                 .title("Minna")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(360.0, 480.0)
-                .visible(false)
-                .data_directory(data.clone())
                 .build()?;
             paint_as_kept(&window, &kept, window.theme()?);
             #[cfg(windows)]
