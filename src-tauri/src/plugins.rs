@@ -30,6 +30,11 @@ const POWERS: &[(&str, &str, &str)] = &[
         "start programs on this computer",
         "A program it starts can do anything you can do on this computer: read, change and delete any file, and install things.",
     ),
+    (
+        "files",
+        "read and write any file on this computer",
+        "It can read everything you have saved, and change it with no history to undo it from. A file that it puts in the right place is also a program that starts by itself.",
+    ),
 ];
 /// Not a file, since it has no ending: the powers in `plugin.json`, kept with the files, so that they are part of what a person
 /// says yes to. A copy that was approved before there were powers has none, whatever its `plugin.json` says.
@@ -355,7 +360,10 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
     let means: Vec<_> = new.iter().map(|p| p.2).collect();
     Ok(Some(format!(
         "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.\n\nSay yes only if you have just chosen this yourself, and trust whoever made it.",
-        can.join(" and "),
+        match can.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => can.concat(),
+        },
         cut(&name, 40),
         means.join("\n"),
     )))

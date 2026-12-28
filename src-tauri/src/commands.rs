@@ -1,7 +1,9 @@
 //! What the page can call, one command for each call in `src/core.ts`, and the events it hears.
 
 use crate::{
-    capture, changes, edit, files, folder, format, names, pictures, plugins,
+    capture, changes, edit,
+    elsewhere::{Closed, Listed},
+    files, folder, format, names, pictures, plugins,
     powers::{self, Answer, Ask, Powers},
     programs::{Program, What},
     search,
@@ -27,6 +29,7 @@ use tauri::{
     State, WebviewWindow,
     ipc::{Channel, InvokeBody, Request, Response},
 };
+use tokio::sync::Semaphore;
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "event", content = "value", rename_all = "lowercase")]
@@ -100,6 +103,8 @@ pub struct App {
     pub powers: Powers,
     /// Held while a person is asked. How many times in a row they have said no.
     asked: tokio::sync::Mutex<u8>,
+    /// Held while they choose a file or folder for a plugin.
+    choosing: tokio::sync::Mutex<()>,
     /// A thread is waiting for the folder to come back.
     waiting: AtomicBool,
 }
@@ -123,6 +128,7 @@ impl App {
             events: Arc::default(),
             powers: Powers::default(),
             asked: Default::default(),
+            choosing: Default::default(),
             waiting: AtomicBool::new(false),
         }
     }
@@ -498,6 +504,11 @@ impl App {
     }
 
     /// Not `ask`: without a folder nobody has said yes to anything.
+    /// What a plugin cannot reach as files.
+    pub(crate) fn closed(&self) -> R<Closed> {
+        Ok(Closed::new(&[&self.chosen()?.root, &self.data]))
+    }
+
     pub(crate) fn may(&self, plugin: &str, power: &str) -> R<()> {
         plugins::may(&self.chosen()?.reader().db, plugin, power)
     }
@@ -862,6 +873,91 @@ pub async fn program(app: Now<'_>, page: u64, plugin: String, id: String, what: 
     let may = || app.may(&plugin, "programs");
     let start = move || Program::start(&what, &notes);
     app.powers.program((page, &plugin, &id), may, start).await
+}
+
+// Files outside the notes. A slow or lost network drive holds a thread, so there is an end to how many.
+static FILES: Semaphore = Semaphore::const_new(32);
+async fn elsewhere<T: Send + 'static>(
+    app: Now<'_>,
+    plugin: &str,
+    work: impl FnOnce(Closed) -> R<T> + Send + 'static,
+) -> R<T> {
+    app.may(plugin, "files")?;
+    let app = app.inner().clone();
+    let turn = FILES.acquire().await;
+    let turn = turn.map_err(|e| fail(Code::Inside, e.to_string()))?;
+    powers::off(move || {
+        let _turn = turn;
+        work(app.closed()?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn file_read(app: Now<'_>, plugin: String, path: String) -> R<Response> {
+    let bytes = elsewhere(app, &plugin, move |c| c.read(&path)).await?;
+    Ok(Response::new(bytes))
+}
+
+/// The body is what is written, with the headers `plugin` and `path`.
+#[tauri::command]
+pub async fn file_write(app: Now<'_>, request: Request<'_>) -> R<()> {
+    let (plugin, path) = (told(&request, "plugin")?, told(&request, "path")?);
+    let bytes = body(&request)?.into_owned();
+    elsewhere(app, &plugin, move |c| c.write(&path, &bytes)).await
+}
+
+#[tauri::command]
+pub async fn file_list(app: Now<'_>, plugin: String, path: String) -> R<Vec<Listed>> {
+    elsewhere(app, &plugin, move |c| c.list(&path)).await
+}
+
+#[tauri::command]
+pub async fn file_bin(app: Now<'_>, plugin: String, path: String) -> R<()> {
+    elsewhere(app, &plugin, move |c| c.bin(&path)).await
+}
+
+#[tauri::command]
+pub async fn file_watch(
+    app: Now<'_>,
+    page: u64,
+    plugin: String,
+    id: String,
+    path: String,
+    deep: bool,
+) -> R<()> {
+    let may = || app.may(&plugin, "files");
+    let closed = app.closed()?;
+    let make = move |news| closed.watch(&path, deep, news);
+    app.powers.teller((page, &plugin, &id), may, make).await
+}
+
+/// `what`: "file", "folder" or "save", which only gives a path. None: the person chose nothing.
+#[tauri::command]
+pub async fn file_choose(
+    app: Now<'_>,
+    window: WebviewWindow,
+    plugin: String,
+    what: String,
+    name: String,
+) -> R<Option<String>> {
+    app.may(&plugin, "files")?;
+    let _one = app
+        .choosing
+        .try_lock()
+        .map_err(|_| fail(Code::Busy, "another choice waits for the person"))?;
+    powers::off(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let ask = window.dialog().file().set_parent(&window);
+        let path = match &*what {
+            "folder" => ask.blocking_pick_folder(),
+            "save" => ask.set_file_name(name).blocking_save_file(),
+            _ => ask.blocking_pick_file(),
+        };
+        let path = path.and_then(|p| p.into_path().ok());
+        Ok(path.map(|p| folder::shown(&p)))
+    })
+    .await
 }
 
 // These need no question: they only reach what was begun with a yes, under an id that nobody else knows.

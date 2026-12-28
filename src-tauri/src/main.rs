@@ -4,6 +4,7 @@ mod capture;
 mod changes;
 mod commands;
 mod edit;
+mod elsewhere;
 mod encoding;
 mod files;
 mod folder;
@@ -276,6 +277,12 @@ fn main() {
             commands::http,
             commands::socket,
             commands::program,
+            commands::file_read,
+            commands::file_write,
+            commands::file_list,
+            commands::file_bin,
+            commands::file_watch,
+            commands::file_choose,
             commands::power_read,
             commands::power_write,
             commands::power_wait,

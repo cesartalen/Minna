@@ -16,8 +16,13 @@
   let asking = $state.raw<{ id: string; offer: string; again?: boolean } | null>(null);
   let busy = $state("");
   /** What each power lets a plugin do, after "It can" and "It asks to". */
-  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer" };
-  const can = (powers: string[]) => powers.map((x) => CAN[x] ?? x).join(" and ");
+  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer", files: "read and write any file on this computer" };
+  /** What a person may not think of. */
+  const MEANS: [power: string, text: string][] = [
+    ["programs", "A program that a plugin starts can do anything you can do on this computer: read, change and delete any file, and install things."],
+    ["files", "With files a plugin can read all that you have saved and change it, and there is no undo for that. A file in the right place is also a program that starts by itself."],
+  ];
+  const can = (powers: string[]) => powers.map((x) => CAN[x] ?? x).join(", ").replace(/, (?=[^,]*$)/, " and ");
   /** The other plugins that are on and can do what `p` does not ask for itself. They all share one page, so it can do that through them. */
   const through = (p: PluginInfo) => plugins.list.filter((o) => o.id !== p.id && o.had.some((x) => !p.powers.includes(x)));
   const who = (by: string) => (by === "minna" ? "Minna" : (plugins.list.find((p) => p.id === by)?.name ?? by));
@@ -104,7 +109,7 @@
             {const others = $derived(through(p))}
             {const theirs = $derived(Object.keys(CAN).filter((x) => !p.powers.includes(x) && others.some((o) => o.had.includes(x))))}
             {#if others.length}<p>There is no wall between plugins, so it will also be able to <b>{can(theirs)}</b> by way of {others.map((o) => o.name).join(" and ")}.</p>{/if}
-            {#if p.powers.includes("programs") || theirs.includes("programs")}<p>A program that a plugin starts can do anything you can do on this computer: read, change and delete any file, and install things.</p>{/if}
+            {#each MEANS.filter(([x]) => p.powers.includes(x) || theirs.includes(x)) as [power, text] (power)}<p>{text}</p>{/each}
             <button class="btn" disabled={!!busy} onclick={(e) => yes(e, p)}>I trust it, turn it on</button>
             <button class="btn alt" onclick={() => { asking = null; void back(p.id); }} {@attach (el) => el.focus()}>Not now</button>
           </div>

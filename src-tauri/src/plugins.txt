@@ -178,9 +178,9 @@ Keeping things:
 
 `minna.core` has everything the app itself can do. All types are in the app's source, `src/types.ts` and `src/core.ts`.
 
-## The internet and programs
+## The internet, programs and files
 
-These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]` or both. The person is told what each one means when they turn the plugin on, and then Minna asks them once more in a window of its own, which no plugin can answer. The same happens when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
+These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]`, `["files"]` or several. The person is told what each one means when they turn the plugin on, and then Minna asks them once more in a window of its own, which no plugin can answer. The same happens when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
 
 ```js
 // "internet"
@@ -208,6 +208,21 @@ for await (const text of program.out.pipeThrough(new TextDecoderStream())) show(
 - `file` is a name that Windows finds, or a path. What ends with `.cmd` needs its ending: `npm.cmd`. There is no shell, so `args` is a list, each reaches the program as it is, and `|`, `>` and `%PATH%` mean nothing. Never put words from notes or from the internet where they become a program's name or an option.
 - It works in the notes folder unless you give another `folder`. A program that writes there changes notes as any other program does: it is listed under "What changed" and can be undone.
 - The program may not be installed. Then the code is `missing`: say so to the person in plain words.
+
+```js
+// "files"
+const path = await minna.files.choose(); // or { folder: true }, or { save: "list.txt" } for a new one. null: they chose nothing
+const text = await minna.files.text(path);
+await minna.files.write("C:/Users/me/Documents/list.txt", text.trim());
+const stop = await minna.files.watch("C:/Users/me/Documents", (paths) => show(paths), { deep: true });
+```
+
+- These are for files outside the notes folder, by their whole path. The notes, the plugins beside them and Minna's own data are refused with `name`, however the path is written: use `minna.notes` for notes, so that they have their history.
+- `read(path)` gives a `Uint8Array` and `text(path)` the same as text, at most 100 MB. `list(path)` gives `{ name, path, folder, size, changed }` for each thing in a folder.
+- `write(path, textOrBytes)` replaces the whole file and makes the folders that are missing. It is the old file or the new one, never half, also if the computer stops. But there is no history and no undo, and it does not look whether somebody else has changed the file: read it again just before.
+- `watch` tells the paths that have changed, a moment after, also when you changed them yourself. If too much changes at once it tells only the folder, so look through it again.
+- `bin(path)` moves a file or a folder to the system's bin. There is no way to delete for good. It fails where there is no bin, as on a network drive.
+- Ask the person with `choose` rather than guess where things are, and keep what they chose with `minna.remember`. The codes are also `readonly`, `full` (the disk) and `busy` (another program holds the file).
 
 At most 250 things go on at once for one plugin, and 50 of them programs. More than that fails with the code `big`. A few programs start at a time, and the others wait for their turn.
 

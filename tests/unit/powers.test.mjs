@@ -26,9 +26,9 @@ test("an answer is as the browser's own, with its cookies", async () => {
 });
 
 test("without the power there is a clear error, and nothing happens", async () => {
-  const { internet, programs } = begin("hello");
-  for (const work of [() => internet.fetch("https://a.test"), () => internet.socket("wss://a.test"), () => programs.start("echo"), () => programs.run("echo")])
-    await assert.rejects(work, (e) => e.code === "power" && /"hello" may not use "(internet|programs)"/.test(e.message));
+  const { internet, programs, files } = begin("hello");
+  for (const work of [() => internet.fetch("https://a.test"), () => internet.socket("wss://a.test"), () => programs.start("echo"), () => programs.run("echo"), () => files.read("C:/a"), () => files.text("C:/a"), () => files.write("C:/a", ""), () => files.list("C:/"), () => files.bin("C:/a"), () => files.watch("C:/", () => {}), () => files.choose()])
+    await assert.rejects(work, (e) => e.code === "power" && /"hello" may not use "(internet|programs|files)"/.test(e.message));
 });
 
 test("a request is stopped before it begins, while it waits and in the middle", async () => {
@@ -191,4 +191,34 @@ test("one pipe that is left does not end the program while the other is read", a
   await p.end();
   assert.match(await text(p.out), /still here$/);
   assert.equal(await p.exit, 0);
+});
+
+test("files outside the notes are read, written, listed and watched", async () => {
+  const { files, stop } = begin();
+  assert.equal(await files.text("C:/Lists/shopping.txt"), "milk");
+  const heard = [];
+  const end = await files.watch("C:/Lists", (paths) => {
+    heard.push(...paths);
+    if (heard.length === 1) throw new Error("the plugin's own mistake");
+  });
+  const wrong = [];
+  globalThis.reportError = (e) => wrong.push(e.message);
+  await files.write("C:/Lists/a.txt", "\u00e5");
+  await files.write("C:/Lists/b.txt", new Uint8Array([1, 2]));
+  await new Promise((go) => setTimeout(go, 20));
+  assert.deepEqual([await files.read("C:/Lists/a.txt"), await files.read("C:/Lists/b.txt")], [new Uint8Array([0xc3, 0xa5]), new Uint8Array([1, 2])]);
+  assert.deepEqual((await files.list("C:/Lists")).map((f) => f.name), ["shopping.txt", "a.txt", "b.txt"]);
+  await files.bin("C:/Lists/a.txt");
+  await assert.rejects(files.read("C:/Lists/a.txt"), { code: "missing" });
+  await assert.rejects(files.write("C:/Notes/x.md", ""), { code: "name" });
+  await new Promise((go) => setTimeout(go, 20));
+  assert.deepEqual([heard, wrong], [["C:/Lists/a.txt", "C:/Lists/b.txt", "C:/Lists/a.txt"], ["the plugin's own mistake"]]);
+  end();
+  await files.write("C:/Lists/c.txt", "");
+  await files.watch("C:/Lists", (paths) => heard.push(...paths));
+  stop();
+  await files.write("C:/Lists/d.txt", "");
+  await new Promise((go) => setTimeout(go, 20));
+  assert.equal(heard.length, 3, "nothing after the end");
+  assert.deepEqual([await files.choose(), await files.choose({ folder: true }), await files.choose({ save: "x.txt" })], ["C:/Lists/shopping.txt", "C:/Lists", "C:/Lists/x.txt"]);
 });

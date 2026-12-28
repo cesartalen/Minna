@@ -354,7 +354,7 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   });
   const box = page.getByRole("group", { name: "Turn on Outside?" });
   await button("Turn on Outside").click();
-  assert.match(await box.innerText(), /asks to start programs on this computer and use the internet\. There is no wall[^]*A program that a plugin starts can do anything you can do/);
+  assert.match(await box.innerText(), /asks to start programs on this computer, use the internet and read and write any file on this computer\. There is no wall[^]*A program that a plugin starts can do anything you can do[^]*With files a plugin can read all/);
   assert.equal(await page.evaluate(() => typeof window.outside), "undefined");
   await button("I trust it, turn it on").click();
   await until(() => window.outside);
@@ -370,15 +370,15 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   assert.deepEqual(codes, Array(12).fill("outside"));
   // One that asks for nothing can do the same by way of this one, and that is told.
   await button("Turn on Another list").click();
-  assert.match(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /no wall[^]*also be able to use the internet and start programs on this computer by way of Outside\.[^]*can do anything you can do/);
+  assert.match(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /no wall[^]*also be able to use the internet, start programs on this computer and read and write any file on this computer by way of Outside\.[^]*can do anything you can do/);
   await button("Not now").click();
   const row = page.locator("#plugin-outside");
-  assert.match(await row.innerText(), /On\. It can start programs on this computer and use the internet\./);
+  assert.match(await row.innerText(), /On\. It can start programs on this computer, use the internet and read and write any file on this computer\./);
 
   // Its files ask for more than what runs has.
   await page.evaluate(async () => { window.other = { state: "changed", offer: "2", had: ["internet"] }; await minna.refresh(); });
   await button("Use the new one").click();
-  assert.match(await row.innerText(), /New since you last said yes: start programs on this computer\./);
+  assert.match(await row.innerText(), /New since you last said yes: start programs on this computer and read and write any file on this computer\./);
   await button("Not now").click();
   await button("Turn off Outside").click();
   assert.equal(await page.evaluate(() => window.program.exit), null, "what it had going has stopped");

@@ -109,7 +109,7 @@ fn every_call_in_the_contract_exists_and_is_allowed() {
     assert_eq!(called, handled);
     assert_eq!(called, allowed);
     // Their arguments are the bytes themselves.
-    called.retain(|c| !matches!(&**c, "save_picture" | "http" | "power_write"));
+    called.retain(|c| !matches!(&**c, "save_picture" | "http" | "file_write" | "power_write"));
 
     // The names of the arguments too: Tauri turns snake_case into camelCase, and all of ours are single words.
     let ours = include_str!("commands.rs").replace("pub async fn", "pub fn");

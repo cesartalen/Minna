@@ -1,4 +1,4 @@
-import { core, type CoreError } from "./core.ts";
+import { core, type CoreError, type Listed } from "./core.ts";
 
 /**
  * What reaches outside Minna. A plugin names each one it wants in plugin.json, `"powers": ["internet"]`, the person is told when they
@@ -20,6 +20,24 @@ export interface Powers {
     start(file: string, args?: string[], how?: How): Promise<Program>;
     /** The same for one that does its work and ends. Gives all it wrote, as text. What it has started and left behind is ended. */
     run(file: string, args?: string[], how?: How & { input?: string | Uint8Array }): Promise<{ code: number | null; out: string; err: string }>;
+  };
+  /** Files outside the notes folder, by their whole path: "C:/Users/me/list.txt". They have no history and no undo. The notes themselves cannot
+   *  be reached this way, only with `minna.notes`. */
+  readonly files: {
+    /** At most 100 MB. */
+    read(path: string): Promise<Uint8Array<ArrayBuffer>>;
+    /** The same as text, in UTF-8. */
+    text(path: string): Promise<string>;
+    /** Puts it in the place of what was there, all of it or nothing, and makes the folders that are missing. */
+    write(path: string, what: string | Uint8Array): Promise<void>;
+    /** What is in a folder, in the order people sort. */
+    list(path: string): Promise<Listed[]>;
+    /** Calls `then` with the paths of what has changed, soon after, for a file or a folder. `deep`: also in the folders below. Gives a function that ends it. */
+    watch(path: string, then: (paths: string[]) => void, how?: { deep?: boolean }): Promise<() => void>;
+    /** To the system's bin, from where the person can take it back. There is no way to delete for good. */
+    bin(path: string): Promise<void>;
+    /** Lets the person choose. With `save` a place for a new file, called this unless they say. null: they chose nothing. */
+    choose(how?: { folder?: boolean; save?: string }): Promise<string | null>;
   };
 }
 export interface Ask {
@@ -213,6 +231,23 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
     },
   };
 
+  /** Something that only tells. `then` hears it until what this gives is called. Its errors are the plugin's own. */
+  async function told<T>(start: (id: string) => Promise<unknown>, then: (what: T) => void) {
+    const { id, end } = await begin(null, start);
+    void (async () => {
+      for (;;) {
+        const news = JSON.parse(new TextDecoder().decode(await core.powerRead(id, "", 0)));
+        if (signal.aborted) return;
+        try {
+          then(news);
+        } catch (e) {
+          reportError(e);
+        }
+      }
+    })().catch((e) => e.code === "missing" || console.error(e)); // it was stopped
+    return end;
+  }
+
   /** `after`: how long its silence may be when it has ended, before that is the end of what it says. 0: until all that it started has ended. */
   async function launch(after: number, file: string, args: string[] = [], { folder = "", env = {}, signal: stop }: How = {}): Promise<Program> {
     const begun = await begin(stop, (id) => core.program(plugin, id, { file, args, folder, env }));
@@ -235,6 +270,15 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
 
   return {
     internet,
+    files: {
+      read: (path) => core.fileRead(plugin, path),
+      text: async (path) => new TextDecoder().decode(await core.fileRead(plugin, path)),
+      write: (path, what) => core.fileWrite(plugin, path, bytesOf(what)),
+      list: (path) => core.fileList(plugin, path),
+      watch: (path, then, { deep = false } = {}) => told((id) => core.fileWatch(plugin, id, path, deep), then),
+      bin: (path) => core.fileBin(plugin, path),
+      choose: ({ folder, save } = {}) => core.fileChoose(plugin, folder ? "folder" : save === undefined ? "file" : "save", save ?? ""),
+    },
     programs: {
       start: (file, args, how) => launch(0, file, args, how),
       async run(file, args, { input, ...how } = {}) {

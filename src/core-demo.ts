@@ -316,7 +316,7 @@ function allow(id: string, since: number) {
 
 const may = (id: string, power: string) => plugins().find((p) => p.id === id)?.had.includes(power) || fail("power", `the plugin "${id}" may not use "${power}"`);
 /** What is going on: the pieces that wait to be read, null for the end, and who waits for one. */
-interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined; url?: string; leaves?: boolean }
+interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined; url?: string; watch?: string; leaves?: boolean }
 const going = new Map<string, Going>();
 const hold = (id: string, pieces: Going["pieces"] = {}) => (going.set(id, { pieces, wake: new Set(), code: undefined }), going.get(id)!);
 const gone = () => fail("missing", "it has been stopped");
@@ -339,6 +339,13 @@ async function next<T>(id: string, look: (g: Going) => T | undefined, timeout = 
   }
 }
 const letters = (s: string) => new TextEncoder().encode(s);
+/** One drive, "C:/". What is under "C:/Notes" cannot be reached. */
+const disk = new Map<string, Uint8Array>([["C:/Lists/shopping.txt", letters("milk")]]);
+const place = (plugin: string, path: string) => (may(plugin, "files"), /^C:\/(?!Notes(\/|$))/.test(path) ? path : fail("name", `${path} cannot be reached`));
+/** Those who watch hear it. */
+function moved(path: string) {
+  for (const g of going.values()) if (g.watch && path.startsWith(g.watch)) (g.pieces[""]!.push(letters(JSON.stringify([path]))), woken(g));
+}
 
 // ------------------------------------------------------------------ the core
 
@@ -537,6 +544,24 @@ export const demo: Core = {
     hold(id, { out: [letters(`${JSON.stringify(args)} ${folder}\n`)], err: [] }).leaves = args.includes("leaves");
     return 1;
   },
+  fileRead: async (plugin, path) => (disk.get(place(plugin, path)) ?? fail("missing", path)) as Uint8Array<ArrayBuffer>,
+  async fileWrite(plugin, path, bytes) {
+    disk.set(place(plugin, path), bytes);
+    moved(path);
+  },
+  async fileList(plugin, path) {
+    const inside = [...disk].filter(([key]) => key.startsWith(`${place(plugin, path)}/`)).map(([key, bytes]) => ({ rest: key.slice(path.length + 1).split("/"), bytes }));
+    const names = new Map(inside.map(({ rest, bytes }) => [rest[0]!, { name: rest[0]!, path: `${path}/${rest[0]}`, folder: rest.length > 1, size: rest.length > 1 ? 0 : bytes.length, changed: 0 }]));
+    return [...names.values()];
+  },
+  async fileBin(plugin, path) {
+    if (!disk.delete(place(plugin, path))) fail("missing", path);
+    moved(path);
+  },
+  async fileWatch(plugin, id, path) {
+    hold(id, { "": [] }).watch = place(plugin, path);
+  },
+  fileChoose: async (plugin, what, name) => (may(plugin, "files"), what === "folder" ? "C:/Lists" : `C:/Lists/${name || "shopping.txt"}`),
   async powerRead(id, which, timeout) {
     const look = (g: Going) => g.pieces[which]!.shift() ?? (g.url?.endsWith("/cut") ? fail("outside", "the answer was cut off") : undefined);
     // Written so that null, the end, is not taken for nothing.

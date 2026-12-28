@@ -472,6 +472,32 @@ pub fn swap(
     }
 }
 
+/// Puts a file where another may be, all of it or nothing: the old one is there until the new one is on the disk. For files that are
+/// not notes. What others write in the same moment is lost, as with most programs.
+pub fn replace(to: &Path, bytes: &[u8]) -> io::Result<()> {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let old = match fs::metadata(to) {
+        Ok(old) if old.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
+        Ok(old) if old.permissions().readonly() => {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        old => old.is_ok(),
+    };
+    to.parent().map_or(Ok(()), fs::create_dir_all)?;
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let new = to.with_file_name(format!("minna-{}-{count}.tmp", std::process::id()));
+    let done = write_flushed(&new, bytes)
+        .and_then(|_| match old {
+            true => system::carry_over(&File::open(to)?, to, &new),
+            false => Ok(()),
+        })
+        .and_then(|()| patiently(|| fs::rename(&new, to)));
+    if done.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    done
+}
+
 /// Tries for 2 seconds while another program holds the file.
 pub fn patiently<T>(mut run: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let start = Instant::now();
