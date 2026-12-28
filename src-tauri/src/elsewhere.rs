@@ -66,13 +66,15 @@ fn in_linux(path: &Path) -> bool {
     matches!(server.trim_end_matches('.'), "wsl$" | "wsl.localhost")
 }
 
-/// Where it is, without links. One that is replaced in the same moment is for the system a file among the deleted ones.
+/// Where it is, without links. One that is replaced in the same moment is for the system a file among the deleted ones, or one that
+/// nobody may open.
 fn real(path: &Path) -> io::Result<PathBuf> {
     let mut tries = 0;
     loop {
-        let real = fs::canonicalize(path)?;
-        if tries == 100 || !real.to_string_lossy().contains(r":\$Extend\$Deleted\") {
-            return Ok(real);
+        match fs::canonicalize(path) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && tries < 20 => {}
+            Ok(real) if real.to_string_lossy().contains(r":\$Extend\$Deleted\") && tries < 100 => {}
+            real => return real,
         }
         tries += 1;
         thread::sleep(Duration::from_millis(5));
@@ -104,7 +106,18 @@ impl Closed {
     /// Where a path really leads, with no link left in it, so that no other program's link can come in between. What is not there
     /// yet has only names that the system takes as they are.
     fn place(&self, path: &str) -> R<PathBuf> {
-        let given = Path::new(path);
+        // A file that is replaced in the same moment is away when it is looked for, and there when that is checked.
+        for _ in 0..20 {
+            if let Some(real) = self.place_now(Path::new(path))? {
+                return Ok(real);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        Err(not(Path::new(path), "a link that leads nowhere"))
+    }
+
+    /// None: something is there that leads nowhere, just now or always.
+    fn place_now(&self, given: &Path) -> R<Option<PathBuf>> {
         let whole = match given.components().next() {
             Some(Component::Prefix(p)) => {
                 let kind = matches!(
@@ -118,7 +131,7 @@ impl Closed {
             }
             _ => cfg!(not(windows)) && given.is_absolute(),
         };
-        if !whole || path.contains('\0') {
+        if !whole || given.to_string_lossy().contains('\0') {
             return Err(not(
                 given,
                 "not a whole path, such as C:/Users/me/Documents/list.txt",
@@ -147,7 +160,7 @@ impl Closed {
                     for part in rest.into_iter().rev() {
                         real.push(part);
                         if fs::symlink_metadata(&real).is_ok() {
-                            return Err(not(given, "a link that leads nowhere"));
+                            return Ok(None);
                         }
                     }
                     if self.has(&real) {
@@ -156,7 +169,7 @@ impl Closed {
                             "in the notes folder or Minna's own data, which cannot be reached this way. Use minna.notes",
                         ));
                     }
-                    return Ok(real);
+                    return Ok(Some(real));
                 }
                 Err(e)
                     if matches!(

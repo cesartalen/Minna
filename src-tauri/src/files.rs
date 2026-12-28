@@ -530,6 +530,9 @@ pub fn replace(to: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     let count = COUNT.fetch_add(1, Ordering::Relaxed);
     let new = to.with_file_name(half_name(std::process::id(), count));
+    // Another may be putting one there too, and then it cannot be opened just now, or is away for a moment.
+    let carry = || patiently(|| system::carry_over(&File::open(to)?, to, &new));
+    let gone = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
     // It is open from its first moment until it is in its place, see `clear_half_written`.
     let mut open = File::create(&new)?;
     let done = write_flushed(&new, bytes)
@@ -539,7 +542,9 @@ pub fn replace(to: &Path, bytes: &[u8]) -> io::Result<()> {
             Ok(())
         })
         .and_then(|()| match old {
-            true => system::carry_over(&File::open(to)?, to, &new),
+            true => carry()
+                .or_else(|e| if gone(&e) { carry() } else { Err(e) })
+                .or_else(|e| if gone(&e) { Ok(()) } else { Err(e) }),
             false => Ok(()),
         })
         .and_then(|()| patiently(|| fs::rename(&new, to)));
