@@ -201,8 +201,11 @@ fn put_copy(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     }
     fs::create_dir_all(dir)?;
     let new = dir.join(format!("new-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
-    files::write_flushed(&new, bytes)?;
-    fs::rename(new, there)
+    let done = files::write_flushed(&new, bytes).and_then(|_| fs::rename(&new, there));
+    if done.is_err() {
+        let _ = fs::remove_file(new);
+    }
+    done
 }
 
 pub fn dir(of: &Path) -> PathBuf {

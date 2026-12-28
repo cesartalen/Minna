@@ -878,3 +878,17 @@ fn the_page_is_told_when_a_copy_goes_or_comes() {
     assert_eq!(why(&undo(&mut core, &id)), "lost");
     assert!(stale(&mut core));
 }
+
+#[test]
+fn a_copy_that_cannot_get_its_name_leaves_nothing() {
+    let bench = Bench::new("pictures-no-name");
+    let mut core = ready(&bench);
+    let copies = dir(&core.dir);
+    fs::create_dir_all(copies.join(name(b"new"))).unwrap();
+    bench.write("new.png", "new");
+    look(&mut core);
+    let id = id_of(&core, "new.png");
+    assert_eq!(why(&undo(&mut core, &id)), "copy");
+    let left = fs::read_dir(&copies).unwrap().count();
+    assert_eq!(left, 1, "only the folder that is in the way");
+}
