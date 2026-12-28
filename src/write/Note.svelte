@@ -214,7 +214,7 @@
       {#if !news || placed("note").length}
         <footer>
           {#if asked}<button class="link" onclick={() => run("quiz", notes.partOf(note)?.id)}>Five questions</button>{/if}
-          {#each placed("note") as c (c.id)}<button class="link" onclick={() => c.run(note.id)}>{c.title}</button>{/each}
+          {#each placed("note") as c (c.id)}<button class="link" onmousedown={(e) => e.preventDefault()} onclick={() => c.run(note.id)}>{c.title}</button>{/each}
           {#if !news}<button class="link away" onclick={remove}>Remove this note</button>{/if}
         </footer>
       {/if}

@@ -22,6 +22,20 @@
   const free = $derived(page.layout === "free");
   const layouts = $derived(list("layout"));
   const extras = $derived(list("extra").filter((x) => x.at === "bar"));
+  /** How many of them there is room for. The rest are among the dots. */
+  let room = $state(0);
+  /** What has no room is out of sight below, and must not be reached with Tab either. */
+  function fits(el: HTMLElement) {
+    void [extras, placed("bar")];
+    const look = () => {
+      const { bottom } = el.getBoundingClientRect();
+      const seen = [...el.children].filter((x) => !((x as HTMLElement).inert = x.getBoundingClientRect().top > bottom - 1)).length;
+      room = Math.min(seen, extras.length);
+    };
+    const observer = new ResizeObserver(look);
+    for (const x of [el, ...el.children]) observer.observe(x);
+    return () => observer.disconnect();
+  }
   /** Something lies over or beside the page, so there is a way back. */
   const back = $derived(!!(opened().fill || opened().beside));
   shell.adding = null; // asked for while another bar was here
@@ -55,10 +69,10 @@
     <button class="tool sq" aria-label="Write" onclick={() => run("write")}><Icon of="pen" /></button>
   {:else}
     {#if placed("bar").length || extras.length}
-      <!-- What has no room is not shown at all. The commands are among the dots too. -->
-      <div class="more">
+      <!-- What has no room is not shown at all. The commands are among the dots too. A press takes no focus, so that one can write on. -->
+      <div class="more" {@attach fits}>
         {#each extras as x (x.id)}<Slot kind="extra" id={x.id} />{/each}
-        {#each placed("bar") as c (c.id)}<button class="tool" onclick={() => c.run()}>{c.title}</button>{/each}
+        {#each placed("bar") as c (c.id)}<button class="tool" onmousedown={(e) => e.preventDefault()} onclick={() => c.run()}>{c.title}</button>{/each}
       </div>
     {/if}
     <button class="tool sq" aria-label="Undo" title={app.steps.length ? `Undo: ${app.steps.at(-1)!.say} (Ctrl Z)` : "Nothing to undo"} disabled={!app.steps.length} onclick={() => run("undo")}><Icon of="undo" /></button>
@@ -76,7 +90,7 @@
   <Menu title="More for this page" kind="sq">
     {#snippet button()}<Icon of="dots" />{/snippet}
     {#snippet children(close, line)}
-      {#if shell.phone && extras.length}{#each extras as x (x.id)}<div class="extra"><Slot kind="extra" id={x.id} /></div>{/each}<hr />{/if}
+      {#if shell.phone ? extras.length : room < extras.length}{#each shell.phone ? extras : extras.slice(room) as x (x.id)}<div class="extra"><Slot kind="extra" id={x.id} /></div>{/each}<hr />{/if}
       {#if shell.phone}
         {#if stage.choices}{@render stage.choices(close)}<hr /><h2>The whole page, {name}</h2>{/if}
         {@render line("undo", "Undo", () => run("undo"), app.steps.at(-1)?.say, !app.steps.length)}
