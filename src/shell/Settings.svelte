@@ -16,7 +16,7 @@
   let asking = $state.raw<{ id: string; offer: string; again?: boolean } | null>(null);
   let busy = $state("");
   /** What each power lets a plugin do, after "It can" and "It asks to". */
-  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer", files: "read and write any file on this computer", desktop: "read what you copy and show windows over other programs" };
+  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer", files: "read and write any file on this computer", desktop: "read what you copy and show windows over other programs", secrets: "keep passwords and keys on this computer" };
   /** What a person may not think of. */
   const MEANS: [power: string, text: string][] = [
     ["programs", "A program that a plugin starts can do anything you can do on this computer: read, change and delete any file, and install things."],

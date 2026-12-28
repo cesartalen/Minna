@@ -19,6 +19,7 @@ mod programs;
 mod repair;
 mod save;
 mod search;
+mod secrets;
 mod store;
 mod types;
 mod underway;
@@ -288,6 +289,8 @@ fn main() {
             commands::desktop_copy,
             commands::desktop_copied,
             commands::desktop_open,
+            commands::secret_get,
+            commands::secret_set,
             commands::power_read,
             commands::power_write,
             commands::power_wait,

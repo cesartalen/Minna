@@ -8,7 +8,7 @@ use crate::{
     files, folder, format, names, pictures, plugins,
     powers::{self, Answer, Ask, News, Powers, Thing},
     programs::{Program, What},
-    search,
+    search, secrets,
     store::{self, Core},
     types::*,
     underway, wait,
@@ -1028,6 +1028,23 @@ pub async fn desktop_copied(app: Now<'_>, plugin: String) -> R<String> {
 pub async fn desktop_open(app: Now<'_>, plugin: String, what: String) -> R<()> {
     app.may(&plugin, "desktop")?;
     powers::off(move || desktop::open(&what)).await
+}
+
+#[tauri::command]
+pub async fn secret_get(app: Now<'_>, plugin: String, name: String) -> R<Option<String>> {
+    app.may(&plugin, "secrets")?;
+    powers::off(move || secrets::get(&plugin, &name)).await
+}
+
+#[tauri::command]
+pub async fn secret_set(
+    app: Now<'_>,
+    plugin: String,
+    name: String,
+    value: Option<String>,
+) -> R<()> {
+    app.may(&plugin, "secrets")?;
+    powers::off(move || secrets::set(&plugin, &name, value.as_deref())).await
 }
 
 // These need no question: they only reach what was begun with a yes, under an id that nobody else knows.

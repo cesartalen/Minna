@@ -57,6 +57,13 @@ export interface Powers {
     /** Opens a file, a folder or an address (https: or mailto:) with its usual program. Not what is a program itself. */
     open(what: string): Promise<void>;
   };
+  /** Keys and passwords, in Windows' own store for them and never in the notes folder. Each plugin has its own names. */
+  readonly secrets: {
+    /** null: there is none. */
+    get(name: string): Promise<string | null>;
+    /** At most 2,560 bytes. null takes it away. */
+    set(name: string, value: string | null): Promise<void>;
+  };
 }
 export interface Small {
   /** On the screen where the mouse is, with the keyboard in it. */
@@ -320,6 +327,10 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
 
   return {
     internet,
+    secrets: {
+      get: (name) => core.secretGet(plugin, name),
+      set: (name, value) => core.secretSet(plugin, name, value),
+    },
     desktop: {
       copy: (text) => core.desktopCopy(plugin, text),
       copied: () => core.desktopCopied(plugin),

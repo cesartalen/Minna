@@ -455,6 +455,10 @@ export interface Core {
   desktopCopy(plugin: string, text: string): Promise<void>;
   desktopCopied(plugin: string): Promise<string>;
   desktopOpen(plugin: string, what: string): Promise<void>;
+  /** In Windows' own store of secrets, for each plugin its own. null: there is none. */
+  secretGet(plugin: string, name: string): Promise<string | null>;
+  /** At most 2,560 bytes. null takes it away. */
+  secretSet(plugin: string, name: string, value: string | null): Promise<void>;
   /** The next piece, empty at the end. `which`: "out" or "err" of a program. A socket's begins with 1 for text, 2 for bytes and 0 for its end.
    *  `timeout`: the longest silence, 0 for any. For a program it counts only after its end, and then it is no error. */
   powerRead(id: string, which: string, timeout: number): Promise<Uint8Array<ArrayBuffer>>;
@@ -600,6 +604,8 @@ const tauri: Core = {
   desktopCopy: (plugin, text) => call("desktop_copy", { plugin, text }),
   desktopCopied: (plugin) => call("desktop_copied", { plugin }),
   desktopOpen: (plugin, what) => call("desktop_open", { plugin, what }),
+  secretGet: (plugin, name) => call("secret_get", { plugin, name }),
+  secretSet: (plugin, name, value) => call("secret_set", { plugin, name, value }),
   powerRead: async (id, which, timeout) => new Uint8Array((await call("power_read", { id, which, timeout })) as ArrayBuffer),
   powerWrite: (id, how, bytes) => call("power_write", bytes, { id, how }),
   powerWait: (id) => call("power_wait", { id }),

@@ -40,6 +40,11 @@ const POWERS: &[(&str, &str, &str)] = &[
         "read what you copy and show windows over other programs",
         "It can see everything you copy, also passwords, and a window that it shows can look like another program's.",
     ),
+    (
+        "secrets",
+        "keep passwords and keys on this computer",
+        "Windows keeps them for you alone, but every program that you run can read them, and so can the other plugins.",
+    ),
 ];
 /// Not a file, since it has no ending: the powers in `plugin.json`, kept with the files, so that they are part of what a person
 /// says yes to. A copy that was approved before there were powers has none, whatever its `plugin.json` says.

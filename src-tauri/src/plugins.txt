@@ -240,6 +240,15 @@ await minna.desktop.copy("a line");
 - `copy(text)` and `copied()` are the clipboard, only text. Read it only when the person asks for it.
 - `open(what)` opens a file, a folder or an address (`https:`, `mailto:`) with its usual program, and never a program itself.
 
+```js
+// "secrets"
+await minna.secrets.set("key", typed); // null takes it away
+const key = await minna.secrets.get("key"); // null if there is none
+```
+
+- Keys, passwords and tokens belong here and nowhere else: not in notes, not in `minna.remember` or `minna.log`, and not in the plugin's files. Windows keeps them for this person on this computer, at most 2,560 bytes each, and shows them in Credential Manager as `Minna/<your id>/<name>`. Capital letters make no difference in a name.
+- They stay when the plugin is turned off or removed, so offer the person a way to take them away. Never show one, and never put one in an error.
+
 At most 250 things go on at once for one plugin, and 50 of them programs. More than that fails with the code `big`. A few programs start at a time, and the others wait for their turn.
 
 Everything you have going stops when the plugin stops, also what your programs have started. For both, `catch` the errors and tell the person with `minna.say`. The codes are `power`, `outside` (no connection, cut off, could not be started), `late` (no answer in time), `missing` (no such program or folder, or it has been stopped) and `name` (a wrong address or header). Work that `signal` stopped fails with its reason.

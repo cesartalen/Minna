@@ -1,1 +1,1 @@
-{ "id": "outside", "name": "Outside", "api": 1, "powers": ["programs", "internet", "files", "desktop"] }
+{ "id": "outside", "name": "Outside", "api": 1, "powers": ["programs", "internet", "files", "desktop", "secrets"] }

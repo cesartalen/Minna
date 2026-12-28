@@ -26,9 +26,9 @@ test("an answer is as the browser's own, with its cookies", async () => {
 });
 
 test("without the power there is a clear error, and nothing happens", async () => {
-  const { internet, programs, files, desktop } = begin("hello");
-  for (const work of [() => internet.fetch("https://a.test"), () => internet.socket("wss://a.test"), () => programs.start("echo"), () => programs.run("echo"), () => files.read("C:/a"), () => files.text("C:/a"), () => files.write("C:/a", ""), () => files.list("C:/"), () => files.bin("C:/a"), () => files.watch("C:/", () => {}), () => files.choose(), () => desktop.copy("a"), () => desktop.copied(), () => desktop.notify("a"), () => desktop.key("Alt Shift N", () => {}), () => desktop.window("a.html"), () => desktop.open("C:/")])
-    await assert.rejects(work, (e) => e.code === "power" && /"hello" may not use "(internet|programs|files|desktop)"/.test(e.message));
+  const { internet, programs, files, desktop, secrets } = begin("hello");
+  for (const work of [() => internet.fetch("https://a.test"), () => internet.socket("wss://a.test"), () => programs.start("echo"), () => programs.run("echo"), () => files.read("C:/a"), () => files.text("C:/a"), () => files.write("C:/a", ""), () => files.list("C:/"), () => files.bin("C:/a"), () => files.watch("C:/", () => {}), () => files.choose(), () => desktop.copy("a"), () => desktop.copied(), () => desktop.notify("a"), () => desktop.key("Alt Shift N", () => {}), () => desktop.window("a.html"), () => desktop.open("C:/"), () => secrets.get("a"), () => secrets.set("a", "b")])
+    await assert.rejects(work, (e) => e.code === "power" && /"hello" may not use "(internet|programs|files|desktop|secrets)"/.test(e.message));
 });
 
 test("a request is stopped before it begins, while it waits and in the middle", async () => {
@@ -261,4 +261,13 @@ test("a key, a small window, a message and the clipboard, until the plugin stops
   computer.press("Alt Shift N");
   await pause();
   assert.deepEqual([computer.windows, times], [{}, 2]);
+});
+
+test("a secret is kept until it is taken away", async () => {
+  const { secrets } = begin();
+  assert.equal(await secrets.get("key"), null);
+  await secrets.set("key", "made up");
+  assert.equal(await secrets.get("key"), "made up");
+  await secrets.set("key", null);
+  assert.equal(await secrets.get("key"), null);
 });

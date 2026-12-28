@@ -344,6 +344,7 @@ const letters = (s: string) => new TextEncoder().encode(s);
 const outside = {
   windows: {} as Record<string, string>,
   copied: "",
+  secrets: {} as Record<string, string>,
   said: [] as string[],
   opened: [] as string[],
   press(key: string) {
@@ -595,6 +596,8 @@ export const demo: Core = {
   desktopCopy: async (plugin, text) => (may(plugin, "desktop"), void (outside.copied = text)),
   desktopCopied: async (plugin) => (may(plugin, "desktop"), outside.copied),
   desktopOpen: async (plugin, what) => (may(plugin, "desktop"), void outside.opened.push(what)),
+  secretGet: async (plugin, name) => (may(plugin, "secrets"), outside.secrets[`${plugin}/${name}`] ?? null),
+  secretSet: async (plugin, name, value) => (may(plugin, "secrets"), void (value === null ? delete outside.secrets[`${plugin}/${name}`] : (outside.secrets[`${plugin}/${name}`] = value))),
   async powerRead(id, which, timeout) {
     const look = (g: Going) => g.pieces[which]!.shift() ?? (g.url?.endsWith("/cut") ? fail("outside", "the answer was cut off") : undefined);
     // Written so that null, the end, is not taken for nothing.

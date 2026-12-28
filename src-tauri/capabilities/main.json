@@ -57,6 +57,8 @@
     "allow-desktop-copy",
     "allow-desktop-copied",
     "allow-desktop-open",
+    "allow-secret-get",
+    "allow-secret-set",
     "allow-power-read",
     "allow-power-write",
     "allow-power-wait",
