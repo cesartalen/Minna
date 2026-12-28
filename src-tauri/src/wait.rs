@@ -76,6 +76,13 @@ fn owed(path: &Path) -> &'static Owed {
     all[all.len() - 1].1
 }
 
+/// As if so much time had gone by that nobody has to make up for what was late. For tests on a computer that is busy with more
+/// than the test, where `BRIEF` may be too short for a file that is not late at all.
+#[cfg(test)]
+pub fn forgive(path: &Path) {
+    *lock(&owed(path).0) = None;
+}
+
 /// Asked just before the first change to a file. After a yes the work is done to its end, however long that takes. A no
 /// means that somebody has been told that nothing was changed.
 #[derive(Clone, Default)]

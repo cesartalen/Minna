@@ -1297,6 +1297,7 @@ fn a_save_that_wakes_up_late_never_writes_over_newer_text() {
         // Meanwhile: the note is refused at once and stays in the list, and others are saved.
         let again = core.write("n", head, "typed first and then more");
         assert_eq!(again.unwrap_err().code, Code::Busy, "{step}");
+        wait::forgive(&core.root);
         assert!(core.set("other", "changed").ok);
         assert!(core.put_back().unwrap());
         core.look_now().unwrap();

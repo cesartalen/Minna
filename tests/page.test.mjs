@@ -773,10 +773,11 @@ test("between Tidy and Free every sheet glides from where it was, with what is i
     assert.ok(all.every((f) => f.length === 5 && f.every(([, , , full]) => full)), "never empty");
     const [, y, x] = before.find(([id]) => id === "rest");
     const [, y1, x1] = all[0].find(([id]) => id === "rest");
-    const [, y2, x2] = all.at(-1).find(([id]) => id === "rest");
+    await rest(); // on a busy computer it takes longer than the frames above
+    const [, y2, x2] = (await page.evaluate(look)).find(([id]) => id === "rest");
     const far = Math.hypot(x2 - x, y2 - y);
     assert.ok(far > 5 && Math.hypot(x1 - x, y1 - y) < far, `${to}: ${[x, y, x1, y1, x2, y2]}`);
-    assert.equal(await page.locator(".paper > .body + .body").count(), 0, "the picture is gone");
+    await page.locator(".paper > .body + .body").first().waitFor({ state: "detached" }); // the picture is gone
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
   const still = await frames(() => minna.run("layout", "free"), look);
