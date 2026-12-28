@@ -5,7 +5,7 @@
   import { app, openPage } from "../state.svelte.ts";
   import { pages, shell, visit } from "./shell.svelte.ts";
   import Spaces from "./Spaces.svelte";
-  const all = $derived(app.page.includes(":") ? [...pages(), openPage()] : pages());
+  const all = $derived(pages().some((p) => p.id === openPage().id) ? pages() : [...pages(), openPage()]);
   function here(el: HTMLElement) {
     if (app.page) el.querySelector("[aria-current]")?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }

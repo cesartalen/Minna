@@ -6,7 +6,7 @@
   import { arrive, stands } from "../page/glide.ts";
   import { besideWidth, flash, opened } from "../page/open.svelte.ts";
   import Sheet from "../page/Sheet.svelte";
-  import { belonging, formOf, head, itself, least, nameOf, sizeOf } from "../page/sheets.ts";
+  import { belonging, formOf, head, itself, least, nameOf, roomy, sizeOf } from "../page/sheets.ts";
   import Thread from "../page/Thread.svelte";
   import { bestSpot, drop, leaves, shown, type Rect } from "../page/tree.ts";
   import { app, changePage, leaf, remember, say, uid } from "../state.svelte.ts";
@@ -81,17 +81,13 @@
     untrack(() => {
       const begins = !Object.keys(base.at).length && !base.areas.length;
       let next = base;
-      if (begins) next = wall.put(base, all.length === 1 ? { [all[0]!.id]: { x: 0, y: 0, w: size(all[0]!)[0], h: size(all[0]!)[1] } } : wall.first(page.root, [W, H - 52]));
-      else for (const l of fresh) next = wall.put(next, { [l.id]: wall.spot(next, size(l), look.window) });
+      if (begins) next = wall.put(base, all.length === 1 ? { [all[0]!.id]: { x: 0, y: 0, w: roomy(all[0]!)[0], h: roomy(all[0]!)[1] } } : wall.first(page.root, [W, H - 52]));
+      else for (const l of fresh) next = wall.put(next, { [l.id]: wall.spot(next, roomy(l), look.window) });
       if (begins) look.now = wall.centred(view, wall.extent(next), room);
       else look.show(next.at[fresh[0]!.id]!);
       commit("", next);
     });
   });
-  const size = (l: Leaf): [number, number] => {
-    const [w, h] = least(l);
-    return [Math.max(shown(l).note ? 460 : 400, Math.round(w)), Math.max(shown(l).note ? 520 : 320, Math.round(h))];
-  };
 
   // ---------------------------------------------------------------- looking around
 
@@ -534,7 +530,7 @@
     if (!root) return null;
     const some = leaves(root);
     const at = look.point({ clientX: x, clientY: y });
-    const [w, h] = size(some[0]!);
+    const [w, h] = roomy(some[0]!);
     // A sheet that is here already keeps its size.
     const sizes: Record<string, Rect> = some.length > 1 ? wall.first(root, [960, 680]) : { [some[0]!.id]: base.at[some[0]!.id] ?? { x: 0, y: 0, w, h } };
     const all = wall.around(Object.values(sizes))!;

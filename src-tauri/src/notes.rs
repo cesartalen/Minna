@@ -471,7 +471,9 @@ impl Core {
             near: parsed.note.near,
             problem,
         };
-        if !names::own(&row.path) {
+        if names::own(&row.path) {
+            self.delta.files.insert(id(&row.path).to_string());
+        } else {
             self.delta.touched.insert(note);
         }
         self.files.insert(new_key, row);

@@ -301,12 +301,13 @@ function gather(about: string) {
 
 // Those of the app, then the examples that the tests use.
 const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number; on?: boolean; powers?: string[] }>(["./plugins/*/plugin.json", "../examples/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
+const made = new Set<string>();
 const plugins = (): PluginInfo[] =>
   files.map(([path, p]) => {
     const bundled = path.startsWith("./");
     const since = world.allowed[p.id] ?? (bundled && p.on !== false ? 0 : -1); // -1: off
     const on = since >= 0;
-    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null, powers: p.powers ?? [], had: (on && p.powers) || [], waits: world.waits === p.id && !(p.id in world.allowed) };
+    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null, powers: p.powers ?? [], had: (on && p.powers) || [], waits: world.waits === p.id && !(p.id in world.allowed), making: on && made.has(p.id), shot: null };
   });
 function allow(id: string, since: number) {
   world.allowed[id] = since;
@@ -536,8 +537,13 @@ export const demo: Core = {
 
   plugins: async () => plugins(),
   pluginAllow: async (id) => allow(id, Date.now()),
-  pluginDeny: async (id) => allow(id, -1),
-  pluginReport: async (text) => void Object.assign(window, { report: text }),
+  pluginDeny: async (id) => (made.delete(id), allow(id, -1)),
+  async pluginMake(id, on) {
+    made[on ? "add" : "delete"](id);
+    return plugins().find((p) => p.id === id) ?? fail("missing", id);
+  },
+  pluginShot: async () => {},
+  pluginReport: async (text, which) => void Object.assign(globalThis, { [which ?? "report"]: text }),
 
   /** Answers with what it was asked, in two pieces. "/dot.png" is a picture, and "/huge.png" one that never ends. "/slow" never ends, "/never" never begins and "/cut" breaks after the first. */
   async http({ plugin, id, url, method, headers, timeout }, body) {

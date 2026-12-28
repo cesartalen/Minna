@@ -6,6 +6,7 @@ import * as registry from "./registry.svelte.ts";
 import Slot from "./Slot.svelte";
 import { app, atEnd, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
 import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
+import { held } from "./ui.ts";
 import { hand } from "./write/hand.ts";
 
 // Those that ship with the app are part of its code.
@@ -32,12 +33,22 @@ const wrong = new Map<string, Map<string, string>>();
 const away = new Map<string, Set<string>>();
 /** Still run in the version before, since the new one could not be read. */
 const old = new Set<string>();
+/** Did not start, so that what is said of it is about these files and no later ones. */
+const failing = new Set<string>();
+/** Whose main.js has not come to its end. */
+const loading = new Set<string>();
 let telling: ReturnType<typeof setTimeout> | undefined;
 let told: string | undefined;
 /** Not begun in a safe start: what broke the last one is still in the file. */
 let begun = false;
 
-const now = () => new Date().toLocaleTimeString("sv");
+/** Of those that are being made, see `making.svelte.ts`: the last they have written in the console, the last picture that was asked for,
+ *  and when what runs began. */
+export const said = new Map<string, string[]>();
+export const asked = new Map<string, string>();
+const since = new Map<string, string>();
+
+export const now = () => new Date().toLocaleTimeString("sv");
 function note(id: string, what: string) {
   const mine = wrong.get(id) ?? new Map<string, string>();
   // The same words from the same line are the same fault, whoever called.
@@ -55,23 +66,25 @@ function state(p: PluginInfo) {
   const error = p.error.replace(/\.$/, "");
   if (p.state === "broken" && !p.url) return `cannot be used: ${error}`;
   if (!allowed(p)) return p.state === "off" ? "is turned off" : "waits for the person to turn it on";
-  if (!plugins.running.includes(p.id)) return plugins.safe && !wrong.has(p.id) ? "is off this time, since Minna was started without plugins" : "did not start";
+  const newer = p.state !== "changed" ? "" : error ? `The new ones cannot be used: ${error}` : !p.making ? 'The person has not pressed "Use the new one"' : p.powers.some((x) => !p.had.includes(x)) ? 'They ask for a power that the person has not said yes to. They can press "Use the new one"' : "The new ones begin when the person has stopped writing";
+  const slow = loading.has(p.id) && "main.js has not come to its end yet";
+  if (!plugins.running.includes(p.id)) return plugins.safe && !wrong.has(p.id) ? "is off this time, since Minna was started without plugins" : slow ? `has not started: ${slow}` : newer ? `did not start, and its files have changed since. ${newer}` : "did not start";
   const lost = away.get(p.id);
   return [
-    "runs",
-    lost?.size && `without the ${[...lost].join(" and the ")}, taken away because of an error until the person turns the plugin on again`,
-    p.state !== "changed" ? old.has(p.id) && "as it was before: the new files did not start" : `as it was before the files were last changed. ${error ? `The new ones cannot be used: ${error}` : 'The person has not pressed "Use the new one"'}`,
+    p.making ? `runs since ${since.get(p.id)}. It begins again by itself when its files are saved` : "runs",
+    lost?.size && `without the ${[...lost].join(" and the ")}, taken away because of an error until ${p.making ? "its files are saved again" : "the person turns the plugin on again"}`,
+    newer ? `as it was before the files were last changed. ${newer}` : slow ? `as it was before: in the new files ${slow}` : old.has(p.id) && "as it was before: the new files did not start",
   ].filter(Boolean).join(", but ");
 }
 /** Soon, and once for all that happens together. */
-function tell() {
-  if (begun) telling ??= setTimeout(report, 200);
+export function tell(ms = 200) {
+  if (begun) telling ??= setTimeout(report, ms);
 }
 async function report() {
   clearTimeout(telling);
   telling = undefined;
   const text = plugins.list.filter((p) => !p.bundled).map((p) =>
-      [`${p.name} (${p.id}): ${state(p)}.`, ...(wrong.get(p.id)?.values() ?? [])].join("\n")).join("\n\n");
+      [`${p.name} (${p.id}): ${state(p)}.`, ...(wrong.get(p.id)?.values() ?? []), ...(p.making ? [asked.get(p.id) ?? [], said.has(p.id) ? ["Console:", ...said.get(p.id)!] : []].flat() : [])].join("\n")).join("\n\n");
   if (text === told) return;
   told = text;
   await core.pluginReport(text && `Written by Minna ${new Date().toLocaleDateString("sv")} ${now()}\n\n${text}\n`).catch((e) => {
@@ -83,14 +96,17 @@ function begin() {
   if (begun) return;
   begun = true;
   addEventListener("securitypolicyviolation", blocked);
-  registry.watch(() => [plugins.list, plugins.running], tell);
+  addEventListener("keydown", () => (pressed = performance.now()), true);
+  addEventListener("compositionstart", (e) => (composing = e.target), true);
+  addEventListener("compositionend", () => ((composing = null), (pressed = performance.now())), true);
+  registry.watch(() => [plugins.list, plugins.running], () => tell());
   atEnd(report);
 }
 
 /** Whose promise it was, for errors from the core, which have no stack. */
 const owners = new WeakMap<object, string>();
 /** Otherwise a plugin's own address is in the error, or in what the browser says about it. */
-const whose = (e: unknown, file = "") => owners.get(e as object) ?? /\/plugins\/([a-z0-9-]+)\//.exec(`${(e as Error)?.stack} ${file}`)?.[1];
+export const whose = (e: unknown, file = "") => owners.get(e as object) ?? /\/plugins\/([a-z0-9-]+)\//.exec(`${(e as Error)?.stack} ${file}`)?.[1];
 
 /** What nobody caught. */
 export function uncaught(e: unknown, file?: string) {
@@ -155,8 +171,18 @@ async function load(p: PluginInfo) {
   if (p.api !== 1) throw new Error(`it is made for another version of Minna (${p.api})`);
   const inside = bundled[`./plugins/${p.id}/main.ts`];
   if (inside) return { code: inside };
-  const [code, link] = await Promise.all([import(/* @vite-ignore */ `${p.url}main.js`) as Promise<Plugin>, p.css ? css(`${p.url}main.css`) : undefined]);
-  return { code, link };
+  const link = p.css ? css(`${p.url}main.css`) : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => (timer = setTimeout(no, 10_000, new Error("main.js has not come to its end in 10 seconds. It waits at its top for something that does not come"))));
+  try {
+    const [code, style] = await Promise.race([late, Promise.all([import(/* @vite-ignore */ `${p.url}main.js`) as Promise<Plugin>, link])]);
+    return { code, link: style };
+  } catch (e) {
+    link?.then((l) => l.remove(), () => {});
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** When the yes was given to each that has been started here, also if that failed. */
@@ -165,23 +191,73 @@ const tried = new Map<string, number | null>();
 const turning = new Set<string>();
 /** Those with a yes that have not been started here. */
 const due = () => plugins.list.filter((p) => allowed(p) && (p.bundled || !plugins.safe) && tried.get(p.id) !== p.since && !turning.has(p.id)).sort((a, b) => (a.since ?? 0) - (b.since ?? 0));
-/** Fetches all at once, then starts them one at a time in the order they were turned on, so the order decides who wins. */
-async function start(some: PluginInfo[]) {
+
+let pressed = -Infinity;
+/** Where a word is put together of several keys, as in Japanese. It is no word yet. */
+let composing: EventTarget | null = null;
+/** Not in the middle of a word, since a plugin may put another window in the place of this one. */
+export async function rested() {
+  for (;;) {
+    const at = document.activeElement;
+    const wait = at === composing ? 100 : pressed + 700 - performance.now();
+    if (wait <= 0 || !at?.closest("input, textarea, [contenteditable]")) return;
+    await new Promise((ok) => setTimeout(ok, wait));
+  }
+}
+
+/** How many are on their way: one that hangs the window does so when it begins. */
+let waiting = 0;
+let fine: ReturnType<typeof setTimeout> | undefined;
+/** The next start is without plugins if this one hangs. It has not when three seconds have gone since the last plugin began or failed. */
+export function trial() {
+  clearTimeout(fine);
+  if (!waiting) fine = setTimeout(() => core.started().catch(trouble), 3000);
+}
+
+/** Fetches all at once, then starts them one at a time in the order they were turned on, so the order decides who wins. Those that are
+ *  not here within `patience` start when they come: none holds up another, or the window. */
+async function start(some: PluginInfo[], patience?: number) {
   for (const p of some) tried.set(p.id, p.since);
-  const got = await Promise.allSettled(some.map(load));
-  got.forEach((result, i) => {
-    const p = some[i]!;
-    if (result.status === "rejected") {
-      if (stops.has(p.id)) old.add(p.id);
-      return failed(p.id, result.reason);
-    }
+  const got: PromiseSettledResult<Awaited<ReturnType<typeof load>>>[] = [];
+  let late = false;
+  const begin = (p: PluginInfo, result: (typeof got)[number]) => {
+    const now = plugins.list.find((x) => x.id === p.id);
+    const link = result.status === "fulfilled" ? result.value.link : undefined;
+    if (!now || !allowed(now) || now.url !== p.url) return link?.remove(); // turned off, or newer files came instead
+    loading.delete(p.id);
     try {
-      run(p, result.value.code, result.value.link);
+      if (result.status === "rejected") {
+        if (stops.has(p.id)) old.add(p.id);
+        throw result.reason;
+      }
+      run(p, result.value.code, link);
     } catch (e) {
+      failing.add(p.id);
       failed(p.id, e);
     }
+    tell();
+  };
+  /** All in one go. The window may be another one afterwards, and the hand stays where it was. */
+  const together = (run: () => void) => {
+    const back = held();
+    run();
+    flushSync();
+    back();
+  };
+  const all = some.map(async (p, i) => {
+    loading.add(p.id);
+    waiting++;
+    const [result] = await Promise.allSettled([load(p)]);
+    if (late || !patience) await rested();
+    if (late) together(() => begin(p, result!));
+    else got[i] = result!;
+    waiting--;
+    trial();
   });
-  flushSync();
+  tell();
+  await Promise.race([Promise.all(all), ...(patience ? [new Promise((ok) => setTimeout(ok, patience))] : [])]);
+  late = true;
+  together(() => some.forEach((p, i) => got[i] && begin(p, got[i])));
 }
 
 /** What only reads. */
@@ -231,6 +307,8 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
   wrong.delete(id);
   away.delete(id);
   old.delete(id);
+  failing.delete(id);
+  since.set(id, now());
   const abort = new AbortController();
   const ends = new Set<() => void>();
   const own = (end: () => void) => {
@@ -343,8 +421,27 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
 }
 export const stop = (id: string) => stops.get(id)?.();
 
+const pressing = new Set<string>();
+function compared(url: string | null, p: PluginInfo) {
+  if (p.had.length && !p.making && url && p.url && url !== p.url) say(`Other files are in use now in the plugin ${p.id}, with all that it may do outside Minna.`, { title: "Look", run: () => registry.run("settings") });
+}
 /** Asks the core again, for example when a plugin's files have changed. */
-export const refresh = async () => void (plugins.list = await core.plugins());
+let asks = 0;
+let newest = 0;
+export async function refresh() {
+  const mine = ++asks;
+  const list = await core.plugins();
+  if (mine < newest) return; // what was asked for later is here already
+  newest = mine;
+  for (const p of list) {
+    const was = plugins.list.find((x) => x.id === p.id);
+    if (p.state === "changed" && failing.delete(p.id)) wrong.delete(p.id);
+    // Any plugin can say yes to the files of another, or of its own, as long as they ask for no more. So a person is told, whoever did it.
+    // Not to somebody who has just pressed the button for it.
+    if (was && !pressing.has(p.id)) compared(was.url, p);
+  }
+  plugins.list = list;
+}
 
 /** A person has said yes to it, also when its files have changed since. */
 export const allowed = (p: PluginInfo) => p.state === "on" || (p.state === "changed" && !!p.url);
@@ -353,7 +450,7 @@ export async function open(safe: boolean) {
   await refresh();
   if (!safe) begin();
   opened = true;
-  await start(due());
+  await start(due(), 1000);
 }
 let opened = false;
 /** Something about them is new. One that the person said yes to while the page was being loaded again begins now. */
@@ -361,19 +458,29 @@ export async function news() {
   await refresh();
   if (opened) await start(due());
 }
-/** A person has said yes to exactly this offer. */
-export async function allow(id: string, offer: string) {
+/** Somebody has said yes to exactly this offer. `person`: by pressing here, and not a plugin or the page by itself. */
+export async function allow(id: string, offer: string, person = false) {
   const { [id]: _, ...others } = plugins.errors;
   plugins.errors = others;
-  wrong.delete(id);
   begin();
+  const its = () => plugins.list.find((p) => p.id === id);
+  let url = its()?.url ?? null;
+  waiting++; // from here it can hang the next start
+  clearTimeout(fine);
+  if (person) pressing.add(id);
   turning.add(id);
   try {
     const p = await core.pluginAllow(id, offer);
+    url = p.url;
+    wrong.delete(id);
     await refresh();
+    if (pressing.delete(id)) compared(url, its()!); // a plugin was quicker with others
     await start([p]);
   } finally {
     turning.delete(id);
+    if (pressing.delete(id)) compared(url, its()!);
+    waiting--;
+    trial();
   }
 }
 export async function deny(id: string) {

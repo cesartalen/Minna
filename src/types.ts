@@ -52,6 +52,8 @@ export interface Arrangement {
    *    const { goal } = minna.state.arrangement.plugins.water ?? { goal: 8 }; */
   plugins: Record<string, Json>;
   column: boolean;
+  /** What a person has said yes or no to of what an agent has suggested: see `offers`. */
+  answered?: Record<string, string[]>;
 }
 /** What is chosen, and the notes that belong to it. `from` is the sheet it was chosen in. */
 export interface Pick { label: string; notes: NoteId[]; /** If there are more than those. */ total?: number; word?: string; from?: string; only?: boolean }

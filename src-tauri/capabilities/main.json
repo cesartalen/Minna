@@ -41,6 +41,8 @@
     "allow-plugins",
     "allow-plugin-allow",
     "allow-plugin-deny",
+    "allow-plugin-make",
+    "allow-plugin-shot",
     "allow-plugin-report",
     "allow-http",
     "allow-socket",

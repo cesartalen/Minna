@@ -507,6 +507,10 @@ pub struct PluginInfo {
     pub had: Vec<String>,
     /// It was turned on before it had to be asked about, and is off until the person has said what it may do.
     pub waits: bool,
+    /// Somebody is making it: what is saved in its folder runs at once.
+    pub making: bool,
+    /// Only while it is being made: when a picture of the window was asked for last.
+    pub shot: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

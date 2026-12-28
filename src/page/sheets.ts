@@ -1,7 +1,7 @@
 import { notes } from "../notes.svelte.ts";
 import { get } from "../registry.svelte.ts";
 import { app, openPage } from "../state.svelte.ts";
-import type { Entries, Page, Pick, Sheet } from "../types.ts";
+import type { Entries, Leaf, Page, Pick, Sheet } from "../types.ts";
 import { leaves, shown, type Least } from "./tree.ts";
 
 type Form = Entries["form"];
@@ -40,6 +40,11 @@ export const least: Least = (leaf) => {
   const by = [0.94, 1, 1.12][dense]! * [0.95, 1, 1.08, 1.16][size]!;
   return [w * by, h * by];
 };
+/** How large a sheet is at first where it may have any size. */
+export function roomy(leaf: Leaf): [w: number, h: number] {
+  const [w, h] = least(leaf);
+  return [Math.max(shown(leaf).note ? 460 : 400, Math.round(w)), Math.max(shown(leaf).note ? 520 : 320, Math.round(h))];
+}
 /** Which of its form's sizes a sheet has. -1: the form does not say. */
 export const sizeOf = (sheet: Sheet, w: number, h: number) => (formOf(sheet)?.sizes ?? []).findLastIndex(([, x, y]) => w >= x && h - head() >= y);
 

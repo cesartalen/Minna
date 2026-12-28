@@ -74,6 +74,34 @@ export const ctrlEnter = (done: () => unknown) => (e: KeyboardEvent) => {
   done();
 };
 
+/** Call it before the window may become another one, and what it returns afterwards: whoever wrote in a field writes on in the same one, with
+ *  the caret where it was, whatever took the focus meanwhile or takes it in the next second. A person who goes elsewhere is let go. */
+export function held() {
+  const was = document.activeElement;
+  if (!(was instanceof HTMLInputElement || was instanceof HTMLTextAreaElement)) return () => {};
+  const { value, selectionStart: from, selectionEnd: to } = was;
+  const like = () => [...document.querySelectorAll<typeof was>(was.localName)].filter((el) => ["type", "aria-label", "placeholder", "name", "id"].every((x) => el.getAttribute(x) === was.getAttribute(x)));
+  const at = like().indexOf(was);
+  return () => {
+    const now = was.isConnected ? was : like()[at];
+    if (!now) return;
+    if (value && !now.value) {
+      now.value = value;
+      now.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    let tries = 5; // something else may want it just as much
+    const back = () => document.activeElement !== now && tries-- > 0 && now.focus({ preventScroll: true });
+    back();
+    if (now !== was && from !== null) now.setSelectionRange(from, to);
+    const own = new AbortController();
+    const options = { signal: own.signal, capture: true };
+    addEventListener("focusin", back, options);
+    addEventListener("pointerdown", () => own.abort(), options);
+    addEventListener("keydown", (e) => (/^(Tab|Escape|Enter|Arrow|F\d)/.test(e.key) || e.ctrlKey || e.altKey || e.metaKey) && own.abort(), options);
+    setTimeout(() => own.abort(), 1000);
+  };
+}
+
 /** Any CSS colour as "#rrggbb", which is what the title bar takes. */
 export function hex(colour: string) {
   const c = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!; // not on the graphics card, which takes 60 ms to answer
@@ -81,3 +109,5 @@ export function hex(colour: string) {
   c.fillRect(0, 0, 1, 1);
   return `#${[...c.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
 }
+/** "a, b and c" */
+export const and = (some: string[]) => some.join(", ").replace(/, ([^,]*)$/, " and $1");

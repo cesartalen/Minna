@@ -1,0 +1,183 @@
+import { core } from "../core.ts";
+import { notes } from "../notes.svelte.ts";
+import { get, watch } from "../registry.svelte.ts";
+import { allPages, answer, app, atEnd, change, go, type Offer, offers as asked, say } from "../state.svelte.ts";
+import type { Json, Leaf, Sheet } from "../types.ts";
+import { around, type Free, GAP, LEAST, put, spot } from "../wall/wall.ts";
+import { find } from "../write/links.ts";
+import { hash, lays, read, type Section, type Thing, WALL } from "./offers.ts";
+import { undoing } from "./open.svelte.ts";
+import { fits, roomy } from "./sheets.ts";
+import { leaves } from "./tree.ts";
+
+const FILE = ".minna/pages";
+/** They are for writing and reading in, and mean nothing by themselves. */
+const EMPTY = ["note", "here"];
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** What a line stands for, or in words why it stands for nothing. */
+function sheetOf({ what, form }: Thing): Omit<Sheet, "id"> | string {
+  const link = /^\[\[(.+)\]\]$/.exec(what)?.[1];
+  if (link !== undefined) {
+    const note = find(link);
+    return form ? "only a part can be shown \"as\" something" : note ? { form: "note", note } : `there is no note "${link}"`;
+  }
+  const [, kind, ref = ""] = /^(part|form):\s*(.+)$/.exec(what) ?? [];
+  if (kind === "form") return form || EMPTY.includes(ref) || !get("form", ref)?.title ? `there is no form "${ref}"${form ? ` as "${form}"` : ""}` : { form: ref };
+  if (!kind) return "not understood. Write [[The house/Boiler service]], part:house or form:night";
+  const part = notes.part(ref) ?? notes.parts.find((p) => same(p.id, ref) || same(p.title, ref));
+  if (!part) return `there is no part "${ref}". There are: ${notes.parts.map((p) => p.id).join(", ").slice(0, 300)}`;
+  if (!form) return { part: part.id };
+  const as = get("form", form);
+  return !as?.title || EMPTY.includes(form) ? `there is no form "${form}"` : fits(as, part.id) ? { part: part.id, form } : `"${part.title}" has too little to be shown as "${form}"`;
+}
+
+interface Told { name: string; says: string; faults: string[] }
+let before: { list: Offer[]; told: Told[] } = { list: [], told: [] };
+
+const all = $derived.by(() => {
+  const { list, faults } = read(notes.text(FILE) ?? "");
+  const now: typeof before = { list: [], told: [] };
+  const lines = (section?: Section) => faults.filter((f) => f.section === section).map((f) => `line ${f.line}: ${f.why}`);
+  if (lines().length) now.told.push({ name: "The file", says: "has something that is on no page", faults: lines() });
+  for (const s of list) {
+    const sheets = s.things.map(sheetOf);
+    // What is shown on it, and not why: other words about the same page are no other page. Then how it was written, and for each line
+    // whether there was such a thing: what has only been taken away since makes no other page either, but what has come does.
+    const [by, shown, text] = [s.name, JSON.stringify([s.lay, [...new Set(sheets.flatMap((x) => (typeof x === "string" ? [] : JSON.stringify(x))))]]), JSON.stringify([s.lay, s.things.map((t) => [t.what, t.form])]).toLowerCase()].map((x, i) => hash(i ? x : x.toLowerCase())) as [string, string, string];
+    const there = sheets.map((x) => (typeof x === "string" ? 0 : 1)).join("");
+    const mark = [shown, text, there].join(".");
+    const kept = (mark = "") => allPages(app.arrangement).some((p) => p.id.startsWith(`offer-${by}-${mark.split(".")[0]}`));
+    // One from before has only how it was written, and counts for that as it did then.
+    const answered = app.arrangement.answered?.[by]?.find((one) => {
+      const [was, written = was, had] = one.split(".");
+      return was === shown || (written === text && (!had || kept(one) || [...there].every((x, i) => x <= had[i]!)));
+    });
+    const told: Told = { name: s.name, says: "", faults: lines(s) };
+    now.told.push(told);
+    // Another page for everything else that is suggested under that name, so that it never takes the place of one that was kept.
+    const id = `offer-${by}-${shown}`;
+    const some: Leaf[] = [];
+    const places: Record<string, NonNullable<Thing["at"]>> = {};
+    for (const [i, thing] of s.things.entries()) {
+      const sheet = sheets[i]!;
+      const leaf = `${id}-${hash(JSON.stringify(sheet))}`;
+      const bad = (why: string) => void told.faults.push(`line ${thing.line}: ${why}`);
+      if (typeof sheet === "string") bad(sheet);
+      else if (some.some((l) => l.id === leaf)) bad("this is on the page already");
+      else {
+        some.push({ t: "leaf", id: leaf, on: 0, tabs: [{ id: leaf, ...sheet }] });
+        if (thing.at && s.lay === WALL) places[leaf] = thing.at;
+        else if (thing.at) bad(`"at" is only for a page with lay: ${WALL}, so the place is not used`);
+      }
+    }
+    if (answered) {
+      told.says = kept(answered) ? "is kept. It belongs to the person now, and changes in the file no longer reach it" : "is not wanted. Do not suggest it again unless you are asked to";
+      continue;
+    }
+    if (!some.length) {
+      told.says = "is not shown to the person, since there is nothing on it";
+      continue;
+    }
+    told.says = `is shown to the person, who has not answered${kept() ? ". Another page with this name, from before, is kept" : ""}`;
+    now.list.push({ by, mark, why: s.why, page: {
+      id,
+      name: s.name,
+      layout: s.lay === WALL ? "free" : "tidy",
+      root: (lays[s.lay] ?? lays["one large"]!)(some),
+      ...(s.lay === WALL && { data: { free: walled(some, places) as unknown as Json } }),
+    } });
+  }
+  // The very same as before, unless something in it is another: this is asked with every change of a note.
+  return JSON.stringify(now) === JSON.stringify(before) ? before : (before = now);
+});
+
+/** What has a place lies there. The others come where there is room. */
+function walled(some: Leaf[], places: Record<string, NonNullable<Thing["at"]>>): Free {
+  let free: Free = { at: {}, areas: [] };
+  for (const l of some) if (places[l.id]) {
+    const [x, y, w, h] = places[l.id]!;
+    free = put(free, { [l.id]: { x, y, w: Math.max(LEAST[0], w), h: Math.max(LEAST[1], h) } });
+  }
+  for (const l of some) if (!free.at[l.id]) free = put(free, { [l.id]: spot(free, roomy(l), { x: 0, y: 0, w: 1200, h: 800 }) });
+  // Begun in its upper left corner, where one looks first.
+  const { x, y } = around(Object.values(free.at))!;
+  for (const p of Object.values(free.at)) [p.x, p.y] = [p.x - x + GAP, p.y - y + GAP];
+  return free;
+}
+
+export const offers = {
+  /** Those that wait for an answer. The one that is looked at stays as it is, also when the file has another by now. */
+  get list() {
+    const now = held();
+    const i = all.list.findIndex((o) => o.by === now?.by);
+    return !now ? all.list : i < 0 ? [...all.list, now] : all.list.with(i, now);
+  },
+  /** What the file has instead of the one that is looked at. */
+  get newer() {
+    const now = held();
+    return all.list.find((o) => o.by === now?.by && o.page.id !== now.page.id);
+  },
+  /** Yes, just as it is. Changing anything on it is a yes too. */
+  keep() {
+    const offer = asked.get(app.page);
+    if (!offer) return;
+    const { page } = offer;
+    change(`Keeping the page ${page.name}`, (draft) => answer(draft, offer));
+    say(`${page.name} is your page now.`, undoing);
+  },
+  decline() {
+    const offer = asked.get(app.page);
+    if (!offer) return;
+    const { page } = offer;
+    change(`No to the page ${page.name}`, (draft) => {
+      draft.pages = draft.pages.filter((p) => p.id !== page.id);
+      answer(draft, offer);
+    });
+    go(null);
+    say(`${page.name} is gone. You will not be asked about it again.`, undoing);
+  },
+};
+
+/** The one that is open stays as it is while it is looked at, whatever happens to the file. */
+let open: Offer | undefined;
+/** How often it has been changed by what is no answer, such as bringing up a sheet. */
+let turned = $state(0);
+function held(id = app.page) {
+  void turned;
+  return open?.page.id === id && !app.arrangement.answered?.[open.by]?.includes(open.mark) ? open : undefined;
+}
+asked.get = (id) => {
+  const offer = held(id) ?? all.list.find((o) => o.page.id === id);
+  if (offer && id === app.page) open = offer;
+  return offer;
+};
+asked.hold = (page) => {
+  if (open?.page.id !== page.id) return;
+  open = { ...open, page };
+  turned++;
+};
+
+/** The answer that the agent can read, in `.minna/pages.txt`. */
+let timer: ReturnType<typeof setTimeout> | undefined;
+let told: string | undefined;
+async function tell() {
+  clearTimeout(timer);
+  const text = all.told.map(({ name, says, faults }) => [`${name}: ${says}.`, ...faults.slice(0, 20), ...(faults.length > 20 ? [`and ${faults.length - 20} more`] : [])].join("\n")).join("\n\n");
+  if (text === told) return;
+  told = text;
+  await core.pluginReport(text && `Written by Minna ${new Date().toLocaleString("sv")}, about pages.md\n\n${text}\n`, "pages").catch((e) => {
+    told = undefined; // the next one tries again
+    console.error(e);
+  });
+}
+export function start() {
+  // Not before the notes are read, or it would say that they are missing.
+  watch(() => [all, notes.text(FILE), notes.status.phase], () => {
+    if (notes.text(FILE) === undefined || notes.status.phase !== "ready") return;
+    clearTimeout(timer);
+    timer = setTimeout(tell, 300);
+  });
+  core.on("changed", ({ files }) => void (files.includes(FILE) && (told = undefined))); // it may still be nothing that can be read
+  atEnd(tell);
+}

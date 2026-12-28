@@ -8,7 +8,7 @@ use crate::{
     files, folder, format, names, pictures, plugins,
     powers::{self, Answer, Ask, News, Powers, Thing},
     programs::{Program, What},
-    search, secrets,
+    search, secrets, shot,
     store::{self, Core},
     types::*,
     underway, wait,
@@ -272,6 +272,7 @@ impl App {
         if self.safe.is_empty() && on && !self.kept().starting {
             self.keep(|k| k.starting = true)?;
         }
+        plugins::forget_picture(&folder.root); // the last one may have ended without
         let repaired = folder.repaired;
         // Whatever was made ready is right as long as nothing has been told since.
         let ready = lock(&folder.ready).take().filter(|r| r.0 == seq);
@@ -340,6 +341,7 @@ impl App {
             thread::sleep(Duration::from_millis(10));
         }
         if let Some(folder) = folder {
+            plugins::forget_picture(&folder.root);
             folder.let_go();
         }
     }
@@ -465,7 +467,6 @@ impl App {
         offer: String,
         ask: impl FnOnce(String) -> Answer,
     ) -> R<PluginInfo> {
-        let not = |why: &str| fail(Code::Power, why).about(&id);
         let asks = {
             let folder = self.chosen()?;
             let reader = folder.reader();
@@ -473,27 +474,7 @@ impl App {
         };
         let yes = asks.is_some();
         if let Some(asks) = asks {
-            let mut refused = self
-                .asked
-                .try_lock()
-                .map_err(|_| not("Another question waits for your answer."))?;
-            if *refused >= 3 {
-                return Err(not(
-                    "You have said no three times. Minna asks again after it has been restarted.",
-                ));
-            }
-            let said = ask(asks).await;
-            if said != Some(true) {
-                *refused += 1;
-                if said.is_some() {
-                    self.keep_off(id.clone()).await?;
-                }
-                return Err(not(match said {
-                    Some(_) => "You said no, so nothing was changed.",
-                    None => "The question went away without an answer, so nothing was changed.",
-                }));
-            }
-            *refused = 0;
+            self.asks(&id, ask(asks)).await?;
         }
         let app = self.clone();
         let allow = move |c: &mut Core| {
@@ -502,11 +483,16 @@ impl App {
                 return Err(fail(Code::Changed, "it was turned off meanwhile").about(&id));
             }
             let allowed = plugins::allow(&c.db, &c.root, &id, &offer)?;
-            c.delta.stale.plugins = true; // the page that asked may have been loaded again since
+            // Not only to whoever asked: the page says when a plugin has done it by itself.
+            c.delta.stale.plugins = true;
             Ok((allowed, By::App))
         };
         powers::off(move || {
             let (allowed, _) = app.change(allow)?;
+            if !allowed.bundled {
+                // As at a start: if it hangs the page, which says `started` when it has not, the next start is a safe one.
+                app.keep(|k| k.starting = true)?;
+            }
             app.powers.stop_plugin(&allowed.id); // what the copy before had going
             Ok(allowed)
         })
@@ -526,6 +512,53 @@ impl App {
         powers::off(move || app.change(off)).await.map(|_| ())
     }
 
+    /// One question at a time, and after three noes in a row none at all.
+    async fn asks(self: &Arc<App>, id: &str, answer: impl Future<Output = Option<bool>>) -> R<()> {
+        let not = |why: &str| fail(Code::Power, why).about(id);
+        let mut refused = self
+            .asked
+            .try_lock()
+            .map_err(|_| not("Another question waits for your answer."))?;
+        if *refused >= 3 {
+            return Err(not(
+                "You have said no three times. Minna asks again after it has been restarted.",
+            ));
+        }
+        let said = answer.await;
+        if said != Some(true) {
+            *refused += 1;
+            if said.is_some() {
+                self.keep_off(id.into()).await?;
+            }
+            return Err(not(match said {
+                Some(_) => "You said no, so nothing was changed.",
+                None => "The question went away without an answer, so nothing was changed.",
+            }));
+        }
+        *refused = 0;
+        Ok(())
+    }
+
+    /// Whether what is saved in a plugin's folder runs at once. Only a person can say yes, outside the page, and no needs no question.
+    async fn make<Answer: Future<Output = Option<bool>>>(
+        self: &Arc<App>,
+        id: String,
+        on: bool,
+        ask: impl FnOnce(String) -> Answer,
+    ) -> R<PluginInfo> {
+        if on {
+            let question = {
+                let folder = self.chosen()?;
+                let reader = folder.reader();
+                plugins::making_question(&reader.db, &folder.root, &id)?
+            };
+            self.asks(&id, ask(question)).await?;
+        }
+        let app = self.clone();
+        let make = move |c: &mut Core| Ok((plugins::make(&c.db, &c.root, &id, on)?, By::App));
+        powers::off(move || app.change(make).map(|m| m.0)).await
+    }
+
     /// Not `ask`: without a folder nobody has said yes to anything.
     /// What a plugin cannot reach as files.
     pub(crate) fn closed(&self) -> R<Closed> {
@@ -534,6 +567,26 @@ impl App {
 
     pub(crate) fn may(&self, plugin: &str, power: &str) -> R<()> {
         plugins::may(&self.chosen()?.reader().db, plugin, power)
+    }
+
+    fn picture(&self, id: &str, take: impl FnOnce() -> R<Vec<u8>>) -> R<()> {
+        let folder = self.chosen()?;
+        if !plugins::making(&folder.reader().db, id)? {
+            return Err(fail(Code::Power, "nobody is making this plugin").about(id));
+        }
+        let picture = take()?;
+        // Held until it is there, so that Stop comes either before it, or after it and takes it away.
+        let core = folder.core()?;
+        if !plugins::making(&core.db, id)? {
+            return Err(fail(Code::Power, "it was stopped meanwhile").about(id));
+        }
+        // Whoever waits for it never sees half of it.
+        let new = names::inside(&folder.root, ".minna/tmp/shot.tmp")?;
+        files::write_flushed(&new, &picture)?;
+        Ok(fs::rename(
+            new,
+            names::inside(&folder.root, ".minna/shot.png")?,
+        )?)
     }
 
     /// For the wrapper around the app's own files in `main.rs`.
@@ -824,6 +877,23 @@ pub async fn plugin_allow(
     .await
 }
 
+#[tauri::command]
+pub async fn plugin_make(
+    app: Now<'_>,
+    window: WebviewWindow,
+    id: String,
+    on: bool,
+) -> R<PluginInfo> {
+    app.make(id, on, async |question| ask::ask(&window, question).await)
+        .await
+}
+
+/// A picture of the window in `.minna/shot.png`, for whoever makes this plugin.
+#[tauri::command(async)]
+pub fn plugin_shot(app: Now, window: WebviewWindow, id: String) -> R<()> {
+    app.picture(&id, || shot::take(&window))
+}
+
 #[tauri::command(async)]
 pub fn plugin_deny(app: Now, id: String) -> R<PluginInfo> {
     let deny = |c: &mut Core| Ok((plugins::deny(&c.db, &c.root, &id)?, By::App));
@@ -833,8 +903,9 @@ pub fn plugin_deny(app: Now, id: String) -> R<PluginInfo> {
 }
 
 #[tauri::command(async)]
-pub fn plugin_report(app: Now, text: String) -> R<()> {
-    app.ask(|f, _| plugins::report(&f.root, &text))
+pub fn plugin_report(app: Now, text: String, which: Option<String>) -> R<()> {
+    let pages = which.is_some_and(|w| w == "pages");
+    app.ask(|f, _| plugins::report(&f.root, &text, pages))
 }
 
 /// The body is what is sent, and the header `ask` the rest, as JSON.

@@ -1,6 +1,6 @@
 import { flushSync, mount, unmount } from "svelte";
 import { notes } from "../notes.svelte.ts";
-import { app, leaf, openPage, uid } from "../state.svelte.ts";
+import { app, leaf, offers, openPage, uid } from "../state.svelte.ts";
 import type { Node } from "../types.ts";
 import Card from "./Card.svelte";
 import { already, opened, sheetOf } from "./open.svelte.ts";
@@ -161,7 +161,7 @@ function hold(what: string): Held | null {
 }
 
 /** The open page itself, which is another object as soon as anything on it has changed. */
-const here = () => app.arrangement.pages.find((p) => p.id === app.page) ?? app.page;
+const here = () => app.arrangement.pages.find((p) => p.id === app.page) ?? offers.get(app.page)?.page ?? app.page;
 
 function begin(what: string, cancel: () => void) {
   const held = hold(what);

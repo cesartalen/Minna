@@ -3,7 +3,8 @@
   import { notes } from "../notes.svelte.ts";
   import { allow, plugins } from "../plugins.svelte.ts";
   import { run } from "../registry.svelte.ts";
-  import { app, remember, say, trouble } from "../state.svelte.ts";
+  import { app, go, offers, remember, say, trouble } from "../state.svelte.ts";
+  import { offers as suggested } from "../page/offers.svelte.ts";
   import { count } from "./wishes.ts";
 
   const left = $derived(notes.status.total - notes.status.done);
@@ -11,6 +12,8 @@
   const lost = $derived(notes.unsaved[0]);
   /** Put away once, it is only in the settings. If it can do more one day it is told of again. */
   const waits = $derived(plugins.list.find((p) => p.waits && app.remembered.later !== `${p.id} ${p.powers}`));
+
+  const offer = $derived(offers.get(app.page));
 
   let busy = $state(false);
   /** One at a time: a second click before the first is done would make a second note. */
@@ -53,13 +56,19 @@
       <button class="tool" disabled={busy} onclick={() => ask(waits.id)}>See what it asks</button>
       <button class="tool" onclick={() => remember("later", `${waits.id} ${waits.powers}`)}>Not now</button></p>
   {/if}
+  {#if offer}
+    <p><b>An agent suggests this page.</b> <span>{#if offer.why}<q>{offer.why}</q>{" "}{/if}It is yours if you keep it or change anything on it.</span>
+      {#if suggested.newer}<button class="tool" onclick={() => go(suggested.newer!.page.id)}>See the newer one</button>{/if}
+      <button class="tool" onclick={() => run("keep-page")}>Keep it</button>
+      <button class="tool" onclick={() => run("decline-page")}>No thanks</button></p>
+  {/if}
 </div>
 
 <style>
   div { grid-row: 2; }
   p { display: flex; align-items: center; gap: 4px 10px; min-height: 44px; padding: 5px 10px 5px var(--p); background: var(--soft); border-bottom: 1px solid var(--line); }
   b { font-weight: 650; white-space: nowrap; }
-  span { flex: 1; min-width: 0; }
+  span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tool { color: var(--blue); font-weight: 650; }
   progress { width: 140px; height: 4px; margin-right: 12px; appearance: none; border: 0; border-radius: 2px; overflow: hidden; background: var(--line); }

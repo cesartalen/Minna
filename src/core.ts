@@ -306,6 +306,10 @@ export interface PluginInfo {
   had: string[];
   /** It comes with Minna and was turned on before it had to be asked about: off until the person has said what it may do. */
   waits: boolean;
+  /** A person has said that it is being made: what is saved in its folder is to run at once. */
+  making: boolean;
+  /** When a picture of the window was asked for last, by saving `shot.txt` in its folder. Only while it is being made. */
+  shot: Time | null;
 }
 export interface LogEntry { id: number; at: Time; data: Json }
 
@@ -343,7 +347,7 @@ export interface Core {
 
   /** Answers from the database at once, before the folder is looked at. Call again after a reload of the page. */
   start(): Promise<Start>;
-  /** The first frame with plugins has stood for three seconds. Until then the next start is a safe one. */
+  /** Three seconds have gone since the last plugin began or failed, or the window is closed as usual. Until then the next start is a safe one. */
   started(): Promise<void>;
   /** Shows the window. */
   painted(): Promise<void>;
@@ -422,8 +426,14 @@ export interface Core {
    *  three noes in a row not again until Minna is restarted. Errors: changed (the folder differs now), power (they said no). */
   pluginAllow(id: string, offer: string): Promise<PluginInfo>;
   pluginDeny(id: string): Promise<PluginInfo>;
-  /** How the plugins are doing, for whoever makes them: `.minna/errors.txt`. "" when there are none. */
-  pluginReport(text: string): Promise<void>;
+  /** Whether it is being made. `on`: the core asks the person, as for a new power. Its powers stay what they are. Errors: power (they said no),
+   *  missing, changed (it is not on). */
+  pluginMake(id: string, on: boolean): Promise<PluginInfo>;
+  /** Puts a picture of the window in `.minna/shot.png`. Errors: power (it is not being made), outside (no picture could be taken). */
+  pluginShot(id: string): Promise<void>;
+  /** For agents to read. How the plugins are doing: `.minna/errors.txt`. "" when there are none. Or what has become of the pages they
+   *  have suggested: `.minna/pages.txt`. "" when there are none, and then the core says so if it is because the file cannot be read. */
+  pluginReport(text: string, which?: "pages"): Promise<void>;
 
   // What `powers.ts` makes into something to use. Each beginning is refused with "power" unless the approved copy of `plugin` has it. `id` is
   // chosen by the page, so that it can be stopped before it has begun: "<this run of the plugin>/<number>". All is stopped by `start`,
@@ -590,7 +600,9 @@ const tauri: Core = {
   plugins: () => call("plugins"),
   pluginAllow: (id, offer) => call("plugin_allow", { id, offer }),
   pluginDeny: (id) => change("plugin_deny", { id }),
-  pluginReport: (text) => call("plugin_report", { text }),
+  pluginMake: (id, on) => call("plugin_make", { id, on }),
+  pluginShot: (id) => call("plugin_shot", { id }),
+  pluginReport: (text, which) => call("plugin_report", { text, which }),
   http: (ask, body) => call("http", body, { ask: encodeURIComponent(JSON.stringify({ ...ask, page }).toWellFormed()) }),
   socket: (ask) => call("socket", { ask, page }),
   program: (plugin, id, what) => call("program", { page, plugin, id, what }),

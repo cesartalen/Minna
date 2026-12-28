@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plugin-make"
+description = "Enables the plugin_make command without any pre-configured scope."
+commands.allow = ["plugin_make"]
+
+[[permission]]
+identifier = "deny-plugin-make"
+description = "Denies the plugin_make command without any pre-configured scope."
+commands.deny = ["plugin_make"]

@@ -38,6 +38,8 @@ const COMMANDS: &[&str] = &[
     "plugins",
     "plugin_allow",
     "plugin_deny",
+    "plugin_make",
+    "plugin_shot",
     "plugin_report",
     "http",
     "socket",

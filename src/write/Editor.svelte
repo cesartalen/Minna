@@ -34,7 +34,7 @@
   import { differing, latest, said, when } from "./said.ts";
   import Tools from "./Tools.svelte";
   import Words from "./Words.svelte";
-  import { arrived, between, catches, writing, type Writing } from "./writing.svelte.ts";
+  import { arrived, between, catches, drafts, writing, type Writing } from "./writing.svelte.ts";
 
   /**
    * The text of a note, as it is read and as it is written: only the caret tells them apart. It saves by itself.
@@ -368,6 +368,8 @@
         clear();
         clearTimeout(later);
         clearTimeout(scrolled);
+        // The same page comes again in another window, such as a plugin's. What is typed until then is kept.
+        if (drafts.now === w && app.page === "form:write" && hand === root && !left) between(w);
         void w.leave(field);
       };
     });

@@ -3,6 +3,7 @@ import { mount } from "svelte";
 import App from "./App.svelte";
 import { core } from "./core.ts";
 import * as folder from "./notes.svelte.ts";
+import { start as follow } from "./making.svelte.ts";
 import * as plugins from "./plugins.svelte.ts";
 import * as registry from "./registry.svelte.ts";
 import * as state from "./state.svelte.ts";
@@ -19,7 +20,8 @@ addEventListener(
 // The browser's own menu has no place in an app. A plugin can still show one of its own.
 addEventListener("contextmenu", (e) => e.preventDefault());
 // Pressing the cross hides the window. It goes when this has answered.
-addEventListener("closing", () => void state.end().finally(core.closed));
+// A page that still answers does not hang, also when a plugin is on its way.
+addEventListener("closing", () => void Promise.allSettled([core.started(), state.end()]).then(core.closed));
 const asked = new URLSearchParams(location.search).has("safe");
 
 const { add } = registry;
@@ -50,7 +52,9 @@ if (start) {
   try {
     for (const area of areas) area.start?.();
     registry.watch(() => folder.notes.parts, state.follow);
-    await plugins.open(asked || !!start.safe);
+    const ready = plugins.open(asked || !!start.safe);
+    follow(ready);
+    await ready;
     if (start.repaired === "backup") state.say("Minna's own memory was damaged, so yesterday's copy of it is used. Your notes are untouched.");
     if (start.repaired === "empty") state.say("Minna begins with an empty history for this folder, so undo and your answers start again. Your notes are untouched.");
     if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
@@ -63,7 +67,7 @@ mount(App, { target: document.getElementById("app")! });
 // The window stays hidden until the page has a first frame to show.
 requestAnimationFrame(() => setTimeout(() => core.painted().catch(state.trouble)));
 setTimeout(() => folder.notes.ahead(), 1000);
-setTimeout(() => core.started().catch(state.trouble), 3000);
+plugins.trial();
 
 // For tests, and for looking around in the browser's console.
 if (import.meta.env.MODE !== "production") Object.assign(window, { minna: { core, ...folder, ...plugins, ...registry, ...state } });

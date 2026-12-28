@@ -374,7 +374,7 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   assert.match(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /no wall[^]*also be able to use the internet, start programs on this computer, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer by way of Outside\.[^]*can do anything you can do/);
   await button("Not now").click();
   const row = page.locator("#plugin-outside");
-  assert.match(await row.innerText(), /On\. It can start programs on this computer, use the internet, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer\./);
+  assert.match(await row.innerText(), /On, with its files as they were \d{4}-\d\d-\d\d \d\d:\d\d\. It can start programs on this computer, use the internet, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer\./);
 
   // Its files ask for more than what runs has.
   await page.evaluate(async () => { window.other = { state: "changed", offer: "2", had: ["internet"] }; await minna.refresh(); });

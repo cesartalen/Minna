@@ -5,7 +5,7 @@ import { calm, flash, narrow, stage, undoing } from "../page/open.svelte.ts";
 import { fits, least, pageName } from "../page/sheets.ts";
 import { bestSpot, copy, drop, leaves, neat, type Side } from "../page/tree.ts";
 import { extra, get, list, run } from "../registry.svelte.ts";
-import { app, change, changePage, enter, first, FIRST, go, openPage, remember, say, settled, spaceOf, together, trouble, turnTo, uid } from "../state.svelte.ts";
+import { app, change, changePage, enter, first, FIRST, go, offers, openPage, remember, say, settled, spaceOf, together, trouble, turnTo, uid } from "../state.svelte.ts";
 import type { Node, Page, Part, Sheet } from "../types.ts";
 import { unlike } from "./looks.ts";
 import { acts, cap, emptyPage, fold, named, newPage, newPart, plain, removePage, removePart, renamePart, type Wish, type World } from "./wishes.ts";
@@ -32,7 +32,7 @@ class Shell {
   /** The column has the open space's name at its top. A plugin's may not. */
   tells = $state(false);
   /** What is chosen in "Let an agent help", and what is written there: it stays when the dialog is closed. */
-  agent = $state<"tidy" | "questions" | "plugin">("tidy");
+  agent = $state<"tidy" | "questions" | "page" | "plugin">("tidy");
   wish = $state("");
   get phone() {
     return narrow.current;
@@ -243,6 +243,7 @@ export function duplicate(page: Page) {
 }
 /** Says so afterwards, when something was removed. */
 export async function remove(what: Page | Part) {
+  if (offers.get(what.id)) return run("decline-page");
   const page = "root" in what;
   const name = page ? what.name : what.title;
   const wish = page ? removePage(what, world()) : removePart(what, world());

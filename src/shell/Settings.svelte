@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { arrows } from "../arrows.ts";
   import { core, type CoreError } from "../core.ts";
+  import { making } from "../making.svelte.ts";
   import { notes } from "../notes.svelte.ts";
   import { undoing } from "../page/open.svelte.ts";
   import { allow, allowed, deny, plugins, refresh } from "../plugins.svelte.ts";
@@ -10,6 +11,7 @@
   import type { PluginInfo } from "../types.ts";
   import Folder from "./Folder.svelte";
   import { shell } from "./shell.svelte.ts";
+  import { and } from "../ui.ts";
   import { count } from "./wishes.ts";
 
   /** The plugin a person has begun to turn on, and exactly which code the question is about. It runs only after a second yes. */
@@ -23,7 +25,7 @@
     ["files", "With files a plugin can read all that you have saved and change it, and there is no undo for that. A file in the right place is also a program that starts by itself."],
     ["desktop", "What you copy can be passwords. And a window that a plugin shows can look like another program's."],
   ];
-  const can = (powers: string[]) => powers.map((x) => CAN[x] ?? x).join(", ").replace(/, (?=[^,]*$)/, " and ");
+  const can = (powers: string[]) => and(powers.map((x) => CAN[x] ?? x));
   /** The other plugins that are on and can do what `p` does not ask for itself. They all share one page, so it can do that through them. */
   const through = (p: PluginInfo) => plugins.list.filter((o) => o.id !== p.id && o.had.some((x) => !p.powers.includes(x)));
   const who = (by: string) => (by === "minna" ? "Minna" : (plugins.list.find((p) => p.id === by)?.name ?? by));
@@ -35,10 +37,10 @@
       now: by.find((x) => x === app.arrangement.use[key]) ?? by.at(-1),
     })),
   );
-  async function turn(p: PluginInfo, offer?: string) {
+  async function turn(p: PluginInfo, offer?: string, person = false) {
     busy = p.id;
     try {
-      await (offer === undefined ? deny(p.id) : allow(p.id, offer)); // what comes with Minna has the offer ""
+      await (offer === undefined ? deny(p.id) : allow(p.id, offer, person)); // what comes with Minna has the offer ""
       asking = null;
       if (offer !== undefined && choices.some((c) => c.key === "piece:shell" && c.now === p.id)) say(`${p.name} has the whole window now. Ctrl and comma opens these settings.`);
     } catch (e) {
@@ -66,7 +68,7 @@
   function yes(e: MouseEvent, p: PluginInfo) {
     if (e.detail > 1 || !asking) return;
     if (p.offer !== asking.offer) askAgain(p.id);
-    else void turn(p, asking.offer);
+    else void turn(p, asking.offer, e.isTrusted); // a plugin can press it too
   }
   function over() {
     change("Starting over", (draft) => void Object.assign(draft, first(notes.parts), { plugins: draft.plugins, spaces: undefined, space: undefined }));
@@ -94,11 +96,15 @@
       <li id="plugin-{p.id}">
         <div>
           <b>{p.name}</b>
-          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? `${p.waits ? "Off until you say what it may do" : "Comes with Minna"}${p.powers.length ? `. It can ${can(p.powers)}.` : ""}` : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On. It can ${can(p.had)}.` : "On"}</span>
+          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? `${p.waits ? "Off until you say what it may do" : "Comes with Minna"}${p.powers.length ? `. It can ${can(p.powers)}.` : ""}` : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On, with its files as they were ${new Date(p.since!).toLocaleString("sv").slice(0, 16)}. It can ${can(p.had)}.` : "On"}</span>
           {#if p.state === "changed"}<button class="btn alt" disabled={!!busy} onclick={() => (asking = p)}>Use the new one</button>{/if}
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken" && asking?.id !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, p.offer) : (asking = p))}>Turn on</button>{/if}
         </div>
+        {#if on && !p.bundled}
+          <p class="own">{p.making ? `It is being made: what is saved in its folder runs at once${plugins.safe ? " when plugins are on again" : ""}.` : "Making it yourself, or with an agent?"}
+            <button class="link" disabled={!!busy} onclick={async () => { busy = p.id; await making.set(p.id, !p.making); busy = ""; }}>{p.making ? "Stop that" : "Run each save at once"}</button></p>
+        {/if}
         {#if asking?.id === p.id}{#key asking}
           <div class="box" role="group" aria-label="Turn on {p.name}?">
             {#if asking.again}<p role="alert"><b>The files of {p.name} were changed while you were being asked.</b> This is about the new files.</p>{/if}
@@ -109,7 +115,7 @@
             {/if}
             {const others = $derived(through(p))}
             {const theirs = $derived(Object.keys(CAN).filter((x) => !p.powers.includes(x) && others.some((o) => o.had.includes(x))))}
-            {#if others.length}<p>There is no wall between plugins, so it will also be able to <b>{can(theirs)}</b> by way of {others.map((o) => o.name).join(" and ")}.</p>{/if}
+            {#if others.length}<p>There is no wall between plugins, so it will also be able to <b>{can(theirs)}</b> by way of {and(others.map((o) => o.name))}.</p>{/if}
             {#each MEANS.filter(([x]) => p.powers.includes(x) || theirs.includes(x)) as [power, text] (power)}<p>{text}</p>{/each}
             <button class="btn" disabled={!!busy} onclick={(e) => yes(e, p)}>I trust it, turn it on</button>
             <button class="btn alt" onclick={() => { asking = null; void back(p.id); }} {@attach (el) => el.focus()}>Not now</button>
@@ -149,6 +155,7 @@
   li > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 36px; }
   li span { flex: 1; }
   li b, .choice b { font-weight: 620; }
+  .own { font-size: 14px; line-height: 20px; color: var(--sub); }
   .btn { height: 36px; padding: 0 14px; }
   .box { margin-top: 10px; padding: 14px 16px; border-radius: 6px; background: var(--soft); }
   .box p { margin-bottom: 12px; }

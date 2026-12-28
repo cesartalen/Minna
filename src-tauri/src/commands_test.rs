@@ -630,6 +630,7 @@ fn a_process_that_is_closed() {
     let app = page.app.clone();
     thread::spawn(move || app.typed(Some("a"), "typed", |c| c.write("a", 0, "typed")));
     thread::sleep(Duration::from_millis(50));
+    bench.write(".minna/shot.png", "private");
     page.app.end();
     std::mem::forget(core);
     std::process::exit(0);
@@ -644,6 +645,7 @@ fn what_was_typed_just_before_the_end_is_kept() {
         .output()
         .unwrap();
     assert!(done.status.success(), "{done:?}");
+    assert_eq!(bench.read(".minna/shot.png"), None);
     let core = bench.ready();
     let kept = underway::unsaved(&core.db).unwrap();
     assert_eq!((kept.len(), &*kept[0].text), (1, "typed"));
@@ -724,7 +726,12 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
         (p.state, p.had.join(" "))
     };
     // What has no power is as before.
+    page.heard();
     person.allow(&page, "plain", false).unwrap();
+    // Told to the page, whoever asked. The look at the folder can still come to tell of the files, but that is "outside".
+    page.until("changed", |v| {
+        v["stale"]["plugins"] == true && v["by"] == "app"
+    });
     person.allow(&page, "flashcards", false).unwrap();
     assert_eq!(person.asked(), 0);
 
@@ -900,6 +907,63 @@ fn what_was_on_before_it_had_to_be_asked_about_waits_for_the_person() {
     assert!(answer(&page, Some(true)) && told(&page));
     drop(page);
     assert_eq!(now(&Page::open(&bench)), (false, true));
+}
+
+#[test]
+fn only_a_person_can_say_that_a_plugin_is_being_made() {
+    let bench = Bench::new("made");
+    let about = json!({ "name": "Lamp", "api": 1 }).to_string();
+    bench.write(".minna/plugins/lamp/plugin.json", about);
+    bench.write(".minna/plugins/lamp/main.js", "");
+    let page = Page::open(&bench);
+    let person = Person(Default::default());
+    let make = |on, yes| {
+        let ask = async |text| {
+            person.0.borrow_mut().push(text);
+            Some(yes)
+        };
+        block_on(page.app.make("lamp".into(), on, ask)).map(|p| p.making)
+    };
+    let nobody = make(true, true).unwrap_err().code;
+    assert_eq!((nobody, person.asked()), (Code::Missing, 0), "it is off");
+    person.allow(&page, "lamp", false).unwrap();
+    // It hangs the page before `started` is called: the next start is a safe one.
+    assert!(page.app.kept().starting);
+    assert_eq!(make(true, false).unwrap_err().code, Code::Power);
+    let on = |yes| (make(true, yes).ok(), person.asked());
+    assert_eq!(on(true), (Some(true), 2));
+    assert!(person.0.borrow()[0].contains("without asking you?"));
+    // The next save runs without a question. To stop needs none either.
+    bench.write(".minna/plugins/lamp/main.js", "// two");
+    assert!(person.allow(&page, "lamp", false).unwrap().making);
+    assert!(!make(false, false).unwrap());
+    assert_eq!(person.asked(), 2);
+    // A start leaves no picture of the window in the folder, nor does the end: see `a_process_that_is_closed`.
+    bench.write(".minna/shot.png", "private");
+    page.app.start(channel().0).unwrap();
+    assert_eq!(bench.read(".minna/shot.png"), None);
+    // Nor does Stop, whenever it comes while one is taken.
+    for i in 0..24 {
+        assert_eq!(make(true, true).ok(), Some(true));
+        let (app, (taken, stop)) = (page.app.clone(), mpsc::channel());
+        let picture = move || {
+            taken.send(()).unwrap();
+            Ok(vec![0; 20_000_000])
+        };
+        let taking = thread::spawn(move || app.picture("lamp", picture));
+        stop.recv().unwrap();
+        thread::sleep(Duration::from_millis(i));
+        make(false, false).unwrap();
+        let _ = taking.join().unwrap();
+        assert_eq!(bench.read(".minna/shot.png").map(|p| p.len()), None, "{i}");
+    }
+    person.0.borrow_mut().truncate(2);
+    // Nobody is worn down.
+    for _ in 0..5 {
+        assert!(make(true, false).is_err());
+    }
+    assert_eq!(person.asked(), 5);
+    assert_eq!(on(true), (None, 5));
 }
 
 #[test]

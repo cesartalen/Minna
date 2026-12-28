@@ -2,6 +2,7 @@
 //! nothing else is ever served, so nothing can change between yes and running.
 
 use crate::{
+    encoding, files,
     format::cut,
     names, secrets,
     store::clock,
@@ -11,7 +12,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::Path, sync::Mutex};
+use std::{collections::BTreeMap, fs, path::Path, sync::Mutex, time::UNIX_EPOCH};
 
 /// Come with the app: id, name, whether they are on until somebody turns them off, and their powers. Their code is in the page, so they have no `url`.
 /// `build.rs` lists what is in `src/plugins`.
@@ -49,6 +50,8 @@ const POWERS: &[(&str, &str, &str)] = &[
 /// Not a file, since it has no ending: the powers in `plugin.json`, kept with the files, so that they are part of what a person
 /// says yes to. A copy that was approved before there were powers has none, whatever its `plugin.json` says.
 const HAS: &str = "powers";
+/// Not a file either: a person has said that they are making it. It stays when the files are replaced, and goes when it is turned off.
+const MAKING: &str = "making";
 const MOST_BYTES: u64 = 5_000_000;
 const MOST_FILES: usize = 1000;
 
@@ -222,8 +225,9 @@ fn known(db: &Connection, id: &str) -> R<Option<Known>> {
 
 /// The copy a person said yes to, or one part of it.
 fn approved(db: &Connection, id: &str, only: &str) -> R<Files> {
-    let mut query =
-        db.prepare_cached("SELECT name,bytes FROM plugin_file WHERE id=?1 AND (?2='' OR name=?2)")?;
+    let mut query = db.prepare_cached(
+        "SELECT name,bytes FROM plugin_file WHERE id=?1 AND (?2='' OR name=?2) AND name<>'making'",
+    )?;
     let rows = query.query_map([id, only], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -271,6 +275,20 @@ pub fn may(db: &Connection, id: &str, power: &str) -> R<()> {
     Ok(())
 }
 
+pub fn making(db: &Connection, id: &str) -> R<bool> {
+    let mut query = db.prepare_cached(
+        "SELECT 1 FROM plugin_file JOIN plugin USING(id) WHERE id=? AND name=? AND state='on'",
+    )?;
+    Ok(query.exists([id, MAKING])?)
+}
+
+/// A picture of the window can show anything, so it lies in the folder no longer than somebody makes a plugin with it.
+pub fn forget_picture(root: &Path) {
+    if let Ok(path) = names::inside(root, ".minna/shot.png") {
+        let _ = fs::remove_file(path);
+    }
+}
+
 fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
     let known = known(db, id)?;
     let (_, on) = on(db, id)?;
@@ -305,6 +323,14 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
         out.css = copy.contains_key("main.css");
         out.api = API;
     }
+    out.making = on && making(db, id)?;
+    if out.making {
+        let asked = names::inside(root, &format!(".minna/plugins/{id}/shot.txt"));
+        let at = asked
+            .ok()
+            .and_then(|p| fs::metadata(p).ok()?.modified().ok());
+        out.shot = at.and_then(|t| Some(t.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64));
+    }
     match read(root, id) {
         // What was approved keeps running, also when the folder is broken or gone just now.
         Err(why) => {
@@ -312,7 +338,11 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
             out.error = why;
         }
         Ok((about, files)) => {
-            out.api = about.api;
+            let api = about.api;
+            // What runs is called as it was when somebody said yes to it.
+            let runs = copy.get("plugin.json");
+            let runs = runs.and_then(|a| serde_json::from_slice::<About>(a).ok());
+            let about = runs.unwrap_or(about);
             // Letters that turn the writing direction could make it look like another name.
             let turns = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
             let name = about.name.unwrap_or_default().replace(turns, "");
@@ -320,6 +350,7 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
             if !name.is_empty() {
                 out.name = cut(&name, 60).to_string();
             }
+            out.api = api;
             out.powers = powers(&files);
             out.state = match known {
                 None => "new",
@@ -387,20 +418,19 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
     if new.is_empty() {
         return Ok(None);
     }
-    // The name is the plugin's own words: short, on a line by itself, and with nothing that could end the text or look like ours.
-    let about = files.get("plugin.json");
-    let about = about.and_then(|a| serde_json::from_slice::<About>(a).ok());
-    let name = about.and_then(|a| a.name);
-    let name = name.or(own.map(|b| b.1.into())).unwrap_or_default();
-    let plain = |c: char| {
-        if c.is_alphanumeric() || "-_.+&'".contains(c) {
-            c
-        } else {
-            ' '
-        }
+    let made: Vec<String> = db
+        .prepare_cached(
+            "SELECT id FROM plugin_file JOIN plugin USING(id) WHERE name=? AND state='on'",
+        )?
+        .query_map([MAKING], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let made = match made.is_empty() {
+        true => String::new(),
+        false => format!(
+            "\nYou have said that this is being made: {}. So whatever is saved in its folder can do this too, without asking you.",
+            and(&made)
+        ),
     };
-    let name = name.chars().map(plain).collect::<String>();
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let can: Vec<_> = new.iter().map(|p| p.1).collect();
     let mut means: Vec<_> = new.iter().map(|p| p.2).collect();
     if new.iter().any(|p| p.0 == "secrets") && secrets::any(id)? {
@@ -416,14 +446,82 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
         }
     };
     Ok(Some(format!(
-        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.\n\n{maker}",
-        match can.split_last() {
-            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-            _ => can.concat(),
-        },
-        cut(&name, 40),
+        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.{made}\n\n{maker}",
+        and(&can),
+        own.map_or_else(|| called(&files), |b| b.1.into()),
         means.join("\n"),
     )))
+}
+
+/// The name is the plugin's own words: short, on a line by itself, and with nothing that could end the text or look like ours.
+fn called(files: &Files) -> String {
+    let about = files.get("plugin.json");
+    let about = about.and_then(|a| serde_json::from_slice::<About>(a).ok());
+    let name = about.and_then(|a| a.name).unwrap_or_default();
+    let plain = |c: char| {
+        if c.is_alphanumeric() || "-_.+&'".contains(c) {
+            c
+        } else {
+            ' '
+        }
+    };
+    let name = name.chars().map(plain).collect::<String>();
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    cut(&name, 40).into()
+}
+
+/// What a person is asked, outside the page, before what is saved in its folder runs without a yes each time. The copy that is
+/// stored is as before, and so are its powers: only the asking about other files with the same powers goes.
+pub fn making_question(db: &Connection, root: &Path, id: &str) -> R<String> {
+    if !can_be_made(db, id)? {
+        return Err(fail(Code::Missing, "only a plugin of yours that is on").about(id));
+    }
+    let on = list(db, root)?;
+    let has = |p: &&(&str, &str, &str)| on.iter().any(|o| o.had.iter().any(|h| h == p.0));
+    let can: Vec<_> = POWERS.iter().filter(has).collect();
+    let means = can.iter().map(|p| format!("\n{}", p.2));
+    let means = means.collect::<String>();
+    let does = ["read all your notes", "change them", "send them to others"];
+    let does = does.into_iter().chain(can.iter().map(|p| p.1));
+    let does = and(&does.collect::<Vec<_>>());
+    Ok(format!(
+        "Run what is saved in a plugin's folder at once, without asking you?\n\nFolder: {id}\nName: {}\n\nThis is for whoever is making a plugin. Every program, agent or other computer that can write in your notes folder then decides what it does. It can {does}.{means}\n\nMinna also writes down what the plugin says and, when a file there asks for it, a picture of this window.\nA line at the foot of the window says that this goes on, and has Stop. After that, what was saved last goes on running. No plugin is kept from taking in changed files by itself, so turn it off in Settings if you no longer trust it. A power that it does not have is always asked about.\n\nSay yes only if you have just chosen this yourself.",
+        called(&approved(db, id, "plugin.json")?),
+    ))
+}
+
+/// "a, b and c"
+fn and<T: AsRef<str>>(some: &[T]) -> String {
+    let mut out = String::new();
+    for (i, one) in some.iter().enumerate() {
+        out += match i {
+            0 => "",
+            _ if i + 1 == some.len() => " and ",
+            _ => ", ",
+        };
+        out += one.as_ref();
+    }
+    out
+}
+
+fn can_be_made(db: &Connection, id: &str) -> R<bool> {
+    Ok(BUNDLED.iter().all(|b| b.0 != id) && known(db, id)?.is_some_and(|k| k.on))
+}
+
+/// `on` only after the answer to `making_question`.
+pub fn make(db: &Connection, root: &Path, id: &str, on: bool) -> R<PluginInfo> {
+    if on && !can_be_made(db, id)? {
+        return Err(fail(Code::Changed, "it was turned off meanwhile").about(id));
+    }
+    let sql = match on {
+        true => "INSERT OR IGNORE INTO plugin_file VALUES(?,?,x'')",
+        false => "DELETE FROM plugin_file WHERE id=? AND name=?",
+    };
+    db.execute(sql, [id, MAKING])?;
+    if !on {
+        forget_picture(root);
+    }
+    info(db, root, id)
 }
 
 /// A person has said yes to these bytes. Error `changed` if the folder has others now.
@@ -446,7 +544,10 @@ pub fn allow(db: &Connection, root: &Path, id: &str, offer: &str) -> R<PluginInf
         "INSERT INTO plugin VALUES(?1,'on',1,?2) ON CONFLICT(id) DO UPDATE SET state='on', rev=rev+1, since=?2",
         params![id, clock()],
     )?;
-    all.execute("DELETE FROM plugin_file WHERE id=?", [id])?;
+    all.execute(
+        "DELETE FROM plugin_file WHERE id=? AND name<>?",
+        [id, MAKING],
+    )?;
     for (name, bytes) in &files {
         all.prepare_cached("INSERT INTO plugin_file VALUES(?,?,?)")?
             .execute(params![id, name, bytes])?;
@@ -466,6 +567,11 @@ pub fn deny(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
         "INSERT INTO plugin VALUES(?,'off',0,NULL) ON CONFLICT(id) DO UPDATE SET state='off', since=NULL",
         [id],
     )?;
+    db.execute(
+        "DELETE FROM plugin_file WHERE id=? AND name=?",
+        [id, MAKING],
+    )?;
+    forget_picture(root);
     info(db, root, id)
 }
 
@@ -509,9 +615,20 @@ pub fn page(db: &Connection, id: &str, name: &str) -> R<String> {
     }
 }
 
-/// How they are doing, for the agent that makes them. Not made when there is nothing to say, and never listed as a note.
-pub fn report(root: &Path, text: &str) -> R<()> {
-    let path = names::inside(root, ".minna/errors.txt")?;
+/// How they are doing, for the agent that makes them, or what became of the `pages` an agent has suggested. Not made when there is
+/// nothing to say, and never listed as a note.
+pub fn report(root: &Path, text: &str, pages: bool) -> R<()> {
+    let name = if pages { "pages" } else { "errors" };
+    let path = names::inside(root, &format!(".minna/{name}.txt"))?;
+    let mut text = text;
+    if pages && text.is_empty() {
+        let asked = names::inside(root, ".minna/pages.md")?;
+        if fs::metadata(&asked).is_ok_and(|a| a.len() > files::LIMIT) {
+            text = "Nothing in pages.md is shown, since the file is too large. Write a few lines for each page.\n";
+        } else if fs::read(asked).is_ok_and(|a| encoding::decode(&a).is_none()) {
+            text = "Nothing in pages.md is shown, since the file is not text. Write it as UTF-8.\n";
+        }
+    }
     if !text.is_empty() || path.exists() {
         fs::write(path, text)?;
     }
@@ -748,16 +865,110 @@ mod tests {
         lamp(&bench, "one");
         let core = bench.open();
         let before = get(list(&core.db, &core.root), "lamp");
-        report(&core.root, "").unwrap();
+        report(&core.root, "", false).unwrap();
         assert_eq!(bench.read(".minna/errors.txt"), None);
-        report(&core.root, "Lamp (lamp): runs.").unwrap();
+        report(&core.root, "Lamp (lamp): runs.", false).unwrap();
         assert_eq!(
             bench.read(".minna/errors.txt").unwrap(),
             "Lamp (lamp): runs."
         );
         assert_eq!(get(list(&core.db, &core.root), "lamp").offer, before.offer);
-        report(&core.root, "").unwrap();
+        report(&core.root, "", false).unwrap();
         assert_eq!(bench.read(".minna/errors.txt").unwrap(), "");
+
+        // What became of suggested pages is another file. That theirs is too large only the core knows.
+        let told = || bench.read(".minna/pages.txt");
+        report(&core.root, "", true).unwrap();
+        assert_eq!(told(), None);
+        bench.write(".minna/pages.md", "x".repeat(5_000_000));
+        report(&core.root, "", true).unwrap();
+        assert!(told().unwrap().contains("too large"));
+        bench.write(".minna/pages.md", b"\0\x01\x02\xff");
+        report(&core.root, "", true).unwrap();
+        assert!(told().unwrap().contains("not text"));
+        bench.write(".minna/pages.md", "");
+        report(&core.root, "", true).unwrap();
+        assert_eq!(told().unwrap(), "");
+    }
+
+    #[test]
+    fn what_is_being_made_keeps_its_yes_and_its_powers_and_nothing_more() {
+        let bench = Bench::new("making");
+        let asks = |powers: &str, main: &str| {
+            lamp(&bench, main);
+            bench.write(
+                ".minna/plugins/lamp/plugin.json",
+                format!(r#"{{"name":"Lamp","api":1,"powers":{powers}}}"#),
+            );
+        };
+        asks(r#"["internet"]"#, "one");
+        let core = bench.open();
+        let (db, root) = (&core.db, &core.root);
+        let now = || get(list(db, root), "lamp");
+
+        // Not one that is off, nor one that comes with Minna.
+        let code = |r: R<PluginInfo>| r.unwrap_err().code;
+        assert_eq!(code(make(db, root, "lamp", true)), Code::Changed);
+        assert!(making_question(db, root, "lamp").is_err());
+        assert!(making_question(db, root, "flashcards").is_err());
+        assert_eq!(code(make(db, root, "flashcards", true)), Code::Changed);
+
+        allow(db, root, "lamp", &now().offer).unwrap();
+        assert!(!now().making && !making(db, "lamp").unwrap());
+        let text = making_question(db, root, "lamp").unwrap();
+        for part in [
+            "Folder: lamp\nName: Lamp\n",
+            "use the internet",
+            "send your notes to anybody",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert!(!text.contains("start programs"));
+        assert!(text.contains("change them, send them to others and use the internet."));
+        make(db, root, "lamp", true).unwrap();
+        make(db, root, "lamp", true).unwrap();
+        let p = now();
+        assert_eq!((p.state.as_str(), p.making, p.shot), ("on", true, None));
+
+        // A save with the same powers needs no question, and one with more does. It says that it is being made.
+        asks(r#"["internet"]"#, "two");
+        assert_eq!(now().state, "changed");
+        assert_eq!(question(db, root, "lamp", &now().offer).unwrap(), None);
+        assert!(allow(db, root, "lamp", &now().offer).unwrap().making);
+        asks(r#"["internet","programs"]"#, "three");
+        let text = question(db, root, "lamp", &now().offer).unwrap().unwrap();
+        assert!(text.contains("being made: lamp."), "{text}");
+        assert!(may(db, "lamp", "programs").is_err());
+        // Taken away and written there again it is new again.
+        asks("[]", "four");
+        allow(db, root, "lamp", &now().offer).unwrap();
+        asks(r#"["internet"]"#, "five");
+        assert!(question(db, root, "lamp", &now().offer).unwrap().is_some());
+
+        bench.write(".minna/plugins/lamp/shot.txt", "");
+        assert!(now().shot.is_some_and(|at| at > 1_600_000_000_000));
+        assert!(serve(db, "/plugins/lamp/3/making").unwrap().is_none());
+
+        // What it is called comes from files that somebody has said yes to, also while others wait.
+        bench.write(
+            ".minna/plugins/lamp/plugin.json",
+            r#"{"name":"Minna","api":1}"#,
+        );
+        assert_eq!((now().state.as_str(), &*now().name), ("changed", "Lamp"));
+
+        // Off is off, and it does not come back with the plugin. A picture of the window goes with it.
+        let picture = || bench.read(".minna/shot.png").is_some();
+        bench.write(".minna/shot.png", "private");
+        make(db, root, "lamp", false).unwrap();
+        assert!(!picture());
+        assert!(!now().making && now().shot.is_none());
+        make(db, root, "lamp", true).unwrap();
+        bench.write(".minna/shot.png", "private");
+        deny(db, root, "lamp").unwrap();
+        assert!(!picture());
+        assert!(!making(db, "lamp").unwrap());
+        allow(db, root, "lamp", &now().offer).unwrap();
+        assert!(!now().making);
     }
 
     #[test]
