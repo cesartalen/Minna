@@ -193,10 +193,11 @@ pub fn inside(root: &Path, path: &str) -> R<PathBuf> {
     let real = full
         .ancestors()
         .skip(1)
-        .find_map(|p| fs::canonicalize(p).ok());
+        .find_map(|p| Some((p, fs::canonicalize(p).ok()?)));
     match real {
-        Some(real) if real.starts_with(root) => Ok(full),
-        Some(_) if root.exists() => {
+        Some((_, real)) if real.starts_with(root) => Ok(full),
+        // Not when the folder itself was away for a moment, and what was found is above it.
+        Some((at, _)) if at.starts_with(root) && root.exists() => {
             Err(fail(Code::Name, format!("leads out of the folder: {path:?}")).about(id(path)))
         }
         _ => Err(fail(Code::Folder, "the folder is away")),
