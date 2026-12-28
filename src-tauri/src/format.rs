@@ -1332,6 +1332,24 @@ pub fn alone<'a>(
         .collect();
     let code = both.iter().flat_map(|p| &p.all).any(|p| p.code || p.split);
     let (each, all) = counted(before, after, pieces, undone);
+    let few: Vec<[Vec<Vec<u64>>; 2]> = pieces
+        .iter()
+        .map(|(old, new)| [old, new].map(|side| few_words(side.as_deref().unwrap_or(""))))
+        .collect();
+    // A short line has no three words in a row left when one of them is changed. So it may not go when what was nearly the
+    // same on the other side would not be there either.
+    let nowhere = move |i: usize| {
+        let there = |line: &Vec<u64>| {
+            let mut sides = few.iter().zip(undone).enumerate();
+            sides.any(|(j, (f, undone))| f[usize::from(*undone == (i == j))].contains(line))
+        };
+        let goes = usize::from(!undone[i]);
+        few[i][goes].iter().filter(|line| !there(line)).any(|line| {
+            let others = few.iter().flat_map(|f| &f[1 - goes]);
+            let mut like = others.filter(|other| alike(line, other)).peekable();
+            like.peek().is_some() && !like.any(there)
+        })
+    };
     move |i| {
         let (old, new) = &pieces[i];
         let [was, is] = &each[i];
@@ -1349,6 +1367,7 @@ pub fn alone<'a>(
             && !new.as_ref().is_some_and(|p| moved.contains(&**p))
             && !old.iter().chain(new).any(|p| split.contains(&**p))
             && was.keys().chain(is.keys()).all(kept)
+            && !nowhere(i)
             // What is there now and is no part of a block does not stand in one.
             && (!code || new.is_some() || without(before, after, moved, &which()).is_some())
     }
@@ -1408,6 +1427,22 @@ fn counted(
 
 type Phrases = HashMap<u64, i32>;
 
+/// The lines of a few words, in which one may have been changed.
+fn few_words(t: &str) -> Vec<Vec<u64>> {
+    let all = t.lines().map(words);
+    all.filter(|w| (2..=6).contains(&w.len())).collect()
+}
+
+/// Is one word more, less or another all that differs, and two or more the same?
+fn alike(a: &[u64], b: &[u64]) -> bool {
+    let (short, long) = (a.len().min(b.len()), a.len().max(b.len()));
+    let first = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let ends = a.iter().rev().zip(b.iter().rev());
+    let last = ends.take(short - first).take_while(|(a, b)| a == b);
+    let same = first + last.count();
+    same >= 2 && same + 1 == long
+}
+
 /// Kinds of phrases, which are counted each for itself.
 const RUN: u64 = 1;
 const ACROSS: u64 = 2;
@@ -1426,9 +1461,12 @@ fn phrases(t: &str, short: &HashSet<u64>) -> Phrases {
     let mut out = Phrases::new();
     let mut add = |phrase| *out.entry(phrase).or_default() += 1;
     let mut all = vec![];
-    let fence = |l: &&str| ["```", "~~~"].iter().any(|f| l.trim_start().starts_with(f));
-    for line in t.lines().filter(|l| !fence(l)) {
+    for line in t.lines() {
         let words = words(line);
+        // Such as ```js, which many blocks begin with.
+        if words.len() < 2 && line.trim_start().starts_with(['`', '~']) {
+            continue;
+        }
         words.windows(3).for_each(|w| add(phrase(RUN, w)));
         if matches!(words.len(), 1 | 2) {
             add(phrase(WHOLE, &words));

@@ -1227,7 +1227,8 @@ fn paragraphs_that_cannot_go_alone_have_no_id() {
 fn broken_promise(was: &str, now: &str, is: &str) -> Option<String> {
     let count = |t: &str| {
         let mut all: BTreeMap<String, usize> = BTreeMap::new();
-        for line in t.lines().filter(|l| !l.starts_with(['`', '~'])) {
+        let fence = |l: &str| l.starts_with(['`', '~']) && !l.contains(' ');
+        for line in t.lines().filter(|l| !fence(l)) {
             let line = line.trim_start_matches([' ', '-', '>', '#']);
             let words: Vec<&str> = line.split_whitespace().collect();
             let words = match words.split_first() {
@@ -1393,7 +1394,7 @@ fn what_an_agent_does_to_words_is_never_half_undone() {
                 buttons * 10 >= pieces * 8 && pieces > 10,
                 "{what}: {buttons} of {pieces}"
             ),
-            // Four words with one of them changed have no three in a row left.
+            // A few words of which one was changed: the old ones may come back beside the new.
             4 => assert!(buttons * 4 <= pieces, "{buttons} of {pieces}"),
             10 => {}
             _ => assert_eq!(buttons, 0, "{what}: of {pieces}"),
@@ -1460,6 +1461,92 @@ fn ordinary_changes_have_buttons() {
         // One that is reworded beside one that is taken away may be taken for that one: then it has none.
         assert!(buttons * 10 >= pieces * 8, "{buttons} of {pieces}");
         assert!(slowest.as_secs() < 10, "{slowest:?}");
+    }
+}
+
+/// The ways in which words can move, each seen by one of the counts in `format`, and by no other.
+#[test]
+fn each_way_of_moving_words_is_seen() {
+    // Before, after, which are undone, and which have a button then.
+    let ways: [(&str, &str, &str, &[usize], &[bool]); 10] = [
+        (
+            "three words in a line, that stand across two lines elsewhere",
+            "the roof leaks\n\nk\n\nm\n\nwe saw the roof\nleaks it is said",
+            "k\n\n- the roof leaks\n\nm",
+            &[2],
+            &[false, false, true],
+        ),
+        (
+            "three words across lines, when a paragraph is wrapped anew",
+            "one two three\nfour five six\n\nk",
+            "k\n\nnew one two\nthree four\nfive six too",
+            &[],
+            &[false, false],
+        ),
+        (
+            "a short line, whose words are in a longer one too",
+            "Call Lena\n\nk\n\nm\n\ncall Lena about the stove",
+            "k\n\n- Call Lena\n\nm",
+            &[2],
+            &[false, false, true],
+        ),
+        (
+            "a short line that became a part of a longer one",
+            "Call Lena\n\nk",
+            "k\n\nToday: call Lena",
+            &[],
+            &[false, false],
+        ),
+        (
+            "a property that became a paragraph",
+            "---\ngist: the roof leaks\n---\nk\n\nx",
+            "---\ndate: 1\n---\nk\n\nthe roof leaks\n\ny",
+            &[],
+            &[false, true],
+        ),
+        (
+            "words after the signs of a block",
+            "``` the roof leaks\n\nk",
+            "k\n\nthe roof leaks",
+            &[],
+            &[false, false],
+        ),
+        (
+            "two blocks in the same language",
+            "```js\na b c\n```\n\nk",
+            "k\n\n```js\nd e f\n```",
+            &[],
+            &[true, true],
+        ),
+        (
+            "a short line with a word less: the old one may come back, but the new one may not go",
+            "Pay the electricity bill\n\nk",
+            "k\n\nPay electricity bill",
+            &[],
+            &[true, false],
+        ),
+        (
+            "a short line with another word, and one that is undone: both are there, and one can go",
+            "Call Lena today\n\nk",
+            "k\n\nCall Lena tomorrow",
+            &[0],
+            &[true, true],
+        ),
+        (
+            "two short lines that have little in common",
+            "Buy milk\n\nk",
+            "k\n\nBuy bread",
+            &[],
+            &[true, true],
+        ),
+    ];
+    for (what, was, now, off, buttons) in ways {
+        let none = HashSet::new();
+        let pieces = format::pieces(was, now, &none);
+        let undone: Vec<bool> = (0..pieces.len()).map(|i| off.contains(&i)).collect();
+        let alone = format::alone(was, now, &none, &pieces, &undone);
+        let can: Vec<bool> = (0..pieces.len()).map(alone).collect();
+        assert_eq!(can, buttons, "{what}: {pieces:?}");
     }
 }
 
