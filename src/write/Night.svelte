@@ -90,7 +90,9 @@
     if (!at) return;
     const ids = all.flatMap((c) => {
       const step = c.steps?.findLast((s) => s.at <= at);
-      return (c.back?.at ?? c.at) <= at ? [] : [[step?.id ?? c.id, c] as const];
+      if ((c.back?.at ?? c.at) <= at) return [];
+      if (step) return [[step.id, c] as const];
+      return (c.began ?? c.at) > at ? [[c.id, c] as const] : []; // what was before that would go too
     });
     return { at, ids };
   }

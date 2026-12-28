@@ -232,6 +232,8 @@ export interface Change {
    *  Otherwise why it cannot. big: it is, or was, over 10 MB. none: there is no copy, for want of room
    *  among the 500 MB that are kept, or because it was only in the cloud or could not be read. */
   picture?: "yes" | "big" | "none";
+  /** When it began, if that was some seconds before `at`. */
+  began?: Time;
   /** How it was in the middle of the change, oldest first, when that took more than some seconds. `undo` of an id goes back to
    *  it, and leaves the rest of the change as it is. */
   steps?: { id: string; at: Time }[];

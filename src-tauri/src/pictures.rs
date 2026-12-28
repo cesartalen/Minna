@@ -876,6 +876,11 @@ fn steps(db: &Connection, change: i64) -> R<Vec<Step>> {
     Ok(all.collect::<Result<_, _>>()?)
 }
 
+pub fn began(db: &Connection, change: i64) -> R<Option<i64>> {
+    let mut query = db.prepare_cached("SELECT min(at) FROM picture_step WHERE change=?")?;
+    Ok(query.query_row([change], |r| r.get(0))?)
+}
+
 /// The change as it is when what has been undone of it is gone, the steps before that, and when that was.
 pub fn partly(db: &Connection, mut change: Change) -> R<(Change, Vec<Between>, Option<Back>)> {
     let taken = changes::Taken::of(db, change.id)?.step();

@@ -1268,11 +1268,18 @@ fn steps_of_notes_that_are_new_or_renamed() {
     b.write("z/r.md", "R\n\nsome words of it\n");
     b.take_out("gone.md");
     core.look_now().unwrap();
-    assert_eq!(
-        theirs(&core, "gone").steps,
-        [],
-        "one that is removed comes back whole"
-    );
+    // One that is removed comes back as it was just before, or whole.
+    let gone = theirs(&core, "gone");
+    assert_eq!((gone.kind, gone.steps.len()), (Did::Removed, 1));
+    undo_id(&mut core, &gone.steps[0].id);
+    assert_eq!(b.read("gone.md").unwrap(), "G\n");
+    let now = theirs(&core, "gone");
+    assert_eq!((now.kind, now.pieces.len()), (Did::Edited, 1));
+    let whole = undo_id(&mut core, &gone.id);
+    assert_eq!(b.read("gone.md").unwrap(), "g\n");
+    undo_id(&mut core, &whole);
+    undo_id(&mut core, &now.back.unwrap().by);
+    assert!(b.read("gone.md").is_none());
     let new = theirs(&core, "n");
     assert_eq!((new.kind, new.steps.len()), (Did::New, 1));
     undo_id(&mut core, &new.steps[0].id);

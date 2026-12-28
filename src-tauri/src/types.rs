@@ -391,6 +391,9 @@ pub struct Change {
     /// Only for a picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Kept>,
+    /// When it is not one moment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began: Option<i64>,
     /// Oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Between>,

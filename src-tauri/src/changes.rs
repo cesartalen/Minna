@@ -276,6 +276,9 @@ impl Partly<'_> {
         if !taken.parts.keys().any(|what| what.starts_with(':')) {
             return Ok((Some(to), false));
         }
+        if to.gone || self.part.before.gone {
+            return Ok((None, false));
+        }
         let [Some((before, _)), Some((after, how))] =
             [&self.part.before, &to].map(|s| encoding::decode(&s.content))
         else {
@@ -348,7 +351,7 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
         found.push((r.get(0)?, r.get(1)?, run, r.get(3)?, r.get(4)?));
     }
     let ids: Vec<i64> = found.iter().map(|f| f.0).collect();
-    let all = parts(db, &ids)?;
+    let mut all = parts(db, &ids)?;
     let runs: BTreeSet<i64> = found
         .iter()
         .filter(|f| f.3 == "outside")
@@ -364,10 +367,16 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             same.entry((what.to.note, *run)).or_default().push(*change);
         }
     }
-    for (change, at, run, author, _) in found {
-        let Some(what) = all.get(&change).and_then(|p| shown(p)) else {
+    for (change, at, run, author, began) in found {
+        let Some(mut parts) = all.remove(&change) else {
             continue;
         };
+        let main = shown(&parts).filter(|w| author == "outside" && !w.to.mixed);
+        let (taken, steps, back) = match main.map(|w| w.to.note) {
+            Some(note) => taken_back(db, change, note, &mut parts)?,
+            None => Default::default(),
+        };
+        let Some(what) = shown(&parts) else { continue };
         let note = what.to.note;
         let current = state(db, note)?;
         let info: String = db
@@ -395,34 +404,10 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             wrote: String::new(),
             note: id,
             picture: None,
-            steps: vec![],
-            back: None,
+            began: Some(began).filter(|b| at - b >= CLOSE),
+            steps,
+            back,
         };
-        let mut taken = Taken::default();
-        let mut after = &what.to.after;
-        let last;
-        if one.by == By::Outside && !what.to.mixed && !after.gone {
-            taken = Taken::of(db, change)?;
-            let all = steps(db, change, note)?;
-            let to = taken.step();
-            one.back = to.and_then(|(version, by)| {
-                let at = all.iter().find(|s| s.0 == version)?.1;
-                let by = by.to_string();
-                Some(Back { at, by })
-            });
-            let left = all.iter().filter(|s| to.is_none_or(|t| s.0 < t.0));
-            let id = |version| format!("{change}@{version}");
-            one.steps = left
-                .map(|s| Between {
-                    id: id(s.0),
-                    at: s.1,
-                })
-                .collect();
-            if let Some((version, _)) = to {
-                last = version_state(db, note, version)?;
-                after = &last;
-            }
-        }
         if what.kind == Did::New {
             let n = format::parse(names::id(&what.to.after.path), &text(&what.to.after), "").note;
             let mut told = [n.gist, n.start, n.title].into_iter();
@@ -441,7 +426,8 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             };
             let part = (one.by == By::Outside && !what.to.mixed && !what.to.before.gone)
                 .then_some((change, &taken));
-            (one.pieces, one.cut) = pieces(&text(before), &text(after), &current, from, part);
+            (one.pieces, one.cut) =
+                pieces(&text(before), &text(&what.to.after), &current, from, part);
         }
         if one.by == By::Outside {
             let ours = reasons.iter().filter(|r| {
@@ -460,6 +446,40 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
         add_pictures(db, since, &mut out)?;
     }
     Ok(out)
+}
+
+/// What has been undone of a change by itself, the steps one can go back to, and the last one of them that was gone back to.
+/// Then `parts` are as if the change had ended there.
+fn taken_back(
+    db: &Connection,
+    change: i64,
+    note: i64,
+    parts: &mut Vec<Part>,
+) -> R<(Taken, Vec<Between>, Option<Back>)> {
+    let taken = Taken::of(db, change)?;
+    let mut all = steps(db, change, note)?;
+    let mut back = None;
+    if let Some((version, by)) = taken.step()
+        && let Some(i) = all.iter().position(|s| s.0 == version)
+    {
+        back = Some(Back {
+            at: all[i].1,
+            by: by.to_string(),
+        });
+        all.truncate(i);
+        let mut then = parts.clone();
+        for p in then.iter_mut().filter(|p| p.note == note) {
+            p.after = version_state(db, note, version)?;
+        }
+        if shown(&then).is_some_and(|w| w.to.note == note) {
+            *parts = then;
+        }
+    }
+    let between = |s: &(i64, i64)| Between {
+        id: format!("{change}@{}", s.0),
+        at: s.1,
+    };
+    Ok((taken, all.iter().map(between).collect(), back))
 }
 
 /// What was done to pictures, in its place among the notes: a run is still whole.
@@ -481,6 +501,7 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
     let reasons = reasons(db, found.iter().map(|c| c.at).min().unwrap_or(i64::MAX))?;
     let mut notes = notes.into_iter().peekable();
     for c in found {
+        let began = pictures::began(db, c.id)?;
         let (c, steps, back) = pictures::partly(db, c)?;
         let Some(kind) = c.kind() else { continue };
         while let Some(note) = notes.next_if(|n| n.at >= c.at) {
@@ -506,6 +527,7 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
             undone: undone(db, c.id)?.map(|by| by.to_string()),
             wrote: String::new(),
             picture: Some(c.kept(db)?),
+            began,
             steps,
             back,
             from,
@@ -981,7 +1003,7 @@ fn undo_part(core: &mut Core, id: i64, which: Which, out: &mut Undone) -> R<()> 
         }
     }
     let refused = |why: &str, to: Option<&State>| refusal(change, &note, why, to, Some(&now));
-    if main.mixed || main.after.gone || undone(&core.db, change)?.is_some() {
+    if main.mixed || undone(&core.db, change)?.is_some() {
         out.refused.push(refused("touched", None));
         return Ok(());
     }

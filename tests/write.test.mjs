@@ -1168,6 +1168,7 @@ test("back to the version in between, of one note or of a whole run", async () =
     { id: "904", title: "Later", at: min(9), kind: "new" },
     { id: "903", title: "Both", at: min(8), steps: [{ id: "903@1", at: min(0) }, { id: "903@2", at: min(1) }], pieces: [{ before: "a", after: "b", at: null, from: null }] },
     { id: "902", title: "Early", at: min(1) },
+    { id: "905", title: "Whole", at: min(9), began: min(0) },
   ];
   await told(list);
   const run = page.getByRole("button", { name: "Undo only what came after 14:01" });
