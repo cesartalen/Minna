@@ -74,6 +74,7 @@ CREATE TABLE plugin_file(id TEXT NOT NULL, name TEXT NOT NULL, bytes BLOB NOT NU
 
 /// Made at every opening, so a database from before has it too. An older Minna leaves it alone and loses nothing.
 const DOING: &str = "
+CREATE INDEX IF NOT EXISTS note_moved ON note(moved) WHERE moved IS NOT NULL;
 -- What the app itself is in the middle of, for a next start or a look that finds it done: a removal, an undo, the
 -- references of a rename. What somebody has typed is in `unsaved`.
 CREATE TABLE IF NOT EXISTS doing(

@@ -1020,6 +1020,16 @@ fn a_real_database_of_version_1_is_brought_up_to_date() {
     let all = ["after the change", "typed while away", "# n\none\n"];
     assert_eq!(texts(&core), all);
     assert_eq!(core.authors(core.note("n")), ["user", "user", "found"]);
+    // Without it, each note that comes is looked for in all the others.
+    let how: String = core
+        .db
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT 1 FROM note g WHERE g.moved=1",
+            [],
+            |r| r.get(3),
+        )
+        .unwrap();
+    assert!(how.contains("note_moved"), "{how}");
     drop(core);
     assert_eq!(texts(&open()), all);
 }
