@@ -61,6 +61,7 @@
     // While somebody writes, plain letters are text, and undo is the field's own.
     const field = (e.target as Element).closest("input, textarea, select, [contenteditable]");
     const typed = !ctrl && !e.altKey && !/^F\d+$/.test(e.key);
+    if (ctrl && e.altKey && e.key.length === 1 && !/[a-z0-9]/i.test(e.key)) return; // AltGr is told as both, and this is the sign it wrote
     if (field && (typed || (/^ctrl [zy]$/.test(key) && !field.matches("[type=range], [type=checkbox], [type=radio]")))) return;
     if (app.dialog && !ctrl) return;
     const command = list("command").find((c) => c.key?.toLowerCase().split(" or ").includes(key) && (!field || ctrl || ownerOf(c) !== "minna")); // Alt and an arrow is the text's own, unless a plugin wants it

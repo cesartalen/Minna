@@ -128,7 +128,13 @@ test("a button elsewhere writes where the caret was, and in no note that is only
   await page.locator(".bar").getByRole("button", { name: "bar A" }).focus();
   await page.evaluate(() => minna.run("adds-a-key"));
   await has("The last(A) line");
-  assert.ok(await page.evaluate(() => document.activeElement.matches(".ed")));
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "bar A", "the focus is left where it is");
+  await page.locator(beside + ".ed").focus();
+  await page.keyboard.type("!");
+  await has("The last(A)! line");
+  await page.locator(".bar").getByRole("button", { name: "bar A" }).click();
+  await page.keyboard.type("?"); // a press does not take it
+  await has("The last(A)!? line");
   await page.keyboard.press("Escape");
   await page.evaluate(() => minna.run("adds-a-key"));
   await page.waitForTimeout(700);
@@ -179,6 +185,200 @@ test("suggestions of several plugins: one is taken by the keyboard, one by the p
   await list.waitFor({ state: "detached" });
 });
 
+/** A plugin that is only this code. */
+async function own(code) {
+  await page.route("**/plugins/hello/*/main.js", (route) => route.fulfill({ contentType: "text/javascript", body: `export function start(minna) { window.M = minna;\n${code}\n}` }));
+  await allow("hello");
+}
+/** Somebody else changes the file. */
+const others = (from, to) => page.evaluate(async ([id, from, to]) => {
+  const [{ head, text }] = await minna.core.read([id]);
+  await minna.core.write(id, head, text.replace(from, to), "outside");
+}, [boiler, from, to]).then(() => page.waitForTimeout(400));
+const WRAP = `minna.add("command", { id: "hello-wrap", title: "Wrap", at: "bar", key: "Alt w", run() { const w = minna.writing; w.put("==" + w.chosen + "=="); } });`;
+
+test("what a plugin writes goes just where it was asked for, whatever has happened since", async () => {
+  await own(WRAP);
+  await show("alpha\n\nbeta gamma\n\ndelta words");
+  await write();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.locator(".bar").getByRole("button", { name: "Wrap" }).focus();
+  await others("alpha", "new words\n\nalpha");
+  assert.equal(await page.evaluate(() => M.writing.chosen), "beta");
+  await page.keyboard.press("Enter");
+  await has("new words\n\nalpha\n\n==beta== gamma\n\ndelta words");
+  // Answers that come bit by bit, while the person writes somewhere else and others change the file.
+  await page.locator(beside + ".ed").focus();
+  await page.keyboard.type("!");
+  await has("==beta==! gamma");
+  await page.evaluate(() => { window.at = M.writing; at.put(" one"); });
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" mine");
+  await page.evaluate(() => at.put(" **two**"));
+  await page.keyboard.type(" too");
+  await others("new words", "newer\n\nwords");
+  await page.evaluate(() => at.put(" three"));
+  await page.keyboard.type(".");
+  await has("newer\n\nwords\n\nalpha\n\n==beta==! one **two** three gamma\n\ndelta words mine too.");
+  // Gone, changed, or not open any more: nothing is written, and it is told.
+  const fault = () => page.evaluate(() => { try { at.put("LATE"); } catch (e) { return e.message; } });
+  await page.locator(beside + ".ed p", { hasText: /^alpha$/ }).click();
+  await page.evaluate(() => (window.at = M.writing));
+  await others("alpha\n\n", "");
+  assert.match(await fault(), /gone or changed/);
+  await page.locator(beside + ".ed p", { hasText: /^words$/ }).dblclick({ position: { x: 12, y: 12 } });
+  assert.equal(await page.evaluate(() => (window.at = M.writing).chosen), "words");
+  await others("\n\nwords", "\n\nwords and more");
+  await page.evaluate(() => at.put("WORDS"));
+  await has("WORDS and more");
+  await page.locator(beside + ".ed p", { hasText: /^newer$/ }).dblclick({ position: { x: 12, y: 12 } });
+  await page.evaluate(() => (window.at = M.writing));
+  await others("newer", "news");
+  assert.match(await fault(), /gone or changed/);
+  await page.evaluate(() => (window.at = M.writing));
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => minna.run("close-note"));
+  await until(() => !document.querySelector("section.beside .ed"));
+  assert.match(await fault(), /not open for writing/);
+  assert.doesNotMatch(await inFolder(), /LATE/);
+});
+
+test("a plugin writes without taking the focus from a field", async () => {
+  await own(`${WRAP} minna.add("extra", { id: "hello-field", at: "note", mount(el) { el.append(Object.assign(document.createElement("input"), { className: "field" })); } });`);
+  await show("The end");
+  await write();
+  await page.locator(beside + ".field").click();
+  await page.keyboard.type("abc");
+  await page.keyboard.press("Alt+w");
+  await page.keyboard.type("def");
+  await has("The end====");
+  assert.equal(await page.locator(beside + ".field").inputValue(), "abcdef");
+});
+
+for (const [kind, code] of [
+  ["mark", `find() { minna.writing?.put("X"); return []; }`],
+  ["drawing", `fits() { minna.writing?.put("X"); return false; }, mount() {}`],
+  ["suggest", `offer() { minna.writing?.put("X"); }`],
+])
+  test(`a ${kind} that writes when it is asked is taken out, and the app goes on`, async () => {
+    await own(`minna.add("${kind}", { id: "hello-x", ${code} });`);
+    await show("\`\`\`c\nx\n\`\`\`\n\nCalm");
+    await write();
+    await page.keyboard.type(" words");
+    await reported("nothing can be written from");
+    await page.keyboard.type(" on");
+    await has("Calm words on");
+    assert.doesNotMatch(await inFolder(), /X/);
+    errors = [];
+  });
+
+for (const [kind, code] of [["mark", "find: async () => [[0, 1]]"], ["drawing", `fits: async () => false, mount(el) { el.textContent = "EMPTY"; }`], ["suggest", `offer: async () => "words"`]])
+  test(`a wrong answer that comes later from a ${kind} is told`, async () => {
+    await own(`minna.add("${kind}", { id: "hello-x", ${code} });`);
+    await show("\`\`\`c\nx\n\`\`\`\n\nCalm");
+    await write();
+    await page.keyboard.type(" words");
+    await reported(`${kind} "hello-x"`);
+    assert.equal(await page.locator(beside + "aside.drawn").count(), 0);
+    errors = [];
+  });
+
+test("additions in the bar without room are among the dots, and not on the way of Tab", async () => {
+  await start({ viewport: { width: 780, height: 800 } });
+  await own(`for (let i = 0; i < 4; i++) minna.add("command", { id: "hello-" + i, title: "Long button " + i, at: "bar", run() {} });
+    for (const i of ["first", "second"]) minna.add("extra", { id: "hello-" + i, at: "bar", mount(el) { el.append(Object.assign(document.createElement("button"), { textContent: i + " extra", className: "tool" })); } });`);
+  await page.locator(".bar .more").getByText("first extra").waitFor();
+  await page.waitForTimeout(200);
+  const reached = new Set();
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press("Tab");
+    const now = await page.evaluate(() => { const e = document.activeElement, m = e.closest(".more"); return m && [e.textContent, e.getBoundingClientRect().top < m.getBoundingClientRect().bottom - 1]; });
+    if (now) reached.add(now[0]), assert.ok(now[1], `${now[0]} can be seen`);
+  }
+  assert.ok(reached.size && reached.size < 6, [...reached].join());
+  await page.getByRole("button", { name: "More for this page" }).click();
+  const menu = page.getByRole("dialog", { name: "More for this page" });
+  for (const name of ["first extra", "second extra", "Long button 3"]) assert.ok(reached.has(name) || (await menu.getByRole("button", { name }).count()), name);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1900, height: 800 });
+  await until(() => !document.querySelectorAll(".bar .more > :nth-child(2)")[0].inert);
+});
+
+test("Escape leaves nothing over the words, and a list goes with its plugin", async () => {
+  await own(`minna.add("suggest", { id: "hello-s", offer: (before) => (/:\\w*$/.test(before) ? { instead: "", options: [{ title: "runs", run() { window.ran = true; } }] } : null) });`);
+  await show("Well");
+  await write();
+  const bar = page.getByRole("toolbar", { name: "What to do with these words" });
+  const lists = page.getByRole("listbox");
+  for (const words of [" :s", " [[Pa"]) {
+    await page.keyboard.type(words);
+    await lists.waitFor();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    assert.deepEqual([await bar.count(), await lists.count()], [0, 0], words);
+  }
+  await page.keyboard.type("]] :s");
+  await lists.waitFor();
+  await deny("hello");
+  await lists.waitFor({ state: "detached" });
+  assert.equal(await bar.count(), 0);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Next");
+  await has(":s\n\nNext");
+  assert.equal(await page.evaluate(() => window.ran), undefined);
+});
+
+test("words chosen with the pointer to a drawing or from it: nothing below it goes with them", async () => {
+  await own(`minna.add("drawing", { id: "hello-d", fits: (b) => b.name === "box", mount(el) { el.append(Object.assign(document.createElement("div"), { className: "hd", style: "height: 80px", textContent: "drawn words" })); } });`);
+  await show("above words\n\n\`\`\`box\none\ntwo\n\`\`\`\n\nbelow words");
+  const before = await inFolder();
+  await write();
+  const drawn = page.locator(beside + "aside.drawn .hd");
+  const [p, d, q] = [await page.locator(beside + ".ed p", { hasText: "above" }).boundingBox(), await drawn.boundingBox(), await page.locator(beside + ".ed p", { hasText: "below" }).boundingBox()];
+  assert.match(await page.locator(beside).ariaSnapshot(), /figure "Drawing: box"/);
+  const { mouse } = page;
+  for (const [name, x, y, x2, y2, kept] of [
+    ["onto its top", p.x + 50, p.y + 12, d.x + 60, d.y + 8, "below words"],
+    ["onto it", p.x + 50, p.y + 12, d.x + 60, d.y + 40, "below words"],
+    ["onto its end", p.x + 50, p.y + 12, d.x + 200, d.y + 78, "below words"],
+    ["up onto it", q.x + 50, q.y + 12, d.x + 60, d.y + 40, "above words"],
+  ]) {
+    await page.keyboard.press("Control+End");
+    await mouse.move(x, y);
+    await mouse.down();
+    await mouse.move((x + x2) / 2, (y + y2) / 2, { steps: 4 });
+    await mouse.move(x2, y2, { steps: 4 });
+    await mouse.up();
+    await page.waitForTimeout(150);
+    await page.keyboard.type("XY");
+    await has("XY");
+    assert.ok((await inFolder()).includes(kept), `${name}: ${(await inFolder()).slice(-60)}`);
+    await page.keyboard.press("Control+z");
+    await until((text) => minna.notes.text("The house/Boiler service") === text, before);
+  }
+  // From the drawing itself nothing is chosen, but what is dragged over after it may be.
+  await mouse.move(d.x + 40, d.y + 40);
+  await mouse.down();
+  await mouse.move(q.x + 50, q.y + 12, { steps: 6 });
+  await mouse.up();
+  await page.waitForTimeout(150);
+  await page.keyboard.type("XY");
+  await page.waitForTimeout(900);
+  const now = await inFolder();
+  assert.ok(now.includes("above words\n\n```box\none\ntwo\n```\n\nbelo"), now);
+});
+
+test("a sign that AltGr writes is no key of a plugin", async () => {
+  await own(`for (const key of ["Ctrl Alt @", "Ctrl Alt q"]) minna.add("command", { id: "hello-" + key.at(-1).charCodeAt(), title: key, key, run() { (window.hit ??= []).push(key); } });`);
+  await show("Mail");
+  await write();
+  const cdp = await context.newCDPSession(page);
+  for (const [key, code] of [["@", "Digit2"], ["q", "KeyQ"]]) for (const type of ["keyDown", "keyUp"]) await cdp.send("Input.dispatchKeyEvent", { type, key, code, modifiers: 3 });
+  assert.deepEqual(await page.evaluate(() => window.hit), ["Ctrl Alt q"]);
+});
+
 const DRAWN = "Before it.\n\n~~~adds-a  odd\t info\nA  one\n\n two\n~~~\n\n![[adds-b.board|Mine]]\n\n```adds-b\nB\n```\n\nThe end of it.";
 test("blocks that plugins draw: the file is the same byte for byte, and the source shows where the caret is", async () => {
   await allow("adds-a", "adds-b");
@@ -187,13 +387,13 @@ test("blocks that plugins draw: the file is the same byte for byte, and the sour
   await page.locator(beside + ".drawn-adds-b").nth(1).waitFor();
   assert.equal(await page.locator(beside + ".drawn-adds-a p").textContent(), "code adds-a: A  one\n\n two");
   assert.equal(await page.locator(beside + ".drawn-adds-b p").first().textContent(), "embed adds-b.board: ![[adds-b.board|Mine]]");
-  const heights = () => page.evaluate(() => [...document.querySelectorAll("section.beside .ed pre")].map((e) => e.clientHeight > 0));
+  const heights = () => page.evaluate(() => [...document.querySelectorAll("section.beside .ed pre")].map((e) => !("folded" in e.dataset)));
   assert.deepEqual(await heights(), [false, false]);
   // Neither hides anything else.
   const over = await page.evaluate(() => {
     const box = (e) => e.getBoundingClientRect();
     const all = [...document.querySelectorAll("section.beside aside.drawn")].map(box);
-    const p = [...document.querySelectorAll("section.beside .ed > p")].map(box).filter((r) => r.height);
+    const p = [...document.querySelectorAll("section.beside .ed > p:not([data-folded])")].map(box).filter((r) => r.height);
     return all.some((a) => p.some((b) => a.top < b.bottom - 1 && b.top < a.bottom - 1));
   });
   assert.equal(over, false);
@@ -202,14 +402,14 @@ test("blocks that plugins draw: the file is the same byte for byte, and the sour
   assert.deepEqual((await told()).map((x) => x[1]), ["pressed"]);
   assert.deepEqual(await heights(), [false, false], "a button in a drawing is its own");
   await page.locator(beside + ".drawn-adds-a p").click();
-  await until(() => document.querySelector("section.beside .ed pre").clientHeight > 0);
+  await until(() => !("folded" in document.querySelector("section.beside .ed pre").dataset));
   await page.keyboard.type("new ");
   await until(() => document.querySelector("section.beside .drawn-adds-a p").textContent.includes("new A  one"));
   assert.equal(await page.locator(beside + ".drawn-adds-a").count(), 1);
   await has(before.replace("A  one", "new A  one"));
   await page.keyboard.press("Control+z");
   await page.keyboard.press("Control+End");
-  await until(() => document.querySelector("section.beside .ed pre").clientHeight === 0);
+  await until(() => "folded" in document.querySelector("section.beside .ed pre").dataset);
   assert.equal(await page.evaluate(async (id) => { await new Promise((ok) => setTimeout(ok, 1500)); return (await minna.core.read([id]))[0].text; }, boiler), before);
   // The arrow keys go into a block that is folded, and out of it again.
   const seen = [];
@@ -220,7 +420,7 @@ test("blocks that plugins draw: the file is the same byte for byte, and the sour
   }
   assert.ok(seen.includes("B") && seen.some((s) => s.startsWith("A  one")) && seen.includes("Before"), seen.join("|"));
   await deny("adds-a");
-  await until(() => !document.querySelector(".drawn-adds-a") && document.querySelector("section.beside .ed pre").clientHeight > 0);
+  await until(() => !document.querySelector(".drawn-adds-a") && !("folded" in document.querySelector("section.beside .ed pre").dataset));
   assert.equal(await page.locator(beside + ".drawn-adds-b").count(), 2);
   await deny("adds-b");
   await until(() => !document.querySelector("section.beside [data-folded], section.beside aside.drawn"));
@@ -253,7 +453,7 @@ test("a plugin that throws takes neither the text, the words nor other plugins w
   await reported("fell at the end");
   await page.keyboard.type("fits ");
   await reported("fell at fits");
-  await until(() => !document.querySelector("section.beside [data-folded]") && document.querySelector("section.beside .ed pre").clientHeight > 0);
+  await until(() => !document.querySelector("section.beside [data-folded]") && !("folded" in document.querySelector("section.beside .ed pre").dataset));
   await has("update fits fine");
   await page.locator(beside + "footer").getByRole("button", { name: "trips here" }).click();
   await reported("fell in a command");
