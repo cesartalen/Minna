@@ -4,7 +4,8 @@ import {
 } from "./md.ts";
 import type { Block as Drawn } from "../types.ts";
 import { address, fromHtml, safe } from "./html.ts";
-import { between, differences, follow } from "./versions.ts";
+import { back as backwards, both, doubtful, explains, mover, whole as wholeSign, type Splice } from "./places.ts";
+import { differences } from "./versions.ts";
 
 /**
  * The editor: one `contenteditable` page over a list of blocks. The blocks decide what the text is, and the page shows
@@ -92,7 +93,11 @@ type Points = [Node, number, Node, number];
 type Caret = [anchor: Place, focus: Place] | null;
 /** Where `put` writes. */
 interface Spot { from: Place; to: Place; empty: boolean; /** What is chosen, as Markdown. */ words: string; gone?: boolean; /** What it writes looks so. */ next?: Partial<Run> }
-interface Step { i: number; old: Block[]; put: Block[]; before: Caret; after: Caret; typing: boolean }
+interface Step { i: number; old: Block[]; put: Block[]; before: Caret; after: Caret; typing: boolean; /** Which letters gave way to which, if that is known. */ how?: Splice[]; places: Places }
+/** Where a plugin was to write, counted from the first block of a step. `over`: this is what it wrote itself. */
+type Was = Pick<Spot, "from" | "to" | "gone"> & { over?: boolean };
+/** Those places before and after a step. */
+type Places = WeakMap<Spot, [before: Was, after: Was]>;
 
 const TITLE = 64; // letters; a longer first line is text
 const PAUSE = 600; // ms; typing with shorter pauses is one step
@@ -310,32 +315,98 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       else delete at[depth!];
     }
   }
-  function keep(i: number, was: Block[], some: Block[]) {
-    const to = (p: Place, after = false) => carried(p, i, i + was.length, was, some, after);
-    kept.forEach((p) => Object.assign(p, to(p)));
-    if (seen) seen = [to(seen[0]), to(seen[1])];
+  /** Every place that somebody has stays with its words. `how`: what was done. Without it the words are compared. */
+  function keep(i: number, was: Block[], some: Block[], how?: Splice[], typing = false, step?: Step) {
+    const to = carrier(i, was, some, how);
+    kept.forEach((p) => Object.assign(p, to(p).at));
+    if (seen) seen = [to(seen[0]).at, to(seen[1]).at];
+    return keepSpots(i, was, some, how, typing, step);
+  }
+  /** `step`: it is undone or done again, and knows where the places were that it changed. */
+  function keepSpots(i: number, was: Block[], some: Block[], how?: Splice[], typing = false, step?: Step): Places {
+    const places: Places = new WeakMap();
+    if (writing) return places; // when all is written
+    const [to, beside] = [carrier(i, was, some, how), carrier(i, was, some, how, typing)];
+    const same = (x: Was, y: Was) => (x.gone || y.gone ? !!x.gone === !!y.gone : !order(x.from, y.from) && !order(x.to, y.to));
     for (const ref of spots) {
       const at = ref.deref();
-      if (!at || at.gone) spots.delete(ref);
-      else if (at.empty && gone(at.from, i, was, some)) at.gone = true;
-      // What is written just beside the chosen words is not among them.
-      else [at.from, at.to] = [to(at.from, !at.empty), to(at.to)];
+      const known = at && step?.places.get(at);
+      const back = step?.put === was;
+      if (!at || (back && known?.[0].over)) {
+        if (at) at.gone = true;
+        spots.delete(ref);
+        continue;
+      }
+      const before = stands(at, i);
+      if (known && same(known[back ? 1 : 0], before)) {
+        const { from, to, gone } = known[back ? 0 : 1];
+        Object.assign(at, { from: { ...from, b: from.b + i }, to: { ...to, b: to.b + i }, gone });
+      } else if (!at.gone) {
+        // What is written just beside the chosen words is not among them.
+        const [from, end] = at.empty ? [beside(at.from), beside(at.to)] : [to(at.from, true), to(at.to)];
+        Object.assign(at, { from: from.at, to: end.at, gone: from.gone || end.gone });
+        if (before.to.b >= 0 && before.from.b < was.length) places.set(at, [before, stands(at, i)]);
+      }
     }
+    return places;
   }
-  function swap(i: number, count: number, some: Block[]) {
+  const stands = ({ from, to, gone }: Spot, i: number): Was => ({ from: { ...from, b: from.b - i }, to: { ...to, b: to.b - i }, gone });
+  function swap(i: number, count: number, some: Block[], how?: Splice[], typing = false, step?: Step) {
     const here = root.contains(document.activeElement);
     for (const e of els.splice(i, count, ...some.map(draw))) {
       const whole = outer(e);
       e.remove();
       if (whole !== e && !whole.firstChild) whole.remove();
     }
-    keep(i, blocks.splice(i, count, ...some), some);
+    const was = blocks.splice(i, count, ...some);
+    const places = keep(i, step ? (some === step.old ? step.put : step.old) : was, some, how, typing, step);
     attach(i, nest(i, i + some.length + 1));
     // A box that had focus may be gone, and the next keys are for this text.
     if (here && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+    return places;
   }
 
   // ---------------------------------------------------------------- places
+
+  /** What `mover` counts in: the letters of each paragraph and cell. */
+  const texts = (some: Block[]) => some.flatMap((b) => (cells(b).length ? cells(b).map((_, c) => letters(read(b, c))) : [""]));
+  const lineAt = (some: Block[], b: number, c: number) => some.slice(0, b).reduce((n, x) => n + Math.max(1, cells(x).length), c);
+  const length = (some: string[]) => some.reduce((n, t) => n + t.length + 1, 0);
+  const offset = (some: Block[], { b, c, o }: Place) => length(texts(some).slice(0, lineAt(some, b, c))) + o;
+  /** `some` instead of `was`, if that is only to write instead of what is between two places. */
+  function instead(i: number, was: Block[], some: Block[], from: Place, to: Place): Splice[] | undefined {
+    if (from.b < i || to.b >= i + was.length) return;
+    const [old, now] = [texts(was), texts(some)];
+    const [x, y] = [from, to].map((p) => offset(was, { ...p, b: p.b - i })) as [number, number];
+    const by = length(now) - length(old);
+    // Cells are emptied, but stay.
+    let start = 0;
+    const each = old.flatMap((t) => {
+      const [at, end] = [Math.max(x, start), Math.min(y, start + t.length)];
+      start += t.length + 1;
+      return end < at ? [] : [{ at, del: end - at, ins: 0 }];
+    });
+    if (each[0]) each[0].ins = by + each.reduce((n, s) => n + s.del, 0);
+    return [[{ at: x, del: y - x, ins: by + y - x }], each].find((how) => how[0] && how[0].ins >= 0 && explains(how, old, now));
+  }
+  /** Tells where places are once `some` stands instead of `was`. `after`: after what was put in just there. */
+  function carrier(i: number, was: Block[], some: Block[], how?: Splice[], typing = false) {
+    let move: ReturnType<typeof mover> | undefined;
+    return (p: Place, after = false): { at: Place; gone: boolean } => {
+      if (p.b < i) return { at: { ...p }, gone: false };
+      if (p.b >= i + was.length) return { at: { ...p, b: p.b + some.length - was.length }, gone: false };
+      if (!some.length) return { at: { b: Math.max(0, i - 1), c: 0, o: i ? END : 0 }, gone: true };
+      if (!move) {
+        const [old, now] = [texts(was), texts(some)];
+        const shape = (b: Block[]) => (b.length === 1 && b[0]!.rows ? b[0]!.rows.map((r) => r.cells.length).join() : NaN);
+        move = mover(old, now, how ?? (explains([], old, now) ? [] : null), typing, shape(was) === shape(some));
+      }
+      const { n, o, gone } = move(lineAt(was, p.b - i, p.c), p.o, after);
+      let [b, c] = [0, n];
+      while (b < some.length - 1 && c >= Math.max(1, cells(some[b]!).length)) c -= Math.max(1, cells(some[b++]!).length);
+      return { at: { b: i + b, c, o }, gone };
+    };
+  }
 
   /** How many letters there are in `line` before a place in the page. */
   function measure(line: Node, node: Node, off: number) {
@@ -512,8 +583,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (b.type === "p" && short) return { ...make({ type: "h", rs, eol: file.eol }), sep: b.sep };
     return b.type === "h" && !short ? paragraph(rs, b.sep) : b;
   }
-  /** The one way to change the text: `some` instead of `count` blocks at `i`. */
-  function change(i: number, count: number, some: Block[], to: Place | null, typing = false) {
+  /** The one way to change the text: `some` instead of `count` blocks at `i`. `how`: which letters, or between which places. */
+  function change(i: number, count: number, some: Block[], to: Place | null, how?: Splice[] | { from: Place; to: Place }, typing = false) {
     cutAt = null;
     const before = caret();
     const below = -some.length;
@@ -522,8 +593,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const old = blocks.slice(i, i + count);
     if (blocks.length - count + some.length === 0) some = [paragraph([])];
     if (on.titled && !i && some[0]) some[0] = titled(some[0]);
-    swap(i, count, some);
-    record({ i, old, put: some, before, after: to && [to, to], typing });
+    if (how && !Array.isArray(how)) how = instead(i, old, some, how.from, how.to);
+    const places = swap(i, count, some, how, typing);
+    record({ i, old, put: some, before, after: to && [to, to], typing, how, places });
     if (writing) return void (writing.to = to ?? undefined);
     if (to) select(to);
     on.onchange?.();
@@ -533,7 +605,12 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const now = Date.now();
     const goesOn = step.typing && last?.typing && last.i === step.i && last.put.length === 1 && step.old.length === 1 && step.put.length === 1;
     if (goesOn && (composing ? composed : now - lastTyped < PAUSE)) {
-      Object.assign(last, { put: step.put, after: step.after });
+      Object.assign(last, { put: step.put, after: step.after, how: last.how && step.how && both(last.how, step.how) });
+      for (const ref of spots) {
+        const at = ref.deref();
+        const [first, then] = [at && last.places.get(at), at && step.places.get(at)];
+        if (first && then) first[1] = then[1];
+      }
       if (last.old.length === 1 && source(last.old[0]!) === source(last.put[0]!)) {
         // Typed and taken away again.
         past.pop();
@@ -551,7 +628,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const [from, to] = back ? [past, future] : [future, past];
     const step = from.pop();
     if (!step) return void (back || to.length || on.onredo?.());
-    swap(step.i, (back ? step.put : step.old).length, back ? step.old : step.put);
+    swap(step.i, (back ? step.put : step.old).length, back ? step.old : step.put, back ? step.how && backwards(step.how) : step.how, false, step);
     to.push(step);
     step.typing = false;
     const where = back ? step.before : step.after;
@@ -583,6 +660,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     let all = linesOf(els[i]!);
     // The browser may take an emptied line out of the page. Then the whole block is read, and drawn again.
     const whole = all.length === cells(b).length;
+    const how: Splice[] = [];
     if (!whole && !b.rows) all = [els[i]!];
     all.forEach((line, c) => {
       const [was, now] = [letters(read(b, c)), said(line)];
@@ -592,23 +670,28 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       let [from, same] = [0, 0];
       while (same < Math.min(after, was.length) && was.at(-1 - same) === now.at(-1 - same)) same++;
       while (from < Math.min(was.length, now.length) - same && was[from] === now[from]) from++;
+      // Two signs may begin or end alike inside.
+      from = Math.min(wholeSign(was, from, true), wholeSign(now, from, true));
+      same = Math.min(was.length - wholeSign(was, was.length - same), now.length - wholeSign(now, now.length - same));
+      how.push({ at: offset([blocks[i]!], { b: 0, c, o: from }), del: was.length - same - from, ins: now.length - same - from });
       b = put(b, c, over(read(b, c), from, was.length - same, [{ t: now.slice(from, now.length - same) }]));
     });
     const old = blocks[i]!;
+    let places: Places | undefined;
     if (!composing) {
-      if (on.titled && !i && titled(b) !== b) return change(0, 1, [b], s?.f ?? null, true);
+      if (on.titled && !i && titled(b) !== b) return change(0, 1, [b], s?.f ?? null, how, true);
       const wrong = all.filter((line, c) => !whole || !isDrawn(line, read(b, c)));
-      if (!whole) swap(i, 1, [b]);
+      if (!whole) places = swap(i, 1, [b], how, true);
       else all.forEach((line, c) => wrong.includes(line) && fill(line, read(b, c)));
       if (wrong.length && s) select(s.a, s.f);
     }
     if (b === old) return;
-    if (blocks[i] === old) keep(i, [old], [b]); // or it was done when it was drawn again
+    places ??= keep(i, [old], [b], how, true); // or it was done when it was drawn again
     seen = caret(s) ?? seen; // before the browser tells, since the page may be another one by then
     blocks[i] = b;
     const to = nest(i, i + 1);
     if (to > i + 1) attach(i, to);
-    record({ i, old: [old], put: [b], before: caretBefore, after: caret(s), typing: true });
+    record({ i, old: [old], put: [b], before: caretBefore, after: caret(s), typing: true, how, places });
     on.onchange?.();
   }
 
@@ -638,7 +721,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (y.type !== "hr") out.push(clear(y, { ...to, c: -1, o: 0 }, to));
     return [out[0] ?? paragraph([]), ...out.slice(1)];
   }
-  const remove = (s: { from: Place; to: Place }) => change(s.from.b, s.to.b - s.from.b + 1, without(s), s.from);
+  const remove = (s: { from: Place; to: Place }) => change(s.from.b, s.to.b - s.from.b + 1, without(s), s.from, s);
 
   function insert(rs: Run[], s = selection(), typing = false) {
     if (!s) return;
@@ -650,15 +733,17 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const [x, old] = [blocks[s.from.b]!, s.from.b === s.to.b && s.from.c === s.to.c ? s.to.o : at];
     const text = old > at && x.type !== "hr" ? over(read(x, s.from.c), at, old, rs) : over(all, at, at, rs);
     const to = { ...s.from, o: at + size(rs) };
-    change(s.from.b, s.to.b - s.from.b + 1, [put(b, s.from.c, text), ...rest], to, typing);
+    change(s.from.b, s.to.b - s.from.b + 1, [put(b, s.from.c, text), ...rest], to, s, typing);
     return to;
   }
   /** A new paragraph after block `b`, with the caret in it. */
   function below(b: number, instead: Block[] = [blocks[b]!]) {
-    change(b, 1, [...instead, paragraph([], blocks[b]!.sep)], { b: b + 1, c: 0, o: 0 });
+    const end = endOf(b);
+    const from = { ...end, o: end.o - length(texts([blocks[b]!])) + length(texts(instead)) };
+    change(b, 1, [...instead, paragraph([], blocks[b]!.sep)], { b: b + 1, c: 0, o: 0 }, { from, to: end });
   }
   function above(b: number) {
-    change(b, 1, [paragraph([]), blocks[b]!], { b, c: 0, o: 0 });
+    change(b, 1, [paragraph([]), blocks[b]!], { b, c: 0, o: 0 }, [{ at: 0, del: 0, ins: 1, line: true }]);
   }
   /** A new paragraph after a picture or a line that is chosen, for what comes next. */
   function beside(s: Selected) {
@@ -696,7 +781,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     else after = { ...make({ type: heading ? (o || !tail.length ? "p" : "h") : b.type, level: b.level, rs: tail, eol: file.eol }), sep: b.sep };
     const head = heading && !o && tail.length ? paragraph([]) : put(b, 0, cut(rs, 0, o));
     head.sep = b.type === "li" ? b.sep.replace(/\n[^]*/, "\n") : "";
-    change(s.from.b, s.to.b - s.from.b + 1, [head, after, ...rest], { b: s.from.b + 1, c: 0, o: 0 });
+    change(s.from.b, s.to.b - s.from.b + 1, [head, after, ...rest], { b: s.from.b + 1, c: 0, o: 0 }, s);
   }
   /** Backspace at the start of a block. */
   function join(i: number) {
@@ -809,7 +894,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const now = s && naming(s);
     if (!now) return;
     const { b, c, o } = s.f;
-    change(b, 1, [put(blocks[b]!, c, over(read(blocks[b]!, c), now.from, o, [{ t: title, w: to }]))], { b, c, o: now.from + title.length });
+    change(b, 1, [put(blocks[b]!, c, over(read(blocks[b]!, c), now.from, o, [{ t: title, w: to }]))], { b, c, o: now.from + title.length }, { from: { b, c, o: now.from }, to: s.f });
     next = {};
   }
   function add(what: "table" | "hr") {
@@ -848,7 +933,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     // Neither a list nor another question and its answer is split.
     while ((blocks[i]!.type === "li" && blocks[i + 1]?.type === "li") || /^A: /.test(blocks[i + 1]?.text ?? "")) i++;
     const b = blocks[i]!;
-    change(i, 1, [{ ...b, sep: "" }, paragraph([{ t: "Q: " }]), paragraph([{ t: `A: ${words}` }], b.sep)], { b: i + 1, c: 0, o: 3 });
+    change(i, 1, [{ ...b, sep: "" }, paragraph([{ t: "Q: " }]), paragraph([{ t: `A: ${words}` }], b.sep)], { b: i + 1, c: 0, o: 3 }, { from: endOf(i), to: endOf(i) });
   }
   function tick(i: number) {
     const s = document.activeElement === root && caret();
@@ -875,7 +960,13 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const step = Number(add);
     const made = reshape(blocks[f.b]!, what, (what === "row" ? row : column) + step, add);
     if (!made) return;
-    change(f.b, 1, [made], null);
+    // Whole cells come or go: a row of them, or one in each row.
+    const all = texts([blocks[f.b]!]);
+    const wide = rows[0]!.cells.length;
+    const first = what === "row" ? [(row + step) * wide] : rows.map((_, i) => i * wide + column + step);
+    const many = what === "row" ? wide : 1;
+    const how = first.map((n) => ({ at: length(all.slice(0, n)), del: add ? 0 : length(all.slice(n, n + many)), ins: add ? many : 0, line: true }));
+    change(f.b, 1, [made], null, explains(how, all, texts([made])) ? how : undefined);
     const count = what === "row" ? rows.length - 2 : rows[0]!.cells.length - 2;
     const to = what === "row" ? cellAt(f.b, add ? row + 1 : Math.min(row, count), column) : cellAt(f.b, row, add ? column + step : Math.min(column, count));
     past.at(-1)!.after = [to, to];
@@ -914,7 +1005,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     // As one is used to from writing the signs of a list.
     if (typed === " " && b.type === "li" && (b.ordered ? /^\d+[.)] $/ : /^[-*+] $/).test(before)) {
       lastTyped = 0;
-      return change(s.f.b, 1, [put(b, 0, cut(rs, before.length))], { ...s.f, o: 0 });
+      return change(s.f.b, 1, [put(b, 0, cut(rs, before.length))], { ...s.f, o: 0 }, { from: { ...s.f, o: 0 }, to: s.f });
     }
     const free = b.type === "p" || (on.titled && !s.f.b && b.type === "h");
     if (typed === " " && (free || (b.type === "li" && before[0] === "[")))
@@ -922,7 +1013,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         const m = begins.exec(before);
         if (!m) continue;
         lastTyped = 0;
-        return change(s.f.b, 1, [item({ ...make({ ...plan(m), rs: cut(rs, before.length), eol: file.eol }), sep: b.sep }, b, blocks.slice(0, s.f.b))], { ...s.f, o: 0 });
+        return change(s.f.b, 1, [item({ ...make({ ...plan(m), rs: cut(rs, before.length), eol: file.eol }), sep: b.sep }, b, blocks.slice(0, s.f.b))], { ...s.f, o: 0 }, { from: { ...s.f, o: 0 }, to: s.f });
       }
     // A [[note]], or [words](address).
     const to = typed === "]" ? /\[\[([^[\]|\n]+)(?:\|([^[\]|\n]+))?\]\]$/.exec(before) : typed === ")" ? /(?<!!)\[([^[\]\n]+)\]\(([^\s()]+)\)$/.exec(before) : null;
@@ -932,7 +1023,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if ((typed === ")" && !url) || cut(rs, begin, before.length).some((r) => r.c || r.w || r.a || r.e)) return;
       const t = url ? to[1]! : (to[2] ?? to[1]!);
       lastTyped = 0;
-      change(s.f.b, 1, [put(b, s.f.c, [...cut(rs, 0, begin), { t, ...(url ? { a: address(url) } : { w: to[1]! }) }, ...cut(rs, before.length)])], { ...s.f, o: begin + t.length });
+      change(s.f.b, 1, [put(b, s.f.c, [...cut(rs, 0, begin), { t, ...(url ? { a: address(url) } : { w: to[1]! }) }, ...cut(rs, before.length)])], { ...s.f, o: begin + t.length }, { from: { ...s.f, o: begin }, to: s.f });
       next = {};
       return;
     }
@@ -945,7 +1036,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const start = end - m[2]!.length - 2 * as.length;
     if (cut(rs, start, end).some((r) => r.c || r.w || r.a || r.t === as)) return; // signs in code or in a name are only signs
     lastTyped = 0;
-    change(s.f.b, 1, [put(b, s.f.c, [...cut(rs, 0, start), ...cut(rs, start + as.length, end - as.length).map((r) => ({ ...r, [k]: as })), ...cut(rs, end)])], { ...s.f, o: end - 2 * as.length });
+    change(s.f.b, 1, [put(b, s.f.c, [...cut(rs, 0, start), ...cut(rs, start + as.length, end - as.length).map((r) => ({ ...r, [k]: as })), ...cut(rs, end)])], { ...s.f, o: end - 2 * as.length }, [start, end - as.length].map((o) => ({ at: offset([b], { ...s.f, b: 0, o }), del: as.length, ins: 0 })));
     next = {};
   }
 
@@ -1299,7 +1390,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         const [b, ...rest] = without(s);
         const last = some.at(-1)!;
         const c = Math.max(0, cells(last).length - 1);
-        return change(s.from.b, s.to.b - s.from.b + 1, [b, ...some, ...rest], { b: s.from.b + some.length, c, o: size(read(last, c)) });
+        return change(s.from.b, s.to.b - s.from.b + 1, [b, ...some, ...rest], { b: s.from.b + some.length, c, o: size(read(last, c)) }, s);
       }
       const rs = some.flatMap((b, i) => [...(i ? [{ t: " " }] : []), ...cells(b).flatMap((_, c) => read(b, c))]);
       return void insert(letters(rs).trim() ? rs : [{ t: text.replace(/\s*\n\s*/g, " ") }], s); // signs alone, such as "*", are only signs here
@@ -1331,7 +1422,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (last.type === "p") some[some.length - 1] = put(last, 0, [...read(last), ...end, ...tail]);
     else if (size(tail)) some.push(paragraph(tail));
     some[some.length - 1] = { ...some.at(-1)!, sep: b.sep };
-    change(s.from.b, s.to.b - s.from.b + 1, [...some, ...rest], at);
+    change(s.from.b, s.to.b - s.from.b + 1, [...some, ...rest], at, s);
   }
   /** Plain text may be Markdown, but a sign that would only hide itself, as in C:\_old, is meant to be seen. */
   function foreign(text: string) {
@@ -1351,7 +1442,15 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const own = blocks.flatMap((b, i) => (isEmpty(b) ? [] : [i]));
     const s = document.activeElement === root || points() ? selection() : null;
     let moved = false;
-    for (const h of differences(own.map((i) => source(blocks[i]!)), now.map(source)).reverse()) {
+    const [old, others] = [own.map((i) => source(blocks[i]!)), now.map(source)];
+    if (spots.size) {
+      const doubt = new Set(doubtful(old, others).map((n) => own[n]));
+      for (const ref of spots) {
+        const at = ref.deref();
+        if (at && (doubt.has(at.from.b) || doubt.has(at.to.b))) at.gone = true;
+      }
+    }
+    for (const h of differences(old, others).reverse()) {
       const some = now.slice(h.at, h.at + h.put.length);
       const from = own.length ? (own[h.from] ?? blocks.length) : 0;
       const to = own.length ? (h.to > h.from ? own[h.to - 1]! + 1 : from) : blocks.length;
@@ -1359,7 +1458,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const was = blocks.slice(from, to);
       swap(from, to - from, some);
       moved = true;
-      if (s) [s.a, s.f] = [s.a, s.f].map((p) => carried(p, from, to, was, some)) as [Place, Place];
+      if (s) [s.a, s.f] = [s.a, s.f].map((p) => carrier(from, was, some)(p).at) as [Place, Place];
       rebase(past, true, from, to, was, some);
       rebase(future, false, from, to, was, some);
     }
@@ -1372,35 +1471,6 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     Object.assign(file, { front: theirs.front, end: theirs.end, eol: theirs.eol });
     if (s && moved) stay(s.a, s.f);
   }
-  /** The lines of blocks as one text, for places to be counted in. */
-  const flatten = (list: Block[], from: number) => list.flatMap((b, i) => (cells(b).length ? cells(b).map((_, c) => ({ b: from + i, c, t: `${letters(read(b, c))}\n` })) : [{ b: from + i, c: 0, t: "\n" }]));
-  const joined = (list: ReturnType<typeof flatten>) => list.map((x) => x.t).join("");
-  /** Where a place is, after `some` took the place of the blocks [from, to). `after`: after what was put in just there. */
-  function carried(p: Place, from: number, to: number, was: Block[], some: Block[], after = false): Place {
-    if (p.b < from) return p;
-    if (p.b >= to) return { ...p, b: p.b + some.length - (to - from) };
-    const [old, now] = [flatten(was, from), flatten(some, from)];
-    if (!now.length) return { b: Math.max(0, from - 1), c: 0, o: from ? END : 0 };
-    const before = old.slice(0, old.findIndex((x) => x.b === p.b && x.c === p.c));
-    let o = follow(joined(old), joined(now), joined(before).length + p.o, after);
-    for (const x of now) {
-      if (o < x.t.length) return { b: x.b, c: x.c, o };
-      o -= x.t.length;
-    }
-    return { b: now.at(-1)!.b, c: now.at(-1)!.c, o: now.at(-1)!.t.length - 1 };
-  }
-  /** What stood on both sides of a place was taken away at once, or its whole line was. */
-  function gone(p: Place, i: number, was: Block[], some: Block[]) {
-    if (p.b < i || p.b >= i + was.length) return false;
-    if (!some.length) return true;
-    const old = flatten(was, i);
-    const n = old.findIndex((x) => x.b === p.b && x.c === p.c);
-    const start = joined(old.slice(0, n)).length;
-    const end = start + Math.max(1, old[n]!.t.length - 1);
-    const all = [false, true].map((early) => between(joined(old), joined(flatten(some, i)), early));
-    const line = ([from, to]: [number, number]) => from <= start && to >= end;
-    return all.every((x) => line(x) || (x[0] < start + p.o && start + p.o < x[1])) || (old[n]!.t === "\n" && all.some(line));
-  }
   /**
    * Steps are numbered as the text was when they were made. So the way back goes from the newest, and each step in front of
    * the change moves it. A step that touched the same blocks can no longer be undone, nor any before it.
@@ -1409,7 +1479,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     for (let k = steps.length - 1; k >= 0; k--) {
       const step = steps[k]!;
       const [near, far] = back ? [step.put, step.old] : [step.old, step.put];
-      const follow = (c: Caret): Caret => c && [carried(c[0], from, to, was, some), carried(c[1], from, to, was, some)];
+      const move = carrier(from, was, some);
+      const follow = (c: Caret): Caret => c && [move(c[0]).at, move(c[1]).at];
       const here = follow(back ? step.after : step.before);
       if (to <= step.i) step.i += some.length - (to - from);
       else if (from >= step.i + near.length) [from, to] = [from + far.length - near.length, to + far.length - near.length];
@@ -1425,6 +1496,22 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
   }
 
+  /**
+   * Tables and code that a choice of more than them covers from beginning to end go as a whole, and then the place where they were
+   * is what is left. If it covers only a part of one there is no telling what was meant.
+   */
+  function cleared(s: Selected): Selected {
+    const { from, to } = s;
+    const [x, y] = [blocks[from.b]!, blocks[to.b]!];
+    const own = (b: Block) => !!b.rows || isSource(b);
+    if (from.b === to.b || !(own(x) || own(y))) return s;
+    if ((own(x) && (from.c || from.o)) || (own(y) && order(to, endOf(to.b)))) throw new Error("put: what is chosen begins or ends inside a table or code, so nothing was written");
+    const all = (b: Block) => own(b) || b.type === "hr";
+    const at = { b: from.b, c: 0, o: all(x) ? 0 : from.o };
+    const rest = !all(x) ? { ...put(x, 0, cut(read(x), 0, from.o)), sep: y.sep } : all(y) ? paragraph([], y.sep) : put(y, 0, cut(read(y), to.o));
+    change(from.b, to.b - from.b + 1, [rest], at, s);
+    return only(at);
+  }
   /** The letters before a place, in its paragraph. */
   const ahead = ({ b, c, o }: Place) => letters(cut(read(blocks[b]!, c), 0, o));
   /** Writes at a place, or instead of the words there, as one step to undo. */
@@ -1432,7 +1519,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (!root.isConnected || !root.isContentEditable) throw new Error("put: the note is not open for writing any more, so nothing was written");
     sync();
     const [from, to] = [{ ...at.from }, { ...at.to }];
-    const s: Selected = at.empty ? only(from) : { a: from, f: to, from, to, empty: false };
+    let s: Selected = at.empty ? only(from) : { a: from, f: to, from, to, empty: false };
     if (at.gone || (!at.empty && (order(from, to) >= 0 || wordsOf(s) !== at.words))) throw new Error("put: the words it was to write at are gone or changed, so nothing was written");
     if (!text && at.empty) return;
     const own = caret() ?? seen;
@@ -1447,7 +1534,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     mine.forEach((p) => kept.add(p));
     const now: NonNullable<typeof writing> = (writing = {});
     try {
-      if (!text) remove(s);
+      s = cleared(s);
+      if (!text) s.empty || remove(s);
       else {
         const data = new DataTransfer();
         data.setData("text/plain", text);
@@ -1468,8 +1556,13 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     while (was[front] && was[front] === blocks[front]) front++;
     while (back < Math.min(was.length, blocks.length) - front && was.at(-1 - back) === blocks.at(-1 - back)) back++;
     const [a, f] = (mine.length ? mine : [end, end]) as [Place, Place];
-    past.splice(-steps, steps, { i: front, old: was.slice(front, was.length - back), put: blocks.slice(front, blocks.length - back), before: own, after: [{ ...a }, { ...f }], typing: false });
+    const [old, some] = [was.slice(front, was.length - back), blocks.slice(front, blocks.length - back)];
+    const how = instead(front, old, some, from, to);
+    const places = keepSpots(front, old, some, how);
+    const before = { ...stands(at, front), over: true };
     Object.assign(at, { from: { ...end }, to: { ...end }, empty: true, words: "", gone: false });
+    places.set(at, [before, stands(at, front)]);
+    past.splice(-steps, steps, { i: front, old, put: some, before: own, after: [{ ...a }, { ...f }], typing: false, how, places });
     stay(a, f);
     if (here && document.activeElement === root) reveal();
     on.onchange?.();
@@ -1608,6 +1701,10 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const end = endOf(blocks.length - 1);
       let [from, to] = (s ? [s.from, s.to] : [...(seen ?? [end, end])].sort(order)) as [Place, Place];
       if (instead) from = { ...to, o: Math.max(0, to.o - instead) };
+      // Never inside a sign, such as a flag, wherever a script has put the caret.
+      const sign = (p: Place, early: boolean) => ({ ...p, o: wholeSign(letters(read(blocks[p.b]!, p.c)), p.o, early) });
+      const none = !order(from, to);
+      [from, to] = [sign(from, !none), sign(to, false)];
       const empty = !order(from, to);
       const at: Spot = { from: { ...from }, to: { ...to }, empty, words: empty ? "" : wordsOf({ a: from, f: to, from, to, empty }) };
       spots.add(new WeakRef(at));

@@ -1823,7 +1823,10 @@ test("a plugin that writes anything anywhere: nothing else is lost, the caret st
       const words = some(PUTS);
       const letters = all();
       const fault = (what) => out.push(JSON.stringify([what, text, at.before, at.chosen, words, E.text()]));
-      at.put(words);
+      try { at.put(words); } catch (e) {
+        if (!/begins or ends inside/.test(e.message) || E.text() !== text) fault(e.message);
+        continue;
+      }
       const now = E.text();
       if (!at.chosen) {
         const left = [...all()];
@@ -1838,4 +1841,273 @@ test("a plugin that writes anything anywhere: nothing else is lost, the caret st
     return out;
   });
   assert.deepEqual(wrong, []);
+});
+
+const taken = () => page.evaluate(() => void (window.at = E.said()));
+const written = (...all) => page.evaluate((all) => { try { all.forEach((words) => at.put(words)); return "ok"; } catch (e) { return /nothing was written/.test(e.message) ? "refused" : e.message; } }, all);
+
+test("a place between two signs that look alike inside is never in the middle of one", async () => {
+  for (const [a, b] of [["👍", "👎"], ["🇸🇪", "🇸🇬"], ["👩‍👩‍👧", "👩‍👩‍👦"], ["👍🏽", "👍🏿"], ["e\u0301", "e\u0300"], ["o", "ö\u0323"]]) {
+    await mount(`ok ${a}${b} end\n`);
+    await page.evaluate((o) => { const g = E.lines()[0].range(o, o); document.querySelector(".ed").dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); getSelection().setBaseAndExtent(g.startContainer, g.startOffset, g.startContainer, g.startOffset); }, 3 + a.length);
+    await taken();
+    await page.keyboard.press("Shift+ArrowLeft");
+    await page.keyboard.press("Backspace");
+    await same(`ok ${b} end\n`);
+    assert.equal(await written("X"), "ok");
+    await same(`ok X${b} end\n`, a);
+    // Others put another in place of the one before it, and of the one after it.
+    for (const [now, want] of [[`ok ${b}${b} end\n`, "refused"], [`some ${a}${b} more\n`, `some ${a}X${b} more\n`]]) {
+      await mount(`ok ${a}${b} end\n`);
+      await page.evaluate((o) => { const g = E.lines()[0].range(o, o); document.querySelector(".ed").dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); getSelection().setBaseAndExtent(g.startContainer, g.startOffset, g.startContainer, g.startOffset); }, 3 + a.length);
+      await taken();
+      await page.evaluate((now) => E.outside(now), now);
+      const said = await written("X");
+      if (said === "refused") await same(now);
+      else {
+        assert.equal(said, "ok");
+        assert.ok([want, now.replace(`${b} end`, `X${b} end`)].includes(await text()), await text());
+      }
+      // The caret is not inside one either.
+      await page.keyboard.type("y");
+      assert.ok((await text()).isWellFormed());
+    }
+  }
+});
+
+test("what goes on in the text while a plugin writes piece by piece leaves the pieces in their place, and undoing one ends it", async () => {
+  await mount("Hello there\n");
+  await caret("Hello| there");
+  await taken();
+  await written(" one", " two", " three");
+  await page.keyboard.press("Control+z");
+  await same("Hello one two there\n");
+  assert.equal(await written(" four"), "refused");
+  await page.keyboard.press("Control+y");
+  assert.equal(await written(" four"), "refused");
+  await same("Hello one two three there\n");
+  // What the person did is undone and done again.
+  await mount("Hello big there\n\nMore\n");
+  await caret("big| there");
+  await taken();
+  await caret("|big", "big|");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Control+z");
+  assert.equal(await written(" one"), "ok");
+  await same("Hello big one there\n\nMore\n");
+  await caret("Hel|lo", "there|");
+  await page.keyboard.press("Delete");
+  assert.equal(await written("X"), "refused");
+  await page.keyboard.press("Control+z");
+  assert.equal(await written(" two"), "ok");
+  await same("Hello big one two there\n\nMore\n");
+  // A whole paragraph is gone, and is there again.
+  await mount("First\n\nSecond one\n\nThird\n");
+  await caret("Second| one");
+  await taken();
+  await caret("First|", "Second one|");
+  await page.keyboard.press("Delete");
+  await same("First\n\nThird\n");
+  assert.equal(await written("X"), "refused");
+  await page.keyboard.press("Control+z");
+  assert.equal(await written(" big"), "ok");
+  await same("First\n\nSecond big one\n\nThird\n");
+  // The word in front of the place is mended, with the letter that is there already.
+  await mount("I go to\n");
+  await caret("to|");
+  await taken();
+  await page.keyboard.type("o");
+  assert.equal(await written(" the house"), "ok");
+  await same("I go too the house\n");
+  await mount("I go to there\n");
+  await caret("to| there");
+  await taken();
+  await written(" the");
+  await caret("to| the ");
+  await page.keyboard.type("o");
+  assert.equal(await written(" house"), "ok");
+  await same("I go too the house there\n");
+});
+
+test("others change the text on both sides of where a plugin writes, or in other cells", async () => {
+  for (const [first, at, now, want] of [
+    ["one two three four five\n", "three| four", "ONE two three four FIVE\n", "ONE two threeX four FIVE\n"],
+    ["one two three four five\n", "three| four", "zero one two three four five six\n", "zero one two threeX four five six\n"],
+    ["one two three four five\n", "th|ree", "ONE two three four FIVE\n", "ONE two thXree four FIVE\n"],
+    ["one two three four five\n", "three| four", "one two FOUR five\n", null],
+    ["one two one two\n", "one| two one", "one two\n", null],
+    ["same\n\nsame\n\nend\n", "sa|me", "same\n\nsame\n\nsame\n\nend\n", null],
+    ["| a | bc | d |\n|---|---|---|\n| e | f | g |\n", "b|c", "| A | bc | D |\n|---|---|---|\n| e | f | G |\n", "| A | bXc | D |\n|---|---|---|\n| e | f | G |\n"],
+    ["| a | bc | d |\n|---|---|---|\n| e | f | g |\n", "b|c", "| a | other | d |\n|---|---|---|\n| e | f | g |\n", null],
+  ]) {
+    await mount(first);
+    await caret(at);
+    await taken();
+    await page.evaluate((now) => E.outside(now), now);
+    assert.equal(await written("X"), want ? "ok" : "refused", now);
+    await same(want ?? now, now);
+  }
+  // Cells and rows come and go around it, also where many cells are empty.
+  await mount("| a |  |  |\n|---|---|---|\n|  | b |  |\n");
+  await caret("b|");
+  await taken();
+  await page.evaluate(() => { E.table("row", true); E.table("column", true); });
+  await caret("a|");
+  await page.evaluate(() => { E.table("column", true); E.table("row", true); });
+  assert.equal(await written("X"), "ok");
+  assert.match(await text(), /\| bX \|/);
+});
+
+test("a choice that begins or ends inside a table or code is not written over, and one that covers them whole is", async () => {
+  const table = "| ab | cd |\n|---|---|\n| ef | gh |";
+  const code = "```js\nlet a;\nlet b;\n```";
+  const go = async (first, from, to) => {
+    await mount(first);
+    await caret(from, to);
+    await taken();
+  };
+  for (const [first, from, to] of [
+    [`Start\n\n${table}\n\nAfter words\n`, "|ef", "After| words"],
+    [`Start\n\n${table}\n\nAfter words\n`, "Sta|rt", "e|f"],
+    [`Start\n\n${code}\n\nAfter words\n`, "let| b", "After| words"],
+    [`Start\n\n${code}\n\nAfter words\n`, "Sta|rt", "let| b"],
+    [`${table}\n\n${code}\n`, "|ab", "let| b"],
+  ]) {
+    await go(first, from, to);
+    for (const words of ["NEW", ""]) assert.equal(await written(words), "refused", `${from} ${to}`);
+    await same(first);
+  }
+  for (const [first, from, to, words, want] of [
+    [`Start\n\n${table}\n\nAfter words\n`, "|ab", "After| words", "NEW", "Start\n\nNEW words\n"],
+    [`Start\n\n${table}\n\nAfter words\n`, "Sta|rt", "gh|", "NEW", "StaNEW\n\nAfter words\n"],
+    [`Start\n\n${code}\n\nAfter words\n`, "|let a", "After| words", "NEW", "Start\n\nNEW words\n"],
+    [`Start\n\n${code}\n\nAfter words\n`, "Sta|rt", "let b;|", "", "Sta\n\nAfter words\n"],
+    [`${table}\n\n${code}\n\nEnd\n`, "|ab", "let b;|", "One\n\n- two", "One\n\n- two\n\nEnd\n"],
+    [`${table}\n\n${code}\n\nEnd\n`, "|ab", "let b;|", null, `${table}\n\n${code}\n\nEnd\n`],
+  ]) {
+    await go(first, from, to);
+    assert.equal(await written(words ?? (await page.evaluate(() => at.chosen))), "ok");
+    await same(want, `${from} ${to}`);
+    await page.evaluate(() => E.undo());
+    await same(first, "one step");
+  }
+});
+
+test("pieces that a plugin writes stay in order and in place, whatever is typed, undone and changed by others, and no sign is broken", async () => {
+  const { wrong, wrote, refused } = await page.evaluate(() => {
+    let x = 5;
+    const random = (n) => ((x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff) >>> 8) % n;
+    const some = (list) => list[random(list.length)];
+    const signs = (s) => [...new Intl.Segmenter().segment(s)].map((x) => x.segment);
+    const flag = (n) => String.fromCodePoint(0x1f1e6 + Math.floor(n / 26), 0x1f1e6 + (n % 26));
+    // Each is there once, but many begin or end as another does.
+    const all = [
+      ...Array.from({ length: 200 }, (_, i) => String.fromCodePoint(0x4e00 + i)),
+      ...Array.from({ length: 300 }, (_, i) => flag(i)),
+      ...Array.from({ length: 150 }, (_, i) => String.fromCodePoint(0x1f400 + i)).filter((s) => !/\p{EMod}/u.test(s)),
+      ...["👍", "👎", "👋", "👏", "🙏"].flatMap((s) => ["🏻", "🏼", "🏽", "🏾", "🏿"].map((t) => s + t)),
+      ...["👩", "👨"].flatMap((a) => ["👩", "👨"].flatMap((b) => ["👧", "👦"].map((c) => `${a}\u200d${b}\u200d${c}`))),
+      ...[..."abcdefghijklmnopqrstuvwxyz"].flatMap((c) => ["\u0301\u0323", "\u0300\u0323", "\u0301\u0331"].map((m) => (c + m).normalize("NFD"))),
+    ];
+    const known = new Set([...all, ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ \n"]);
+    const wrong = [];
+    let [wrote, refused] = [0, 0];
+    for (let i = 0; i < 1500 && wrong.length < 4; i++) {
+      const pool = [...all];
+      const word = (n) => Array.from({ length: n }, () => pool.splice(random(pool.length), 1)[0]).join("");
+      const words = () => Array.from({ length: 1 + random(3) }, () => word(1 + random(4))).join(" ");
+      const block = () => some([words, words, () => `- ${words()}\n- ${words()}`, () => `**${words()}** ${words()}`, () => `| ${words()} | ${words()} |\n|---|---|\n| ${words()} |  |`, () => `\`\`\`\n${words()}\n${words()}\n\`\`\``])();
+      const root = document.createElement("div");
+      document.querySelector("#app").replaceChildren(root);
+      const E = Editor.mount(root, `${Array.from({ length: 1 + random(4) }, block).join("\n\n")}\n`);
+      root.focus();
+      const seen = () => E.lines().map((l) => l.text).join("\n");
+      const go = (l, from, to = from) => {
+        root.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        const g = l.range(from, to);
+        getSelection().setBaseAndExtent(g.startContainer, g.startOffset, g.endContainer, g.endOffset);
+      };
+      const place = () => {
+        const l = some(E.lines());
+        const own = signs(l.text);
+        const n = random(own.length + 1);
+        return { l, own, n, o: own.slice(0, n).join("").length };
+      };
+      const { l, own, n, o } = place();
+      go(l, o);
+      const at = E.said();
+      const log = [seen(), `at ${own.slice(0, n).join("")}|${own.slice(n).join("")}`];
+      const letters = (some) => some.filter((s) => s.trim());
+      const [left, right] = [letters(own.slice(0, n)), letters(own.slice(n))];
+      let next = 0;
+      let over = false;
+      for (let k = 0; k < 4 + random(12); k++) {
+        const before = seen();
+        const pieces = (s) => s.replace(/[^A-Z]/g, "");
+        const what = some(["put", "put", "put", "put", "type", "type", "delete", "back", "enter", "undo", "undo", "redo", "outside"]);
+        log.push(what);
+        if (what === "put") {
+          try {
+            at.put(String.fromCharCode(65 + next));
+            next = (next + 1) % 26;
+            wrote++;
+            if (over) wrong.push(["written after it was undone", ...log]);
+          } catch (e) {
+            refused++;
+            if (!/nothing was written/.test(e.message) || seen() !== before) wrong.push([e.message, ...log]);
+          }
+        } else if (what === "undo" || what === "redo") {
+          E[what]();
+          if (what === "undo" && pieces(seen()).length < pieces(before).length) over ||= true;
+        } else if (what === "outside") {
+          // One sign in two of the paragraphs is another now, or a paragraph came.
+          const parts = E.text().split("\n\n");
+          for (const _ of [1, 2]) {
+            const p = random(parts.length);
+            if (/[-|`*]/.test(parts[p])) parts.splice(p, 0, words());
+            else {
+              const s = signs(parts[p]);
+              s.splice(random(s.length + 1), 0, word(1));
+              parts[p] = s.join("");
+            }
+          }
+          E.outside(parts.join("\n\n"));
+        } else {
+          const { l, own, n, o } = place();
+          log.push(`${own.slice(0, n).join("")}|${own.slice(n).join("")}`);
+          if (what === "delete") {
+            // Also what is on both sides of the place, or the end of the paragraph.
+            go(l, o, o + own.slice(n, n + 1 + random(3)).join("").length);
+            if (!getSelection().isCollapsed) root.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+          } else {
+            go(l, o);
+            // As the browser does it, which is read from the page, if it may.
+            const may = (inputType, data) => root.dispatchEvent(new InputEvent("beforeinput", { inputType, data, bubbles: true, cancelable: true }));
+            const sign = word(1);
+            if (what === "back") may("deleteContentBackward") && document.execCommand("delete");
+            else if (what === "enter") E.type("\n");
+            else if (random(2)) may("insertText", sign) && document.execCommand("insertText", false, sign);
+            else E.type(word(1));
+          }
+        }
+        const now = signs(seen());
+        const text = E.text();
+        if (!text.isWellFormed()) wrong.push(["broken", seen(), ...log]);
+        // A backspace takes only the last accent, and that is what is meant.
+        const odd = what !== "back" && now.find((s) => !known.has(s));
+        if (what === "back") now.forEach((s) => known.add(s));
+        if (odd) wrong.push([`a sign that never was: ${odd}`, seen(), ...log]);
+        const mine = now.flatMap((s, i) => (/^[A-Z]$/.test(s) ? [i] : []));
+        if (mine.length && next > 0) {
+          const said = mine.map((i) => now[i]).join("");
+          if (![..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].join("").startsWith(said) && [...said].some((c, i) => i && c < said[i - 1])) wrong.push(["out of order", seen(), ...log]);
+          if (left.some((s) => now.indexOf(s) > mine[0]) || right.some((s) => now.includes(s) && now.indexOf(s) < mine.at(-1))) wrong.push(["another place", seen(), ...log]);
+        }
+        if (wrong.length) break;
+      }
+    }
+    return { wrong: wrong.map((w) => JSON.stringify(w)), wrote, refused };
+  });
+  assert.deepEqual(wrong, []);
+  assert.ok(wrote > 2000 && wrote > refused, `${wrote} written, ${refused} refused`);
 });
