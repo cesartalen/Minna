@@ -490,7 +490,8 @@ async function begin(command: string, args = {}) {
   const events = new Channel<Told>();
   events.onmessage = tell;
   const start = await call<Start>(command, { ...args, events });
-  page = start.page;
+  // One that asks more than once at a time may hear the first answer last.
+  page = Math.max(page, start.page);
   hear(start.seq);
   return start;
 }

@@ -779,6 +779,26 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
 }
 
 #[test]
+fn a_page_that_was_loaded_again_while_the_question_was_open_is_told_of_the_yes() {
+    let bench = Bench::new("again");
+    let about = r#"{"name":"Lamp","api":1,"powers":["internet"]}"#;
+    bench.write(".minna/plugins/lamp/plugin.json", about);
+    bench.write(".minna/plugins/lamp/main.js", "");
+    let page = Page::open(&bench);
+    let list = page.app.ask(|f, r| plugins::list(&r.db, &f.root)).unwrap();
+    let offer = list.iter().find(|p| p.id == "lamp").unwrap().offer.clone();
+    let (to, heard) = channel();
+    let ask = async |_| {
+        page.app.start(to.clone()).unwrap();
+        true
+    };
+    block_on(page.app.allow("lamp".into(), offer, ask)).unwrap();
+    let told = std::iter::from_fn(|| heard.try_recv().ok())
+        .any(|e| e["value"]["stale"]["plugins"] == true);
+    assert!(told);
+}
+
+#[test]
 fn nobody_is_flooded_with_questions_and_a_name_cannot_change_what_they_say() {
     let bench = Bench::new("flood");
     let name = format!(

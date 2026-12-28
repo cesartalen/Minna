@@ -35,3 +35,23 @@ test("a picture is sent as it is, with its note beside it", async () => {
   assert.equal(sent[0][1], bytes);
   assert.deepEqual(sent[0][2], { headers: { note: "Diary%2FCaf%C3%A9" } });
 });
+
+test("the page keeps its newest number when it is asked for many times at once", async () => {
+  const answers = [];
+  answer = () => new Promise((ok) => answers.push(ok));
+  const all = [core.start(), core.start(), core.start()];
+  for (const n of [1, 0, 2]) answers[n]({ page: n + 4, seq: 0 });
+  await Promise.all(all);
+  sent.length = 0;
+  answer = () => 1;
+  await core.program("lamp", "run/1", {});
+  await core.socket({ id: "run/2" });
+  await core.http({ id: "run/3" }, new Uint8Array());
+  assert.deepEqual([sent[0][1].page, sent[1][1].page, JSON.parse(decodeURIComponent(sent[2][2].headers.ask)).page], [6, 6, 6]);
+  // The last to be answered is an older one.
+  answer = () => ({ page: 5, seq: 0 });
+  await core.start();
+  answer = () => 1;
+  await core.socket({ id: "run/4" });
+  assert.equal(sent.at(-1)[1].page, 6);
+});

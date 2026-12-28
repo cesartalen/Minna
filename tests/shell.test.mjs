@@ -397,6 +397,27 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   assert.equal(await page.getByRole("group", { name: "Turn on Outside?" }).count(), 0);
 });
 
+test("a plugin that got its yes while the page was loaded again begins by itself, and only once", async () => {
+  await start();
+  await page.evaluate(() => minna.run("settings"));
+  // The page before asked for it, and only the core knows.
+  await page.evaluate(() => minna.core.pluginAllow("outside", "1"));
+  await until(() => window.outside);
+  await button("Turn off Outside").waitFor();
+  const first = await page.evaluateHandle(() => window.outside);
+  await page.evaluate(() => minna.core.pluginAllow("clash", "1"));
+  await button("Turn off Another list").waitFor();
+  assert.ok(await first.evaluate((x) => x === window.outside), "the others go on as they were");
+  // Turned on here, it is started once, although the core tells of it too.
+  await button("Turn off Outside").click();
+  await button("Turn on Outside").click();
+  await page.evaluate(() => { window.times = 0; Object.defineProperty(window, "outside", { configurable: true, set: () => window.times++ }); });
+  await button("I trust it, turn it on").click();
+  await button("Turn off Outside").waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.times), 1);
+});
+
 test("starting over can be undone", async () => {
   await start();
   await page.evaluate(() => { minna.run("look", "night"); minna.run("settings"); });

@@ -486,6 +486,7 @@ impl App {
                 return Err(fail(Code::Changed, "it was turned off meanwhile").about(&id));
             }
             let allowed = plugins::allow(&c.db, &c.root, &id, &offer)?;
+            c.delta.stale.plugins = true; // the page that asked may have been loaded again since
             Ok((allowed, By::App))
         };
         powers::off(move || {

@@ -159,8 +159,15 @@ async function load(p: PluginInfo) {
   return { code, link };
 }
 
+/** When the yes was given to each that has been started here, also if that failed. */
+const tried = new Map<string, number | null>();
+/** Those that `allow` is about to start. */
+const turning = new Set<string>();
+/** Those with a yes that have not been started here. */
+const due = () => plugins.list.filter((p) => allowed(p) && (p.bundled || !plugins.safe) && tried.get(p.id) !== p.since && !turning.has(p.id)).sort((a, b) => (a.since ?? 0) - (b.since ?? 0));
 /** Fetches all at once, then starts them one at a time in the order they were turned on, so the order decides who wins. */
 async function start(some: PluginInfo[]) {
+  for (const p of some) tried.set(p.id, p.since);
   const got = await Promise.allSettled(some.map(load));
   got.forEach((result, i) => {
     const p = some[i]!;
@@ -343,8 +350,14 @@ export async function open(safe: boolean) {
   plugins.safe = safe;
   await refresh();
   if (!safe) begin();
-  const some = plugins.list.filter((p) => allowed(p) && (p.bundled || !safe));
-  await start(some.sort((a, b) => (a.since ?? 0) - (b.since ?? 0)));
+  opened = true;
+  await start(due());
+}
+let opened = false;
+/** Something about them is new. One that the person said yes to while the page was being loaded again begins now. */
+export async function news() {
+  await refresh();
+  if (opened) await start(due());
 }
 /** A person has said yes to exactly this offer. */
 export async function allow(id: string, offer: string) {
@@ -352,9 +365,14 @@ export async function allow(id: string, offer: string) {
   plugins.errors = others;
   wrong.delete(id);
   begin();
-  const p = await core.pluginAllow(id, offer);
-  await refresh();
-  await start([p]);
+  turning.add(id);
+  try {
+    const p = await core.pluginAllow(id, offer);
+    await refresh();
+    await start([p]);
+  } finally {
+    turning.delete(id);
+  }
 }
 export async function deny(id: string) {
   wrong.delete(id);
