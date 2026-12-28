@@ -630,6 +630,7 @@ fn a_process_that_is_closed() {
     let app = page.app.clone();
     thread::spawn(move || app.typed(Some("a"), "typed", |c| c.write("a", 0, "typed")));
     thread::sleep(Duration::from_millis(50));
+    bench.write(".minna/shot.png", "private");
     page.app.end();
     std::mem::forget(core);
     std::process::exit(0);
@@ -644,6 +645,7 @@ fn what_was_typed_just_before_the_end_is_kept() {
         .output()
         .unwrap();
     assert!(done.status.success(), "{done:?}");
+    assert_eq!(bench.read(".minna/shot.png"), None);
     let core = bench.ready();
     let kept = underway::unsaved(&core.db).unwrap();
     assert_eq!((kept.len(), &*kept[0].text), (1, "typed"));
@@ -724,6 +726,7 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
         (p.state, p.had.join(" "))
     };
     // What has no power, and what comes with Minna, is as before.
+    while page.heard.recv_timeout(Duration::from_millis(500)).is_ok() {} // what the first reading told
     person.allow(&page, "plain", false).unwrap();
     page.until("changed", |v| v["stale"]["plugins"] == true); // told to the page, whoever asked
     person.allow(&page, "flashcards", false).unwrap();
@@ -808,13 +811,26 @@ fn only_a_person_can_say_that_a_plugin_is_being_made() {
     assert!(person.allow(&page, "lamp", false).unwrap().making);
     assert!(!make(false, false).unwrap());
     assert_eq!(person.asked(), 2);
-    // Neither closing nor a start leaves a picture of the window in the folder.
-    bench.write(".minna/shot.png", "private");
-    page.app.forget_picture();
-    assert_eq!(bench.read(".minna/shot.png"), None);
+    // A start leaves no picture of the window in the folder, nor does the end: see `a_process_that_is_closed`.
     bench.write(".minna/shot.png", "private");
     page.app.start(channel().0).unwrap();
     assert_eq!(bench.read(".minna/shot.png"), None);
+    // Nor does Stop, whenever it comes while one is taken.
+    for i in 0..24 {
+        assert_eq!(make(true, true).ok(), Some(true));
+        let (app, (taken, stop)) = (page.app.clone(), mpsc::channel());
+        let picture = move || {
+            taken.send(()).unwrap();
+            Ok(vec![0; 20_000_000])
+        };
+        let taking = thread::spawn(move || app.picture("lamp", picture));
+        stop.recv().unwrap();
+        thread::sleep(Duration::from_millis(i));
+        make(false, false).unwrap();
+        let _ = taking.join().unwrap();
+        assert_eq!(bench.read(".minna/shot.png").map(|p| p.len()), None, "{i}");
+    }
+    person.0.borrow_mut().truncate(2);
     // Nobody is worn down.
     for _ in 0..5 {
         assert!(make(true, false).is_err());

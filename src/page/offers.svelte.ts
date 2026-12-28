@@ -41,18 +41,26 @@ const all = $derived.by(() => {
   const lines = (section?: Section) => faults.filter((f) => f.section === section).map((f) => `line ${f.line}: ${f.why}`);
   if (lines().length) now.told.push({ name: "The file", says: "has something that is on no page", faults: lines() });
   for (const s of list) {
-    // What is on it, and not why: other words about the same page are no other page.
-    const [by, mark] = [s.name, JSON.stringify([s.lay, s.things.map((t) => [t.what, t.form])])].map((x) => hash(x.toLowerCase())) as [string, string];
-    const answered = app.arrangement.answered?.[by] ?? [];
-    const kept = (mark = "") => allPages(app.arrangement).some((p) => p.id.startsWith(`offer-${by}-${mark}`));
+    const sheets = s.things.map(sheetOf);
+    // What is shown on it, and not why: other words about the same page are no other page. Then how it was written, and for each line
+    // whether there was such a thing: what has only been taken away since makes no other page either, but what has come does.
+    const [by, shown, text] = [s.name, JSON.stringify([s.lay, [...new Set(sheets.flatMap((x) => (typeof x === "string" ? [] : JSON.stringify(x))))]]), JSON.stringify([s.lay, s.things.map((t) => [t.what, t.form])]).toLowerCase()].map((x, i) => hash(i ? x : x.toLowerCase())) as [string, string, string];
+    const there = sheets.map((x) => (typeof x === "string" ? 0 : 1)).join("");
+    const mark = [shown, text, there].join(".");
+    const kept = (mark = "") => allPages(app.arrangement).some((p) => p.id.startsWith(`offer-${by}-${mark.split(".")[0]}`));
+    // One from before has only how it was written, and counts for that as it did then.
+    const answered = app.arrangement.answered?.[by]?.find((one) => {
+      const [was, written = was, had] = one.split(".");
+      return was === shown || (written === text && (!had || kept(one) || [...there].every((x, i) => x <= had[i]!)));
+    });
     const told: Told = { name: s.name, says: "", faults: lines(s) };
     now.told.push(told);
     // Another page for everything else that is suggested under that name, so that it never takes the place of one that was kept.
-    const id = `offer-${by}-${mark}`;
+    const id = `offer-${by}-${shown}`;
     const some: Leaf[] = [];
     const places: Record<string, NonNullable<Thing["at"]>> = {};
-    for (const thing of s.things) {
-      const sheet = sheetOf(thing);
+    for (const [i, thing] of s.things.entries()) {
+      const sheet = sheets[i]!;
       const leaf = `${id}-${hash(JSON.stringify(sheet))}`;
       const bad = (why: string) => void told.faults.push(`line ${thing.line}: ${why}`);
       if (typeof sheet === "string") bad(sheet);
@@ -63,8 +71,8 @@ const all = $derived.by(() => {
         else if (thing.at) bad(`"at" is only for a page with lay: ${WALL}, so the place is not used`);
       }
     }
-    if (answered.includes(mark)) {
-      told.says = kept(mark) ? "is kept. It belongs to the person now, and changes in the file no longer reach it" : "is not wanted. Do not suggest it again unless you are asked to";
+    if (answered) {
+      told.says = kept(answered) ? "is kept. It belongs to the person now, and changes in the file no longer reach it" : "is not wanted. Do not suggest it again unless you are asked to";
       continue;
     }
     if (!some.length) {
@@ -108,7 +116,7 @@ export const offers = {
   /** What the file has instead of the one that is looked at. */
   get newer() {
     const now = held();
-    return all.list.find((o) => o.by === now?.by && o.mark !== now.mark);
+    return all.list.find((o) => o.by === now?.by && o.page.id !== now.page.id);
   },
   /** Yes, just as it is. Changing anything on it is a yes too. */
   keep() {

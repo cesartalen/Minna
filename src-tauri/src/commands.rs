@@ -264,7 +264,7 @@ impl App {
         if self.safe.is_empty() && on && !self.kept().starting {
             self.keep(|k| k.starting = true)?;
         }
-        plugins::forget_picture(&folder.root);
+        plugins::forget_picture(&folder.root); // the last one may have ended without
         let repaired = folder.repaired;
         // Whatever was made ready is right as long as nothing has been told since.
         let ready = lock(&folder.ready).take().filter(|r| r.0 == seq);
@@ -333,6 +333,7 @@ impl App {
             thread::sleep(Duration::from_millis(10));
         }
         if let Some(folder) = folder {
+            plugins::forget_picture(&folder.root);
             folder.let_go();
         }
     }
@@ -534,11 +535,24 @@ impl App {
         plugins::may(&self.chosen()?.reader().db, plugin, power)
     }
 
-    /// When the window closes, and at a start, since the last one may have ended in another way.
-    fn forget_picture(&self) {
-        if let Ok(folder) = self.chosen() {
-            plugins::forget_picture(&folder.root);
+    fn picture(&self, id: &str, take: impl FnOnce() -> R<Vec<u8>>) -> R<()> {
+        let folder = self.chosen()?;
+        if !plugins::making(&folder.reader().db, id)? {
+            return Err(fail(Code::Power, "nobody is making this plugin").about(id));
         }
+        let picture = take()?;
+        // Held until it is there, so that Stop comes either before it, or after it and takes it away.
+        let core = folder.core()?;
+        if !plugins::making(&core.db, id)? {
+            return Err(fail(Code::Power, "it was stopped meanwhile").about(id));
+        }
+        // Whoever waits for it never sees half of it.
+        let new = names::inside(&folder.root, ".minna/tmp/shot.tmp")?;
+        files::write_flushed(&new, &picture)?;
+        Ok(fs::rename(
+            new,
+            names::inside(&folder.root, ".minna/shot.png")?,
+        )?)
     }
 
     /// For the wrapper around the app's own files in `main.rs`.
@@ -577,8 +591,7 @@ pub fn painted(app: Now, window: WebviewWindow) {
 }
 
 #[tauri::command(async)]
-pub fn closed(app: Now, window: WebviewWindow) {
-    app.forget_picture();
+pub fn closed(window: WebviewWindow) {
     let _ = window.destroy();
 }
 
@@ -843,21 +856,7 @@ pub async fn plugin_make(
 /// A picture of the window in `.minna/shot.png`, for whoever makes this plugin.
 #[tauri::command(async)]
 pub fn plugin_shot(app: Now, window: WebviewWindow, id: String) -> R<()> {
-    let folder = app.chosen()?;
-    if !plugins::making(&folder.reader().db, &id)? {
-        return Err(fail(Code::Power, "nobody is making this plugin").about(&id));
-    }
-    let picture = shot::take(&window)?;
-    if !plugins::making(&folder.reader().db, &id)? {
-        return Err(fail(Code::Power, "it was stopped meanwhile").about(&id));
-    }
-    // Whoever waits for it never sees half of it.
-    let new = names::inside(&folder.root, ".minna/tmp/shot.tmp")?;
-    files::write_flushed(&new, &picture)?;
-    Ok(fs::rename(
-        new,
-        names::inside(&folder.root, ".minna/shot.png")?,
-    )?)
+    app.picture(&id, || shot::take(&window))
 }
 
 /// A question that no plugin can answer, since it is the system's own and not in the page.

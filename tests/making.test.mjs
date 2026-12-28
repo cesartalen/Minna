@@ -315,6 +315,114 @@ test("no word is lost when a save changes the whole window under the hand", asyn
   assert.equal(await page.getByLabel("Write a quick note, then press Enter").inputValue(), "one two");
 });
 
+const SWAP = (n, wait = "") => `${wait}export function start(minna) {
+  (window.runs ??= []).push(${n});
+  window.began = performance.now();
+  const was = minna.get("piece", "shell");
+  minna.add("piece", { id: "shell", mount: (el) => was.mount(el, {}) });
+}`;
+test("a start has gone well three seconds after the last plugin has begun, and also when the window is closed before that", async () => {
+  const save = await start();
+  await making().click();
+  await bar().waitFor();
+  const listen = () => page.evaluate(() => {
+    window.core = [];
+    for (const what of ["started", "closed"]) minna.core[what] = async () => void window.core.push([what, performance.now()]);
+  });
+  const heard = () => page.evaluate(() => window.core.map((c) => c[0]));
+  const later = () => page.evaluate(() => window.core[0][1] - window.began);
+  // While Minna runs.
+  await page.waitForTimeout(3500);
+  await listen();
+  void save(SWAP(2, "await new Promise((ok) => setTimeout(ok, 3500));\n"));
+  await until(() => window.core.length);
+  assert.equal(await page.evaluate(() => window.runs.at(-1)), 2);
+  assert.ok((await later()) > 2900, `${await later()} ms after it`);
+  // At a start.
+  await page.reload();
+  await page.locator("main").waitFor();
+  await listen();
+  assert.equal(await page.evaluate(() => window.runs), undefined, "the window is here before the plugin");
+  await until(() => window.core.length);
+  assert.ok((await later()) > 2900, `${await later()} ms after it`);
+  // One that never comes to its end, and the window is closed.
+  await page.route(/\/plugins\/hello\/\d+\/main\.js/, (route) => route.fulfill({ contentType: "text/javascript", body: "await new Promise(() => {});" }));
+  await page.reload();
+  await page.locator("main").waitFor();
+  await listen();
+  await page.waitForTimeout(3500);
+  assert.deepEqual(await heard(), []);
+  await page.evaluate(() => dispatchEvent(new Event("closing")));
+  await until(() => window.core.length === 2);
+  assert.deepEqual(await heard(), ["started", "closed"]);
+});
+
+test("the hand stays in the field it was in when a save changes the whole window, and goes where the person goes", async () => {
+  const save = await start();
+  await making().click();
+  await bar().waitFor();
+  await page.keyboard.press("Escape");
+  const note = () => page.locator("[contenteditable]").last();
+  await page.locator("body").press("n");
+  await note().click();
+  await page.keyboard.type("My note.");
+  const find = page.locator("header input, aside input, nav input, input").first();
+  await find.click();
+  await page.keyboard.type("Diary nd");
+  for (const _ of "nd") await page.keyboard.press("ArrowLeft");
+  await save(SWAP(2));
+  await until(() => window.runs.at(-1) === 2);
+  await page.keyboard.type("a");
+  await page.waitForTimeout(300); // what comes a little later takes nothing either
+  await page.keyboard.type("A");
+  assert.equal(await find.inputValue(), "Diary aAnd");
+  assert.equal((await note().innerText()).trim(), "My note.");
+  // Not when the person has gone on, before it or after.
+  await save(SWAP(3, "await new Promise((ok) => setTimeout(ok, 1200));\n"));
+  await page.waitForTimeout(800);
+  await note().click();
+  await page.keyboard.press("End");
+  await until(() => window.runs.at(-1) === 3);
+  await page.keyboard.type(" More.");
+  await find.click();
+  await save(SWAP(4));
+  await until(() => window.runs.at(-1) === 4);
+  await note().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" End.");
+  await until(() => [...document.querySelectorAll("[contenteditable]")].at(-1).innerText.trim() === "My note. More. End.");
+  assert.equal(await find.inputValue(), "Diary aAnd");
+});
+
+test("a word that is being put together is finished before a save changes the window", async () => {
+  const save = await start();
+  await making().click();
+  await bar().waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("body").press("n");
+  await page.locator("[contenteditable]").last().waitFor();
+  await page.keyboard.type("start ");
+  const keys = await context.newCDPSession(page);
+  await keys.send("Input.imeSetComposition", { text: "にほん", selectionStart: 3, selectionEnd: 3 });
+  await save(SWAP(2));
+  await page.waitForTimeout(1800);
+  assert.deepEqual(await page.evaluate(() => window.runs), [1]);
+  await keys.send("Input.insertText", { text: "日本語" });
+  await page.keyboard.type("END");
+  await until(() => window.runs.at(-1) === 2);
+  await page.keyboard.type("!");
+  await until(() => [...document.querySelectorAll("[contenteditable]")].at(-1).innerText.trim() === "start 日本語END!");
+  // Also one that is begun while the new files are on their way.
+  await save(SWAP(3, "await new Promise((ok) => setTimeout(ok, 1500));\n"));
+  await page.waitForTimeout(1000);
+  await keys.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+  await page.waitForTimeout(2200);
+  assert.equal(await page.evaluate(() => window.runs.at(-1)), 2);
+  await keys.send("Input.insertText", { text: "日" });
+  await until(() => window.runs.at(-1) === 3);
+  await until(() => [...document.querySelectorAll("[contenteditable]")].at(-1).innerText.trim() === "start 日本語END!日");
+});
+
 test("other files of a plugin with powers are told of, whoever said yes to them", async () => {
   const save = await start();
   await page.evaluate(() => { Object.assign(window.file, { powers: ["programs"], had: ["programs"] }); return minna.refresh(); });
@@ -325,6 +433,17 @@ test("other files of a plugin with powers are told of, whoever said yes to them"
     await minna.refresh(); // the core tells
   });
   await page.getByText("Other files are in use now in the plugin hello, with all that it may do outside Minna.").waitFor();
+  await page.getByText("Other files are in use now").locator("..").getByRole("button").last().click();
+  // Not to a person who has just pressed the button for it, but to one for whom a plugin pressed.
+  await save("export function start() { window.runs.push(3); }", { powers: ["programs"] });
+  await button("Use the new one").click();
+  await button("I trust it, turn it on").click();
+  await until(() => window.runs.at(-1) === 3);
+  assert.equal(await page.getByText("Other files are in use now").count(), 0);
+  await save("export function start() { window.runs.push(4); }", { powers: ["programs"] });
+  await button("Use the new one").click();
+  await button("I trust it, turn it on").evaluate((b) => b.click());
+  await page.getByText("Other files are in use now").waitFor();
   assert.match(await row().innerText(), /On, with its files as they were \d{4}-\d\d-\d\d \d\d:\d\d\. It can start programs/);
 });
 

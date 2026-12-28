@@ -6,6 +6,7 @@ import * as registry from "./registry.svelte.ts";
 import Slot from "./Slot.svelte";
 import { app, atEnd, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
 import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
+import { held } from "./ui.ts";
 import { hand } from "./write/hand.ts";
 
 // Those that ship with the app are part of its code.
@@ -95,6 +96,9 @@ function begin() {
   if (begun) return;
   begun = true;
   addEventListener("securitypolicyviolation", blocked);
+  addEventListener("keydown", () => (pressed = performance.now()), true);
+  addEventListener("compositionstart", (e) => (composing = e.target), true);
+  addEventListener("compositionend", () => ((composing = null), (pressed = performance.now())), true);
   registry.watch(() => [plugins.list, plugins.running], () => tell());
   atEnd(report);
 }
@@ -181,6 +185,28 @@ async function load(p: PluginInfo) {
   }
 }
 
+let pressed = -Infinity;
+/** Where a word is put together of several keys, as in Japanese. It is no word yet. */
+let composing: EventTarget | null = null;
+/** Not in the middle of a word, since a plugin may put another window in the place of this one. */
+export async function rested() {
+  for (;;) {
+    const at = document.activeElement;
+    const wait = at === composing ? 100 : pressed + 700 - performance.now();
+    if (wait <= 0 || !at?.closest("input, textarea, [contenteditable]")) return;
+    await new Promise((ok) => setTimeout(ok, wait));
+  }
+}
+
+/** How many are on their way: one that hangs the window does so when it begins. */
+let waiting = 0;
+let fine: ReturnType<typeof setTimeout> | undefined;
+/** The next start is without plugins if this one hangs. It has not when three seconds have gone since the last plugin began or failed. */
+export function trial() {
+  clearTimeout(fine);
+  if (!waiting) fine = setTimeout(() => core.started().catch(trouble), 3000);
+}
+
 /** Fetches all at once, then starts them one at a time in the order they were turned on, so the order decides who wins. Those that are
  *  not here within `patience` start when they come: none holds up another, or the window. */
 async function start(some: PluginInfo[], patience?: number) {
@@ -203,18 +229,27 @@ async function start(some: PluginInfo[], patience?: number) {
     }
     tell();
   };
+  /** All in one go. The window may be another one afterwards, and the hand stays where it was. */
+  const together = (run: () => void) => {
+    const back = held();
+    run();
+    flushSync();
+    back();
+  };
   const all = some.map(async (p, i) => {
     loading.add(p.id);
+    waiting++;
     const [result] = await Promise.allSettled([load(p)]);
-    if (!late) return void (got[i] = result!);
-    begin(p, result!);
-    flushSync();
+    if (late || !patience) await rested();
+    if (late) together(() => begin(p, result!));
+    else got[i] = result!;
+    waiting--;
+    trial();
   });
   tell();
   await Promise.race([Promise.all(all), ...(patience ? [new Promise((ok) => setTimeout(ok, patience))] : [])]);
   late = true;
-  some.forEach((p, i) => got[i] && begin(p, got[i]));
-  flushSync();
+  together(() => some.forEach((p, i) => got[i] && begin(p, got[i])));
 }
 
 /** What only reads. */
@@ -376,6 +411,10 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
 }
 export const stop = (id: string) => stops.get(id)?.();
 
+const pressing = new Set<string>();
+function compared(url: string | null, p: PluginInfo) {
+  if (p.had.length && !p.making && url && p.url && url !== p.url) say(`Other files are in use now in the plugin ${p.id}, with all that it may do outside Minna.`, { title: "Look", run: () => registry.run("settings") });
+}
 /** Asks the core again, for example when a plugin's files have changed. */
 let asks = 0;
 let newest = 0;
@@ -388,7 +427,8 @@ export async function refresh() {
     const was = plugins.list.find((x) => x.id === p.id);
     if (p.state === "changed" && failing.delete(p.id)) wrong.delete(p.id);
     // Any plugin can say yes to the files of another, or of its own, as long as they ask for no more. So a person is told, whoever did it.
-    if (p.had.length && !p.making && was?.url && p.url && was.url !== p.url) say(`Other files are in use now in the plugin ${p.id}, with all that it may do outside Minna.`, { title: "Look", run: () => registry.run("settings") });
+    // Not to somebody who has just pressed the button for it.
+    if (was && !pressing.has(p.id)) compared(was.url, p);
   }
   plugins.list = list;
 }
@@ -402,26 +442,28 @@ export async function open(safe: boolean) {
   const some = plugins.list.filter((p) => allowed(p) && (p.bundled || !safe));
   await start(some.sort((a, b) => (a.since ?? 0) - (b.since ?? 0)), 1000);
 }
-/** One that hangs the window is off at the next start, as after a start that failed. Not when the window is closed as usual meanwhile. */
-let fine: ReturnType<typeof setTimeout> | undefined;
-async function isFine() {
-  clearTimeout(fine);
-  if (!fine) return;
-  fine = undefined;
-  await core.started();
-}
-atEnd(isFine);
-/** A person has said yes to exactly this offer. */
-export async function allow(id: string, offer: string) {
+/** Somebody has said yes to exactly this offer. `person`: by pressing here, and not a plugin or the page by itself. */
+export async function allow(id: string, offer: string, person = false) {
   const { [id]: _, ...others } = plugins.errors;
   plugins.errors = others;
   begin();
-  const p = await core.pluginAllow(id, offer);
-  wrong.delete(id);
+  const its = () => plugins.list.find((p) => p.id === id);
+  let url = its()?.url ?? null;
+  waiting++; // from here it can hang the next start
   clearTimeout(fine);
-  if (!p.bundled) fine = setTimeout(() => void isFine().catch(trouble), 3000);
-  await refresh();
-  await start([p]);
+  if (person) pressing.add(id);
+  try {
+    const p = await core.pluginAllow(id, offer);
+    url = p.url;
+    wrong.delete(id);
+    await refresh();
+    if (pressing.delete(id)) compared(url, its()!); // a plugin was quicker with others
+    await start([p]);
+  } finally {
+    if (pressing.delete(id)) compared(url, its()!);
+    waiting--;
+    trial();
+  }
 }
 export async function deny(id: string) {
   wrong.delete(id);

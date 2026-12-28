@@ -1,5 +1,5 @@
 import { core, type CoreError } from "./core.ts";
-import { allow, asked, failed, now, plugins, refresh, said, tell, whose } from "./plugins.svelte.ts";
+import { allow, asked, failed, now, plugins, refresh, rested, said, tell, whose } from "./plugins.svelte.ts";
 import { watch } from "./registry.svelte.ts";
 import { app, say, trouble } from "./state.svelte.ts";
 
@@ -34,11 +34,6 @@ const tried = new Map<string, string>();
 const taken = new Map<string, number | null>();
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
-let pressed = -Infinity;
-/** Not in the middle of a word, since a plugin may put another window in the place of this one. */
-async function rested() {
-  for (let wait; (wait = pressed + 700 - performance.now()) > 0 && document.activeElement?.closest("input, textarea, [contenteditable]"); ) await sleep(wait);
-}
 /** Runs what is new, and takes the picture that was asked for. Each by itself, so that one that hangs holds up no other. */
 async function follow(id: string) {
   const mine = () => list.find((p) => p.id === id);
@@ -49,9 +44,6 @@ async function follow(id: string) {
     tried.set(id, offer);
     said.delete(id);
     count = 0; // what the one before wrote takes no room from it
-    const at = document.activeElement;
-    const field = at instanceof HTMLInputElement ? at : undefined;
-    const caret = field?.selectionStart;
     await allow(id, offer).catch(async (e) => {
       if (e?.code !== "changed") return failed(id, e);
       // Saved again meanwhile, perhaps to what it was, and then nobody tells of it.
@@ -59,12 +51,6 @@ async function follow(id: string) {
       await sleep(300);
       await refresh();
     });
-    // The field may be another one in the new window. The text of a note finds the hand by itself.
-    if (field && !field.isConnected && document.activeElement === document.body) {
-      const same = document.querySelector<HTMLInputElement>(`input[aria-label="${CSS.escape(field.ariaLabel ?? "")}"]`);
-      same?.focus({ preventScroll: true });
-      if (same && caret != null) same.setSelectionRange(caret, caret);
-    }
   }
   const p = mine();
   if (!p?.shot || p.shot === taken.get(id)) return;
@@ -135,7 +121,6 @@ function listen(on: boolean) {
 
 /** `ready`: the plugins have started. */
 export function start(ready: Promise<unknown>) {
-  addEventListener("keydown", () => (pressed = performance.now()), true);
   watch(() => list, (some) => {
     const on = !plugins.safe && some.length > 0;
     listen(on);

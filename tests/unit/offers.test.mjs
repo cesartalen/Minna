@@ -145,6 +145,48 @@ test("a no is for what is on the page, whatever the reason given, and every no l
   await suggest("");
 });
 
+test("a no is for the sheets that were shown, however the page was written", async () => {
+  const answer = async (text, how = "decline") => {
+    await suggest(text);
+    go(offers.list[0].page.id);
+    offers[how]();
+    assert.deepEqual(names(), []);
+  };
+  const back = async (text) => (await suggest(text), names().length > 0);
+  const trip = "## Voyage\n- part:diary\n- form:night\n- [[Not yet]]\n- form:later\n";
+  await answer(trip);
+  for (const [what, same] of Object.entries({
+    "a space": trip.replace("part:diary", "part: diary"), "its title": trip.replace("part:diary", "part:Diary"), "a line twice": `${trip}- form:night\n`,
+    "a line that is nothing": `${trip}- hello\nwhat?\n`, "another that is missing": `${trip}- [[Nor this]]\n`, "without them": trip.replace(/- \[\[Not yet[^]*/, ""), "the usual lay": `${trip}lay: one large\n`,
+  })) assert.equal(await back(same), false, what);
+  // What was missing has come, so there is more to see than what was refused.
+  await suggest(trip);
+  const gone = add("form", { id: "later", title: "Later", mount() {} });
+  assert.deepEqual(names(), ["Voyage"]);
+  await answer(trip);
+  // And what is taken away again, such as with a plugin that is turned off, makes no new page.
+  gone();
+  assert.deepEqual(names(), []);
+  await undo();
+  await undo();
+  assert.deepEqual(names(), ["Voyage"], "each no can be undone");
+
+  // What was kept is kept, also when more of it exists.
+  const kept = trip.replace("Voyage", "Journey");
+  await answer(kept, "keep");
+  const end = add("form", { id: "later", title: "Later", mount() {} });
+  assert.deepEqual(names(), []);
+  end();
+
+  // One that was saved before this: a hash of how it was written. It still counts for that, and for nothing else.
+  const old = [hash("early"), hash(JSON.stringify(["one large", [["part:diary", undefined], ["[[Not yet]]", undefined]]]).toLowerCase())];
+  change("Before", (draft) => void (draft.answered = { ...draft.answered, [old[0]]: [old[1]] }));
+  assert.equal(await back("## Early\nwhy: new\n- part:diary\n- [[Not yet]]\n"), false);
+  assert.equal(await back("## Early\n- part:diary\n- form:night\n"), true);
+  await suggest("");
+  go("today");
+});
+
 test("what cannot be undone is no yes, and what is looked at stays as it is until it is left", async () => {
   await suggest("## Wall\nlay: wall\n- part:diary at 0 0 500 400\n- form:night at 100 100 500 400\n");
   const { id } = offers.list[0].page;
