@@ -672,11 +672,13 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       let [from, same] = [0, 0];
       while (same < Math.min(after, was.length) && was.at(-1 - same) === now.at(-1 - same)) same++;
       while (from < Math.min(was.length, now.length) - same && was[from] === now[from]) from++;
-      // Two signs may begin or end alike inside.
+      // Two signs may begin or end alike inside. An accent may come or go alone, but a place is never before it in its sign.
+      if (/[\udc00-\udfff]/.test(was[from] ?? now[from] ?? "") && /[\ud800-\udbff]/.test(was[from - 1] ?? "")) from--;
+      if (/[\udc00-\udfff]/.test(was.at(-same) ?? "") && same && /[\ud800-\udbff]/.test(was.at(-1 - same) ?? now.at(-1 - same) ?? "")) same--;
+      b = put(b, c, over(read(b, c), from, was.length - same, [{ t: now.slice(from, now.length - same) }]));
       from = Math.min(wholeSign(was, from, true), wholeSign(now, from, true));
       same = Math.min(was.length - wholeSign(was, was.length - same), now.length - wholeSign(now, now.length - same));
       how.push({ at: offset([blocks[i]!], { b: 0, c, o: from }), del: was.length - same - from, ins: now.length - same - from });
-      b = put(b, c, over(read(b, c), from, was.length - same, [{ t: now.slice(from, now.length - same) }]));
     });
     const old = blocks[i]!;
     let places: Places | undefined;
