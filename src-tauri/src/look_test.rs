@@ -477,6 +477,24 @@ fn a_note_moved_to_the_apps_own_files_is_no_note_any_more() {
 }
 
 #[test]
+fn one_of_the_apps_own_files_that_cannot_be_read_any_more_is_told() {
+    let bench = Bench::new("own-unread");
+    bench.write(".minna/pages.md", "## One\n");
+    let mut core = bench.ready();
+    core.take_events(By::Outside).unwrap();
+    let mut told = |bytes: Vec<u8>| {
+        bench.write(".minna/pages.md", bytes);
+        core.look_now().unwrap();
+        let events = core.take_events(By::Outside).unwrap();
+        events.into_iter().flat_map(|e| e.files).collect::<Vec<_>>()
+    };
+    assert_eq!(told(vec![b'x'; 5_000_000]), [".minna/pages"]);
+    assert_eq!(told(vec![0, 1, 2, 255]), [".minna/pages"]);
+    assert_eq!(told(b"## Two\n".into()), [".minna/pages"]);
+    assert!(told(b"## Two\n".into()).is_empty());
+}
+
+#[test]
 fn a_note_without_a_date_keeps_its_day_when_it_is_moved_and_edited() {
     let bench = Bench::new("moved-day");
     let text = "The gutter was cleaned today.\nThere was a nest in the corner by the kitchen.\n";

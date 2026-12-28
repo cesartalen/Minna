@@ -2,6 +2,7 @@
 //! nothing else is ever served, so nothing can change between yes and running.
 
 use crate::{
+    encoding, files,
     format::cut,
     names,
     store::clock,
@@ -510,9 +511,11 @@ pub fn report(root: &Path, text: &str, pages: bool) -> R<()> {
     let path = names::inside(root, &format!(".minna/{name}.txt"))?;
     let mut text = text;
     if pages && text.is_empty() {
-        let asked = fs::metadata(names::inside(root, ".minna/pages.md")?);
-        if asked.is_ok_and(|a| a.len() > crate::files::LIMIT) {
+        let asked = names::inside(root, ".minna/pages.md")?;
+        if fs::metadata(&asked).is_ok_and(|a| a.len() > files::LIMIT) {
             text = "Nothing in pages.md is shown, since the file is too large. Write a few lines for each page.\n";
+        } else if fs::read(asked).is_ok_and(|a| encoding::decode(&a).is_none()) {
+            text = "Nothing in pages.md is shown, since the file is not text. Write it as UTF-8.\n";
         }
     }
     if !text.is_empty() || path.exists() {
@@ -769,6 +772,9 @@ mod tests {
         bench.write(".minna/pages.md", "x".repeat(5_000_000));
         report(&core.root, "", true).unwrap();
         assert!(told().unwrap().contains("too large"));
+        bench.write(".minna/pages.md", b"\0\x01\x02\xff");
+        report(&core.root, "", true).unwrap();
+        assert!(told().unwrap().contains("not text"));
         bench.write(".minna/pages.md", "");
         report(&core.root, "", true).unwrap();
         assert_eq!(told().unwrap(), "");
