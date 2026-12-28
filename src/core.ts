@@ -239,6 +239,9 @@ export interface Change {
   steps?: { id: string | null; at: Time }[];
   /** What came after that time is undone, by that change, and is not in `pieces` or `steps`. Undo `by` to redo. */
   back?: { at: Time; by: string };
+  /** When this is undone, or gone back from: the changes that took words from other notes into this one, when those are nowhere now.
+   *  Undo them too to have the words back. */
+  strays?: string[];
 }
 export interface Changes {
   list: Change[];

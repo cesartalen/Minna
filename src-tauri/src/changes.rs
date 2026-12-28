@@ -141,6 +141,11 @@ fn text(state: &State) -> String {
     encoding::text(&state.content)
 }
 
+/// What can be read of it now: nothing when it is gone.
+fn there(state: &State) -> String {
+    Some(state).filter(|s| !s.gone).map_or(String::new(), text)
+}
+
 /// The undo that holds, if this change is undone now: the one to undo to have it back. For an undo the same: is what it
 /// undid there again?
 ///
@@ -192,6 +197,9 @@ impl Taken {
             }
         }
         Ok(Taken { parts })
+    }
+    fn paragraphs(&self) -> bool {
+        self.parts.keys().any(|what| what.starts_with(':'))
     }
     /// Which of these are undone.
     fn which(&self, names: &[String]) -> Vec<bool> {
@@ -273,6 +281,7 @@ struct Partly<'a> {
     part: &'a Part,
     /// Paragraphs that came from other notes in the same run.
     moved: HashSet<&'a str>,
+    left: &'a Left,
 }
 
 impl Partly<'_> {
@@ -284,15 +293,21 @@ impl Partly<'_> {
         }
     }
 
-    /// Can this paragraph be undone alone now? None: there is no such paragraph.
-    fn alone(&self, db: &Connection, taken: &Taken, what: &str) -> R<Option<bool>> {
+    /// Can this paragraph be undone alone, or done again, in the note as it is `now`? None: there is no such paragraph.
+    fn alone(&self, db: &Connection, taken: &Taken, what: &str, now: &str) -> R<Option<bool>> {
         let [before, after] =
             [&self.part.before, &self.step(db, taken)?].map(|s| encoding::text(&s.content));
         let pieces = format::pieces(&before, &after, &self.moved);
         let names = named(&pieces);
         let undone = taken.which(&names);
-        let alone = format::alone(&before, &after, &self.moved, &pieces, &undone);
-        Ok(names.iter().position(|n| n == what).map(alone))
+        let Some(i) = names.iter().position(|n| n == what) else {
+            return Ok(None);
+        };
+        let alone = format::alone(&before, &after, &self.moved, &pieces, &undone)(i);
+        let note = self.part.note;
+        Ok(Some(
+            alone && !self.left.loses(db, note, &pieces[i], undone[i], now)?,
+        ))
     }
 
     /// Are no words gone or doubled with that undone? A step may have words twice that one paragraph less took care of.
@@ -307,7 +322,7 @@ impl Partly<'_> {
     /// How the note is when that is undone, if nobody has touched it since. None: that cannot be. And whether nothing is left.
     fn state(&self, db: &Connection, taken: &Taken) -> R<(Option<State>, bool)> {
         let to = self.step(db, taken)?;
-        if !taken.parts.keys().any(|what| what.starts_with(':')) {
+        if !taken.paragraphs() {
             return Ok((Some(to), false));
         }
         if to.gone || self.part.before.gone {
@@ -408,6 +423,8 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             continue;
         };
         let main = shown(&parts).filter(|w| author == "outside" && !w.to.mixed);
+        let undone = undone(db, change)?;
+        let whole = main.as_ref().map(|w| w.to.after.clone());
         let (taken, steps, back) = match main.map(|w| w.to.note) {
             Some(note) => taken_back(db, change, note, &mut parts)?,
             None => Default::default(),
@@ -436,34 +453,56 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             pieces: vec![],
             cut: false,
             why: String::new(),
-            undone: undone(db, change)?.map(|by| by.to_string()),
+            undone: undone.map(|by| by.to_string()),
             wrote: String::new(),
             note: id,
             picture: None,
             began: Some(began).filter(|b| at - b >= CLOSE),
             steps,
             back,
+            strays: vec![],
         };
+        let left = left.get(&run);
+        let current = there(&current);
+        if let (Some(left), Some(whole)) = (left, whole)
+            && (undone.is_some() || one.back.is_some())
+        {
+            let to = if undone.is_some() {
+                &what.to.before
+            } else {
+                &what.to.after
+            };
+            let (whole, to) = (there(&whole), there(to));
+            for id in left.strays(db, note, [&whole, &to], true, &current, true)? {
+                if self::undone(db, id)?.is_none() {
+                    one.strays.push(id.to_string());
+                }
+            }
+        }
         if what.kind == Did::New {
             let n = format::parse(names::id(&what.to.after.path), &text(&what.to.after), "").note;
             let mut told = [n.gist, n.start, n.title].into_iter();
             one.wrote = told.find(|s| !s.is_empty()).unwrap_or_default();
         }
         if let Some(before) = what.from {
-            let left = left.get(&run);
             let from = |p: &str| {
-                let (from, owner) = left?.get(p)?;
+                let (from, owner) = left?.paragraphs.get(p)?;
                 (*owner != change).then(|| from.clone())
             };
-            let current = if current.gone {
-                String::new()
-            } else {
-                text(&current)
+            let loses = |piece: &format::Changed, undone| match left {
+                Some(left) => left.loses(db, note, piece, undone, &current),
+                None => Ok(false),
             };
             let part = (one.by == By::Outside && !what.to.mixed && !what.to.before.gone)
                 .then_some((change, &taken));
-            (one.pieces, one.cut) =
-                pieces(&text(before), &text(&what.to.after), &current, from, part);
+            (one.pieces, one.cut) = pieces(
+                &text(before),
+                &text(&what.to.after),
+                &current,
+                from,
+                part,
+                loses,
+            )?;
         }
         if one.by == By::Outside {
             let ours = reasons.iter().filter(|r| {
@@ -568,6 +607,7 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
             back,
             from,
             note: path,
+            strays: vec![],
         });
     }
     out.list.extend(notes);
@@ -602,7 +642,8 @@ fn pieces(
     now: &str,
     from: impl Fn(&str) -> Option<String>,
     part: Option<(i64, &Taken)>,
-) -> (Vec<Piece>, bool) {
+    loses: impl Fn(&format::Changed, bool) -> R<bool>,
+) -> R<(Vec<Piece>, bool)> {
     let own = format::paragraphs(after);
     let moved: HashSet<&str> = own
         .iter()
@@ -626,6 +667,12 @@ fn pieces(
             cut = true;
             break;
         }
+        let id = match part {
+            Some(p) if alone(i) && !loses(&all[i], undone[i])? => {
+                Some(format!("{}{}", p.0, names[i]))
+            }
+            _ => None,
+        };
         let mut short = |s: String| {
             let some = format::cut(&s, MOST_LETTERS);
             cut |= some.len() < s.len();
@@ -638,9 +685,7 @@ fn pieces(
                 Some([start, start + format::units(p)])
             }),
             from: new.as_ref().and_then(|p| from(p)),
-            id: part
-                .filter(|_| alone(i))
-                .map(|p| format!("{}{}", p.0, names[i])),
+            id,
             undone: part.and_then(|p| Some(p.1.parts.get(&names[i])?.to_string())),
             before: old.map(&mut short),
             after: new.map(&mut short),
@@ -655,15 +700,91 @@ fn pieces(
         };
         out.extend(format::front_pieces(before, after).into_iter().map(left));
     }
-    (out, cut)
+    Ok((out, cut))
 }
 
-/// For each run: paragraphs that left a note in it, with the note's id and the change. Short ones are left out, since
-/// two notes may well both say "Yes."
-type Left = HashMap<i64, HashMap<String, (String, i64)>>;
+/// What went from one note to another in a run.
+#[derive(Default)]
+struct Left {
+    /// Paragraphs that left a note, with its id and the change. Short ones are left out, since two notes may well both
+    /// say "Yes."
+    paragraphs: HashMap<String, (String, i64)>,
+    /// Words that left some notes and came to others, also when they stand in another way there: which changes, and
+    /// whether they came with that. As in `format::known`, with these `short` lines.
+    words: HashMap<u64, Vec<(i64, bool)>>,
+    short: HashSet<u64>,
+    /// The notes of each change.
+    notes: HashMap<i64, Vec<i64>>,
+}
 
-fn left_behind(db: &Connection, runs: &BTreeSet<i64>) -> R<Left> {
-    let mut out = Left::new();
+impl Left {
+    /// `from` and `to`: what goes from this note, and what comes instead, or is that `done` already in the text it has `now`?
+    /// When words that go are in no other note either, the changes to have them back with: when they `came` here in the
+    /// run, those that took them away elsewhere, else those that brought them there.
+    fn strays(
+        &self,
+        db: &Connection,
+        note: i64,
+        [from, to]: [&str; 2],
+        came: bool,
+        now: &str,
+        done: bool,
+    ) -> R<BTreeSet<i64>> {
+        let known = |t: &str| format::known(t, &self.short);
+        // The other changes that these words went to or came from.
+        let others = |phrase: &u64| -> Vec<i64> {
+            let all = self.words.get(phrase).into_iter().flatten();
+            all.filter(|(id, to)| *to != came && !self.notes[id].contains(&note))
+                .map(|o| o.0)
+                .collect()
+        };
+        let mut out = BTreeSet::new();
+        let mut goes = known(from);
+        goes.retain(|phrase, _| !others(phrase).is_empty());
+        if goes.is_empty() {
+            return Ok(out);
+        }
+        let (comes, now) = (known(to), known(now));
+        let many = |of: &format::Phrases, phrase| of.get(phrase).copied().unwrap_or(0);
+        let mut texts: HashMap<i64, format::Phrases> = HashMap::new();
+        'phrases: for (phrase, n) in &goes {
+            let less = n - many(&comes, phrase);
+            if less <= 0 || many(&now, phrase) > if done { 0 } else { less } {
+                continue;
+            }
+            let others = others(phrase);
+            for other in others.iter().flat_map(|change| &self.notes[change]) {
+                if !texts.contains_key(other) {
+                    texts.insert(*other, known(&there(&state(db, *other)?)));
+                }
+                if many(&texts[other], phrase) > 0 {
+                    continue 'phrases;
+                }
+            }
+            out.extend(others);
+        }
+        Ok(out)
+    }
+
+    /// Would words that went from one note to another be in neither, if this piece is undone alone, or done again?
+    fn loses(
+        &self,
+        db: &Connection,
+        note: i64,
+        (old, new): &format::Changed,
+        undone: bool,
+        now: &str,
+    ) -> R<bool> {
+        let [old, new] = [old, new].map(|s| s.as_deref().unwrap_or(""));
+        let [from, to] = if undone { [old, new] } else { [new, old] };
+        let strays = self.strays(db, note, [from, to], !undone, now, false)?;
+        Ok(!strays.is_empty())
+    }
+}
+
+/// For each run.
+fn left_behind(db: &Connection, runs: &BTreeSet<i64>) -> R<HashMap<i64, Left>> {
+    let mut out = HashMap::new();
     for run in runs {
         let mut query = db.prepare_cached(
             "SELECT DISTINCT change FROM version WHERE run=? AND author='outside'",
@@ -673,31 +794,52 @@ fn left_behind(db: &Connection, runs: &BTreeSet<i64>) -> R<Left> {
         if ids.len() < 2 {
             continue;
         }
-        let mut left = HashMap::new();
-        for (change, parts) in parts(db, &ids)? {
-            let stays: Vec<String> = parts
-                .iter()
-                .filter(|p| !p.after.gone)
-                .map(|p| text(&p.after))
+        let all = parts(db, &ids)?;
+        let mut left = Left::default();
+        // Of each change, what is only on one side.
+        let mut differ: Vec<(i64, [Vec<String>; 2])> = vec![];
+        for (change, parts) in &all {
+            let parts = parts.iter().filter(|p| !names::own(&p.before.path));
+            let sides: Vec<[String; 2]> = parts
+                .clone()
+                .map(|p| [&p.before, &p.after].map(there))
                 .collect();
-            let stays: HashSet<&str> = stays
-                .iter()
-                .flat_map(|t| format::paragraphs(t))
-                .map(|p| p.1)
-                .collect();
-            for p in parts
-                .iter()
-                .filter(|p| !p.before.gone && !names::own(&p.before.path))
-            {
-                for (_, para) in format::paragraphs(&text(&p.before)) {
-                    if para.chars().count() >= 20 && !stays.contains(para) {
-                        left.insert(
-                            para.to_string(),
-                            (names::id(&p.before.path).to_string(), change),
-                        );
+            let all = |side: usize| sides.iter().flat_map(move |t| format::paragraphs(&t[side]));
+            let [had, has] = [0, 1].map(|side| all(side).map(|p| p.1).collect::<HashSet<_>>());
+            for (p, [was, _]) in parts.clone().zip(&sides) {
+                left.notes.entry(*change).or_default().push(p.note);
+                for (_, para) in format::paragraphs(was) {
+                    if para.chars().count() >= 20 && !has.contains(para) {
+                        let from = names::id(&p.before.path).to_string();
+                        left.paragraphs.insert(para.to_string(), (from, *change));
                     }
                 }
             }
+            let only = |side, other: &HashSet<&str>| -> Vec<String> {
+                let all = all(side).map(|p| p.1).filter(|p| !other.contains(p));
+                all.map(|p| p.to_string()).collect()
+            };
+            let sides = [only(0, &has), only(1, &had)];
+            differ.push((*change, sides));
+        }
+        // When nothing went, nothing went elsewhere: many notes that are new take no time.
+        if differ.iter().any(|(_, sides)| !sides[0].is_empty()) {
+            let texts = differ.iter().flat_map(|(_, sides)| sides).flatten();
+            left.short = texts.flat_map(|t| format::short_lines(t)).collect();
+            let mut words: HashMap<u64, Vec<(i64, bool)>> = HashMap::new();
+            for (change, sides) in &differ {
+                let mut more = format::Phrases::new();
+                for (side, by) in sides.iter().zip([-1, 1]) {
+                    for (phrase, n) in side.iter().flat_map(|t| format::known(t, &left.short)) {
+                        *more.entry(phrase).or_default() += n * by;
+                    }
+                }
+                for (phrase, n) in more.into_iter().filter(|m| m.1 != 0) {
+                    words.entry(phrase).or_default().push((*change, n > 0));
+                }
+            }
+            words.retain(|_, all| all.iter().any(|w| w.1) && all.iter().any(|w| !w.1));
+            left.words = words;
         }
         out.insert(*run, left);
     }
@@ -896,7 +1038,8 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
     let taken = Taken::of(&core.db, change)?;
     if !taken.parts.is_empty()
         && let Some(to) = shown(&parts).map(|s| s.to.clone())
-        && let (Some(after), _) = partly(&core.db, change, &to, &taken)?
+        && let left = left_of(&core.db, change, taken.paragraphs())?
+        && let (Some(after), _) = partly(&core.db, change, &to, &taken, &left)?
     {
         parts
             .iter_mut()
@@ -972,12 +1115,25 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
 }
 
 /// How the note is with that undone, and whether nothing of the change is left.
-fn partly(db: &Connection, change: i64, part: &Part, taken: &Taken) -> R<(Option<State>, bool)> {
-    if !taken.parts.keys().any(|w| w.starts_with(':')) {
-        let moved = HashSet::new();
-        return Partly { part, moved }.state(db, taken);
+fn partly(
+    db: &Connection,
+    change: i64,
+    part: &Part,
+    taken: &Taken,
+    left: &Left,
+) -> R<(Option<State>, bool)> {
+    with_moved(db, change, part, taken, left, |p| p.state(db, taken))
+}
+
+/// What went between the notes in the run of this change, if it is `wanted`: only for paragraphs, and it takes a while.
+fn left_of(db: &Connection, change: i64, wanted: bool) -> R<Left> {
+    if !wanted {
+        return Ok(Left::default());
     }
-    with_moved(db, change, part, taken, |p| p.state(db, taken))
+    let mut query = db.prepare_cached("SELECT max(run) FROM version WHERE change=?")?;
+    let last: i64 = query.query_row([change], |r| r.get(0))?;
+    let mut all = left_behind(db, &BTreeSet::from([last]))?;
+    Ok(all.remove(&last).unwrap_or_default())
 }
 
 /// With the paragraphs that came from other notes.
@@ -986,14 +1142,11 @@ fn with_moved<T>(
     change: i64,
     part: &Part,
     taken: &Taken,
+    left: &Left,
     run: impl Fn(&Partly) -> R<T>,
 ) -> R<T> {
     let after = text(&part.after);
-    let mut query = db.prepare_cached("SELECT max(run) FROM version WHERE change=?")?;
-    let last: i64 = query.query_row([change], |r| r.get(0))?;
-    let left = left_behind(db, &BTreeSet::from([last]))?;
-    let left = left.get(&last);
-    let came = |p: &str| left.is_some_and(|l| l.get(p).is_some_and(|l| l.1 != change));
+    let came = |p: &str| left.paragraphs.get(p).is_some_and(|l| l.1 != change);
     // Also those of an earlier step.
     let earlier = match taken.step() {
         Some((version, _)) => text(&version_state(db, part.note, version)?),
@@ -1006,7 +1159,7 @@ fn with_moved<T>(
         .map(|p| p.1)
         .filter(|p| came(p))
         .collect();
-    run(&Partly { part, moved })
+    run(&Partly { part, moved, left })
 }
 
 enum Which<'a> {
@@ -1064,9 +1217,11 @@ fn undo_part(core: &mut Core, id: i64, which: Which, out: &mut Undone) -> R<()> 
         return Ok(());
     }
     let paragraph = what.starts_with(':');
-    let alone = |p: &Partly| p.alone(&core.db, &taken, &what);
+    let left = left_of(&core.db, change, paragraph || taken.paragraphs())?;
+    let is = there(&now);
+    let alone = |p: &Partly| p.alone(&core.db, &taken, &what, &is);
     if paragraph
-        && !match with_moved(&core.db, change, &main, &taken, alone)? {
+        && !match with_moved(&core.db, change, &main, &taken, &left, alone)? {
             None if matches!(which, Which::Part(_)) => return Err(missing("paragraph")),
             alone => alone == Some(true),
         }
@@ -1074,16 +1229,16 @@ fn undo_part(core: &mut Core, id: i64, which: Which, out: &mut Undone) -> R<()> 
         out.refused.push(refused("words", None));
         return Ok(());
     }
-    let (after, _) = partly(&core.db, change, &main, &taken)?;
+    let (after, _) = partly(&core.db, change, &main, &taken, &left)?;
     if taken.parts.remove(&what).is_none() {
         taken.parts.insert(what.clone(), 0);
     }
     let keeps = |p: &Partly| p.keeps(&core.db, &taken);
-    if !paragraph && !with_moved(&core.db, change, &main, &taken, keeps)? {
+    if !paragraph && !with_moved(&core.db, change, &main, &taken, &left, keeps)? {
         out.refused.push(refused("words", None));
         return Ok(());
     }
-    let (before, none_left) = partly(&core.db, change, &main, &taken)?;
+    let (before, none_left) = partly(&core.db, change, &main, &taken, &left)?;
     if let Which::Part(what) = which {
         if none_left {
             return undo_one(core, change, out);

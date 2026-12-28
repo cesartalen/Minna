@@ -1425,7 +1425,7 @@ fn counted(
     (each, all)
 }
 
-type Phrases = HashMap<u64, i32>;
+pub type Phrases = HashMap<u64, i32>;
 
 /// The lines of a few words, in which one may have been changed.
 fn few_words(t: &str) -> Vec<Vec<u64>> {
@@ -1479,6 +1479,30 @@ fn phrases(t: &str, short: &HashSet<u64>) -> Phrases {
     }
     all.windows(3).for_each(|w| add(phrase(ACROSS, w)));
     out
+}
+
+/// What words are known by in another note, and how often: four in a row, since three are often there by chance in a long
+/// run, a line of one, and wherever they are the lines of two or three that are among the `short`.
+pub fn known(t: &str, short: &HashSet<u64>) -> Phrases {
+    let mut out = Phrases::new();
+    let mut add = |phrase| *out.entry(phrase).or_default() += 1;
+    for words in t.lines().map(words) {
+        words.windows(4).for_each(|w| add(phrase(RUN, w)));
+        if words.len() == 1 {
+            add(phrase(WHOLE, &words));
+        }
+        let some = [2, 3].into_iter().flat_map(|n| words.windows(n));
+        some.map(|w| phrase(SOME, w))
+            .filter(|w| short.contains(w))
+            .for_each(&mut add);
+    }
+    out
+}
+
+/// The lines of two or three words, for `known`.
+pub fn short_lines(t: &str) -> impl Iterator<Item = u64> {
+    let all = t.lines().map(words).filter(|w| matches!(w.len(), 2 | 3));
+    all.map(|w| phrase(SOME, &w))
 }
 
 /// The words of a line, small or capital, as numbers. Without what makes it a list, a task, a quote or a heading. Signs that

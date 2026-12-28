@@ -1822,6 +1822,104 @@ fn what_was_moved_or_is_half_a_block_is_not_undone_alone() {
     assert_eq!(b.read("m.md").unwrap(), "mine\n\none\n\ntwo\n\nthree\n");
 }
 
+/// Words that went from one note to another, as they were or in another way, are always in one of them. When a whole
+/// change is undone they may be in neither, and then the list says which one has them.
+#[test]
+fn words_that_went_to_another_note_are_not_lost() {
+    let roof = "The roof leaks near the chimney.";
+    for (there, from) in [
+        (roof, true),
+        ("- The roof leaks near the chimney", false),
+        ("Lena says: the roof leaks near our chimney.", false),
+    ] {
+        let a = format!("# A\n\n{roof}\n\nstay\n\nold\n");
+        let b_ = "# B\n\nx\n\ny\n";
+        let (b, mut core) = bench("went", &[("a.md", &a), ("b.md", b_)]);
+        b.write("a.md", "# A\n\nstay\n\nnew\n");
+        b.write("b.md", format!("# B\n\nx\n\n{there}\n\nz\n"));
+        core.look_now().unwrap();
+        let place = |core: &Core, note: &str, words: &str| {
+            let all = theirs(core, note).pieces;
+            let has = |s: &Option<String>| s.as_ref().is_some_and(|s| s.contains(words));
+            all.iter().position(|p| has(&p.before) || has(&p.after))
+        };
+        let can = |core: &Core, note: &str| {
+            let i = place(core, note, "chimney").unwrap();
+            theirs(core, note).pieces[i].id.is_some()
+        };
+        assert_eq!((can(&core, "a"), can(&core, "b")), (true, false), "{there}");
+        let stale = |core: &Core| {
+            let p = &theirs(core, "a").pieces[place(core, "a", "chimney").unwrap()];
+            p.undone.clone().unwrap()
+        };
+        // With the words back where they were, they can go from the other, but then not from the first again.
+        let i = place(&core, "a", "chimney").unwrap();
+        let id = piece(&core, "a", i);
+        undo_id(&mut core, &id);
+        assert_eq!(can(&core, "b"), !from, "{there}");
+        if !from {
+            let id = piece(&core, "b", place(&core, "b", "chimney").unwrap());
+            let by = undo_id(&mut core, &id);
+            assert!(!can(&core, "a"));
+            let id = stale(&core);
+            let no = undo_all(&mut core, &[&id]);
+            assert_eq!((no.done.len(), &*no.refused[0].why), (0, "words"));
+            undo_id(&mut core, &by);
+        }
+        let by = stale(&core);
+        undo_id(&mut core, &by);
+        // The whole.
+        assert!(theirs(&core, "b").strays.is_empty());
+        let whole = theirs(&core, "b").id;
+        undo_id(&mut core, &whole);
+        assert_eq!(b.read("b.md").unwrap(), b_);
+        let other = theirs(&core, "a");
+        assert_eq!(theirs(&core, "b").strays, [other.id.clone()], "{there}");
+        assert!(other.strays.is_empty());
+        let by = undo_id(&mut core, &other.id);
+        assert_eq!(b.read("a.md").unwrap(), a);
+        assert!(theirs(&core, "b").strays.is_empty());
+        undo_id(&mut core, &by);
+        // Or when the person has them somewhere there already.
+        core.set("a", "# A\n\nstay\n\nnew\n\nthe roof leaks near our chimney, the roof leaks near the chimney\n");
+        assert!(theirs(&core, "b").strays.is_empty());
+    }
+}
+
+/// A part of a note that became a note of its own, and what was gone back from in the middle.
+#[test]
+fn words_that_went_to_a_new_note_or_after_a_step_are_not_lost() {
+    let long = "A line that only this note has.";
+    let (b, mut core) = bench(
+        "went-new",
+        &[("a.md", &format!("a\n\n{long}\n")), ("c.md", "c\n")],
+    );
+    b.write("c.md", "c\n\nmore\n");
+    core.look_now().unwrap();
+    later(&mut core, MINUTE);
+    b.write("a.md", "a\n");
+    b.write("b.md", format!("# B\n\n{long}\n"));
+    core.look_now().unwrap();
+    let ids = ["a", "b"].map(|n| theirs(&core, n).id);
+    let by = undo_id(&mut core, &ids[1]);
+    assert!(b.read("b.md").is_none());
+    let list_ = list(&core);
+    let new = list_.iter().find(|c| c.id == ids[1]).unwrap();
+    assert_eq!(new.strays, [ids[0].clone()]);
+    undo_id(&mut core, &by);
+    // Into a note that was changed before as well.
+    later(&mut core, MINUTE);
+    b.write("b.md", "# B\n");
+    b.write("c.md", format!("c\n\nmore\n\n{long}\n"));
+    core.look_now().unwrap();
+    let step = theirs(&core, "c").steps[0].id.clone().unwrap();
+    let by = undo_id(&mut core, &step);
+    assert_eq!(b.read("c.md").unwrap(), "c\n\nmore\n");
+    assert!(!theirs(&core, "c").strays.is_empty());
+    undo_id(&mut core, &by);
+    assert!(theirs(&core, "c").strays.is_empty());
+}
+
 /// Front matter that was changed as well does not go with the last paragraph. It is shown when it is all that is left.
 #[test]
 fn front_matter_stays_when_every_paragraph_is_undone() {
