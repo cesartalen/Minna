@@ -652,7 +652,7 @@ pub fn show_folder(app: Now, which: Which) -> R<()> {
 }
 
 pub fn is_test() -> bool {
-    std::env::var_os("MINNA_DATA").is_some()
+    cfg!(test) || std::env::var_os("MINNA_DATA").is_some()
 }
 
 #[tauri::command(async)]

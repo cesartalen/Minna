@@ -355,6 +355,7 @@ fn main() {
                 .min_inner_size(360.0, 480.0)
                 .build()?;
             paint_as_kept(&window, &kept, window.theme()?);
+            desktop::links(&window);
             #[cfg(windows)]
             fs::write(data.join("window"), (window.hwnd()?.0 as isize).to_string())?;
             // Never leave the user without a window if the page fails.

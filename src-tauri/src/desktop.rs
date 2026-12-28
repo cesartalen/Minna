@@ -284,11 +284,67 @@ enum Way {
 
 pub fn open(what: &str) -> R<()> {
     match way(what)? {
-        _ if crate::commands::is_test() => Ok(()),
+        way if crate::commands::is_test() => noted(way),
         Way::Open(what) => system::open(&what),
         Way::Show(path) => crate::folder::show(&path),
     }
 }
+
+/// A test opens nothing. In its own data it can see what would have been.
+fn noted(way: Way) -> R<()> {
+    use std::io::Write;
+    if let (Way::Open(what), Some(data)) = (way, std::env::var_os("MINNA_DATA")) {
+        let to = Path::new(&data).join("opened.txt");
+        let mut to = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(to)?;
+        writeln!(to, "{what}")?;
+    }
+    Ok(())
+}
+
+/// Where a link in a note leads, if it is on the web. Not one with a name before the address, "https://bank.test@else.test", which
+/// looks like another place, and not one that is long enough to carry a note.
+#[cfg_attr(not(windows), expect(dead_code))]
+fn web(link: &str) -> Option<String> {
+    let url = reqwest::Url::parse(link).ok()?;
+    let plain = url.username().is_empty() && url.password().is_none();
+    let good = plain && matches!(url.scheme(), "http" | "https") && url.as_str().len() <= 2000;
+    good.then(|| url.into())
+}
+
+/// A pressed link opens in the person's browser. The page asks for a new window, which it never gets, and the system tells whether a
+/// person caused it: a script alone cannot. No plugin can call this, and a small window has nothing of the kind.
+#[cfg(windows)]
+pub fn links(window: &WebviewWindow) {
+    use webview2_com::{NewWindowRequestedEventHandler, take_pwstr};
+    let _ = window.with_webview(|view| {
+        let heard = NewWindowRequestedEventHandler::create(Box::new(|_, asked| {
+            let Some(asked) = asked else { return Ok(()) };
+            let (mut pressed, mut link) = Default::default();
+            // SAFETY: both live through the calls, and the text is given back to the system by `take_pwstr`.
+            let link = unsafe {
+                asked.SetHandled(true)?;
+                asked.IsUserInitiated(&mut pressed)?;
+                asked.Uri(&mut link)?;
+                take_pwstr(link)
+            };
+            if let (true, Some(link)) = (pressed.as_bool(), web(&link)) {
+                std::thread::spawn(move || open(&link)); // the page waits for this
+            }
+            Ok(())
+        }));
+        // SAFETY: called on the thread of the window, as here.
+        unsafe {
+            let page = view.controller().CoreWebView2();
+            let _ = page.map(|p| p.add_NewWindowRequested(&heard, &mut Default::default()));
+        }
+    });
+}
+/// Only Windows tells whether it was a person.
+#[cfg(not(windows))]
+pub fn links(_: &WebviewWindow) {}
 
 fn way(what: &str) -> R<Way> {
     let not = |why: &str| Err(fail(Code::Name, format!("{what}: {why}")));

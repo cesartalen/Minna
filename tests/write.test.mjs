@@ -835,6 +835,31 @@ test("after [[ and behind Link the notes it may be are shown, for the arrow keys
   await folderHas(boiler, "[gasket](https://minna.se)");
 });
 
+test("a pressed link asks at once for a window with what Markdown means, and mail and what hides something is told of", async () => {
+  await page.evaluate(() => { window.opened = []; window.open = (url) => void opened.push(url); });
+  const opened = () => page.evaluate(() => window.opened.splice(0));
+  const words = {
+    amp: ["https://minna.test/?a=1&amp;b=2&copy=3", "https://minna.test/?a=1&b=2&copy=3"],
+    esc: ["https://minna.test/a\\_b\\&amp;", "https://minna.test/a_b&amp;"],
+    angle: ["<https://minna.test/c>", "https://minna.test/c"],
+    title: ['https://minna.test/d "D"', "https://minna.test/d"],
+    mail: ["mailto:a@b.test", "address for mail"],
+    hides: ["https://bank.test@minna.test/", "hides where it leads"],
+    long: [`https://minna.test/${"a".repeat(2000)}`, "too long"],
+  };
+  await elsewhere(boiler, "A: 1.5 bar", `A: 1.5 bar ${Object.entries(words).map(([w, [as]]) => `[${w}](${as})`).join(" ")}`);
+  await show(boiler);
+  for (const [word, [, to]] of Object.entries(words)) {
+    await page.locator("section.beside .ed").getByText(word, { exact: true }).click();
+    if (to.startsWith("https")) assert.deepEqual(await opened(), [to]);
+    else {
+      await say(to);
+      assert.deepEqual(await opened(), []);
+    }
+  }
+  await folderHas(boiler, "?a=1&amp;b=2");
+});
+
 test("the first note of one's own part is written below its name, and is none without more words", async () => {
   const write = () => page.evaluate(async () => {
     const [part] = minna.notes.parts;

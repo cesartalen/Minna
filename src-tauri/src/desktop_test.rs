@@ -172,6 +172,26 @@ fn no_small_window_is_shown_while_the_person_is_asked_something() {
 }
 
 #[test]
+fn a_link_leads_to_the_web_and_says_where() {
+    let long = |n: usize| format!("https://minna.test/{}", "a".repeat(n));
+    for (link, to) in [
+        ("https://minna.test/a?b=c&d", "https://minna.test/a?b=c&d"),
+        ("HTTP://A.test", "http://a.test/"),
+        (&long(1981), &long(1981)),
+        (&long(1982), ""),
+        ("https://bank.test@minna.test/", ""),
+        ("https://:b@minna.test/", ""),
+        ("mailto:a@b.test", ""),
+        ("file:///C:/a.txt", ""),
+        ("javascript:1", ""),
+        ("about:blank", ""),
+        ("", ""),
+    ] {
+        assert_eq!(web(link).unwrap_or_default(), to, "{link}");
+    }
+}
+
+#[test]
 fn only_what_is_known_is_opened_and_the_rest_is_shown_in_its_folder() {
     let bench = Bench::new("open");
     let file = |name: &str| {
