@@ -157,7 +157,7 @@ pub fn is_of(dir: &Path, root: &Path) -> R<bool> {
 
 /// How much of a history is in this folder: files with the same path and size. None if it cannot be read.
 fn holds(dir: &Path, root: &Path) -> R<Option<Holds>> {
-    let files = files::list(root)?.files.into_iter();
+    let files = files::list(root, &Default::default())?.files.into_iter();
     let sizes: HashMap<String, u64> = files.map(|f| (names::key(&f.path), f.size)).collect();
     let count = |file: &Path| -> R<Holds> {
         let db = Connection::open(file)?;

@@ -11,6 +11,7 @@ mod format;
 mod look;
 mod names;
 mod notes;
+mod others;
 mod pictures;
 mod plugins;
 mod powers;
@@ -249,6 +250,10 @@ fn main() {
             commands::read,
             commands::pictures,
             commands::save_picture,
+            commands::show_endings,
+            commands::others,
+            commands::read_other,
+            commands::write_other,
             commands::questions,
             commands::index,
             commands::gather,

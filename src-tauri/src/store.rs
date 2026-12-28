@@ -89,6 +89,8 @@ CREATE TABLE IF NOT EXISTS part(
   id INTEGER PRIMARY KEY, change INTEGER NOT NULL,
   what TEXT NOT NULL,               -- ':' and a paragraph, or '@' and what is to be the last step, see `changes.rs`
   UNIQUE(change, what));
+-- The runs of plugins, whose changes are listed by their name.
+CREATE TABLE IF NOT EXISTS plugin_run(run INTEGER PRIMARY KEY, plugin TEXT NOT NULL);
 ";
 
 /// What is kept in memory about a file that is there now.
@@ -143,6 +145,8 @@ pub struct Core {
     /// To do at the end of a look: pair notes that went with notes that came.
     pub(crate) came_or_went: bool,
     pub pictures: Pictures,
+    /// The plugin that what is done now is told as, see `as_plugin`. "": the person does it.
+    pub(crate) who: String,
     #[cfg(test)]
     pub(crate) test: crate::notes::Test,
     pub(crate) lock: Arc<fs::File>,
@@ -358,6 +362,7 @@ fn open_now(data: &Path, path: &Path) -> R<Core> {
         fresh_index: false,
         came_or_went: false,
         pictures: Pictures::default(),
+        who: String::new(),
         #[cfg(test)]
         test: Default::default(),
         lock: Arc::new(lock),

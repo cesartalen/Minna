@@ -56,7 +56,7 @@ impl Core {
     /// Lists the folder and chooses what to read, at most `limit` files. `force`: keys to read even if they look unchanged.
     pub fn plan(&mut self, force: &HashSet<String>, limit: usize) -> R<Plan> {
         self.here()?;
-        let mut listing = files::list(&self.root)?;
+        let mut listing = files::list(&self.root, &self.pictures.endings)?;
         if !self.indexed {
             self.add_names(&listing)?;
         }

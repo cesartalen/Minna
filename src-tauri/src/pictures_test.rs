@@ -52,7 +52,10 @@ fn undo(core: &mut Core, id: &str) -> Undone {
 /// All pictures in the folder.
 fn folder(bench: &Bench) -> BTreeMap<String, Vec<u8>> {
     let root = bench.root();
-    let all = files::list(&root).unwrap().pictures.into_iter();
+    let all = files::list(&root, &Default::default())
+        .unwrap()
+        .pictures
+        .into_iter();
     all.map(|e| (e.path.clone(), fs::read(root.join(e.path)).unwrap()))
         .collect()
 }
@@ -545,7 +548,7 @@ fn a_folder_that_cannot_be_listed_has_lost_no_picture() {
     bench.write("b/c.png", "c");
     let mut core = ready(&bench);
     bench.take_out("b/c.png");
-    let mut listing = files::list(&core.root).unwrap();
+    let mut listing = files::list(&core.root, &Default::default()).unwrap();
     let plan = core
         .plan_pictures(&mut listing, &HashSet::new())
         .unwrap()

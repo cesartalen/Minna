@@ -1,7 +1,7 @@
 //! What the page can call, one command for each call in `src/core.ts`, and the events it hears.
 
 use crate::{
-    capture, changes, edit, files, folder, format, names, pictures, plugins,
+    capture, changes, edit, files, folder, format, names, others, pictures, plugins,
     powers::{self, Answer, Ask, Powers},
     programs::{Program, What},
     search, shot,
@@ -695,6 +695,42 @@ pub fn save_picture(app: Now, request: Request<'_>) -> R<String> {
     saved.map(|s| s.0)
 }
 
+/// What plugins that are on show besides notes and pictures. Their files are met in a moment.
+#[tauri::command(async)]
+pub fn show_endings(app: Now, endings: Vec<String>) -> R<()> {
+    let folder = app.chosen()?;
+    folder.core()?.show_endings(endings)?;
+    let _ = folder.wake.send(Wake::Look);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn others(app: Now) -> R<Vec<File>> {
+    app.ask(|_, r| others::list(&r.db))
+}
+
+#[tauri::command(async)]
+pub fn read_other(app: Now, id: String) -> R<Response> {
+    // Not with the reader held, since a large file takes a while.
+    let folder = app.chosen()?;
+    others::may_read(&folder.reader().db, &id)?;
+    Ok(Response::new(others::read(&folder.root, &id)?))
+}
+
+/// The body is the file, and the headers `id`, `base` and `by` are as in `write`.
+#[tauri::command(async)]
+pub fn write_other(app: Now, request: Request<'_>) -> R<Wrote> {
+    let [id, base, by] = ["id", "base", "by"].map(|name| told(&request, name));
+    let (id, base, by, bytes) = (id?, base?, by?, body(&request)?);
+    let (mut wrote, seq) = app.change(|c| {
+        let wrote = c.as_plugin(Some(by), |c| c.write_file(&id, &base, &bytes))?;
+        let by = if wrote.ok { By::App } else { By::Outside };
+        Ok((wrote, by))
+    })?;
+    wrote.seq = seq;
+    Ok(wrote)
+}
+
 /// A header, as `encodeURIComponent` writes it.
 fn told(request: &Request<'_>, name: &str) -> R<String> {
     let value = request.headers().get(name).and_then(|n| n.to_str().ok());
@@ -735,27 +771,41 @@ pub fn related(app: Now, text: String, count: usize, except: Option<String>) -> 
 }
 
 #[tauri::command(async)]
-pub fn write(app: Now, id: String, base: i64, text: String, on: Option<String>) -> R<Saved> {
+pub fn write(
+    app: Now,
+    id: String,
+    base: i64,
+    text: String,
+    on: Option<String>,
+    by: Option<String>,
+) -> R<Saved> {
+    if by.is_some() {
+        return app.save(|c| c.as_plugin(by, |c| c.write(&id, base, &text)));
+    }
     let on = on.and_then(|c| c.parse().ok());
     app.typed(Some(&id), &text, |c| c.write_on(&id, base, &text, on))
 }
 
 #[tauri::command(async)]
-pub fn create(app: Now, folder: String, text: String) -> R<Saved> {
+pub fn create(app: Now, folder: String, text: String, by: Option<String>) -> R<Saved> {
+    if by.is_some() {
+        return app.save(|c| c.as_plugin(by, |c| c.create(&folder, &text)));
+    }
     app.typed(None, &text, |c| c.create(&folder, &text))
 }
 
 #[tauri::command(async)]
-pub fn rename(app: Now, id: String, to: String) -> R<Renamed> {
-    let (mut done, seq) = app.change(|c| Ok((c.rename(&id, &to)?, By::App)))?;
+pub fn rename(app: Now, id: String, to: String, by: Option<String>) -> R<Renamed> {
+    let rename = |c: &mut Core| c.as_plugin(by, |c| c.rename(&id, &to));
+    let (mut done, seq) = app.change(|c| Ok((rename(c)?, By::App)))?;
     done.seq = seq;
     Ok(done)
 }
 
 #[tauri::command(async)]
-pub fn remove(app: Now, id: String, base: i64) -> R<Removed> {
+pub fn remove(app: Now, id: String, base: i64, by: Option<String>) -> R<Removed> {
     let (done, seq) = app.change(|c| {
-        let done = c.remove(&id, base)?;
+        let done = c.as_plugin(by, |c| c.remove(&id, base))?;
         let by = if done.is_ok() { By::App } else { By::Outside };
         Ok((done, by))
     })?;

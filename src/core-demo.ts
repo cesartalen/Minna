@@ -1,4 +1,5 @@
 import type { Change, Core, CoreError, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
+import { who } from "./who.ts";
 import { merge } from "./write/versions.ts";
 import json from "../tests/demo.json"; // what the Rust core makes of tests/folder.txt
 
@@ -120,6 +121,16 @@ function written(note: Note, text: string): Note {
   return placed({ ...note, kind: day && note.kind === "note" ? "day" : note.kind, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !named, start, date, words: all.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length });
 }
 
+/** Files that a plugin shows. A test changes them as another program does. */
+const others = new Map<string, { mark: string; bytes: Uint8Array<ArrayBuffer> }>();
+let endings: string[] = [];
+const fileUndo = new Map<string, () => number>();
+const letters = (s: string) => new TextEncoder().encode(s);
+function putFile(id: string, bytes: Uint8Array, by: "app" | "outside" = "app") {
+  const mark = `m${++count}`;
+  others.set(id, { mark, bytes: new Uint8Array(bytes) });
+  return { mark, seq: emit({ files: [id], by }) };
+}
 /** Until the page is loaded again. */
 const pasted: Record<string, string> = {};
 const world = begin();
@@ -147,13 +158,15 @@ const listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { ch
 /** Keeps everything, and tells the page what is new. */
 function emit(more: Partial<Events["changed"]>, stale: Partial<Events["changed"]["stale"]> = {}) {
   store?.setItem(KEY, JSON.stringify(world));
-  const event: Events["changed"] = { seq: ++seq, by: "app", renamed: [], removed: [], notes: [], files: [], parts: null, ...more, stale: { questions: false, index: false, changes: true, plugins: false, ...stale } };
+  const event: Events["changed"] = { seq: ++seq, by: "app", ...((more.by ?? "app") === "app" && { plugin: who()?.id }), renamed: [], removed: [], notes: [], files: [], parts: null, ...more, stale: { questions: false, index: false, changes: true, plugins: false, ...stale } };
   for (const run of listeners.changed) run(event);
   return seq;
 }
 
 /** Puts `after` where `before` was, and lists it as a change. `on`: as in `write`. */
 function make(before: Side, after: Side, more: Partial<Change> = {}, on?: string) {
+  const by = who();
+  if (by?.listed) more = { ...more, by: "outside", plugin: by.id };
   const now = (after ?? before)!.note;
   const kind = !before ? "new" : !after ? "removed" : before.note.id !== after.note.id ? "moved" : "edited";
   put(after, (before ?? after)!.note.id);
@@ -339,7 +352,6 @@ async function next<T>(id: string, look: (g: Going) => T | undefined, timeout = 
     });
   }
 }
-const letters = (s: string) => new TextEncoder().encode(s);
 
 // ------------------------------------------------------------------ the core
 
@@ -393,6 +405,24 @@ export const demo: Core = {
     const link = `pictures/${new Date().toLocaleDateString("sv-SE")}-${Object.keys(pasted).length + 1}.${kind === "jpeg" ? "jpg" : kind}`;
     pasted[link] = `data:image/${kind};base64,${btoa(text)}`;
     return link;
+  },
+  showEndings: async (now) => void (endings = now),
+  others: async () => [...others].filter(([id]) => endings.includes(id.split(".").pop()!)).map(([id, { mark, bytes }]) => ({ id, mark, size: bytes.length })).sort((a, b) => a.id.localeCompare(b.id)),
+  async readOther(id) {
+    const { mark, bytes } = others.get(id) ?? fail("missing", id);
+    return new Uint8Array([...letters(`${mark}\n`), ...bytes]);
+  },
+  /** With the mark "outside" as another program does it. */
+  async writeOther(id, mark, bytes) {
+    if (mark === "outside") return { ok: true, change: "", ...putFile(id, bytes, mark) };
+    if (!endings.includes(id.split(".").pop()!)) fail("name", id);
+    const now = others.get(id)?.mark ?? "";
+    if (mark !== now) return { ok: false, mark: now, change: "", seq };
+    const old = others.get(id);
+    const saved = putFile(id, bytes);
+    const change = String(count);
+    fileUndo.set(change, () => (old ? putFile(id, old.bytes).seq : (others.delete(id), emit({ files: [id] }))));
+    return { ok: true, change, ...saved };
   },
   questions: async () => world.questions,
   index: async () => ({ list: world.index, bad: [] }),
@@ -465,6 +495,12 @@ export const demo: Core = {
       const already = undone(id);
       if (already) {
         answer.done.push({ change: id, by: already, note: world.changes.find((c) => c.id === id)?.note ?? ".minna/parts" });
+        continue;
+      }
+      const file = fileUndo.get(id);
+      if (file) {
+        answer.seq = file();
+        answer.done.push({ change: id, by: String(++count), note: "file.canvas" });
         continue;
       }
       if (world.oldParts[id]) {

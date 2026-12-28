@@ -311,6 +311,23 @@ pub struct Saved {
     pub text: Option<Option<String>>,
 }
 
+/// A file that a plugin shows. `mark` is another one when its bytes are.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct File {
+    pub id: String,
+    pub size: u64,
+    pub mark: String,
+}
+
+/// What saving such a file came to. `mark`: of what is there now, "" if nothing is. `change` as in `Saved`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Wrote {
+    pub seq: u64,
+    pub ok: bool,
+    pub mark: String,
+    pub change: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Removed {
@@ -388,6 +405,9 @@ pub struct Change {
     pub cut: bool,
     pub wrote: String,
     pub why: String,
+    /// The plugin that did it by itself. Then `by` is outside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
     pub undone: Option<String>,
     /// Only for a picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]

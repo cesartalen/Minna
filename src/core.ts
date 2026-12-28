@@ -1,4 +1,5 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { who } from "./who.ts";
 
 /**
  * The contract between Minna's core (Rust) and everything in the page. Two implementations: Tauri commands,
@@ -90,6 +91,15 @@ export interface Note {
   picture: { link: string; text: string } | null;
   /** Listed but not read: over 4 MB, refused by the disk, still in the cloud, or not text. It cannot be written. */
   problem: "" | "big" | "refused" | "cloud" | "binary";
+}
+
+/** A file that is no note and no picture, such as "The house/plan.canvas". Only with an ending that `showEndings` was given. */
+export interface File {
+  /** Its path, with its ending. */
+  id: string;
+  size: number;
+  /** Another one when its bytes are others. */
+  mark: string;
 }
 
 export interface Text {
@@ -226,9 +236,11 @@ export interface Change {
   wrote: string;
   /** From `.minna/runs/`. Only with a reason may the page say "the agent"; otherwise "changed outside Minna". */
   why: string;
+  /** The id of the plugin that did it by itself, in a hook. */
+  plugin?: string;
   /** The change that undid this one. Undo that one to redo. */
   undone: string | null;
-  /** Only for a picture, whose `note` and `from` are its path, "The house/pictures/tides.png". yes: undo gives the same bytes back.
+  /** Only for a picture, or a file that a plugin shows, whose `note` and `from` are its path, "The house/pictures/tides.png". yes: undo gives the same bytes back.
    *  Otherwise why it cannot. big: it is, or was, over 10 MB. none: there is no copy, for want of room
    *  among the 500 MB that are kept, or because it was only in the cloud or could not be read. */
   picture?: "yes" | "big" | "none";
@@ -320,6 +332,8 @@ export interface Changed {
   seq: number;
   /** app: a call from this page. outside: the folder. index: the first reading, or a note that was only filled in. */
   by: "app" | "outside" | "index";
+  /** The plugin that made the call, when one did. */
+  plugin?: string;
   /** Apply in this order: `renamed`, then `removed`, then `notes`. */
   renamed: { from: NoteId; to: NoteId }[];
   removed: NoteId[];
@@ -375,6 +389,17 @@ export interface Core {
   pictures(of: { note: NoteId; link: string }[]): Promise<(string | null)[]>;
   /** Keeps a png, jpg, gif or webp of at most 10 MB in `pictures/` beside the note. Gives the link to write in the text. Errors: big, name (another kind), missing. */
   savePicture(note: NoteId, bytes: Uint8Array): Promise<string>;
+  /** Which other files to care for: ["canvas", "pdf"]. From then on they are in `others`, and what is done to them is told and can be
+   *  undone, as with pictures. Those that are there already are met in a moment. Error `name`: "md" and pictures are Minna's own. */
+  showEndings(endings: string[]): Promise<void>;
+  /** All that have been met, by name. */
+  others(): Promise<File[]>;
+  /** Its mark, a line end, and then its bytes. Errors: missing, big (100 MB). */
+  readOther(id: string): Promise<Uint8Array<ArrayBuffer>>;
+  /** As `write`, for all of a file. `mark` is that of what it was made from, and "" for a new file. ok false: somebody else was first, nothing
+   *  is written, and `mark` is of what is there. Errors: name (an ending that nobody shows), big (10 MB before or after, since there must be a
+   *  way back), busy, readonly, full. */
+  writeOther(id: string, mark: string, bytes: Uint8Array): Promise<Done & { ok: boolean; mark: string; change: string }>;
   /** All of them. About 1 MB for 5,000 questions: ask once, and again when `stale.questions`. */
   questions(): Promise<Question[]>;
   index(): Promise<{ list: Term[]; bad: number[] }>;
@@ -463,6 +488,8 @@ export interface Outside { plugin: string; id: string; url: string; headers: [st
 type Told = { [K in keyof Events]: { event: K; value: Events[K] } }[keyof Events];
 const listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { changed: new Set(), status: new Set(), trouble: new Set() };
 
+const by = () => (who()?.listed ? { by: who()!.id } : {});
+
 /** The highest `seq` heard, and the answers that wait for theirs. */
 let heard = 0;
 let waiting: { seq: number; go: () => void }[] = [];
@@ -474,6 +501,7 @@ function hear(seq: number) {
 }
 
 function tell({ event, value }: Told) {
+  if (event === "changed" && value.by === "app") value.plugin = doing;
   for (const run of listeners[event]) (run as (value: Told["value"]) => void)(value);
   if (event === "changed") hear(value.seq);
 }
@@ -510,11 +538,18 @@ async function begin(command: string, args = {}) {
 
 /** Calls that change something go one at a time, and answer after their event. */
 let last: Promise<unknown> = Promise.resolve();
-function change<T>(command: string, args: Record<string, unknown>): Promise<T> {
+let doing: string | undefined;
+function change<T>(command: string, args: Record<string, unknown> | Uint8Array, headers?: Record<string, string>): Promise<T> {
+  const plugin = who()?.id;
   const next = last.then(async () => {
-    const done = await call<T & { seq?: number }>(command, args);
-    if (done?.seq && done.seq > heard) await new Promise<void>((go) => waiting.push({ seq: done.seq!, go }));
-    return done;
+    doing = plugin;
+    try {
+      const done = await call<T & { seq?: number }>(command, args, headers);
+      if (done?.seq && done.seq > heard) await new Promise<void>((go) => waiting.push({ seq: done.seq!, go }));
+      return done;
+    } finally {
+      doing = undefined;
+    }
   });
   last = next.catch(() => {});
   return next;
@@ -539,15 +574,19 @@ const tauri: Core = {
   pictures: (of) => call("pictures", { of }),
   // The bytes go as they are, since a list of numbers would take seconds.
   savePicture: (note, bytes) => call("save_picture", bytes, { note: encodeURIComponent(note) }),
+  showEndings: (endings) => call("show_endings", { endings }),
+  others: () => call("others"),
+  readOther: (id) => call("read_other", { id }).then((all) => new Uint8Array(all as ArrayBuffer)),
+  writeOther: (id, base, bytes) => change("write_other", bytes, { id: encodeURIComponent(id), base, by: by().by ?? "" }),
   questions: () => call("questions"),
   index: () => call("index"),
   gather: (about) => call("gather", { about }),
   search: (query) => call("search", { query }),
   related: (text, count, except) => call("related", { text, count, except }),
-  write: (id, base, text, on) => change("write", { id, base, text, on }),
-  create: (folder, text) => change("create", { folder, text }),
-  rename: (id, to) => change("rename", { id, to }),
-  remove: (id, base) => change("remove", { id, base }),
+  write: (id, base, text, on) => change("write", { id, base, text, on, ...by() }),
+  create: (folder, text) => change("create", { folder, text, ...by() }),
+  rename: (id, to) => change("rename", { id, to, ...by() }),
+  remove: (id, base) => change("remove", { id, base, ...by() }),
   setParts: (base, list) => change("set_parts", { base, list }),
   forget: (key) => change("forget", { key }),
   changes: (since, by) => call("changes", { since, by }),

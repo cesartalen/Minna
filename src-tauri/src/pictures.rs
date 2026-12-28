@@ -1,4 +1,4 @@
-//! Pictures in the folder: what others do to them, the copies that make it possible to undo it, and undoing it.
+//! Pictures in the folder, and other files that a plugin shows (see `others.rs`), which are called pictures here too: what others do to them, the copies that make it possible to undo it, and undoing it.
 //!
 //! The copies lie beside the database, in `pictures/`, named by what is in them. Every picture that is there has one, if there
 //! is room, and so has what it replaced. A look goes over the pictures when it is done with the notes, in the same three steps.
@@ -15,7 +15,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -44,9 +44,9 @@ CREATE TABLE IF NOT EXISTS picture_copy(name TEXT PRIMARY KEY, size INTEGER NOT 
 CREATE TABLE IF NOT EXISTS picture_change(
   id INTEGER PRIMARY KEY,            -- no version has it, and later ones are higher
   run INTEGER NOT NULL, at INTEGER NOT NULL,
-  author TEXT NOT NULL,              -- outside, undo
+  author TEXT NOT NULL,              -- outside, undo, app: a plugin that shows the file
   undoes INTEGER,
-  done INTEGER NOT NULL,             -- 0: an undo that is under way
+  done INTEGER NOT NULL,             -- 0: an undo or a save that is under way
   old_key TEXT, old_path TEXT, old_size INTEGER, old_copy TEXT, -- null: it was not there
   new_key TEXT, new_path TEXT, new_size INTEGER, new_copy TEXT);
 CREATE INDEX IF NOT EXISTS picture_old ON picture_change(old_key);
@@ -62,7 +62,7 @@ CREATE INDEX IF NOT EXISTS picture_step_of ON picture_step(change);
 
 /// In memory, equal to the tables.
 pub struct Pictures {
-    known: HashMap<String, Known>,
+    pub(crate) known: HashMap<String, Known>,
     copies: HashMap<String, u64>,
     /// All have been met once: from now on, what is new is somebody's change.
     ready: bool,
@@ -77,6 +77,10 @@ pub struct Pictures {
     /// Could not be read. Left alone until something happens to them.
     refused: HashSet<String>,
     pub(crate) room: u64,
+    /// Files that end so are met too: plugins that are on show them.
+    pub(crate) endings: BTreeSet<String>,
+    /// Those of them whose files have all been met. For the others, as with `ready`, what is new to us is not new.
+    pub(crate) met: BTreeSet<String>,
 }
 
 impl Default for Pictures {
@@ -91,23 +95,25 @@ impl Default for Pictures {
             waited: 0,
             refused: HashSet::new(),
             room: ROOM,
+            endings: BTreeSet::new(),
+            met: BTreeSet::new(),
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Known {
-    path: String,
+pub(crate) struct Known {
+    pub(crate) path: String,
     mark: Mark,
-    copy: String,
+    pub(crate) copy: String,
 }
 
 /// A picture before or after a change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Side {
     pub path: String,
-    size: u64,
-    copy: String,
+    pub(crate) size: u64,
+    pub(crate) copy: String,
 }
 
 struct Want {
@@ -120,11 +126,11 @@ struct Want {
     read: bool,
 }
 
-struct Seen {
-    mark: Mark,
-    copy: String,
+pub(crate) struct Seen {
+    pub(crate) mark: Mark,
+    pub(crate) copy: String,
     /// A copy was made.
-    kept: bool,
+    pub(crate) kept: bool,
 }
 
 pub struct Plan {
@@ -169,7 +175,7 @@ fn read(dir: &Path, want: &Want) -> io::Result<Seen> {
 }
 
 /// None: too big. Time and size come from the open file, as in `files::read`.
-fn bytes(path: &Path) -> io::Result<(Option<Vec<u8>>, Mark)> {
+pub(crate) fn bytes(path: &Path) -> io::Result<(Option<Vec<u8>>, Mark)> {
     let file = match File::open(path) {
         Err(_) if files::is_gone(path) => return Err(io::ErrorKind::NotFound.into()),
         file => file?,
@@ -185,12 +191,12 @@ fn bytes(path: &Path) -> io::Result<(Option<Vec<u8>>, Mark)> {
     Ok((fits.then_some(bytes), mark))
 }
 
-fn name(bytes: &[u8]) -> String {
+pub(crate) fn name(bytes: &[u8]) -> String {
     format!("{:016x}-{}", names::hash(bytes), bytes.len())
 }
 
 /// Never half a copy: it gets its name when it is whole. One that is there but damaged is replaced.
-fn put_copy(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn put_copy(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let there = dir.join(name);
     if fs::metadata(&there).is_ok_and(|m| m.len() == bytes.len() as u64)
@@ -253,6 +259,8 @@ impl Core {
             self.pictures.copies.insert(r.get(0)?, size);
         }
         self.pictures.ready = store::get(&self.db, "core", "pictures")?.is_some();
+        let met = store::get(&self.db, "core", "endings")?.unwrap_or_default();
+        self.pictures.met = met.split_whitespace().map(String::from).collect();
         Ok(())
     }
 
@@ -338,7 +346,7 @@ impl Core {
     }
 
     /// Tries to have so much free, and gives how much is. What a picture was long ago goes first, never what is there now.
-    fn make_room(&mut self, needed: u64) -> R<u64> {
+    pub(crate) fn make_room(&mut self, needed: u64) -> R<u64> {
         let used: u64 = self.pictures.copies.values().sum();
         let mut left = self.pictures.room.saturating_sub(used);
         if left >= needed {
@@ -348,8 +356,9 @@ impl Core {
         {
             let mut query = self
                 .db
-                .prepare_cached("SELECT old_copy,new_copy,at FROM picture_change UNION ALL SELECT copy,NULL,at FROM picture_step")?;
-            let mut rows = query.query([])?;
+                // A plugin may save very often, and then what was there long ago goes before that.
+                .prepare_cached("SELECT old_copy,new_copy,iif(author='app',at-?,at) FROM picture_change UNION ALL SELECT copy,NULL,at FROM picture_step")?;
+            let mut rows = query.query([YOUNG])?;
             while let Some(r) = rows.next()? {
                 for copy in [r.get::<_, Option<String>>(0)?, r.get(1)?]
                     .into_iter()
@@ -393,7 +402,7 @@ impl Core {
         Ok(())
     }
 
-    fn has_copy(&mut self, name: &str, size: u64) -> R<()> {
+    pub(crate) fn has_copy(&mut self, name: &str, size: u64) -> R<()> {
         self.db
             .prepare_cached("INSERT OR IGNORE INTO picture_copy VALUES(?,?)")?
             .execute(params![name, size as i64])?;
@@ -505,7 +514,8 @@ impl Core {
             }
             self.changed(Some(one.side()), None)?;
         }
-        if !self.pictures.ready && again {
+        let unmet = !self.pictures.endings.is_subset(&self.pictures.met);
+        if (unmet || !self.pictures.ready) && again {
             self.pictures.waited += 1;
         }
         let met = !rest && (!again || self.pictures.waited >= 20);
@@ -514,8 +524,22 @@ impl Core {
             self.pictures.ready = true;
             self.delta.stale.changes = true;
         }
+        if met && self.indexed && unmet {
+            self.pictures.waited = 0;
+            self.pictures.met.extend(self.pictures.endings.clone());
+            self.keep_met()?;
+        }
         self.pictures.more = again || rest;
         Ok(())
+    }
+
+    /// Is it of a kind whose files are being met for the first time?
+    fn is_unmet(&self, path: &str) -> bool {
+        !files::is_picture(path) && !self.pictures.met.contains(&files::ending(path))
+    }
+    pub(crate) fn keep_met(&self) -> R<()> {
+        let met: Vec<&str> = self.pictures.met.iter().map(|e| &**e).collect();
+        store::set(&self.db, "core", "endings", Some(&met.join(" ")))
     }
 
     /// As `lost` for the notes.
@@ -563,16 +587,19 @@ impl Core {
     }
 
     /// A picture came, went, or is another. Whose change that is, and what is there now.
-    fn changed(&mut self, old: Option<Side>, new: Option<(String, Seen)>) -> R<()> {
+    pub(crate) fn changed(&mut self, old: Option<Side>, new: Option<(String, Seen)>) -> R<()> {
         let side = new.as_ref().map(|(path, seen)| Side {
             path: path.clone(),
             size: seen.mark.1,
             copy: seen.copy.clone(),
         });
         let mine = begun(&self.db)?.into_iter().find(|c| c.gives(&old, &side));
+        let first = old.is_none() && side.as_ref().is_some_and(|s| self.is_unmet(&s.path));
         match mine {
             Some(mine) => self.finish_undo(mine.id)?,
-            None if self.pictures.ready && self.indexed => self.record_outside(&old, &side)?,
+            None if self.pictures.ready && self.indexed && !first => {
+                self.record_outside(&old, &side)?
+            }
             None => {}
         }
         if let Some(old) = &old {
@@ -589,7 +616,7 @@ impl Core {
     fn record_outside(&mut self, old: &Option<Side>, new: &Option<Side>) -> R<()> {
         self.delta.stale.changes = true;
         let at = self.now();
-        let run = self.run_now(i64::MAX, at)?;
+        let run = self.run_now(i64::MAX, at, "")?;
         // What one run does to one picture is one change.
         let same = old.as_ref().or(new.as_ref()).map(|s| key(&s.path));
         let last: Option<(i64, i64, String, bool)> = self
@@ -625,22 +652,22 @@ impl Core {
                 .execute(params![at, k, p, s, c, id])?;
             return Ok(());
         }
-        self.add_change(run, at, None, old, new)?;
+        self.add_change(run, at, ("outside", true), None, old, new)?;
         Ok(())
     }
 
-    /// `undoes`: this is an undo, which has only begun.
+    /// `done`: false if it has only begun.
     fn add_change(
         &self,
         run: Option<i64>,
         at: i64,
+        (author, done): (&str, bool),
         undoes: Option<i64>,
         old: &Option<Side>,
         new: &Option<Side>,
     ) -> R<i64> {
         let id = self.number()?;
         let ([a, b, c, d], [e, f, g, h]) = (columns(old), columns(new));
-        let author = if undoes.is_some() { "undo" } else { "outside" };
         self.db
             .prepare_cached("INSERT INTO picture_change VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?
             .execute(params![
@@ -649,7 +676,7 @@ impl Core {
                 at,
                 author,
                 undoes,
-                undoes.is_none(),
+                done,
                 a,
                 b,
                 c,
@@ -662,20 +689,29 @@ impl Core {
         Ok(id)
     }
 
-    /// The run that somebody's change now belongs to, if there is one. `before`: only versions before this one.
-    pub(crate) fn run_now(&self, before: i64, at: i64) -> R<Option<i64>> {
+    /// The run that somebody's change now belongs to, if there is one. `before`: only versions before this one. `who`: the
+    /// plugin that did it, "" for others outside. Each has runs of its own.
+    pub(crate) fn run_now(&self, before: i64, at: i64, who: &str) -> R<Option<i64>> {
+        let theirs = match who {
+            "" => "run NOT IN (SELECT run FROM plugin_run WHERE ?2='')",
+            _ => "run IN (SELECT run FROM plugin_run WHERE plugin=?2)",
+        };
         let last = |sql: &str, with: i64| -> R<Option<(i64, i64)>> {
             let mut query = self.db.prepare_cached(sql)?;
             Ok(query
-                .query_row([with], |r| Ok((r.get(0)?, r.get(1)?)))
+                .query_row(params![with, who], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?)
         };
         let note = last(
-            "SELECT at,run FROM version WHERE author='outside' AND id<? ORDER BY id DESC LIMIT 1",
+            &format!(
+                "SELECT at,run FROM version WHERE author='outside' AND id<?1 AND {theirs} ORDER BY id DESC LIMIT 1"
+            ),
             before,
         )?;
         let picture = last(
-            "SELECT at,run FROM picture_change WHERE author='outside' AND id<? ORDER BY at DESC LIMIT 1",
+            &format!(
+                "SELECT at,run FROM picture_change WHERE author='outside' AND id<?1 AND {theirs} ORDER BY at DESC LIMIT 1"
+            ),
             before,
         )?;
         let going = [note, picture]
@@ -683,6 +719,15 @@ impl Core {
             .flatten()
             .filter(|l| at - l.0 < QUIET);
         Ok(going.max().map(|l| l.1))
+    }
+
+    pub(crate) fn is_run_of(&self, run: i64, who: &str) -> R<()> {
+        if !who.is_empty() {
+            self.db
+                .prepare_cached("INSERT OR IGNORE INTO plugin_run(run,plugin) VALUES(?,?)")?
+                .execute(params![run, who])?;
+        }
+        Ok(())
     }
 
     /// One that the person has put in a note. Not somebody else's, so it is no change.
@@ -702,7 +747,7 @@ impl Core {
 }
 
 impl Known {
-    fn side(&self) -> Side {
+    pub(crate) fn side(&self) -> Side {
         Side {
             path: self.path.clone(),
             size: self.mark.1,
@@ -1019,19 +1064,54 @@ fn take_back(core: &mut Core, change: Change, out: &mut Undone) -> R<()> {
     core.db
         .prepare_cached("DELETE FROM picture_change WHERE undoes=? AND done=0")?
         .execute([id])?;
-    let by = core.add_change(None, core.now(), Some(id), &change.new, &change.old)?;
-    core.step(1, change.path())?;
+    match replace(core, Some(id), [&change.new, &change.old], from, to)? {
+        Ok(by) => {
+            let path = change.old.as_ref().or(change.new.as_ref());
+            out.done.push(told(by, path.map_or("", |s| &s.path)));
+            Ok(())
+        }
+        Err(why) => refuse(why),
+    }
+}
+
+/// Makes what is `now` into `next`. None: it is not there. `from` and `to` are the same two on the disk, and there are copies
+/// of both. Gives the change, or why somebody else was first.
+pub(crate) fn replace(
+    core: &mut Core,
+    undoes: Option<i64>,
+    [now, next]: [&Option<Side>; 2],
+    from: Option<(PathBuf, Vec<u8>)>,
+    to: Option<(PathBuf, Vec<u8>)>,
+) -> R<Result<i64, &'static str>> {
+    let stays = matches!((now, next), (Some(a), Some(b)) if key(&a.path) == key(&b.path));
+    let path = now.as_ref().or(next.as_ref());
+    let place = path.map_or(String::new(), |s| s.path.clone());
+    let (at, who) = (core.now(), core.who.clone());
+    let author = match (undoes, &*who) {
+        (Some(_), _) => "undo",
+        (_, "") => "app",
+        _ => "outside",
+    };
+    let run = match author {
+        "outside" => core.run_now(i64::MAX, at, &who)?,
+        _ => None,
+    };
+    let by = core.add_change(run, at, (author, false), undoes, now, next)?;
+    if author == "outside" {
+        core.is_run_of(run.unwrap_or(by), &who)?;
+    }
+    core.step(1, &place)?;
     let [new_tmp, old_tmp] = core.picture_tmp(by);
     let at = from.as_ref().or(to.as_ref()).map(|x| x.0.clone());
     let at = at.unwrap_or_default();
     #[cfg(test)]
     let (test, root) = (core.test.clone(), core.root.clone());
-    let place = change.path().to_string();
+    let stopped = place.clone();
     let step = move |_step: u8| {
         #[cfg(test)]
-        test.step(_step, &root, &place)
+        test.step(_step, &root, &stopped)
             .map_err(|_| io::Error::other("stopped"))?;
-        let _ = &place;
+        let _ = &stopped;
         io::Result::Ok(())
     };
     let (new, old) = (new_tmp.clone(), old_tmp.clone());
@@ -1085,20 +1165,18 @@ fn take_back(core: &mut Core, change: Change, out: &mut Undone) -> R<()> {
             core.settle_undo(by)?;
             return match other {
                 Err(e) => Err(e.into()),
-                _ if change.new.is_some() => refuse("touched"),
-                _ => refuse("taken"),
+                _ if now.is_some() => Ok(Err("touched")),
+                _ => Ok(Err("taken")),
             };
         }
     }
-    core.step(5, change.path())?;
+    core.step(5, &place)?;
     core.settle_undo(by)?;
-    if one(&core.db, by)?.is_none() {
+    Ok(match one(&core.db, by)? {
+        Some(_) => Ok(by),
         // Somebody was there in the moment after.
-        return refuse("touched");
-    }
-    let path = change.old.as_ref().or(change.new.as_ref());
-    out.done.push(told(by, path.map_or("", |s| &s.path)));
-    Ok(())
+        None => Err("touched"),
+    })
 }
 
 fn timed_bytes(full: &Path) -> io::Result<Option<Vec<u8>>> {
