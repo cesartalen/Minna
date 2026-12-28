@@ -252,7 +252,7 @@
   <div class={["paper", { unnamed: quiet && !unseen, flush: bare && flush, panel: strong, own: strong && hueOf(sheet) !== null, tint: !strong && hueOf(sheet) !== null }]} style:--h={hueOf(sheet)}>
     <header>
       {#if before}
-        <button class="tool sq before" aria-label="Back to {notes.get(before)?.title}" title="Back to {notes.get(before)?.title}" onclick={back}><Icon of="left" /></button>
+        <button class="tool sq before" aria-label="Back to {notes.get(before)?.title ?? before}" title="Back to {notes.get(before)?.title ?? before}" onclick={back}><Icon of="left" /></button>
       {:else if filled}
         <button class="tool back" onclick={back}><Icon of="left" />{pageName(page)}</button>
       {/if}

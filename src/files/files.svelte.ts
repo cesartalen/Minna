@@ -1,0 +1,58 @@
+import { core, type File, type NoteId } from "../core.ts";
+import { Fetched, listed, notes } from "../notes.svelte.ts";
+import { get, list, watch } from "../registry.svelte.ts";
+import { inTurn, trouble, where } from "../state.svelte.ts";
+import { ending, shown } from "../ui.ts";
+import { as, who } from "../who.ts";
+
+/** Files that are neither notes nor pictures. A plugin that is on shows them, by their ending. */
+const met = new Fetched<File[]>(async () => [await core.others()]);
+const last = (id: string) => id.slice(id.lastIndexOf("/") + 1).toLowerCase();
+
+export const files = {
+  /** By name. Only those that something shows now. */
+  get all(): File[] {
+    return list("file").length ? (met.get("") ?? []).filter((f) => get("file", ending(f.id))) : [];
+  },
+  /** False while they are fetched the first time. */
+  get ready() {
+    return !!met.get("");
+  },
+  /** By its path, or its name alone. */
+  get(link: string): File | undefined {
+    const id = link.toLowerCase();
+    return files.all.find((f) => f.id.toLowerCase() === id) ?? files.all.find((f) => last(f.id) === last(id));
+  },
+  async read(id: NoteId) {
+    const all = await core.readOther(id);
+    const end = all.indexOf(10);
+    return { mark: new TextDecoder().decode(all.subarray(0, end)), bytes: all.slice(end + 1) };
+  },
+  /** `mark`: of what it was made from. */
+  save(id: NoteId, data: string | Uint8Array, mark = "") {
+    const [by, at] = [who(), where()];
+    return inTurn(async () => {
+      const saved = await as(by, () => core.writeOther(id, mark, typeof data === "string" ? new TextEncoder().encode(data) : data));
+      if (saved.ok) {
+        listed(`Changing “${id.split("/").pop()}”`, saved.change, at, by);
+        // Known at once, so that a new one can be opened. The core is asked again all the same, since others may have written too.
+        const { length } = typeof data === "string" ? new TextEncoder().encode(data) : data;
+        met.put("", [...(met.get("") ?? []).filter((f) => f.id !== id), { id, size: length, mark: saved.mark }]);
+        met.stale();
+      }
+      return saved;
+    });
+  },
+};
+
+export function start() {
+  core.on("changed", (c) => c.files.some((id) => shown.has(ending(id))) && met.stale());
+  watch(
+    () => [notes.folder, ...list("file").map((f) => f.id)].join("\n"),
+    () => {
+      shown.clear();
+      for (const { id } of list("file")) shown.add(id);
+      if (notes.folder) core.showEndings([...shown].map((e) => e.slice(1))).then(() => met.stale(), trouble);
+    },
+  );
+}

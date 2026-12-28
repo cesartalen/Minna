@@ -1,6 +1,6 @@
 import { core, type CoreError, type Json, type Part, type Why } from "./core.ts";
 import type { Arrangement, Leaf, Message, Node, Page, Pick, Sheet } from "./types.ts";
-import { isPicture } from "./ui.ts";
+import { ending, isPicture, shown as endings } from "./ui.ts";
 
 /** One thing that can be undone: the arrangement as it was, or the core's own changes to files. */
 interface Step {
@@ -277,7 +277,7 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
       if (real.length) back.changes = real.map((d) => d.by);
       // What was undone may be the whole note, which should not leave unseen.
       const [one] = done;
-      if (to === "undone" && one && !one.note.startsWith(".minna/") && !isPicture(one.note) && (await core.read([one.note]).catch(() => []))[0] === null) gone = ". The note is not in your folder now.";
+      if (to === "undone" && one && !one.note.startsWith(".minna/") && !isPicture(one.note) && !endings.has(ending(one.note)) && (await core.read([one.note]).catch(() => []))[0] === null) gone = ". The note is not in your folder now.";
     } catch (e) {
       return trouble(e);
     }

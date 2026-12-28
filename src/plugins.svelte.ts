@@ -1,12 +1,14 @@
 import { flushSync, untrack } from "svelte";
 import { core, type CoreError, type PluginInfo } from "./core.ts";
+import { files } from "./files/files.svelte.ts";
 import { changes, notes, questions } from "./notes.svelte.ts";
 import { powers } from "./powers.ts";
 import * as registry from "./registry.svelte.ts";
 import Slot from "./Slot.svelte";
 import { app, atEnd, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
 import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
-import { held } from "./ui.ts";
+import { held, isPicture } from "./ui.ts";
+import { as } from "./who.ts";
 import { hand } from "./write/hand.ts";
 
 // Those that ship with the app are part of its code.
@@ -253,7 +255,7 @@ async function start(some: PluginInfo[], patience?: number) {
 }
 
 /** What only reads. */
-const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read"]);
+const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read", "others", "readOther"]);
 /** The one place that decides what a plugin can still do when it has stopped: read. All other functions fail, also those that are added later. */
 function guarded<T extends object>(what: T, id: string, signal: AbortSignal, deep = true): T {
   return new Proxy(what, {
@@ -263,7 +265,7 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => {
         if (!signal.aborted || READS.has(key)) {
-          const answer: unknown = value.apply(from, args);
+          const answer: unknown = as({ id, listed: registry.has("hook", id) }, () => value.apply(from, args));
           // Given on with its error, so that the page still hears of one that the plugin does not catch.
           return answer instanceof Promise ? answer.catch((e) => {
             if (e && typeof e === "object") owners.set(e, id);
@@ -278,7 +280,7 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
   });
 }
 
-const KINDS: Kind[] = ["form", "command", "look", "piece", "layout", "extra", "mark", "drawing", "suggest"];
+const KINDS: Kind[] = ["form", "command", "look", "piece", "layout", "extra", "mark", "drawing", "suggest", "file", "hook"];
 const PLACES: Partial<Record<Kind, string[]>> = { command: ["bar", "page", "sheet", "note", "words", "line"], extra: ["note", "bar"] };
 /** As App.svelte puts together what is pressed. */
 const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
@@ -322,6 +324,10 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       const { at } = entry as { at?: string | string[] };
       for (const place of [at ?? (kind === "extra" ? "nowhere" : [])].flat())
         if (PLACES[kind] && !PLACES[kind].includes(place)) nothing(`add("${kind}"): "${entry.id}" is at "${place}", but there is only ${PLACES[kind].join(", ")}`);
+      if (kind === "file" && (!/^\.[a-z\d_-]{1,20}$/.test(entry.id) || entry.id === ".md" || isPicture(entry.id))) {
+        nothing(`add("file"): "${entry.id}" is not an ending like ".canvas", or is Minna's own`);
+        return () => {};
+      }
       const end = own(registry.add(kind, entry, id));
       if (away.get(id)?.delete(`${kind} "${entry.id}"`)) tell();
       if (kind === "command") checkKey(id, entry as Entries["command"]);
@@ -337,7 +343,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     },
     run(command, arg) {
       needs("command", command, "run");
-      if (/^(open|edit)$/.test(command) && arg !== undefined && !notes.get(String(arg))) nothing(`run("${command}"): there is no note "${arg}". Give it the id of one`);
+      if (/^(open|edit)$/.test(command) && arg !== undefined && !notes.get(String(arg)) && !(command === "open" && files.get(String(arg)))) nothing(`run("${command}"): there is no note "${arg}". Give it the id of one`);
       registry.run(command, arg);
     },
     watch: (read, then) => own(registry.watch(read, then)),
@@ -345,7 +351,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       untrack(() => compare(id));
       return app;
     },
-    get writing() { return hand.now?.() ?? null; },
+    get writing() { return (!hand.hooks?.includes(id) && hand.now?.()) || null; },
     change,
     undo,
     redo,
@@ -359,6 +365,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     remember,
     say,
     notes,
+    files,
     questions: {
       get ready() { return questions.ready; },
       get all() { return questions.all; },

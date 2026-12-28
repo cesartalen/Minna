@@ -21,6 +21,7 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
   import type { Change, ErrorCode, NoteId, Piece } from "../core.ts";
+  import { files } from "../files/files.svelte.ts";
   import { changes, notes } from "../notes.svelte.ts";
   import { fell } from "../plugins.svelte.ts";
   import { get, list, run } from "../registry.svelte.ts";
@@ -316,9 +317,9 @@
         onredo: () => app.undone.length && run("redo"),
         onlink(to) {
           if ("url" in to) return void window.open(to.url, "_blank", "noopener");
-          const id = find(to.note);
+          const id = find(to.note) ?? files.get(to.note)?.id;
           if (id) run("open", id);
-          else say(`There is no note called “${to.note}” yet.`, { title: "Write it", run: () => run("write", to.note) });
+          else say(`There is no note called “${to.note}” yet.${/\.[a-z]\w*$/i.test(to.note) ? " If it is a file, no plugin that is on shows it." : ""}`, { title: "Write it", run: () => run("write", to.note) });
         },
       });
       const field = {

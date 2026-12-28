@@ -1,12 +1,14 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
 import { app, backInTurn, inTurn, keep, spaceOf, step, trouble, where } from "./state.svelte.ts";
+import type { Deed } from "./types.ts";
 import { isPicture } from "./ui.ts";
+import { as, who, type Who } from "./who.ts";
 
 /**
  * What is fetched when somebody first reads it. `get` gives undefined until it is here, and then all that read it run again.
  * Everything asked for in the same moment is fetched together. After `stale` the old value stays until the new one comes.
  */
-class Fetched<T> {
+export class Fetched<T> {
   #have = $state.raw(new Map<string, T>());
   #asked = new Map<string, symbol>();
   #wanted: string[] = [];
@@ -63,6 +65,16 @@ const outside = one(() => core.changes(0, "outside"));
 function changed(say: string, id: string, at: Place) {
   if (id && !app.steps.some((s) => s.changes?.includes(id))) step({ say, ...at, changes: [id] });
 }
+/** The same, but what a plugin does by itself is undone where it is listed. */
+export const listed = (say: string, id: string, at: Place, by?: Who) => by?.listed || changed(say, id, at);
+/** Set by `hooks`. `by`: the plugin that does it. */
+export const hooked: {
+  /** Nothing, or what to wait for. */
+  before?(deed: Omit<Deed, "by">, by?: string): Promise<unknown> | undefined;
+  saved?(kind: "save" | "make", id: NoteId, text: string, head: number, by?: string): void;
+  /** `had`: the notes before it. */
+  heard?(c: Changed, had: Map<NoteId, Note>): void;
+} = {};
 /** Is this change the last step, and all of it? Then it may be written on. */
 function goesOn(id: string) {
   const { was, changes } = app.steps.at(-1) ?? {};
@@ -160,40 +172,54 @@ class Notes {
   save = (id: NoteId, text: string, base?: number, on = "", at = where()): Promise<Saved> => {
     const mine = written.get(id);
     const seen = texts.get(id)?.head;
+    const by = who();
     return inTurn(async () => {
       // Our own save that was still on its way is no conflict, unless somebody says exactly what they had seen.
       base ??= written.get(id) !== mine ? written.get(id) : seen;
       base ??= (await core.read([id]))[0]?.head ?? 0;
-      const saved = await core.write(id, base, text, goesOn(on) ? on : undefined);
+      const saved = await as(by, () => core.write(id, base!, text, goesOn(on) ? on : undefined));
       if (saved.ok) {
         written.set(id, saved.head);
         texts.put(id, { id, head: saved.head, text });
-        changed(`Writing in “${this.get(id)?.title ?? id}”`, saved.change, at);
+        listed(`Writing in “${this.get(id)?.title ?? id}”`, saved.change, at, by);
+        if (saved.change) hooked.saved?.("save", id, text, saved.head, by?.id);
       }
       return saved;
     });
   };
   /** Not placed yet, so it goes to the inbox. */
-  create = (text: string, folder = "inbox", at = where()) =>
-    inTurn(async () => {
-      const saved = await core.create(folder, text);
-      if (saved.ok) changed(`Writing “${this.get(saved.id)?.title}”`, saved.change, at);
+  create = (text: string, folder = "inbox", at = where()) => {
+    const by = who();
+    return inTurn(async () => {
+      const saved = await as(by, () => core.create(folder, text));
+      if (!saved.ok) return saved;
+      listed(`Writing “${this.get(saved.id)?.title}”`, saved.change, at, by);
+      if (hooked.saved) void core.read([saved.id]).then(([now]) => now && hooked.saved!("make", now.id, now.text, now.head, by?.id));
       return saved;
     });
-  remove = (id: NoteId, at = where()) =>
-    inTurn(async () => {
+  };
+  remove = async (id: NoteId, at = where()) => {
+    const by = who();
+    const wait = hooked.before?.({ kind: "remove", note: id }, by?.id);
+    if (wait) await wait;
+    return inTurn(async () => {
       const note = this.get(id);
       if (!note) return;
-      const gone = await core.remove(note.id, note.head);
-      if (gone.ok) changed(`Removing “${note.title}”`, gone.change, at);
+      const gone = await as(by, () => core.remove(note.id, note.head));
+      if (gone.ok) listed(`Removing “${note.title}”`, gone.change, at, by);
       else throw { code: "changed", message: `“${note.title}” was changed just now, so it was not removed.` };
     });
-  rename = (id: NoteId, to: NoteId, at = where()) =>
-    inTurn(async () => {
-      const renamed = await core.rename(id, to);
-      changed(`${last(id) === last(to) ? "Moving" : "Renaming"} “${this.get(renamed.id)?.title}”`, renamed.change, at);
+  };
+  rename = async (id: NoteId, to: NoteId, at = where()) => {
+    const by = who();
+    const wait = hooked.before?.({ kind: "move", note: id, to }, by?.id);
+    if (wait) await wait;
+    return inTurn(async () => {
+      const renamed = await as(by, () => core.rename(id, to));
+      listed(`${last(id) === last(to) ? "Moving" : "Renaming"} “${this.get(renamed.id)?.title}”`, renamed.change, at, by);
       return renamed;
     });
+  };
   setParts = (say: string, list: Part[], at = where()) =>
     inTurn(async () => {
       const saved = await core.setParts(this.#parts.head, list);
@@ -216,6 +242,7 @@ class Notes {
   /** How many times pictures in the folder have become others. */
   redrawn = $state(0);
   apply(c: Changed) {
+    hooked.heard?.(c, this.#byId);
     const byId = new Map(this.#byId);
     for (const { from } of c.renamed) byId.delete(from);
     for (const id of c.removed) byId.delete(id);

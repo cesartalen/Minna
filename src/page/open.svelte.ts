@@ -1,6 +1,7 @@
 import { type Snippet, tick, untrack } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import type { Json, NoteId } from "../core.ts";
+import { files } from "../files/files.svelte.ts";
 import { notes } from "../notes.svelte.ts";
 import { run } from "../registry.svelte.ts";
 import { app, changePage, choose, leaf, openPage, remember, say, uid } from "../state.svelte.ts";
@@ -85,21 +86,24 @@ export const besideWidth = (w: number) => (w < 660 ? w : Math.round(Math.max(340
 /** Where the keyboard was before the note, so that it can go back there. */
 let origin: { element: Element | null; note: NoteId } | undefined;
 
+/** One has its ending in its name, so it is not taken for a note. */
+const reading = (note: NoteId): Sheet => ({ id: uid(), form: notes.get(note) ? "note" : "file", note });
 export function openNote(id: NoteId) {
-  const note = notes.get(id);
+  const note = notes.get(id) ?? files.get(id);
   if (!note) return;
   const { beside, trail = [] } = opened();
   const before = beside && tree.shown(beside).note;
-  const there = tree.leaves(openPage().root).find((l) => l.tabs.some((s) => s.note === note.id && s.form === "note"));
+  const is = (s: Sheet) => s.note === note.id && /^(note|file)$/.test(s.form ?? "");
+  const there = tree.leaves(openPage().root).find((l) => l.tabs.some(is));
   if (there && !(narrow.current && before)) {
-    show(there, there.tabs.findIndex((s) => s.note === note.id && s.form === "note"));
+    show(there, there.tabs.findIndex(is));
     void focus(there.id);
     return flash(there.id);
   }
   if (before === note.id) return void focus(beside!.id);
   if (!beside) origin = { element: document.activeElement, note: note.id };
   // The same leaf, so that the sheet stays and only what is in it changes.
-  const next: Leaf = { ...(beside ?? leaf()), tabs: [{ id: uid(), form: "note", note: note.id }] };
+  const next: Leaf = { ...(beside ?? leaf()), tabs: [reading(note.id)] };
   set({ beside: next, trail: before ? [...trail, before] : [] });
   void focus(next.id);
 }
@@ -121,7 +125,7 @@ export function back() {
   const { beside, trail, fill } = opened();
   const before = trail?.at(-1);
   if (beside && before) {
-    set({ beside: { ...beside, tabs: [{ id: uid(), form: "note", note: before }] }, trail: trail!.slice(0, -1) });
+    set({ beside: { ...beside, tabs: [reading(before)] }, trail: trail!.slice(0, -1) });
     void focus(beside.id);
   } else if (beside) closeNote();
   else if (fill) unfill();
@@ -177,12 +181,12 @@ export const change = (what: string, sheet: Sheet, edit: (sheet: Sheet) => void)
 
 // ------------------------------------------------------------------ putting things on the page
 
-/** "part:italian", "note:<id>", "find:<words>", "form:night", or a sheet of any kind as JSON. undefined: nothing that can be put on a page. */
+/** "part:italian", "note:<id>", "file:<path>", "find:<words>", "form:night", or a sheet of any kind as JSON. undefined: nothing that can be put on a page. */
 export function sheetOf(what: string): Sheet | undefined {
   if (what.startsWith("{")) return { ...JSON.parse(what), id: uid() };
   const [, kind, ref = ""] = /^(\w+):(.*)$/s.exec(what) ?? [];
   if (kind === "part") return { id: uid(), part: ref };
-  if (kind === "note") return { id: uid(), form: "note", note: ref };
+  if (kind === "note" || kind === "file") return { id: uid(), form: kind, note: ref };
   if (kind === "find") return { id: uid(), form: "find", query: ref };
   if (kind === "form") return { id: uid(), form: ref };
 }

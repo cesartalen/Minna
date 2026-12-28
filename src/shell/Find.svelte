@@ -1,6 +1,7 @@
 <script lang="ts">
   import { arrows } from "../arrows.ts";
   import Icon from "../Icon.svelte";
+  import { files } from "../files/files.svelte.ts";
   import { notes, questions } from "../notes.svelte.ts";
   import Map from "../page/Map.svelte";
   import { run } from "../registry.svelte.ts";
@@ -25,6 +26,11 @@
   const asked = $derived(words ? wish(words, world()) : null);
   const hits = $derived(answer?.hits.slice(0, asked ? 4 : 40) ?? []);
   const had = $derived(named(words, notes.parts));
+  /** Files that a plugin shows, by name. */
+  const others = $derived.by(() => {
+    const some = words.toLowerCase().split(/\s+/);
+    return words && !asked ? files.all.filter((f) => some.every((x) => f.id.toLowerCase().includes(x))).slice(0, 10) : [];
+  });
   /** Enter came before the answer: what it stands for is done when the answer is here. */
   let eager = $state("");
   /** The wish that Enter does. */
@@ -62,6 +68,7 @@
     if (ready) return perform(ready);
     const first = answer?.hits[0];
     // An answer is there to be read, and what only resembles it is not what was meant.
+    if (!first && others[0]) return open(others[0].id);
     if (first && !(asked && (!acts(asked) || answer!.loose))) open(first.note);
   }
   function perform(wish: Wish) {
@@ -148,7 +155,10 @@
       {const l = $derived(lines(hit))}
       {@render row(hit.note, l.title, l.text, l.marks)}
     {/each}
-    {#if answer && !answer.hits.length && !asked}<p class="via">Nothing for “{answer.words}”. Try a name, a place or a single word.</p>
+    {#each others as { id } (id)}
+      <button class="row" data-drag="file:{id}" onclick={() => open(id)}><b>{id.split("/").pop()}</b><time>{id.split("/").slice(0, -1).join(", ")}</time></button>
+    {/each}
+    {#if answer && !answer.hits.length && !others.length && !asked}<p class="via">Nothing for “{answer.words}”. Try a name, a place or a single word.</p>
       <div class="keep">
         <button class="tool" onclick={() => { void makePart(words); shell.leave(); }}>Start a part for “{cap(words)}”</button>
         <button class="tool" disabled={writing} onclick={write}>Keep it as a note</button>

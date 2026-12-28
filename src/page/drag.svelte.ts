@@ -169,7 +169,7 @@ function begin(what: string, cancel: () => void) {
   const page = here();
   const sheets = leaves(held.root).flatMap((l) => l.tabs);
   /** A note or a part can be taken away by somebody else. */
-  const gone = () => sheets.filter((s) => (s.note && !notes.get(s.note)) || (s.part && !notes.part(s.part))).length;
+  const gone = () => sheets.filter((s) => (s.note && s.form !== "file" && !notes.get(s.note)) || (s.part && !notes.part(s.part))).length;
   const were = gone();
   // Everything can be dropped on, so nothing is folded away meanwhile.
   const { pick } = app;

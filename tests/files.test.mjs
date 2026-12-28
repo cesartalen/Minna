@@ -1,0 +1,196 @@
+// Files that a plugin shows: found, opened, linked to, saved whole, and what is there when nobody shows them.
+import assert from "node:assert/strict";
+import { after, afterEach, beforeEach, test } from "node:test";
+import { open } from "./browser.mjs";
+
+const app = await open();
+after(() => app.close());
+
+let context, page, errors;
+beforeEach(async () => {
+  context = await app.context();
+  page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await page.goto(app.url, { timeout: 30_000 });
+  await page.waitForFunction(() => window.minna?.notes.all.length && document.querySelector("[data-leaf]"));
+});
+afterEach(async () => {
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+const allow = (id) => page.evaluate((id) => minna.allow(id, "1"), id);
+const deny = (id) => page.evaluate((id) => minna.deny(id), id);
+const until = (what, arg) => page.waitForFunction(what, arg);
+/** As another program does it. Where a plugin shows such files, the page knows of it afterwards. */
+const outside = (id, data) => page.evaluate(([id, data]) => minna.core.writeOther(id, "outside", typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data)), [id, data]);
+const read = (id) => page.evaluate(async (id) => new TextDecoder().decode(await minna.core.readOther(id)).replace(/^.*\n/, ""), id);
+/** The page knows of it: the list comes a moment after the change. */
+const known = async (name) => {
+  await page.locator("#find").fill(name);
+  await page.locator("#found .row", { hasText: new RegExp(name, "i") }).waitFor();
+  await page.locator("#find").fill("");
+};
+const run = (command, arg) => page.evaluate(([command, arg]) => minna.run(command, arg), [command, arg]);
+const plan = {
+  nodes: [
+    { id: "a", type: "text", text: "Buy flour", x: 0, y: 0, width: 200, height: 80, color: "4", own: { kept: [1, null] } },
+    { id: "b", type: "file", file: "The house/Boiler service.md", x: 300, y: 0, width: 200, height: 80 },
+  ],
+  edges: [{ id: "e", fromNode: "a", fromSide: "right", toNode: "b", toSide: "left" }],
+  other: "stays",
+};
+const beside = "section.beside ";
+const card = (name) => page.locator(beside + ".canvas-card", { hasText: name });
+async function canvas() {
+  await allow("canvas");
+  await outside("The house/Kitchen plan.canvas", JSON.stringify(plan));
+  await known("kitchen plan.canvas");
+}
+
+test("a canvas is found by name, opened, changed and undone, and what the plugin does not know stays", async () => {
+  await canvas();
+  await page.locator("#find").fill("kitchen pl");
+  await page.locator("#found .row", { hasText: "Kitchen plan.canvas" }).click();
+  await card("Buy flour").waitFor();
+  assert.equal(await page.locator(beside + "h2").first().textContent(), "Kitchen plan.canvas");
+  assert.equal(await page.locator(beside + ".canvas-lines path").count(), 1);
+  // Moved by the keyboard, and then by the mouse.
+  await card("Buy flour").focus();
+  await page.keyboard.press("ArrowDown");
+  const saved = async () => JSON.parse(await read("The house/Kitchen plan.canvas"));
+  await page.waitForFunction(async () => JSON.parse(new TextDecoder().decode(await minna.core.readOther("The house/Kitchen plan.canvas")).replace(/^.*\n/, "")).nodes[0].y === 20);
+  assert.deepEqual(await saved(), { ...plan, nodes: [{ ...plan.nodes[0], y: 20 }, plan.nodes[1]] });
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.id), "a", "the hand stays on the card");
+  const at = await card("Buy flour").boundingBox();
+  await page.mouse.move(at.x + 20, at.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 60, at.y + 50, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForFunction(async () => JSON.parse(new TextDecoder().decode(await minna.core.readOther("The house/Kitchen plan.canvas")).replace(/^.*\n/, "")).nodes[0].x > 0);
+  // Written in.
+  await card("Buy flour").dblclick();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("Buy rye");
+  await page.keyboard.press("Escape");
+  await card("Buy rye").waitFor();
+  assert.equal((await saved()).nodes[0].text, "Buy rye");
+  assert.deepEqual((await saved()).nodes[0].own, { kept: [1, null] });
+  // Each was one step.
+  for (let i = 0; i < 3; i++) await run("undo"), await page.waitForTimeout(200);
+  await card("Buy flour").waitFor();
+  assert.deepEqual(await saved(), plan);
+  // A card leads to its note.
+  await card("Boiler").dblclick();
+  await page.locator(beside + ".ed").waitFor();
+  await run("back");
+  await card("Buy flour").waitFor();
+});
+
+test("an agent changes the canvas while the person has it open, and neither loses anything", async () => {
+  await canvas();
+  await run("open", "The house/Kitchen plan.canvas");
+  await card("Buy flour").waitFor();
+  const theirs = structuredClone(plan);
+  theirs.nodes.push({ id: "c", type: "text", text: "From the agent", x: 0, y: 200, width: 200, height: 80 });
+  // In the same moment: the plugin has not seen the agent's when it saves.
+  await page.evaluate(([text]) => {
+    void minna.core.writeOther("The house/Kitchen plan.canvas", "outside", new TextEncoder().encode(text));
+    const a = document.querySelector('[data-id="a"]');
+    a.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  }, [JSON.stringify(theirs)]);
+  await card("From the agent").waitFor();
+  await until(() => document.querySelector('[data-id="a"]').style.left === "20px");
+  theirs.nodes[0].x = 20;
+  assert.deepEqual(JSON.parse(await read("The house/Kitchen plan.canvas")), theirs);
+  // One that is broken says so, and is not written over.
+  await outside("The house/Kitchen plan.canvas", '{"nodes": 7');
+  await page.locator(beside + ".canvas-bad").waitFor();
+  assert.equal(await read("The house/Kitchen plan.canvas"), '{"nodes": 7');
+  await outside("The house/Kitchen plan.canvas", JSON.stringify(plan));
+  await card("Buy flour").waitFor();
+});
+
+test("a link in a note leads to a file, on the wall it is a sheet, and without its plugin it says so", async () => {
+  await canvas();
+  const id = "The house/Boiler service";
+  await page.evaluate(async (id) => { const [{ head, text }] = await minna.core.read([id]); await minna.core.write(id, head, `${text.trimEnd()}\n\n[[Kitchen plan.canvas]] and [[gone.canvas]]\n`, "outside"); }, id);
+  await run("open", id);
+  await page.locator(beside + ".ed a", { hasText: "Kitchen plan" }).click();
+  await card("Buy flour").waitFor();
+  await run("back");
+  await page.locator(beside + ".ed a", { hasText: "gone" }).click();
+  await page.getByText("There is no note called “gone.canvas” yet. If it is a file, no plugin that is on shows it.").waitFor();
+  await run("back");
+  await run("layout", "free");
+  await run("put", "file:The house/Kitchen plan.canvas");
+  const sheet = page.locator("[data-leaf]", { has: page.locator(".canvas-card") });
+  await sheet.waitFor();
+  assert.match(await sheet.locator("header").textContent(), /Kitchen plan\.canvas/);
+  await deny("canvas");
+  await page.getByText("No plugin that is on shows .canvas files.").waitFor();
+  assert.equal(await page.evaluate(() => minna.files?.all?.length ?? 0), 0);
+  await page.locator("#find").fill("kitchen pl");
+  await page.waitForTimeout(600);
+  assert.equal(await page.locator('#found [data-drag^="file:"]').count(), 0);
+  await run("back");
+  await allow("canvas");
+  await page.locator(".canvas-card", { hasText: "Buy flour" }).waitFor();
+});
+
+test("two plugins want the same ending: the last wins, the person can choose, and Minna's own are not given away", async () => {
+  await canvas();
+  await outside("a.bin", [0, 255, 13, 10, 128]);
+  await allow("bytes");
+  await known("a.bin");
+  await run("open", "a.bin");
+  await page.getByText("5: 0 255 13 10 128").waitFor();
+  await outside("a.bin", [1, 2]);
+  await page.getByText("2: 1 2").waitFor();
+  await run("open", "The house/Kitchen plan.canvas");
+  await page.locator(beside + ".bytes", { hasText: "123 34 110" }).waitFor();
+  await until(() => window.report?.includes('".md" is not an ending') && window.report.includes('".png" is not') && window.report.includes('"bin" is not'));
+  await run("settings");
+  await page.getByRole("dialog").getByText("Bytes .canvas").or(page.getByRole("dialog").getByText("Canvas", { exact: true })).first().waitFor();
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => minna.change("The other one", (draft) => void (draft.use["file:.canvas"] = "canvas")));
+  await card("Buy flour").waitFor();
+  await deny("canvas");
+  await page.locator(beside + ".bytes").waitFor();
+  await deny("bytes");
+  await page.getByText("No plugin that is on shows .canvas files.").waitFor();
+  assert.equal(await page.evaluate(() => minna.core.others().then((x) => x.length)), 0, "the core has been told");
+});
+
+test("a new canvas is made from the page's menu, and undone it is gone", async () => {
+  await allow("canvas");
+  await run("canvas-new");
+  await card("Enter to write").waitFor();
+  await run("canvas-new");
+  await page.locator(beside + "h2", { hasText: "Canvas 2.canvas" }).waitFor();
+  await run("undo");
+  await page.getByText("This file is not in your folder now.").waitFor();
+  assert.deepEqual(await page.evaluate(() => minna.core.others().then((x) => x.map((f) => f.id))), ["Canvas.canvas"]);
+});
+
+test("what others do to such files is listed as files, with nothing to see before and after", async () => {
+  await canvas();
+  await page.evaluate(async () => {
+    const change = (id, kind, picture, name) => ({ id, run: 900, at: Date.now(), by: "outside", note: `The house/${name}`, title: name, kind, from: null, pieces: [], cut: false, wrote: "", why: "", undone: null, picture });
+    const list = [change("901", "edited", "yes", "Kitchen plan.canvas"), change("902", "removed", "yes", "old.canvas"), change("903", "edited", "big", "huge.canvas")];
+    minna.core.changes = async (_, by) => ({ more: false, list: by === "outside" ? list : [], unkept: { count: 1, some: ["The house/huge.canvas"] } });
+    minna.core.pictureSides = async () => { throw new Error("no sides for a file"); };
+    await minna.core.create("inbox", "Something, so that the list is read again");
+    minna.go("form:night");
+  });
+  await page.getByText("This cannot be undone: Minna keeps no copies of files over 10 MB.").waitFor();
+  await page.getByText("Minna keeps copies of your pictures and other files, so that").waitFor();
+  await page.getByRole("button", { name: "old.canvas removed" }).click();
+  await page.getByText("The file was in The house.").waitFor();
+  assert.equal(await page.locator(".night img").count(), 0);
+  await page.getByRole("button", { name: "Kitchen plan.canvas" }).first().click();
+  await page.getByRole("button", { name: "Open file" }).click();
+  await card("Buy flour").waitFor();
+});

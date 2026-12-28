@@ -69,6 +69,8 @@ export class Writing {
   #tries = 0;
   /** Tells whether it must be done again at once. */
   #saving: Promise<boolean> | undefined;
+  /** The head of what a plugin did by itself. Where the person has written on, that is what counts, and nobody is asked. */
+  #tool = 0;
   /** Others wrote during a composition, which must not be disturbed. It is read when that is done. */
   #held = false;
   /** It has become another note than the one that was opened, which the person should know. */
@@ -280,6 +282,7 @@ export class Writing {
     let { text, clashes } = merge(base, this.text, theirs);
     // Or they had, and took them away. Whoever is writing goes on, and else it is asked.
     if (base !== this.#base && !this.#writing) clashes = lacking(text, theirs);
+    if (head === this.#tool) clashes = [];
     this.#earlier = this.#earlier.map((text) => merge(base, text, theirs).text);
     this.#base = theirs;
     if (text !== this.text) this.#show(text);
@@ -337,7 +340,8 @@ export class Writing {
     if (this.id) open.delete(this.id);
     this.gone = true;
   }
-  changed(head: number, own: boolean) {
+  changed(head: number, own: boolean, tool = false) {
+    if (tool) this.#tool = head;
     if (!this.#saving && head !== this.#head) void this.#look(false, own);
   }
   /** The folder is back. */
@@ -350,7 +354,7 @@ export class Writing {
 core.on("changed", (c) => {
   for (const { from, to } of c.renamed) open.get(from)?.moved(to);
   for (const id of c.removed) open.get(id)?.lost();
-  for (const n of c.notes) open.get(n.id)?.changed(n.head, c.by === "app");
+  for (const n of c.notes) open.get(n.id)?.changed(n.head, c.by === "app", !!c.plugin);
 });
 core.on("status", ({ phase }) => phase !== "away" && all().forEach((w) => w.again()));
 const all = () => [...open.values(), ...begun];
@@ -398,6 +402,8 @@ const leave = () => void (gap = undefined);
 globalThis.addEventListener?.("keydown", catches, true);
 globalThis.addEventListener?.("pointerdown", leave, true);
 
+/** Is this still what is here of a note, as far as it is open? */
+export const still = (id: NoteId, text: string) => (open.get(id)?.text ?? text) === text;
 export const writing = (id: NoteId) => open.get(id) ?? new Writing(id);
 
 // ------------------------------------------------------------------ the note that is being begun
