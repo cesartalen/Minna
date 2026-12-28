@@ -282,15 +282,28 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   void keep(); // at once: the core has it already
 }
 let turn: Promise<unknown> = Promise.resolve();
+let back: Promise<unknown> = turn;
+let long = 0;
 /** What changes files is done one at a time, so that the steps lie in the order of the core's changes. */
 export function inTurn<T>(run: () => Promise<T>): Promise<T> {
   const next = turn.then(run);
   turn = next.catch(() => {});
   return next;
 }
+/** For an undo of so many changes. It waits for its turn, but nobody who writes waits for one of hundreds: the core lets them in. */
+export function backInTurn<T>(many: number, run: () => Promise<T>): Promise<T> {
+  const next = Promise.all([turn, back]).then(run);
+  back = next.catch(() => {});
+  if (many < 2 && !long) turn = back;
+  else {
+    long++;
+    void back.then(() => long--);
+  }
+  return next;
+}
 let hops: Promise<void> = Promise.resolve();
 /** What was just typed is a step first. */
-const travel = (from: "steps" | "undone", to: "steps" | "undone") => (hops = hops.then(settled).then(() => inTurn(() => hop(from, to))).catch(trouble));
+const travel = (from: "steps" | "undone", to: "steps" | "undone") => (hops = hops.then(settled).then(() => backInTurn(app[from].at(-1)?.changes?.length ?? 0, () => hop(from, to))).catch(trouble));
 export const undo = () => travel("steps", "undone");
 export const redo = () => travel("undone", "steps");
 

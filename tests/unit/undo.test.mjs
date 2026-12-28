@@ -170,6 +170,42 @@ test("a tick made while reading is a step of its own", async () => {
   await w.leave(f);
 });
 
+test("nobody who writes waits for an undo of many, and one of a single change keeps its place", async () => {
+  const was = await text(boiler);
+  const real = core.undo;
+  let go;
+  const calls = [];
+  core.undo = async (ids) => {
+    calls.push(ids);
+    await new Promise((ok) => (go = ok));
+    return real(ids);
+  };
+  const theirs = (await core.changes(0, "outside")).list.filter((c) => !c.undone).slice(0, 2).map((c) => c.id);
+  assert.equal(theirs.length, 2);
+  const many = folder.changes.undo(theirs);
+  await until(() => calls.length === 1);
+  await write(boiler, "ONE");
+  assert.equal(await text(boiler), `${was}ONE`, "written while the undo is not done");
+  const next = undo();
+  go();
+  const { done } = await many;
+  await until(() => calls.length === 2);
+  assert.deepEqual(calls[1], done.map((d) => d.by), "the one that is pressed for meanwhile takes back all of it");
+  go();
+  await next;
+  const one = undo();
+  await until(() => calls.length === 3);
+  let saved = false;
+  const save = jot("Behind it").then(() => (saved = true));
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.equal(saved, false);
+  go();
+  await Promise.all([one, save]);
+  core.undo = real;
+  assert.equal(await text(boiler), was);
+  while (app.steps.length) await undo();
+});
+
 for (let seed = 1; seed <= 12; seed++)
   test(`any order of things is undone and done again through the same texts, ${seed}`, async () => {
     let x = seed * 7919;

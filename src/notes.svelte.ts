@@ -1,5 +1,5 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
-import { app, inTurn, keep, spaceOf, step, trouble, where } from "./state.svelte.ts";
+import { app, backInTurn, inTurn, keep, spaceOf, step, trouble, where } from "./state.svelte.ts";
 import { isPicture } from "./ui.ts";
 
 /**
@@ -263,7 +263,7 @@ export const changes = {
     return outside.get("")?.unkept;
   },
   undo: (ids: string[]) =>
-    inTurn(async () => {
+    backInTurn(ids.length, async () => {
       const undone = await core.undo(ids);
       if (undone.done.length) step({ say: undone.done.length > 1 ? "Undoing several changes" : "Undoing a change", page: app.page, changes: undone.done.map((d) => d.by) });
       return undone;

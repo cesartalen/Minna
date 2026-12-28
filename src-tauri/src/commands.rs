@@ -353,8 +353,18 @@ impl App {
 
     /// Changes something, tells the page, and gives the number of that event with the answer.
     fn change<T>(&self, run: impl FnOnce(&mut Core) -> R<(T, By)>) -> R<(T, u64)> {
-        let folder = self.chosen()?;
-        let mut core = folder.core()?;
+        self.change_in(&*self.chosen()?, run)
+    }
+
+    fn change_in<T>(
+        &self,
+        folder: &Folder,
+        run: impl FnOnce(&mut Core) -> R<(T, By)>,
+    ) -> R<(T, u64)> {
+        folder.waiting.fetch_add(1, Ordering::SeqCst);
+        let core = folder.core();
+        folder.waiting.fetch_sub(1, Ordering::SeqCst);
+        let mut core = core?;
         if core.finish_late()? {
             folder.tell(&mut core, By::App)?;
         }
@@ -367,6 +377,45 @@ impl App {
         }
         let (answer, _) = answer.inspect_err(|e| folder.noticed(e))?;
         Ok((answer, seq.inspect_err(|e| folder.noticed(e))?))
+    }
+
+    /// Hundreds of changes take long, and nobody who writes waits for that: they are let in between two of them.
+    fn undo(&self, changes: &[String]) -> R<Undone> {
+        let folder = self.chosen()?;
+        let mut undoing: Option<changes::Undoing> = None;
+        loop {
+            let some = self.change_in(&folder, |core| {
+                let all = match undoing.as_mut() {
+                    Some(all) => all,
+                    None => undoing.insert(changes::Undoing::new(core, changes)?),
+                };
+                while all.next(core)? {
+                    if folder.is_wanted() {
+                        return Ok((true, By::App));
+                    }
+                }
+                Ok((false, By::App))
+            });
+            let another = || !Arc::ptr_eq(&folder, &self.chosen().unwrap_or(folder.clone()));
+            let done = undoing.as_ref().is_some_and(|u| !u.out.done.is_empty());
+            let seq = match some {
+                Ok((true, seq)) if another() => seq,
+                Ok((true, _)) => {
+                    // A lock that is let go and taken at once may never be given to anybody else.
+                    while folder.is_wanted() {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    continue;
+                }
+                Ok((false, seq)) => seq,
+                // What is done is done and must be told.
+                Err(_) if done => self.events.seq(),
+                Err(e) => return Err(e),
+            };
+            let mut out = undoing.map(|u| u.out).unwrap_or_default();
+            out.seq = seq;
+            return Ok(out);
+        }
     }
 
     fn save(&self, run: impl FnOnce(&mut Core) -> R<Saved>) -> R<Saved> {
@@ -688,9 +737,7 @@ pub fn picture_sides(app: Now, change: String) -> R<Vec<Option<String>>> {
 
 #[tauri::command(async)]
 pub fn undo(app: Now, changes: Vec<String>) -> R<Undone> {
-    let (mut done, seq) = app.change(|c| Ok((changes::undo(c, &changes)?, By::App)))?;
-    done.seq = seq;
-    Ok(done)
+    app.undo(&changes)
 }
 
 #[tauri::command(async)]

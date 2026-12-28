@@ -835,3 +835,63 @@ fn only_the_page_of_minna_itself_may_call() {
     assert_eq!(rules["script-src"], "'self'");
     assert_eq!(rules["connect-src"], "ipc: http://ipc.localhost");
 }
+
+/// The person writes, also in a note that is about to be undone, while many are.
+#[test]
+fn a_save_is_let_in_while_many_are_undone() {
+    const MANY: usize = 60;
+    let bench = Bench::new("let-in");
+    let path = |i: usize| format!("m/{i:03}.md");
+    for i in 0..MANY {
+        bench.write(&path(i), format!("one {i}\n\nanother"));
+    }
+    bench.write("mine.md", "0");
+    let page = Page::open(&bench);
+    let folder = page.app.folder().unwrap().unwrap();
+    for i in 0..MANY {
+        bench.write(&path(i), format!("agent {i}\n\nanother"));
+    }
+    let list = || page.app.ask(|_, r| changes::changes(&r.db, 0, None));
+    folder.nudge();
+    while list().unwrap().list.len() < MANY {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let ids: Vec<String> = list().unwrap().list.iter().map(|c| c.id.clone()).collect();
+    let app = page.app.clone();
+    let undoing = thread::spawn(move || app.undo(&ids).unwrap());
+    let is_back = |i: usize| bench.read(&path(i)).is_some_and(|t| t.starts_with("one"));
+    while !(0..MANY).any(is_back) {
+        thread::sleep(Duration::from_millis(1));
+    }
+    let mut saves = 0;
+    while !undoing.is_finished() {
+        let save = |id: &str, text: String| {
+            let write = |c: &mut Core| c.write(id, c.head_of(id), &text);
+            assert!(page.app.save(write).unwrap().ok);
+        };
+        save("mine", format!("mine {saves}"));
+        if saves == 0 {
+            // The last one to be undone, in another paragraph.
+            let left = (0..MANY).filter(|i| !is_back(*i)).collect::<Vec<_>>();
+            assert!(left.len() > 10, "still going on: {left:?}");
+            let far = list().unwrap().list.last().unwrap().note.clone();
+            let was = bench.read(&names::path(&far)).unwrap();
+            save(&far, was.replace("another", "mine too"));
+        }
+        saves += 1;
+        thread::sleep(Duration::from_millis(20));
+    }
+    let undone = undoing.join().unwrap();
+    assert!(saves > 3, "{saves}");
+    assert_eq!((undone.done.len(), undone.refused.len()), (MANY, 0));
+    assert_eq!(
+        bench.read("mine.md").unwrap(),
+        format!("mine {}", saves - 1)
+    );
+    let own = (0..MANY).filter(|i| bench.read(&path(*i)).unwrap().ends_with("mine too"));
+    assert_eq!(own.count(), 1);
+    assert!((0..MANY).all(is_back));
+    let mut core = folder.core().unwrap();
+    core.look_now().unwrap();
+    core.check_all();
+}

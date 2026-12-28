@@ -517,58 +517,79 @@ fn reasons(db: &Connection, since: i64) -> R<Vec<Reason>> {
 
 // ---------------------------------------------------------------- undo
 
-/// `seq` is filled in by `commands.rs`.
+/// An undo of several changes, one at a time, so that others can be let in between. Each is all or nothing.
+/// What is written meanwhile is met as if it had been written before: every one looks at how its note is now.
+pub struct Undoing {
+    ids: Vec<i64>,
+    one: bool,
+    /// `seq` is filled in by `commands.rs`.
+    pub out: Undone,
+}
+
+#[cfg(test)]
 pub fn undo(core: &mut Core, changes: &[String]) -> R<Undone> {
-    // What others wrote a moment ago must be known before we say that a note was not touched.
-    core.look_now()?;
-    let mut ids: Vec<(i64, i64)> = vec![];
-    for change in changes {
-        if let Ok(id) = change.parse()
-            && pictures::one(&core.db, id)?.is_some()
-        {
-            ids.push((id, id));
-            continue;
+    let mut undoing = Undoing::new(core, changes)?;
+    while undoing.next(core)? {}
+    Ok(undoing.out)
+}
+
+impl Undoing {
+    pub fn new(core: &mut Core, changes: &[String]) -> R<Undoing> {
+        // What others wrote a moment ago must be known before we say that a note was not touched.
+        core.look_now()?;
+        let mut ids: Vec<(i64, i64)> = vec![];
+        for change in changes {
+            let id = change.parse().map_err(|_| missing("change"))?;
+            ids.push(resolve(&core.db, id)?.ok_or_else(|| missing("change"))?);
         }
-        // A look may join two changes, when a note turns out to have been moved and edited. Then the id the page has is
-        // still that of a version.
-        let found: Option<(Option<i64>, Option<i64>)> = match change.parse::<i64>() {
-            Ok(id) => core
-                .db
-                .prepare_cached(
-                    "SELECT max(id),change FROM version WHERE author<>'found' AND change=ifnull(
-                       (SELECT change FROM version WHERE change=?1 LIMIT 1),(SELECT change FROM version WHERE id=?1))",
-                )?
-                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
-                .optional()?,
-            Err(_) => None,
-        };
-        match found {
-            Some((Some(newest), Some(change))) => ids.push((newest, change)),
-            _ => return Err(missing("change")),
-        }
+        ids.sort_unstable();
+        ids.dedup();
+        Ok(Undoing {
+            one: ids.len() == 1,
+            ids: ids.into_iter().map(|i| i.1).collect(),
+            out: Undone::default(),
+        })
     }
-    ids.sort_unstable();
-    ids.dedup();
-    let mut out = Undone::default();
-    let one = ids.len() == 1;
-    for (_, change) in ids.into_iter().rev() {
-        match undo_one(core, change, &mut out) {
-            Ok(()) => {}
-            // What is done is done and must be told.
-            Err(e)
-                if out == Undone::default()
-                    && (e.is_away() || (one && why_not(e.code) == "failed")) =>
-            {
-                return Err(e);
-            }
-            Err(e) => {
-                let note = e.id.clone().unwrap_or_default();
-                out.refused
-                    .push(refusal(change, &note, why_not(e.code), None, None));
+
+    /// The newest of those that are left. False: that was the last one.
+    pub fn next(&mut self, core: &mut Core) -> R<bool> {
+        let (out, one) = (&mut self.out, self.one);
+        if let Some(change) = self.ids.pop() {
+            // It may have been joined with another since the last one.
+            let change = resolve(&core.db, change)?.map_or(change, |c| c.1);
+            match undo_one(core, change, out) {
+                Ok(()) => {}
+                // What is done is done and must be told.
+                Err(e)
+                    if *out == Undone::default()
+                        && (e.is_away() || (one && why_not(e.code) == "failed")) =>
+                {
+                    return Err(e);
+                }
+                Err(e) => {
+                    let note = e.id.clone().unwrap_or_default();
+                    out.refused
+                        .push(refusal(change, &note, why_not(e.code), None, None));
+                }
             }
         }
+        Ok(!self.ids.is_empty())
     }
-    Ok(out)
+}
+
+/// The newest version of a change, and its id. A look may join two changes, when a note turns out to have been moved and
+/// edited. Then the id the page has is still that of a version.
+fn resolve(db: &Connection, id: i64) -> R<Option<(i64, i64)>> {
+    if pictures::one(db, id)?.is_some() {
+        return Ok(Some((id, id)));
+    }
+    let found: (Option<i64>, Option<i64>) = db
+        .prepare_cached(
+            "SELECT max(id),change FROM version WHERE author<>'found' AND change=ifnull(
+               (SELECT change FROM version WHERE change=?1 LIMIT 1),(SELECT change FROM version WHERE id=?1))",
+        )?
+        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(found.0.zip(found.1))
 }
 
 /// What the page says of an error, when it is one of several changes.

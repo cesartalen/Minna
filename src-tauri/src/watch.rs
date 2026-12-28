@@ -42,6 +42,8 @@ pub struct Folder {
     pub forgot: AtomicBool,
     /// How many are in `keep_early`. The program does not end before they are done.
     pub early: AtomicUsize,
+    /// How many of the page's calls wait for the core. An undo of many lets them in.
+    pub waiting: AtomicUsize,
     reader: Mutex<Reader>,
     /// Made for `start` before the page asks for it, and the number of the last event by then.
     pub ready: Mutex<Option<(u64, Vec<Note>)>>,
@@ -79,6 +81,7 @@ impl Folder {
             core: Mutex::new(core),
             forgot: AtomicBool::new(false),
             early: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
             ready: Mutex::default(),
             reader: Mutex::new(Reader {
                 db,
@@ -133,6 +136,11 @@ impl Folder {
     #[cfg(test)]
     pub fn nudge(&self) {
         self.wake.send(Wake::Look).unwrap();
+    }
+
+    /// Somebody who writes waits for the core.
+    pub fn is_wanted(&self) -> bool {
+        self.waiting.load(Ordering::SeqCst) + self.early.load(Ordering::SeqCst) > 0
     }
 
     pub fn core(&self) -> R<MutexGuard<'_, Core>> {
