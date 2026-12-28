@@ -134,6 +134,7 @@
 
   const WHY: Record<Why, string> = {
     touched: "The same paragraph has been written in since, so nothing was done. Change the note yourself, or keep the earlier text.",
+    words: "Without the other paragraphs its words would be gone, or there twice, so nothing was done.",
     gone: "It is gone already, so there was nothing left to undo.",
     taken: "Another note has its old name now, so nothing was done. Move that one to another part, and try again.",
     busy: "Another program is using the file. Try again in a moment.",

@@ -249,10 +249,10 @@ export interface Changes {
 /** Why a change was not undone. outside: its place leads out of the folder. lost: there is no copy of the picture. copy: none
  *  could be made of the one that is there now, which would then be gone.
  *  Nothing was done, but after full and failed the file may be put back before the history knows, which the next look tells. */
-export type Why = "touched" | "gone" | "taken" | "busy" | "readonly" | "full" | "outside" | "failed" | "lost" | "copy";
+export type Why = "touched" | "words" | "gone" | "taken" | "busy" | "readonly" | "full" | "outside" | "failed" | "lost" | "copy";
 export interface Undone extends Done {
   done: { change: string; /** The new change, for redo. */ by: string; note: NoteId }[];
-  /** What was done since in other paragraphs stays as it is. In the same one it is `touched`, and all is left alone. Show both. gone: it was new, and is not there any more. `before`: what undo would have given, null if that is no note at all. */
+  /** What was done since in other paragraphs stays as it is. In the same one it is `touched`, and all is left alone. Show both. words: a paragraph alone, whose words would then be gone, or there twice. gone: it was new, and is not there any more. `before`: what undo would have given, null if that is no note at all. */
   refused: { change: string; note: NoteId; why: Why; before: string | null; now: string | null }[];
 }
 export interface Version { version: number; at: Time; by: "app" | "outside" | "undo" | "found"; id: NoteId; gone: boolean; size: number }

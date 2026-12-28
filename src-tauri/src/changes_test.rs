@@ -1485,8 +1485,8 @@ fn buttons_are_worked_out_again_after_each() {
     // The words are there twice now: not a third time, but the last can go.
     assert_eq!(can(&core), [true, false, true]);
     // Nor by its id, as from a page that has not been told yet.
-    let stale = undo(&mut core, std::slice::from_ref(&ids[1]));
-    assert_eq!(stale.unwrap_err().code, Code::Missing);
+    let stale = undo_all(&mut core, &[&ids[1]]);
+    assert_eq!((stale.done.len(), &*stale.refused[0].why), (0, "words"));
     let third = piece(&core, "a", 2);
     undo_id(&mut core, &third);
     assert_eq!(can(&core), [false, true, true]);

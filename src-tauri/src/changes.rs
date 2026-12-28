@@ -274,15 +274,15 @@ impl Partly<'_> {
         }
     }
 
-    /// Can this paragraph be undone alone now?
-    fn alone(&self, db: &Connection, taken: &Taken, what: &str) -> R<bool> {
+    /// Can this paragraph be undone alone now? None: there is no such paragraph.
+    fn alone(&self, db: &Connection, taken: &Taken, what: &str) -> R<Option<bool>> {
         let [before, after] =
             [&self.part.before, &self.step(db, taken)?].map(|s| encoding::text(&s.content));
         let pieces = format::pieces(&before, &after, &self.moved);
         let names = named(&pieces);
         let undone = taken.which(&names);
         let alone = format::alone(&before, &after, &self.moved, &pieces, &undone);
-        Ok(names.iter().position(|n| n == what).is_some_and(alone))
+        Ok(names.iter().position(|n| n == what).map(alone))
     }
 
     /// How the note is when that is undone, if nobody has touched it since. None: that cannot be. And whether nothing is left.
@@ -1046,11 +1046,13 @@ fn undo_part(core: &mut Core, id: i64, which: Which, out: &mut Undone) -> R<()> 
     }
     if let Which::Part(what) = which
         && what.starts_with(':')
-        && !with_moved(&core.db, change, &main, &taken, |p| {
-            p.alone(&core.db, &taken, what)
-        })?
     {
-        return Err(missing("paragraph"));
+        let alone = |p: &Partly| p.alone(&core.db, &taken, what);
+        let alone = with_moved(&core.db, change, &main, &taken, alone)?;
+        if !alone.ok_or_else(|| missing("paragraph"))? {
+            out.refused.push(refused("words", None));
+            return Ok(());
+        }
     }
     let (after, _) = partly(&core.db, change, &main, &taken)?;
     if taken.parts.remove(&what).is_none() {
