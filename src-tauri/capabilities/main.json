@@ -42,6 +42,13 @@
     "allow-plugin-allow",
     "allow-plugin-deny",
     "allow-plugin-report",
-    "allow-capture"
+    "allow-capture",
+    "allow-http",
+    "allow-socket",
+    "allow-program",
+    "allow-power-read",
+    "allow-power-write",
+    "allow-power-wait",
+    "allow-power-stop"
   ]
 }

@@ -40,6 +40,13 @@ const COMMANDS: &[&str] = &[
     "plugin_deny",
     "plugin_report",
     "capture",
+    "http",
+    "socket",
+    "program",
+    "power_read",
+    "power_write",
+    "power_wait",
+    "power_stop",
 ];
 
 fn main() {

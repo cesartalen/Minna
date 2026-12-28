@@ -298,19 +298,44 @@ function gather(about: string) {
 // ------------------------------------------------------------------ plugins
 
 // Those of the app, then the examples that the tests use.
-const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number; on?: boolean }>(["./plugins/*/plugin.json", "../examples/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
+const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number; on?: boolean; powers?: string[] }>(["./plugins/*/plugin.json", "../examples/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
 const plugins = (): PluginInfo[] =>
   files.map(([path, p]) => {
     const bundled = path.startsWith("./");
     const since = world.allowed[p.id] ?? (bundled && p.on !== false ? 0 : -1); // -1: off
     const on = since >= 0;
-    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null };
+    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null, powers: p.powers ?? [], had: (on && p.powers) || [] };
   });
 function allow(id: string, since: number) {
   world.allowed[id] = since;
   emit({}, { changes: false, plugins: true });
   return plugins().find((p) => p.id === id) ?? fail("missing", id);
 }
+
+// ------------------------------------------------------------------ outside Minna, where nothing is real
+
+const may = (id: string, power: string) => plugins().find((p) => p.id === id)?.had.includes(power) || fail("power", `the plugin "${id}" may not use "${power}"`);
+/** What is going on: the pieces that wait to be read, null for the end, and who waits for one. */
+interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined }
+const going = new Map<string, Going>();
+const hold = (id: string, pieces: Going["pieces"] = {}) => (going.set(id, { pieces, wake: new Set(), code: undefined }), going.get(id)!);
+const gone = () => fail("missing", "it has been stopped");
+function woken(g: Going) {
+  const all = [...g.wake];
+  g.wake.clear();
+  for (const go of all) go();
+}
+async function next<T>(id: string, look: (g: Going) => T | undefined, timeout = 0): Promise<T> {
+  const until = timeout && Date.now() + timeout;
+  for (;;) {
+    const g = going.get(id) ?? gone();
+    const found = look(g);
+    if (found !== undefined) return found;
+    if (until && Date.now() >= until) fail("late", "no answer");
+    await new Promise<void>((go) => (g.wake.add(go), until && setTimeout(go, until - Date.now())));
+  }
+}
+const letters = (s: string) => new TextEncoder().encode(s);
 
 // ------------------------------------------------------------------ the core
 
@@ -483,4 +508,50 @@ export const demo: Core = {
   pluginDeny: async (id) => allow(id, -1),
   pluginReport: async (text) => void Object.assign(window, { report: text }),
   capture: async (how) => void Object.assign(window, { capture: how }),
+
+  /** Answers with what it was asked, in two pieces. "/slow" never ends, and "/never" never begins. */
+  async http({ plugin, id, url, method, headers, timeout }, body) {
+    may(plugin, "internet");
+    const g = hold(id);
+    if (url.endsWith("/never")) await next(id, () => undefined, timeout);
+    const said = JSON.stringify({ method, headers, body: new TextDecoder().decode(body) });
+    g.pieces[""] = [letters(said.slice(0, 9)), letters(said.slice(9)), ...(url.endsWith("/slow") ? [] : [null])];
+    return { status: url.endsWith("/missing") ? 404 : 200, text: "", url, headers: [["content-type", "application/json"], ["set-cookie", "a=1"]] };
+  },
+  /** Says everything back. */
+  async socket({ plugin, id }) {
+    may(plugin, "internet");
+    hold(id, { "": [] });
+    return "";
+  },
+  /** One program, "echo": writes its arguments and the folder, then all it is told, in capital letters to `err`. Told "exit 3" it does that. */
+  async program(plugin, id, { file, args, folder }) {
+    may(plugin, "programs");
+    if (file !== "echo") fail("missing", `there is no program ${file}`);
+    hold(id, { out: [letters(`${JSON.stringify(args)} ${folder}\n`)], err: [] });
+    return 1;
+  },
+  async powerRead(id, which, timeout) {
+    const piece = await next(id, (g) => g.pieces[which]!.shift(), timeout);
+    if (!piece || (!which && piece[0] === 0)) going.get(id)!.pieces[which]!.push(null);
+    return (piece ?? new Uint8Array()) as Uint8Array<ArrayBuffer>;
+  },
+  async powerWrite(id, how, bytes) {
+    const g = going.get(id) ?? gone();
+    const text = new TextDecoder().decode(bytes);
+    if (g.pieces[""]) g.pieces[""].push(new Uint8Array([["end", "text", "bytes"].indexOf(how), ...bytes]));
+    else if (g.code !== undefined) fail("outside", "the program does not listen any more");
+    else if (how === "end" || text.startsWith("exit ")) {
+      g.code = how === "end" ? 0 : +text.slice(5);
+      for (const pipe of Object.values(g.pieces)) pipe.push(null);
+    } else {
+      g.pieces.out!.push(bytes);
+      g.pieces.err!.push(letters(text.toUpperCase()));
+    }
+    woken(g);
+  },
+  powerWait: (id) => next(id, (g) => g.code).catch(() => null),
+  async powerStop(id) {
+    for (const [key, g] of going) if (key === id || key.startsWith(`${id}/`)) (going.delete(key), woken(g));
+  },
 };

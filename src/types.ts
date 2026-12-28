@@ -1,5 +1,7 @@
 import type { Change, Core, Found, Json, LogEntry, Note, NoteId, Part, Question, Saved, Term, Undone } from "./core.ts";
 export type * from "./core.ts";
+import type { Powers } from "./powers.ts";
+export type * from "./powers.ts";
 
 // ------------------------------------------------------------------ the arrangement
 
@@ -119,7 +121,7 @@ export interface State {
   readonly pick: Pick | null;
 }
 
-export interface Minna {
+export interface Minna extends Powers {
   readonly api: 1;
   readonly id: string;
   /** Aborted when the plugin has stopped. From then on it can still read, and everything else below does nothing and gives a promise that fails. */

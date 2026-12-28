@@ -16,6 +16,11 @@ use std::{collections::BTreeMap, fs, path::Path, sync::Mutex};
 /// `build.rs` lists what is in `src/plugins`.
 const BUNDLED: &[(&str, &str, bool)] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 const API: i64 = 1;
+/// What a plugin may ask for in `plugin.json`, in the order it is told. Each is a name in `minna` too, see `src/powers.ts`.
+const POWERS: &[&str] = &["internet", "programs"];
+/// Not a file, since it has no ending: the powers in `plugin.json`, kept with the files, so that they are part of what a person
+/// says yes to. A copy that was approved before there were powers has none, whatever its `plugin.json` says.
+const HAS: &str = "powers";
 const MOST_BYTES: u64 = 5_000_000;
 const MOST_FILES: usize = 1000;
 
@@ -57,6 +62,8 @@ struct About {
     id: Option<String>,
     name: Option<String>,
     api: i64,
+    #[serde(default)]
+    powers: Vec<String>,
 }
 
 /// The files of one plugin, or in plain words why it cannot be used.
@@ -93,6 +100,18 @@ fn read_now(root: &Path, id: &str) -> Result<(About, Files), String> {
     }
     if !files.contains_key("main.js") {
         return Err("main.js is missing.".into());
+    }
+    if let Some(odd) = about.powers.iter().find(|p| !POWERS.contains(&&***p)) {
+        return Err(format!(
+            "It asks for \"{odd}\", which this Minna does not have."
+        ));
+    }
+    if !about.powers.is_empty() {
+        let has = POWERS
+            .iter()
+            .filter(|p| about.powers.iter().any(|q| q == *p));
+        let has: Vec<_> = has.copied().collect();
+        files.insert(HAS.into(), has.join(" ").into());
     }
     Ok((about, files))
 }
@@ -164,11 +183,32 @@ fn known(db: &Connection, id: &str) -> R<Option<Known>> {
         .optional()?)
 }
 
-/// The copy a person said yes to.
-fn approved(db: &Connection, id: &str) -> R<Files> {
-    let mut query = db.prepare_cached("SELECT name,bytes FROM plugin_file WHERE id=?")?;
-    let rows = query.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+/// The copy a person said yes to, or one part of it.
+fn approved(db: &Connection, id: &str, only: &str) -> R<Files> {
+    let mut query =
+        db.prepare_cached("SELECT name,bytes FROM plugin_file WHERE id=?1 AND (?2='' OR name=?2)")?;
+    let rows = query.query_map([id, only], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn powers(files: &Files) -> Vec<String> {
+    let has = files.get(HAS).map(|b| String::from_utf8_lossy(b));
+    let has = has.iter().flat_map(|h| h.split(' '));
+    has.map(String::from).collect()
+}
+
+/// Has a person said yes to this power for this plugin? Asked before each use, of the approved copy and never of the folder.
+pub fn may(db: &Connection, id: &str, power: &str) -> R<()> {
+    let not = |why: String| Err(fail(Code::Power, why).about(id));
+    if !known(db, id)?.is_some_and(|k| k.on) {
+        return not(format!("the plugin \"{id}\" is not turned on"));
+    }
+    if !powers(&approved(db, id, HAS)?).iter().any(|p| p == power) {
+        return not(format!(
+            "the plugin \"{id}\" may not use \"{power}\": write it in \"powers\" in plugin.json, and the person is asked"
+        ));
+    }
+    Ok(())
 }
 
 fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
@@ -191,7 +231,12 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
         name: id.into(),
         ..PluginInfo::default()
     };
-    let copy = if on { approved(db, id)? } else { Files::new() };
+    let copy = if on {
+        approved(db, id, "")?
+    } else {
+        Files::new()
+    };
+    out.had = powers(&copy);
     if let Some(known) = known.as_ref().filter(|k| k.on) {
         out.url = Some(format!("/plugins/{id}/{}/", known.rev));
         out.since = known.since;
@@ -213,6 +258,7 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
             if !name.is_empty() {
                 out.name = crate::format::cut(&name, 60).to_string();
             }
+            out.powers = powers(&files);
             out.state = match known {
                 None => "new",
                 Some(_) if !on => "off",
@@ -437,6 +483,97 @@ mod tests {
     }
 
     #[test]
+    fn a_power_is_had_only_by_the_copy_that_a_person_said_yes_to() {
+        let bench = Bench::new("powers");
+        let asks = |powers: &str| {
+            lamp(&bench, "one");
+            bench.write(
+                ".minna/plugins/lamp/plugin.json",
+                format!(r#"{{"id":"lamp","name":"Lamp","api":1,"powers":{powers}}}"#),
+            );
+        };
+        let core = bench.open();
+        let (db, root) = (&core.db, &core.root);
+        let has = || {
+            let has = POWERS.iter().filter(|p| may(db, "lamp", p).is_ok());
+            has.copied().collect::<Vec<_>>()
+        };
+        let yes = || {
+            let p = get(list(db, root), "lamp");
+            allow(db, root, "lamp", &p.offer).unwrap()
+        };
+
+        asks(r#"["internet"]"#);
+        assert_eq!(get(list(db, root), "lamp").powers, ["internet"]);
+        assert_eq!(may(db, "lamp", "internet").unwrap_err().code, Code::Power);
+        assert_eq!(
+            (yes().had, has()),
+            (vec!["internet".into()], vec!["internet"])
+        );
+
+        // Written from outside: the copy that runs has what it had, and the person sees what is new.
+        asks(r#"["programs", "internet", "programs"]"#);
+        let p = get(list(db, root), "lamp");
+        assert_eq!(
+            (p.state.as_str(), p.had),
+            ("changed", vec!["internet".to_string()])
+        );
+        assert_eq!(
+            p.powers,
+            ["internet", "programs"],
+            "each once, in our order"
+        );
+        let e = may(db, "lamp", "programs").unwrap_err();
+        assert!(e.code == Code::Power && e.message.contains("\"programs\""));
+        // Nor is it had when the files change between the question and the answer.
+        asks(r#"["programs"]"#);
+        assert_eq!(
+            allow(db, root, "lamp", &p.offer).unwrap_err().code,
+            Code::Changed
+        );
+        assert_eq!(has(), ["internet"]);
+        yes();
+        assert_eq!(
+            has(),
+            ["programs"],
+            "and what it no longer asks for is gone"
+        );
+
+        // One that never asked. A file with the name of the list is no list.
+        lamp(&bench, "one");
+        bench.write(".minna/plugins/lamp/powers", "internet programs");
+        yes();
+        assert!(has().is_empty());
+        assert!(serve(db, "/plugins/lamp/3/powers").unwrap().is_none());
+
+        // Approved by a Minna that had no powers and said nothing about them.
+        asks(r#"["programs"]"#);
+        yes();
+        db.execute("DELETE FROM plugin_file WHERE name=?", [HAS])
+            .unwrap();
+        assert!(has().is_empty());
+        assert_eq!(get(list(db, root), "lamp").state, "changed");
+        yes();
+        assert_eq!(has(), ["programs"]);
+
+        for odd in [
+            r#"["everything"]"#,
+            r#"["Programs"]"#,
+            r#""programs""#,
+            "[1]",
+        ] {
+            asks(odd);
+            let p = get(list(db, root), "lamp");
+            assert!(!p.error.is_empty() && p.offer.is_empty(), "{odd}");
+        }
+        deny(db, root, "lamp").unwrap();
+        assert!(has().is_empty());
+        for id in ["flashcards", "nobody", "", "app"] {
+            assert_eq!(may(db, id, "internet").unwrap_err().code, Code::Power);
+        }
+    }
+
+    #[test]
     fn the_report_is_a_file_that_changes_nothing_else() {
         let bench = Bench::new("report");
         lamp(&bench, "one");
@@ -445,7 +582,10 @@ mod tests {
         report(&core.root, "").unwrap();
         assert_eq!(bench.read(".minna/errors.txt"), None);
         report(&core.root, "Lamp (lamp): runs.").unwrap();
-        assert_eq!(bench.read(".minna/errors.txt").unwrap(), "Lamp (lamp): runs.");
+        assert_eq!(
+            bench.read(".minna/errors.txt").unwrap(),
+            "Lamp (lamp): runs."
+        );
         assert_eq!(get(list(&core.db, &core.root), "lamp").offer, before.offer);
         report(&core.root, "").unwrap();
         assert_eq!(bench.read(".minna/errors.txt").unwrap(), "");

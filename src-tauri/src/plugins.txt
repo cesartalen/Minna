@@ -6,7 +6,7 @@ A plugin can add to Minna or replace any part of it, up to the whole window. It 
 
 ```
 .minna/plugins/tide-table/      small letters, digits and "-"; this is the plugin's id
-  plugin.json                   { "id": "tide-table", "name": "Tide table", "api": 1 }
+  plugin.json                   { "id": "tide-table", "name": "Tide table", "api": 1 }, and "powers" if it needs any, see below
   main.js                       exports start(minna)
   main.css                      optional, loaded by itself
 ```
@@ -124,6 +124,39 @@ Keeping things:
 
 `minna.core` has everything the app itself can do. All types are in the app's source, `src/types.ts` and `src/core.ts`.
 
+## The internet and programs
+
+These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]` or both. The person is told what each one means when they turn the plugin on, and is asked again when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
+
+```js
+// "internet"
+const answer = await minna.internet.fetch("https://example.com/tides.json", { headers: { Accept: "application/json" } });
+if (!answer.ok) throw new Error(`The site said ${answer.status}`);
+const tides = await answer.json();
+```
+
+- `fetch(url, { method, headers, body, signal, timeout, redirect })` gives an ordinary `Response`: `ok`, `status`, `headers`, `json()`, `text()`, `arrayBuffer()`, `blob()`, `body`. No site can refuse it because of where it comes from, and any header may be sent. No cookies are kept: those that the answer sets are in `answer.cookies`, and you send your own in the header `Cookie`. `redirect` is `"follow"` or `"manual"`.
+- `timeout` is the longest silence in milliseconds: 60000 unless you say, and 0 for as long as it takes. `signal: AbortSignal.timeout(5000)` limits the whole.
+- An answer that comes little by little: `for await (const text of answer.body.pipeThrough(new TextDecoderStream())) { ... }`. A piece can end in the middle of a line. `break` ends the request.
+- To show a picture from the internet, make it data first: `const file = new FileReader(); file.onload = () => { img.src = file.result; }; file.readAsDataURL(await answer.blob());`
+- `const socket = await minna.internet.socket("wss://...", { protocols, headers })`. Then `await socket.send(textOrBytes)`, `for await (const message of socket.messages) { ... }`, `socket.close()`, and `await socket.closed` gives `{ code, reason }`. Read `messages`, or the end is not heard either.
+
+```js
+// "programs"
+const { code, out, err } = await minna.programs.run("git", ["log", "-5", "--oneline"]);
+
+const program = await minna.programs.start("node", ["server.js"], { folder: "C:/tools", env: { PORT: "8080" } });
+for await (const text of program.out.pipeThrough(new TextDecoderStream())) show(text);
+```
+
+- `run(file, args, { input, folder, env, signal })` waits until the program has ended, and gives its number and all it wrote as text. A number other than 0 is no error here: look at `code`.
+- `start(file, args, { folder, env, signal })` gives `out` and `err` (streams of bytes), `write(textOrBytes)`, `end()` when there is no more to write, `exit` (a promise of its number, null if it was stopped), `stop()` and `pid`. Read both `out` and `err`: a program waits when a megabyte is unread.
+- `file` is a name that Windows finds, or a path. What ends with `.cmd` needs its ending: `npm.cmd`. There is no shell, so `args` is a list, each reaches the program as it is, and `|`, `>` and `%PATH%` mean nothing. Never put words from notes or from the internet where they become a program's name or an option.
+- It works in the notes folder unless you give another `folder`. A program that writes there changes notes as any other program does: it is listed under "What changed" and can be undone.
+- The program may not be installed. Then the code is `missing`: say so to the person in plain words.
+
+Everything you have going stops when the plugin stops, also what your programs have started. For both, `catch` the errors and tell the person with `minna.say`. The codes are `power`, `outside` (no connection, cut off, could not be started), `late` (no answer in time), `missing` (no such program or folder, or it has been stopped) and `name` (a wrong address or header). Work that `signal` stopped fails with its reason.
+
 ## How it should look
 
 Use these and the plugin follows every look, light and dark, by itself:
@@ -138,7 +171,7 @@ Begin your own class names with the plugin's id. Your CSS wins over Minna's, so 
 ## What does not work
 
 - `style="..."` in HTML and `<style>` elements are blocked. Put it in `main.css`, or set `element.style.color = ...` from code.
-- `eval`, scripts and fonts from the web, `fetch` and pictures from the web are blocked. Put what you need in the folder. Write data as a `.js` module, not as JSON to fetch.
+- `eval`, scripts and fonts from the web, the browser's own `fetch` and `WebSocket`, and web addresses in `<img>` are blocked. Put what you need in the folder, and use `minna.internet` for the rest. Write your own data as a `.js` module, not as JSON to fetch.
 - Do not use `innerHTML` with text from notes. Use `textContent`.
 - Do not use `alert`, `confirm` or `prompt`. Use `minna.say`.
 

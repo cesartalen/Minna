@@ -107,17 +107,17 @@ fn every_call_in_the_contract_exists_and_is_allowed() {
     assert_eq!(called, built);
     assert_eq!(called, handled);
     assert_eq!(called, allowed);
-    // Its argument is the picture itself.
-    called.remove("save_picture");
+    // Their arguments are the bytes themselves.
+    called.retain(|c| !matches!(&**c, "save_picture" | "http" | "power_write"));
 
     // The names of the arguments too: Tauri turns snake_case into camelCase, and all of ours are single words.
-    let ours = include_str!("commands.rs");
+    let ours = include_str!("commands.rs").replace("pub async fn", "pub fn");
     for name in &called {
-        let args = between(ours, &format!("pub fn {name}("), ")");
+        let args = between(&ours, &format!("pub fn {name}("), ")");
         let args: BTreeSet<&str> = args
             .split(", ")
             .filter_map(|a| a.split_once(": "))
-            .filter(|a| !matches!(a.1, "Now" | "WebviewWindow"))
+            .filter(|a| !matches!(a.1, "Now" | "Now<'_>" | "WebviewWindow"))
             .map(|a| a.0)
             .collect();
         let sent = page
@@ -645,4 +645,38 @@ fn what_was_typed_just_before_the_end_is_kept() {
     let core = bench.ready();
     let kept = underway::unsaved(&core.db).unwrap();
     assert_eq!((kept.len(), &*kept[0].text), (1, "typed"));
+}
+
+#[test]
+fn powers_are_refused_without_a_yes_and_end_with_the_page() {
+    let bench = Bench::new("yes");
+    let (page, _) = Page::new(App::new(bench.data(), false));
+    // With no folder there is nobody who can have said yes.
+    assert!(page.app.may("lamp", "programs").is_err());
+    drop(page);
+    bench.write(".minna/plugins/lamp/main.js", "");
+    let about = r#"{"name":"Lamp","api":1,"powers":["internet"]}"#;
+    bench.write(".minna/plugins/lamp/plugin.json", about);
+    let page = Page::open(&bench);
+    let refused = |power| page.app.may("lamp", power).unwrap_err().code;
+    assert_eq!(refused("internet"), Code::Power);
+    let list = page.app.ask(|f, r| plugins::list(&r.db, &f.root)).unwrap();
+    let offer = &list.iter().find(|p| p.id == "lamp").unwrap().offer;
+    let allow = |c: &mut Core| Ok((plugins::allow(&c.db, &c.root, "lamp", offer)?, By::App));
+    page.app.change(allow).unwrap();
+    page.app.may("lamp", "internet").unwrap();
+    assert_eq!(refused("programs"), Code::Power);
+
+    // A page that is loaded again knows nothing of what the one before had going.
+    let bench = Bench::new("program-of-a-page");
+    let what = match cfg!(windows) {
+        true => json!({ "file": "ping", "args": ["-n", "60", "127.0.0.1"] }),
+        false => json!({ "file": "sleep", "args": ["60"] }),
+    };
+    let what = serde_json::from_value(what).unwrap();
+    let start = || Program::start(&what, &bench.base);
+    page.app.powers.program("lamp", "run/1", start).unwrap();
+    assert_eq!(page.app.powers.count(), 1);
+    page.app.start(channel().0).unwrap();
+    assert_eq!(page.app.powers.count(), 0);
 }

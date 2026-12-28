@@ -20,6 +20,9 @@ pub enum Code {
     Running,
     Newer,
     Changed,
+    Power,
+    Outside,
+    Late,
     Inside,
 }
 
@@ -469,6 +472,9 @@ pub struct PluginInfo {
     pub url: Option<String>,
     pub css: bool,
     pub since: Option<i64>,
+    /// What it asks for, or has when it is on, and what the approved copy that runs has.
+    pub powers: Vec<String>,
+    pub had: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

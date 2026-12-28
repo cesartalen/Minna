@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-power-wait"
+description = "Enables the power_wait command without any pre-configured scope."
+commands.allow = ["power_wait"]
+
+[[permission]]
+identifier = "deny-power-wait"
+description = "Denies the power_wait command without any pre-configured scope."
+commands.deny = ["power_wait"]

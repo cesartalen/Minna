@@ -13,6 +13,8 @@ mod names;
 mod notes;
 mod pictures;
 mod plugins;
+mod powers;
+mod programs;
 mod repair;
 mod save;
 mod search;
@@ -271,6 +273,13 @@ fn main() {
             commands::plugin_deny,
             commands::plugin_report,
             commands::capture,
+            commands::http,
+            commands::socket,
+            commands::program,
+            commands::power_read,
+            commands::power_write,
+            commands::power_wait,
+            commands::power_stop,
         ])
         .setup(move |tauri| {
             let window = WebviewWindowBuilder::new(tauri, "main", WebviewUrl::default())

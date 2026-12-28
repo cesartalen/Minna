@@ -47,6 +47,9 @@ export type ErrorCode =
   | "running"   // another Minna already has this folder open. It has been brought to the front
   | "newer"     // the database was made by a newer Minna. It is left alone
   | "changed"   // plugins: the code is no longer what the person was shown
+  | "power"     // the plugin has not asked for this power, or nobody has said yes to it
+  | "outside"   // something outside Minna did not answer, was cut off or could not be started
+  | "late"      // it did not answer in the time that was given
   | "inside";   // a fault of ours. `message` is for the log
 export interface CoreError { code: ErrorCode; message: string; id?: NoteId }
 
@@ -283,6 +286,10 @@ export interface PluginInfo {
   css: boolean;
   /** Turned on in this order. */
   since: Time | null;
+  /** What it asks for in plugin.json: the names in `powers.ts`. When it is on, it has them. */
+  powers: string[];
+  /** What the approved copy that runs has. With `state` changed it may differ from what the new one asks for. */
+  had: string[];
 }
 export interface LogEntry { id: number; at: Time; data: Json }
 
@@ -401,7 +408,25 @@ export interface Core {
   pluginReport(text: string): Promise<void>;
   /** The small window over any program and its key, for the plugin `quick-capture`. Error "taken" if another program has the key. */
   capture(how: "on" | "off" | "hide"): Promise<void>;
+
+  // What `powers.ts` makes into something to use. Each beginning is refused with "power" unless the approved copy of `plugin` has it. `id` is
+  // chosen by the page, so that it can be stopped before it has begun: "<this run of the plugin>/<number>". All is stopped by `start`,
+  // which means that the page is new, and by `pluginDeny`.
+  /** Answers when the head of the answer is here. `headers` as they are, also several with one name. `timeout`: the longest silence, 0 for any. */
+  http(ask: Outside & { method: string; follow: boolean }, body: Uint8Array): Promise<{ status: number; text: string; url: string; headers: [string, string][] }>;
+  /** Gives the protocol that was chosen, or "". */
+  socket(ask: Outside): Promise<string>;
+  /** Gives its number in the system. Errors: missing (the program or the folder), outside. */
+  program(plugin: string, id: string, what: { file: string; args: string[]; folder: string; env: Record<string, string | null> }): Promise<number>;
+  /** The next piece, empty at the end. `which`: "out" or "err" of a program. A socket's begins with 1 for text, 2 for bytes and 0 for its end. */
+  powerRead(id: string, which: string, timeout: number): Promise<Uint8Array<ArrayBuffer>>;
+  powerWrite(id: string, how: string, bytes: Uint8Array): Promise<void>;
+  /** The number a program ended with. null: it was stopped. */
+  powerWait(id: string): Promise<number | null>;
+  /** One thing, or a whole run. */
+  powerStop(id: string): Promise<void>;
 }
+export interface Outside { plugin: string; id: string; url: string; headers: [string, string][]; timeout: number }
 
 // ------------------------------------------------------------------ the real one, over Tauri
 
@@ -506,6 +531,13 @@ const tauri: Core = {
   pluginDeny: (id) => change("plugin_deny", { id }),
   pluginReport: (text) => call("plugin_report", { text }),
   capture: (how) => call("capture", { how }),
+  http: (ask, body) => call("http", body, { ask: encodeURIComponent(JSON.stringify(ask).toWellFormed()) }),
+  socket: (ask) => call("socket", { ask }),
+  program: (plugin, id, what) => call("program", { plugin, id, what }),
+  powerRead: async (id, which, timeout) => new Uint8Array((await call("power_read", { id, which, timeout })) as ArrayBuffer),
+  powerWrite: (id, how, bytes) => call("power_write", bytes, { id, how }),
+  powerWait: (id) => call("power_wait", { id }),
+  powerStop: (id) => call("power_stop", { id }),
 };
 
 /** An ordinary browser gets the example notes. They are left out of the real app. */

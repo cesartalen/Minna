@@ -345,6 +345,42 @@ test("a plugin asks first, and a person chooses who draws what", async () => {
   await page.getByRole("radiogroup", { name: "List" }).waitFor({ state: "detached" });
 });
 
+test("what a plugin may do outside Minna is told before the yes, and again when it is more", async () => {
+  await start();
+  await page.evaluate(() => {
+    const { plugins } = minna.core;
+    minna.core.plugins = async () => (await plugins()).map((p) => (p.id === "outside" ? { ...p, ...window.other } : p));
+    minna.run("settings");
+  });
+  const box = page.getByRole("group", { name: "Turn on Outside?" });
+  await button("Turn on Outside").click();
+  assert.match(await box.innerText(), /asks to start programs on this computer and use the internet\. A program it starts can do anything you can do/);
+  assert.equal(await page.evaluate(() => typeof window.outside), "undefined");
+  await button("I trust it, turn it on").click();
+  await until(() => window.outside);
+  const said = await page.evaluate(async () => {
+    const { out } = await outside.programs.run("echo", ["hi"]);
+    const answer = await (await outside.internet.fetch("https://a.test/")).json();
+    window.program = await outside.programs.start("echo");
+    return [out, answer.method];
+  });
+  assert.deepEqual(said, ['["hi"] \n', "GET"]);
+  const row = page.locator("#plugin-outside");
+  assert.match(await row.innerText(), /On\. It can start programs on this computer and use the internet\./);
+
+  // Its files ask for more than what runs has.
+  await page.evaluate(async () => { window.other = { state: "changed", offer: "2", had: ["internet"] }; await minna.refresh(); });
+  await button("Use the new one").click();
+  assert.match(await row.innerText(), /New since you last said yes: start programs on this computer\./);
+  await button("Not now").click();
+  await button("Turn off Outside").click();
+  assert.equal(await page.evaluate(() => window.program.exit), null, "what it had going has stopped");
+  assert.match(await page.evaluate(() => outside.programs.run("echo").catch((e) => e.name)), /AbortError/);
+  // One that did not ask says nothing of it.
+  await button("Turn on Another list").click();
+  assert.doesNotMatch(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /asks to/);
+});
+
 test("starting over can be undone", async () => {
   await start();
   await page.evaluate(() => { minna.run("look", "night"); minna.run("settings"); });

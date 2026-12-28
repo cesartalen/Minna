@@ -1,6 +1,7 @@
 import { flushSync, untrack } from "svelte";
 import { core, type CoreError, type PluginInfo } from "./core.ts";
 import { changes, notes, questions } from "./notes.svelte.ts";
+import { powers } from "./powers.ts";
 import * as registry from "./registry.svelte.ts";
 import Slot from "./Slot.svelte";
 import { app, atEnd, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
@@ -294,6 +295,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       },
     },
     core,
+    ...powers(id, abort.signal),
   }, id, abort.signal);
   // Newest first. The page changes over to what was under its entries before the plugin's own clean-up runs.
   const clear = () => [...ends].reverse().forEach((end) => end());

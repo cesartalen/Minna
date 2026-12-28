@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-power-read"
+description = "Enables the power_read command without any pre-configured scope."
+commands.allow = ["power_read"]
+
+[[permission]]
+identifier = "deny-power-read"
+description = "Denies the power_read command without any pre-configured scope."
+commands.deny = ["power_read"]

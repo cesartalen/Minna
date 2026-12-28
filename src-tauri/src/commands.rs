@@ -1,7 +1,10 @@
 //! What the page can call, one command for each call in `src/core.ts`, and the events it hears.
 
 use crate::{
-    capture, changes, edit, files, folder, format, names, pictures, plugins, search,
+    capture, changes, edit, files, folder, format, names, pictures, plugins,
+    powers::{Answer, Ask, Powers},
+    programs::{Program, What},
+    search,
     store::{self, Core},
     types::*,
     underway, wait,
@@ -10,6 +13,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
+    borrow::Cow,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -21,7 +25,7 @@ use std::{
 };
 use tauri::{
     State, WebviewWindow,
-    ipc::{Channel, InvokeBody, Request},
+    ipc::{Channel, InvokeBody, Request, Response},
 };
 
 #[derive(Clone, Serialize)]
@@ -92,6 +96,8 @@ pub struct App {
     picked: Mutex<Vec<PathBuf>>,
     now: Mutex<Option<Arc<Folder>>>,
     events: Arc<Events>,
+    /// What plugins have going outside Minna.
+    pub powers: Powers,
     /// A thread is waiting for the folder to come back.
     waiting: AtomicBool,
 }
@@ -113,6 +119,7 @@ impl App {
             picked: Mutex::default(),
             now: Mutex::new(None),
             events: Arc::default(),
+            powers: Powers::default(),
             waiting: AtomicBool::new(false),
         }
     }
@@ -217,6 +224,8 @@ impl App {
     }
 
     fn start(self: &Arc<App>, page: Channel<Event>) -> R<Start> {
+        // The page that began it has gone.
+        self.powers.stop_all();
         // First the number, then the notes: what happens in between is told again, which does no harm.
         let seq = self.events.listen(page);
         let empty = Start {
@@ -305,6 +314,7 @@ impl App {
     /// a program that waits for one, so what the next start needs is let go by hand.
     pub fn end(self: &Arc<App>) {
         wait::hurry();
+        self.powers.stop_all();
         let folder = self.now.try_lock().ok().and_then(|now| now.clone());
         let app = self.clone();
         let stopping = thread::spawn(move || app.stop());
@@ -383,6 +393,11 @@ impl App {
             }
             saved
         })
+    }
+
+    /// Not `ask`: without a folder nobody has said yes to anything.
+    pub(crate) fn may(&self, plugin: &str, power: &str) -> R<()> {
+        plugins::may(&self.chosen()?.reader().db, plugin, power)
     }
 
     /// For the wrapper around the app's own files in `main.rs`.
@@ -519,17 +534,24 @@ pub fn pictures(app: Now, of: Vec<Of>) -> R<Vec<Option<String>>> {
 /// as `encodeURIComponent` writes it.
 #[tauri::command(async)]
 pub fn save_picture(app: Now, request: Request<'_>) -> R<String> {
-    let note = request.headers().get("note").and_then(|n| n.to_str().ok());
-    let note = format::unescape(note.ok_or_else(|| fail(Code::Missing, "no note"))?);
-    let save = |bytes: &[u8]| {
-        let saved = app.change(|c| Ok((c.save_picture(&note, bytes)?, By::App)));
-        saved.map(|s| s.0)
-    };
-    match request.body() {
-        InvokeBody::Raw(bytes) => save(bytes),
+    let note = told(&request, "note")?;
+    let bytes = body(&request)?;
+    let saved = app.change(|c| Ok((c.save_picture(&note, &bytes)?, By::App)));
+    saved.map(|s| s.0)
+}
+
+/// A header, as `encodeURIComponent` writes it.
+fn told(request: &Request<'_>, name: &str) -> R<String> {
+    let value = request.headers().get(name).and_then(|n| n.to_str().ok());
+    let value = value.ok_or_else(|| fail(Code::Missing, format!("no {name}")))?;
+    Ok(format::unescape(value))
+}
+fn body<'a>(request: &'a Request<'_>) -> R<Cow<'a, [u8]>> {
+    Ok(match request.body() {
+        InvokeBody::Raw(bytes) => bytes.into(),
         // What Tauri makes of it when its quick way is closed.
-        InvokeBody::Json(list) => save(&Vec::<u8>::deserialize(list)?),
-    }
+        InvokeBody::Json(list) => Vec::<u8>::deserialize(list)?.into(),
+    })
 }
 
 #[tauri::command(async)]
@@ -665,7 +687,9 @@ pub fn plugin_allow(app: Now, id: String, offer: String) -> R<PluginInfo> {
 #[tauri::command(async)]
 pub fn plugin_deny(app: Now, id: String) -> R<PluginInfo> {
     let deny = |c: &mut Core| Ok((plugins::deny(&c.db, &c.root, &id)?, By::App));
-    app.change(deny).map(|x| x.0)
+    let denied = app.change(deny);
+    app.powers.stop_plugin(&id); // now nothing new can begin
+    denied.map(|x| x.0)
 }
 
 #[tauri::command(async)]
@@ -684,6 +708,53 @@ pub fn capture(app: Now, window: WebviewWindow, how: String) -> R<()> {
         _ => capture::hide(program),
     }
     Ok(())
+}
+
+/// The body is what is sent, and the header `ask` the rest, as JSON.
+#[tauri::command]
+pub async fn http(app: Now<'_>, request: Request<'_>) -> R<Answer> {
+    let ask: Ask = serde_json::from_str(&told(&request, "ask")?)?;
+    app.may(&ask.plugin, "internet")?;
+    app.powers.http(ask, body(&request)?.into()).await
+}
+
+#[tauri::command]
+pub async fn socket(app: Now<'_>, ask: Ask) -> R<String> {
+    app.may(&ask.plugin, "internet")?;
+    app.powers.socket(ask).await
+}
+
+#[tauri::command(async)]
+pub fn program(app: Now, plugin: String, id: String, what: What) -> R<u32> {
+    app.may(&plugin, "programs")?;
+    let notes = PathBuf::from(folder::shown(&app.chosen()?.root));
+    let start = || Program::start(&what, &notes);
+    app.powers.program(&plugin, &id, start)
+}
+
+// These need no question: they only reach what was begun with a yes, under an id that nobody else knows.
+
+#[tauri::command]
+pub async fn power_read(app: Now<'_>, id: String, which: String, timeout: u64) -> R<Response> {
+    let piece = app.powers.read(&id, &which, timeout).await?;
+    Ok(Response::new(piece))
+}
+
+/// The body is what is written, with the headers `id` and `how`.
+#[tauri::command]
+pub async fn power_write(app: Now<'_>, request: Request<'_>) -> R<()> {
+    let (id, how) = (told(&request, "id")?, told(&request, "how")?);
+    app.powers.write(&id, &how, body(&request)?.into()).await
+}
+
+#[tauri::command]
+pub async fn power_wait(app: Now<'_>, id: String) -> R<Option<i32>> {
+    app.powers.wait(&id).await
+}
+
+#[tauri::command(async)]
+pub fn power_stop(app: Now, id: String) {
+    app.powers.stop(&id);
 }
 
 #[cfg(test)]

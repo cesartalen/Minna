@@ -15,6 +15,9 @@
   /** The plugin a person has begun to turn on, and exactly which code the question is about. It runs only after a second yes. */
   let asking = $state.raw<{ id: string; offer: string; again?: boolean } | null>(null);
   let busy = $state("");
+  /** What each power lets a plugin do, after "It can" and "It asks to". */
+  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer" };
+  const can = (powers: string[]) => powers.map((x) => CAN[x] ?? x).join(" and ");
   const who = (by: string) => (by === "minna" ? "Minna" : (plugins.list.find((p) => p.id === by)?.name ?? by));
   const choices = $derived(
     Object.entries(rivals()).map(([key, by]) => ({
@@ -81,7 +84,7 @@
       <li id="plugin-{p.id}">
         <div>
           <b>{p.name}</b>
-          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? "Comes with Minna" : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : "On"}</span>
+          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? "Comes with Minna" : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On. It can ${can(p.had)}.` : "On"}</span>
           {#if p.state === "changed"}<button class="btn alt" disabled={!!busy} onclick={() => (asking = p)}>Use the new one</button>{/if}
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken" && asking?.id !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, p.offer) : (asking = p))}>Turn on</button>{/if}
@@ -90,6 +93,10 @@
           <div class="box" role="group" aria-label="Turn on {p.name}?">
             {#if asking.again}<p role="alert"><b>The files of {p.name} were changed while you were being asked.</b> This is about the new files.</p>{/if}
             <p>{p.name} will be able to read all your notes, change them, and send them to others. Minna cannot check what it does. Turn it on only if you trust whoever made it.</p>
+            {#if p.powers.length}
+              {const more = $derived(p.state === "changed" ? p.powers.filter((x) => !p.had.includes(x)) : [])}
+              <p>It also asks to <b>{can(p.powers)}</b>.{#if more.length}{" "}<b>New since you last said yes:</b> {can(more)}.{/if}{#if p.powers.includes("programs")}{" "}A program it starts can do anything you can do on this computer: read, change and delete any file, and install things.{/if} There is no wall between plugins, so the others that you have turned on could make use of this too.</p>
+            {/if}
             <button class="btn" disabled={!!busy} onclick={(e) => yes(e, p)}>I trust it, turn it on</button>
             <button class="btn alt" onclick={() => { asking = null; void back(p.id); }} {@attach (el) => el.focus()}>Not now</button>
           </div>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-program"
+description = "Enables the program command without any pre-configured scope."
+commands.allow = ["program"]
+
+[[permission]]
+identifier = "deny-program"
+description = "Denies the program command without any pre-configured scope."
+commands.deny = ["program"]
