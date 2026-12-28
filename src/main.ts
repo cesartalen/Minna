@@ -3,6 +3,7 @@ import { mount } from "svelte";
 import App from "./App.svelte";
 import { core } from "./core.ts";
 import * as folder from "./notes.svelte.ts";
+import { start as follow } from "./making.svelte.ts";
 import * as plugins from "./plugins.svelte.ts";
 import * as registry from "./registry.svelte.ts";
 import * as state from "./state.svelte.ts";
@@ -50,7 +51,9 @@ if (start) {
   try {
     for (const area of areas) area.start?.();
     registry.watch(() => folder.notes.parts, state.follow);
-    await plugins.open(asked || !!start.safe);
+    const ready = plugins.open(asked || !!start.safe);
+    follow(ready);
+    await ready;
     if (start.repaired === "backup") state.say("Minna's own memory was damaged, so yesterday's copy of it is used. Your notes are untouched.");
     if (start.repaired === "empty") state.say("Minna begins with an empty history for this folder, so undo and your answers start again. Your notes are untouched.");
     if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");

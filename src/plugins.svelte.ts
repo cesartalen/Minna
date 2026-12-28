@@ -37,7 +37,13 @@ let told: string | undefined;
 /** Not begun in a safe start: what broke the last one is still in the file. */
 let begun = false;
 
-const now = () => new Date().toLocaleTimeString("sv");
+/** Of those that are being made, see `making.svelte.ts`: the last they have written in the console, the last picture that was asked for,
+ *  and when what runs began. */
+export const said = new Map<string, string[]>();
+export const asked = new Map<string, string>();
+const since = new Map<string, string>();
+
+export const now = () => new Date().toLocaleTimeString("sv");
 function note(id: string, what: string) {
   const mine = wrong.get(id) ?? new Map<string, string>();
   // The same words from the same line are the same fault, whoever called.
@@ -58,20 +64,20 @@ function state(p: PluginInfo) {
   if (!plugins.running.includes(p.id)) return plugins.safe && !wrong.has(p.id) ? "is off this time, since Minna was started without plugins" : "did not start";
   const lost = away.get(p.id);
   return [
-    "runs",
+    p.making ? `runs since ${since.get(p.id)}. It begins again by itself when its files are saved` : "runs",
     lost?.size && `without the ${[...lost].join(" and the ")}, taken away because of an error until the person turns the plugin on again`,
-    p.state !== "changed" ? old.has(p.id) && "as it was before: the new files did not start" : `as it was before the files were last changed. ${error ? `The new ones cannot be used: ${error}` : 'The person has not pressed "Use the new one"'}`,
+    p.state !== "changed" ? old.has(p.id) && "as it was before: the new files did not start" : `as it was before the files were last changed. ${error ? `The new ones cannot be used: ${error}` : p.making && p.powers.some((x) => !p.had.includes(x)) ? 'They ask for a power that the person has not said yes to. They can press "Use the new one"' : 'The person has not pressed "Use the new one"'}`,
   ].filter(Boolean).join(", but ");
 }
 /** Soon, and once for all that happens together. */
-function tell() {
-  if (begun) telling ??= setTimeout(report, 200);
+export function tell(ms = 200) {
+  if (begun) telling ??= setTimeout(report, ms);
 }
 async function report() {
   clearTimeout(telling);
   telling = undefined;
   const text = plugins.list.filter((p) => !p.bundled).map((p) =>
-      [`${p.name} (${p.id}): ${state(p)}.`, ...(wrong.get(p.id)?.values() ?? [])].join("\n")).join("\n\n");
+      [`${p.name} (${p.id}): ${state(p)}.`, ...(wrong.get(p.id)?.values() ?? []), ...(p.making ? [asked.get(p.id) ?? [], said.has(p.id) ? ["Console:", ...said.get(p.id)!] : []].flat() : [])].join("\n")).join("\n\n");
   if (text === told) return;
   told = text;
   await core.pluginReport(text && `Written by Minna ${new Date().toLocaleDateString("sv")} ${now()}\n\n${text}\n`).catch((e) => {
@@ -83,14 +89,14 @@ function begin() {
   if (begun) return;
   begun = true;
   addEventListener("securitypolicyviolation", blocked);
-  registry.watch(() => [plugins.list, plugins.running], tell);
+  registry.watch(() => [plugins.list, plugins.running], () => tell());
   atEnd(report);
 }
 
 /** Whose promise it was, for errors from the core, which have no stack. */
 const owners = new WeakMap<object, string>();
 /** Otherwise a plugin's own address is in the error, or in what the browser says about it. */
-const whose = (e: unknown, file = "") => owners.get(e as object) ?? /\/plugins\/([a-z0-9-]+)\//.exec(`${(e as Error)?.stack} ${file}`)?.[1];
+export const whose = (e: unknown, file = "") => owners.get(e as object) ?? /\/plugins\/([a-z0-9-]+)\//.exec(`${(e as Error)?.stack} ${file}`)?.[1];
 
 /** What nobody caught. */
 export function uncaught(e: unknown, file?: string) {
@@ -222,6 +228,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
   wrong.delete(id);
   away.delete(id);
   old.delete(id);
+  since.set(id, now());
   const abort = new AbortController();
   const ends = new Set<() => void>();
   const own = (end: () => void) => {
@@ -346,6 +353,14 @@ export async function open(safe: boolean) {
   const some = plugins.list.filter((p) => allowed(p) && (p.bundled || !safe));
   await start(some.sort((a, b) => (a.since ?? 0) - (b.since ?? 0)));
 }
+/** One that hangs the window is off at the next start, as after a start that failed. Not when the window is closed as usual meanwhile. */
+let fine: ReturnType<typeof setTimeout> | undefined;
+async function isFine() {
+  clearTimeout(fine);
+  if (fine) await core.started();
+  fine = undefined;
+}
+atEnd(isFine);
 /** A person has said yes to exactly this offer. */
 export async function allow(id: string, offer: string) {
   const { [id]: _, ...others } = plugins.errors;
@@ -355,6 +370,8 @@ export async function allow(id: string, offer: string) {
   const p = await core.pluginAllow(id, offer);
   await refresh();
   await start([p]);
+  clearTimeout(fine);
+  if (!p.bundled) fine = setTimeout(() => void isFine().catch(trouble), 3000);
 }
 export async function deny(id: string) {
   wrong.delete(id);

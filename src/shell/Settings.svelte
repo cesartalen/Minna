@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { arrows } from "../arrows.ts";
   import { core, type CoreError } from "../core.ts";
+  import { making } from "../making.svelte.ts";
   import { notes } from "../notes.svelte.ts";
   import { undoing } from "../page/open.svelte.ts";
   import { allow, allowed, deny, plugins, refresh } from "../plugins.svelte.ts";
@@ -93,6 +94,10 @@
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken" && asking?.id !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, p.offer) : (asking = p))}>Turn on</button>{/if}
         </div>
+        {#if on && !p.bundled}
+          <p class="own">{p.making ? "It is being made: what is saved in its folder runs at once." : "Making it yourself, or with an agent?"}
+            <button class="link" disabled={!!busy} onclick={async () => { busy = p.id; await making.set(p.id, !p.making); busy = ""; }}>{p.making ? "Stop that" : "Run each save at once"}</button></p>
+        {/if}
         {#if asking?.id === p.id}{#key asking}
           <div class="box" role="group" aria-label="Turn on {p.name}?">
             {#if asking.again}<p role="alert"><b>The files of {p.name} were changed while you were being asked.</b> This is about the new files.</p>{/if}
@@ -143,6 +148,7 @@
   li > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 36px; }
   li span { flex: 1; }
   li b, .choice b { font-weight: 620; }
+  .own { font-size: 14px; line-height: 20px; color: var(--sub); }
   .btn { height: 36px; padding: 0 14px; }
   .box { margin-top: 10px; padding: 14px 16px; border-radius: 6px; background: var(--soft); }
   .box p { margin-bottom: 12px; }

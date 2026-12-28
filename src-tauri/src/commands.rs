@@ -4,7 +4,7 @@ use crate::{
     capture, changes, edit, files, folder, format, names, pictures, plugins,
     powers::{self, Answer, Ask, Powers},
     programs::{Program, What},
-    search,
+    search, shot,
     store::{self, Core},
     types::*,
     underway, wait,
@@ -456,7 +456,6 @@ impl App {
         offer: String,
         ask: impl FnOnce(String) -> Answer,
     ) -> R<PluginInfo> {
-        let not = |why: &str| fail(Code::Power, why).about(&id);
         let asks = {
             let folder = self.chosen()?;
             let reader = folder.reader();
@@ -464,20 +463,7 @@ impl App {
         };
         let yes = asks.is_some();
         if let Some(asks) = asks {
-            let mut refused = self
-                .asked
-                .try_lock()
-                .map_err(|_| not("Another question waits for your answer."))?;
-            if *refused >= 3 {
-                return Err(not(
-                    "You have said no three times. Minna asks again after it has been restarted.",
-                ));
-            }
-            if !ask(asks).await {
-                *refused += 1;
-                return Err(not("You said no, so nothing was changed."));
-            }
-            *refused = 0;
+            self.asks(&id, ask(asks)).await?;
         }
         let app = self.clone();
         let allow = move |c: &mut Core| {
@@ -490,10 +476,54 @@ impl App {
         };
         powers::off(move || {
             let (allowed, _) = app.change(allow)?;
+            if !allowed.bundled {
+                // As at a start: if it hangs the page, which says `started` when it has not, the next start is a safe one.
+                app.keep(|k| k.starting = true)?;
+            }
             app.powers.stop_plugin(&allowed.id); // what the copy before had going
             Ok(allowed)
         })
         .await
+    }
+
+    /// One question at a time, and after three noes in a row none at all.
+    async fn asks(&self, id: &str, answer: impl Future<Output = bool>) -> R<()> {
+        let not = |why: &str| fail(Code::Power, why).about(id);
+        let mut refused = self
+            .asked
+            .try_lock()
+            .map_err(|_| not("Another question waits for your answer."))?;
+        if *refused >= 3 {
+            return Err(not(
+                "You have said no three times. Minna asks again after it has been restarted.",
+            ));
+        }
+        if !answer.await {
+            *refused += 1;
+            return Err(not("You said no, so nothing was changed."));
+        }
+        *refused = 0;
+        Ok(())
+    }
+
+    /// Whether what is saved in a plugin's folder runs at once. Only a person can say yes, outside the page, and no needs no question.
+    async fn make<Answer: Future<Output = bool>>(
+        self: &Arc<App>,
+        id: String,
+        on: bool,
+        ask: impl FnOnce(String) -> Answer,
+    ) -> R<PluginInfo> {
+        if on {
+            let question = {
+                let folder = self.chosen()?;
+                let reader = folder.reader();
+                plugins::making_question(&reader.db, &folder.root, &id)?
+            };
+            self.asks(&id, ask(question)).await?;
+        }
+        let app = self.clone();
+        let make = move |c: &mut Core| Ok((plugins::make(&c.db, &c.root, &id, on)?, By::App));
+        powers::off(move || app.change(make).map(|m| m.0)).await
     }
 
     /// Not `ask`: without a folder nobody has said yes to anything.
@@ -786,6 +816,34 @@ pub async fn plugin_allow(
 ) -> R<PluginInfo> {
     app.allow(id, offer, |question| said_yes(window, question))
         .await
+}
+
+#[tauri::command]
+pub async fn plugin_make(
+    app: Now<'_>,
+    window: WebviewWindow,
+    id: String,
+    on: bool,
+) -> R<PluginInfo> {
+    app.make(id, on, |question| said_yes(window, question))
+        .await
+}
+
+/// A picture of the window in `.minna/shot.png`, for whoever makes this plugin.
+#[tauri::command(async)]
+pub fn plugin_shot(app: Now, window: WebviewWindow, id: String) -> R<()> {
+    let folder = app.chosen()?;
+    if !plugins::making(&folder.reader().db, &id)? {
+        return Err(fail(Code::Power, "nobody is making this plugin").about(&id));
+    }
+    let picture = shot::take(&window)?;
+    // Whoever waits for it never sees half of it.
+    let new = names::inside(&folder.root, ".minna/tmp/shot.tmp")?;
+    files::write_flushed(&new, &picture)?;
+    Ok(fs::rename(
+        new,
+        names::inside(&folder.root, ".minna/shot.png")?,
+    )?)
 }
 
 /// A question that no plugin can answer, since it is the system's own and not in the page.

@@ -273,11 +273,11 @@ mod tests {
         assert_eq!(bench.read(".minna/AGENTS.md").unwrap(), AGENTS);
     }
 
-    /// What we tell agents to write is what we read.
+    /// What we tell agents to write is what we read. The one of a page, blocks[5], is in `tests/unit/offers.test.mjs`.
     #[test]
     fn its_examples_are_right() {
         let blocks: Vec<&str> = AGENTS.split("```\n").skip(1).step_by(2).collect();
-        assert_eq!(blocks.len(), 6);
+        assert_eq!(blocks.len(), 7);
         let boiler = format::parse("The house/Boiler service", blocks[0], "2020-01-01");
         assert_eq!(
             (boiler.note.date.as_str(), boiler.note.near.len()),
@@ -311,7 +311,7 @@ mod tests {
         );
         let parts = format::parts(Some(blocks[4]), &["The house".into()]);
         assert_eq!((parts.list.len(), parts.bad.len()), (1, 0));
-        assert_eq!(format::reasons(blocks[5]).len(), 1);
+        assert_eq!(format::reasons(blocks[6]).len(), 1);
     }
 }
 

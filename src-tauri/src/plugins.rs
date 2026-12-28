@@ -11,7 +11,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::Path, sync::Mutex};
+use std::{collections::BTreeMap, fs, path::Path, sync::Mutex, time::UNIX_EPOCH};
 
 /// Come with the app: id, name, and whether they are on until somebody turns them off. Their code is in the page, so they have no `url`.
 /// `build.rs` lists what is in `src/plugins`.
@@ -34,6 +34,8 @@ const POWERS: &[(&str, &str, &str)] = &[
 /// Not a file, since it has no ending: the powers in `plugin.json`, kept with the files, so that they are part of what a person
 /// says yes to. A copy that was approved before there were powers has none, whatever its `plugin.json` says.
 const HAS: &str = "powers";
+/// Not a file either: a person has said that they are making it. It stays when the files are replaced, and goes when it is turned off.
+const MAKING: &str = "making";
 const MOST_BYTES: u64 = 5_000_000;
 const MOST_FILES: usize = 1000;
 
@@ -204,8 +206,9 @@ fn known(db: &Connection, id: &str) -> R<Option<Known>> {
 
 /// The copy a person said yes to, or one part of it.
 fn approved(db: &Connection, id: &str, only: &str) -> R<Files> {
-    let mut query =
-        db.prepare_cached("SELECT name,bytes FROM plugin_file WHERE id=?1 AND (?2='' OR name=?2)")?;
+    let mut query = db.prepare_cached(
+        "SELECT name,bytes FROM plugin_file WHERE id=?1 AND (?2='' OR name=?2) AND name<>'making'",
+    )?;
     let rows = query.query_map([id, only], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -228,6 +231,13 @@ pub fn may(db: &Connection, id: &str, power: &str) -> R<()> {
         ));
     }
     Ok(())
+}
+
+pub fn making(db: &Connection, id: &str) -> R<bool> {
+    let mut query = db.prepare_cached(
+        "SELECT 1 FROM plugin_file JOIN plugin USING(id) WHERE id=? AND name=? AND state='on'",
+    )?;
+    Ok(query.exists([id, MAKING])?)
 }
 
 fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
@@ -261,6 +271,14 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
         out.since = known.since;
         out.css = copy.contains_key("main.css");
         out.api = API;
+    }
+    out.making = on && making(db, id)?;
+    if out.making {
+        let asked = names::inside(root, &format!(".minna/plugins/{id}/shot.txt"));
+        let at = asked
+            .ok()
+            .and_then(|p| fs::metadata(p).ok()?.modified().ok());
+        out.shot = at.and_then(|t| Some(t.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64));
     }
     match read(root, id) {
         // What was approved keeps running, also when the folder is broken or gone just now.
@@ -338,7 +356,31 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
     if new.is_empty() {
         return Ok(None);
     }
-    // The name is the plugin's own words: short, on a line by itself, and with nothing that could end the text or look like ours.
+    let made: Vec<String> = db
+        .prepare_cached(
+            "SELECT id FROM plugin_file JOIN plugin USING(id) WHERE name=? AND state='on'",
+        )?
+        .query_map([MAKING], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let made = match made.is_empty() {
+        true => String::new(),
+        false => format!(
+            "\nYou have said that this is being made: {}. So whatever is saved in its folder can do this too, without asking you.",
+            made.join(", ")
+        ),
+    };
+    let can: Vec<_> = new.iter().map(|p| p.1).collect();
+    let means: Vec<_> = new.iter().map(|p| p.2).collect();
+    Ok(Some(format!(
+        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.{made}\n\nSay yes only if you have just chosen this yourself, and trust whoever made it.",
+        can.join(" and "),
+        called(&files),
+        means.join("\n"),
+    )))
+}
+
+/// The name is the plugin's own words: short, on a line by itself, and with nothing that could end the text or look like ours.
+fn called(files: &Files) -> String {
     let about = files.get("plugin.json");
     let about = about.and_then(|a| serde_json::from_slice::<About>(a).ok());
     let name = about.and_then(|a| a.name).unwrap_or_default();
@@ -351,14 +393,43 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
     };
     let name = name.chars().map(plain).collect::<String>();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let can: Vec<_> = new.iter().map(|p| p.1).collect();
-    let means: Vec<_> = new.iter().map(|p| p.2).collect();
-    Ok(Some(format!(
-        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.\n\nSay yes only if you have just chosen this yourself, and trust whoever made it.",
-        can.join(" and "),
-        cut(&name, 40),
-        means.join("\n"),
-    )))
+    cut(&name, 40).into()
+}
+
+/// What a person is asked, outside the page, before what is saved in its folder runs without a yes each time. The copy that is
+/// stored is as before, and so are its powers: only the asking about other files with the same powers goes.
+pub fn making_question(db: &Connection, root: &Path, id: &str) -> R<String> {
+    if !can_be_made(db, id)? {
+        return Err(fail(Code::Missing, "only a plugin of yours that is on").about(id));
+    }
+    let on = list(db, root)?;
+    let has = |p: &&(&str, &str, &str)| on.iter().any(|o| o.had.iter().any(|h| h == p.0));
+    let can: Vec<_> = POWERS.iter().filter(has).collect();
+    let means = can.iter().map(|p| format!("\n{}", p.2));
+    let means = means.collect::<String>();
+    let can = can.iter().map(|p| format!(", {}", p.1));
+    let can = can.collect::<String>();
+    Ok(format!(
+        "Run what is saved in a plugin's folder at once, without asking you?\n\nFolder: {id}\nName: {}\n\nThis is for whoever is making a plugin. Every program, agent or other computer that can write in your notes folder then decides what it does. It can read all your notes, change them, and send them to others{can}.{means}\n\nMinna also writes down what the plugin says and, when a file there asks for it, a picture of this window.\nWhile it goes on it says so at the foot of the window, and you stop it there. More than this is still asked about.\n\nSay yes only if you have just chosen this yourself.",
+        called(&approved(db, id, "plugin.json")?),
+    ))
+}
+
+fn can_be_made(db: &Connection, id: &str) -> R<bool> {
+    Ok(BUNDLED.iter().all(|b| b.0 != id) && known(db, id)?.is_some_and(|k| k.on))
+}
+
+/// `on` only after the answer to `making_question`.
+pub fn make(db: &Connection, root: &Path, id: &str, on: bool) -> R<PluginInfo> {
+    if on && !can_be_made(db, id)? {
+        return Err(fail(Code::Changed, "it was turned off meanwhile").about(id));
+    }
+    let sql = match on {
+        true => "INSERT OR IGNORE INTO plugin_file VALUES(?,?,x'')",
+        false => "DELETE FROM plugin_file WHERE id=? AND name=?",
+    };
+    db.execute(sql, [id, MAKING])?;
+    info(db, root, id)
 }
 
 /// A person has said yes to these bytes. Error `changed` if the folder has others now.
@@ -377,7 +448,10 @@ pub fn allow(db: &Connection, root: &Path, id: &str, offer: &str) -> R<PluginInf
         "INSERT INTO plugin VALUES(?1,'on',1,?2) ON CONFLICT(id) DO UPDATE SET state='on', rev=rev+1, since=?2",
         params![id, clock()],
     )?;
-    all.execute("DELETE FROM plugin_file WHERE id=?", [id])?;
+    all.execute(
+        "DELETE FROM plugin_file WHERE id=? AND name<>?",
+        [id, MAKING],
+    )?;
     for (name, bytes) in &files {
         all.prepare_cached("INSERT INTO plugin_file VALUES(?,?,?)")?
             .execute(params![id, name, bytes])?;
@@ -396,6 +470,10 @@ pub fn deny(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
     db.execute(
         "INSERT INTO plugin VALUES(?,'off',0,NULL) ON CONFLICT(id) DO UPDATE SET state='off', since=NULL",
         [id],
+    )?;
+    db.execute(
+        "DELETE FROM plugin_file WHERE id=? AND name=?",
+        [id, MAKING],
     )?;
     info(db, root, id)
 }
@@ -694,6 +772,73 @@ mod tests {
         bench.write(".minna/pages.md", "");
         report(&core.root, "", true).unwrap();
         assert_eq!(told().unwrap(), "");
+    }
+
+    #[test]
+    fn what_is_being_made_keeps_its_yes_and_its_powers_and_nothing_more() {
+        let bench = Bench::new("making");
+        let asks = |powers: &str, main: &str| {
+            lamp(&bench, main);
+            bench.write(
+                ".minna/plugins/lamp/plugin.json",
+                format!(r#"{{"name":"Lamp","api":1,"powers":{powers}}}"#),
+            );
+        };
+        asks(r#"["internet"]"#, "one");
+        let core = bench.open();
+        let (db, root) = (&core.db, &core.root);
+        let now = || get(list(db, root), "lamp");
+
+        // Not one that is off, nor one that comes with Minna.
+        let code = |r: R<PluginInfo>| r.unwrap_err().code;
+        assert_eq!(code(make(db, root, "lamp", true)), Code::Changed);
+        assert!(making_question(db, root, "lamp").is_err());
+        assert!(making_question(db, root, "flashcards").is_err());
+        assert_eq!(code(make(db, root, "flashcards", true)), Code::Changed);
+
+        allow(db, root, "lamp", &now().offer).unwrap();
+        assert!(!now().making && !making(db, "lamp").unwrap());
+        let text = making_question(db, root, "lamp").unwrap();
+        for part in [
+            "Folder: lamp\nName: Lamp\n",
+            "use the internet",
+            "send your notes to anybody",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert!(!text.contains("start programs"));
+        make(db, root, "lamp", true).unwrap();
+        make(db, root, "lamp", true).unwrap();
+        let p = now();
+        assert_eq!((p.state.as_str(), p.making, p.shot), ("on", true, None));
+
+        // A save with the same powers needs no question, and one with more does. It says that it is being made.
+        asks(r#"["internet"]"#, "two");
+        assert_eq!(now().state, "changed");
+        assert_eq!(question(db, root, "lamp", &now().offer).unwrap(), None);
+        assert!(allow(db, root, "lamp", &now().offer).unwrap().making);
+        asks(r#"["internet","programs"]"#, "three");
+        let text = question(db, root, "lamp", &now().offer).unwrap().unwrap();
+        assert!(text.contains("being made: lamp."), "{text}");
+        assert!(may(db, "lamp", "programs").is_err());
+        // Taken away and written there again it is new again.
+        asks("[]", "four");
+        allow(db, root, "lamp", &now().offer).unwrap();
+        asks(r#"["internet"]"#, "five");
+        assert!(question(db, root, "lamp", &now().offer).unwrap().is_some());
+
+        bench.write(".minna/plugins/lamp/shot.txt", "");
+        assert!(now().shot.is_some_and(|at| at > 1_600_000_000_000));
+        assert!(serve(db, "/plugins/lamp/3/making").unwrap().is_none());
+
+        // Off is off, and it does not come back with the plugin.
+        make(db, root, "lamp", false).unwrap();
+        assert!(!now().making && now().shot.is_none());
+        make(db, root, "lamp", true).unwrap();
+        deny(db, root, "lamp").unwrap();
+        assert!(!making(db, "lamp").unwrap());
+        allow(db, root, "lamp", &now().offer).unwrap();
+        assert!(!now().making);
     }
 
     #[test]

@@ -505,6 +505,10 @@ pub struct PluginInfo {
     /// What it asks for, or has when it is on, and what the approved copy that runs has.
     pub powers: Vec<String>,
     pub had: Vec<String>,
+    /// Somebody is making it: what is saved in its folder runs at once.
+    pub making: bool,
+    /// Only while it is being made: when a picture of the window was asked for last.
+    pub shot: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

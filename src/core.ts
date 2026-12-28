@@ -304,6 +304,10 @@ export interface PluginInfo {
   powers: string[];
   /** What the approved copy that runs has. With `state` changed it may differ from what the new one asks for. */
   had: string[];
+  /** A person has said that it is being made: what is saved in its folder is to run at once. */
+  making: boolean;
+  /** When a picture of the window was asked for last, by saving `shot.txt` in its folder. Only while it is being made. */
+  shot: Time | null;
 }
 export interface LogEntry { id: number; at: Time; data: Json }
 
@@ -420,6 +424,11 @@ export interface Core {
    *  three noes in a row not again until Minna is restarted. Errors: changed (the folder differs now), power (they said no). */
   pluginAllow(id: string, offer: string): Promise<PluginInfo>;
   pluginDeny(id: string): Promise<PluginInfo>;
+  /** Whether it is being made. `on`: the core asks the person, as for a new power. Its powers stay what they are. Errors: power (they said no),
+   *  missing, changed (it is not on). */
+  pluginMake(id: string, on: boolean): Promise<PluginInfo>;
+  /** Puts a picture of the window in `.minna/shot.png`. Errors: power (it is not being made), outside (no picture could be taken). */
+  pluginShot(id: string): Promise<void>;
   /** For agents to read. How the plugins are doing: `.minna/errors.txt`. "" when there are none. Or what has become of the pages they
    *  have suggested: `.minna/pages.txt`. "" when there are none, and then the core says so if it is because the file cannot be read. */
   pluginReport(text: string, which?: "pages"): Promise<void>;
@@ -550,6 +559,8 @@ const tauri: Core = {
   plugins: () => call("plugins"),
   pluginAllow: (id, offer) => call("plugin_allow", { id, offer }),
   pluginDeny: (id) => change("plugin_deny", { id }),
+  pluginMake: (id, on) => call("plugin_make", { id, on }),
+  pluginShot: (id) => call("plugin_shot", { id }),
   pluginReport: (text, which) => call("plugin_report", { text, which }),
   capture: (how) => call("capture", { how }),
   http: (ask, body) => call("http", body, { ask: encodeURIComponent(JSON.stringify({ ...ask, page }).toWellFormed()) }),

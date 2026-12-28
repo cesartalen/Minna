@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plugin-shot"
+description = "Enables the plugin_shot command without any pre-configured scope."
+commands.allow = ["plugin_shot"]
+
+[[permission]]
+identifier = "deny-plugin-shot"
+description = "Denies the plugin_shot command without any pre-configured scope."
+commands.deny = ["plugin_shot"]

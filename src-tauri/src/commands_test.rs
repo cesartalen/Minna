@@ -779,6 +779,43 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
 }
 
 #[test]
+fn only_a_person_can_say_that_a_plugin_is_being_made() {
+    let bench = Bench::new("made");
+    let about = json!({ "name": "Lamp", "api": 1 }).to_string();
+    bench.write(".minna/plugins/lamp/plugin.json", about);
+    bench.write(".minna/plugins/lamp/main.js", "");
+    let page = Page::open(&bench);
+    let person = Person(Default::default());
+    let make = |on, yes| {
+        let ask = async |text| {
+            person.0.borrow_mut().push(text);
+            yes
+        };
+        block_on(page.app.make("lamp".into(), on, ask)).map(|p| p.making)
+    };
+    let nobody = make(true, true).unwrap_err().code;
+    assert_eq!((nobody, person.asked()), (Code::Missing, 0), "it is off");
+    person.allow(&page, "lamp", false).unwrap();
+    // It hangs the page before `started` is called: the next start is a safe one.
+    assert!(page.app.kept().starting);
+    assert_eq!(make(true, false).unwrap_err().code, Code::Power);
+    let on = |yes| (make(true, yes).ok(), person.asked());
+    assert_eq!(on(true), (Some(true), 2));
+    assert!(person.0.borrow()[0].contains("without asking you?"));
+    // The next save runs without a question. To stop needs none either.
+    bench.write(".minna/plugins/lamp/main.js", "// two");
+    assert!(person.allow(&page, "lamp", false).unwrap().making);
+    assert!(!make(false, false).unwrap());
+    assert_eq!(person.asked(), 2);
+    // Nobody is worn down.
+    for _ in 0..5 {
+        assert!(make(true, false).is_err());
+    }
+    assert_eq!(person.asked(), 5);
+    assert_eq!(on(true), (None, 5));
+}
+
+#[test]
 fn nobody_is_flooded_with_questions_and_a_name_cannot_change_what_they_say() {
     let bench = Bench::new("flood");
     let name = format!(

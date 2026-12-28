@@ -3,6 +3,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { core } from "./core.ts";
   import Icon from "./Icon.svelte";
+  import { making } from "./making.svelte.ts";
   import { notes } from "./notes.svelte.ts";
   import { uncaught } from "./plugins.svelte.ts";
   import { get, list, ownerOf } from "./registry.svelte.ts";
@@ -76,6 +77,12 @@
 <Slot kind="piece" id="shell" />
 
 <!-- Outside the shell, so that no shell can lose them. -->
+{#if making.list.length}
+  <div class="making" role="status">
+    <span><b>{making.list.map((p) => p.name).join(" and ")}</b> {making.list.length > 1 ? "are" : "is"} being made. What is saved there runs at once.</span>
+    <button onclick={() => making.list.forEach((p) => void making.set(p.id, false))}>Stop</button>
+  </div>
+{/if}
 {#if app.dialog}
   <!-- Each has its own: the last one tells that it is closed when the next may be open already. -->
   {#key app.dialog}
@@ -92,7 +99,7 @@
 {#snippet message()}
 {#if app.message}
   {const { text, actions } = $derived(app.message)}
-  <div class={["message", { up: app.pick }]} role="status" popover={app.dialog ? undefined : "manual"} {@attach (el) => { el.onmousedown = (e) => e.preventDefault(); if (el.popover) el.showPopover(); }}>
+  <div class={["message", { up: app.pick, over: making.list.length }]} role="status" popover={app.dialog ? undefined : "manual"} {@attach (el) => { el.onmousedown = (e) => e.preventDefault(); if (el.popover) el.showPopover(); }}>
     <span>{text}</span>
     {#each actions as { title, run } (title)}<button onclick={() => { const go = run; app.message = null; go(); }}>{title}</button>{/each}
     <button aria-label="Close" onclick={() => (app.message = null)}>×</button>
@@ -106,7 +113,13 @@
   dialog:focus-visible { outline: 0; }
   .sq { float: right; position: sticky; z-index: 1; top: -12px; margin: -12px -16px 0 8px; background: var(--bg); }
   dialog::backdrop { background: #0a142870; }
+  .making { zoom: var(--tz); display: flex; align-items: center; justify-content: center; gap: 4px 8px; min-height: 32px; padding: 3px 12px; background: var(--pen); color: var(--ink); font-size: 14px; line-height: 19px; }
+  .making span { min-width: 0; overflow-wrap: anywhere; }
+  .making b { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+  .making button { padding: 3px 8px; font-weight: 700; }
+  .making button:hover { text-decoration: underline; }
   .message { zoom: var(--ui, var(--tz)); position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 40px; max-width: calc((100vw - 24px) / var(--tz)); padding: 3px 6px 3px 16px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }
+  .message.over { margin-bottom: 40px; }
   .message button { padding: 6px 10px; font-weight: 700; }
   .message button:focus-visible { outline-color: var(--bg); }
   /* Above the pages along the bottom, and above what is chosen. */

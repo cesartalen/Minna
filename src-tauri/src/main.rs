@@ -18,6 +18,7 @@ mod programs;
 mod repair;
 mod save;
 mod search;
+mod shot;
 mod store;
 mod types;
 mod underway;
@@ -271,6 +272,8 @@ fn main() {
             commands::plugins,
             commands::plugin_allow,
             commands::plugin_deny,
+            commands::plugin_make,
+            commands::plugin_shot,
             commands::plugin_report,
             commands::capture,
             commands::http,

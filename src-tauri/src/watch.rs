@@ -522,7 +522,10 @@ impl Watching {
                 continue;
             };
             let name = key(&rest.to_string_lossy().replace('\\', "/"));
-            if name.is_empty() || name.starts_with(".minna/tmp") || name.starts_with(".git/") {
+            // What Minna writes for agents is nothing to look at.
+            let told = [".minna/errors.txt", ".minna/pages.txt", ".minna/shot.png"];
+            let own = name.starts_with(".minna/tmp") || told.contains(&&*name);
+            if name.is_empty() || own || name.starts_with(".git/") {
                 continue;
             }
             self.plugins |= name.starts_with(".minna/plugins");

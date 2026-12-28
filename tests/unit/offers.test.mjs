@@ -122,3 +122,10 @@ test("a change is a yes, in one step, and one that is taken back while it is loo
   await suggest("## Empty\nwhy: x\n- form:nothing\n");
   assert.deepEqual(names(), []);
 });
+
+test("the example in the text for agents is right", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const guide = (await readFile("src-tauri/src/agents.txt", "utf8")).replaceAll("\r", "");
+  const { list, faults } = read(guide.split("```\n").find((block) => block.includes("lay: ")));
+  assert.deepEqual([list.length, faults], [1, []]);
+});
