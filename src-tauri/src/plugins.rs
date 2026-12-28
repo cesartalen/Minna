@@ -43,7 +43,7 @@ const POWERS: &[(&str, &str, &str)] = &[
     (
         "secrets",
         "keep passwords and keys on this computer",
-        "Windows keeps them for you alone, but every program that you run can read them, and so can the other plugins.",
+        "Windows keeps the passwords and keys for you alone, but every program that you run can read them.",
     ),
 ];
 /// Not a file, since it has no ending: the powers in `plugin.json`, kept with the files, so that they are part of what a person

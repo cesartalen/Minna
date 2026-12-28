@@ -211,7 +211,7 @@ impl Closed {
         }
         let it = Handle::from_path(&real).ok();
         let ours = self.0.iter().flat_map(|f| f.ancestors());
-        let mut above = ours.filter_map(|p| Some((p, Handle::from_path(p).ok())));
+        let mut above = ours.map(|p| (p, Handle::from_path(p).ok()));
         if above.any(|(p, h)| p == real || (h.is_some() && h == it)) {
             return Err(not(&real, "the notes or Minna's own data are in it"));
         }

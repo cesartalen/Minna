@@ -968,7 +968,7 @@ pub async fn desktop_window(
     let make = move || {
         let path = app2.ask(|_, r| plugins::page(&r.db, &by, &file))?;
         let small = Small::new(window.app_handle(), &app2.data, &path, how)?;
-        Ok(Thing::Window(small))
+        Ok(Thing::Window(Box::new(small)))
     };
     app.powers.begin((page, &plugin, &id), may, make).await
 }

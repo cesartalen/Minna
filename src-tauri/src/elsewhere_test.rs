@@ -252,7 +252,7 @@ fn a_file_is_the_old_or_the_new_one_whenever_it_stops() {
     const SIZE: usize = 3 << 20;
     if let Some(bench) = Bench::given() {
         let closed = Closed::new(&[&bench.root()]);
-        for n in 0u8.. {
+        for n in (0..=u8::MAX).cycle() {
             closed
                 .write(&text(&bench.base.join("out/big")), &vec![n; SIZE])
                 .unwrap();

@@ -77,7 +77,7 @@ pub enum Thing {
     Program(Program),
     /// Something that only tells, and what does the telling.
     Teller(Arc<News>, #[expect(dead_code)] Box<dyn Send + Sync>),
-    Window(Small),
+    Window(Box<Small>),
 }
 
 /// What there is to tell that has not been read. The same thing twice is told once.
