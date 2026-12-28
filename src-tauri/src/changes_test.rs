@@ -1053,7 +1053,7 @@ fn paragraphs_in_any_order_and_back() {
     for ending in ["\n", "\r\n"] {
         let [was, now] = [WAS, NOW].map(|t| t.replace('\n', ending));
         for seed in 1..30 {
-            let mut r = Rng(seed * 7919 | 1);
+            let mut r = Rng((seed * 7919) | 1);
             let (b, mut core) = bench("any-order", &[("a.md", &was)]);
             b.write("a.md", &now);
             core.look_now().unwrap();

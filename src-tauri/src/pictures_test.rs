@@ -964,28 +964,25 @@ fn a_step_of_a_picture_that_is_cut_off_is_whole_or_not_at_all() {
     assert_eq!(seen.len(), 2);
 }
 
-/// What there was in between is as young as the change it is in, and counts among the 500 MB.
+/// What there was in between is as young as when it was made, and counts among the 500 MB.
 #[test]
 fn the_picture_in_between_keeps_its_copy() {
     let bench = Bench::new("pictures-step-room");
     bench.write("a.png", "1111");
     let mut core = ready(&bench);
-    core.pictures.room = 16;
-    for (text, by) in [("2222", 0), ("3333", 2 * MINUTE), ("4444", 8 * DAY)] {
-        later(&mut core, by);
-        bench.write("a.png", text);
-        look(&mut core);
-    }
-    let old = |core: &Core| list(core).last().unwrap().steps.len();
-    assert_eq!(old(&core), 1);
+    core.pictures.room = 12;
+    bench.write("a.png", "2222");
+    look(&mut core);
+    later(&mut core, 2 * MINUTE);
+    bench.write("a.png", "3333");
+    look(&mut core);
+    let steps = |core: &Core| list(core).last().unwrap().steps.len();
     bench.write("b.png", "5555");
     look(&mut core);
+    assert_eq!(steps(&core), 1, "too young to make room for another");
+    later(&mut core, 8 * DAY);
     bench.write("c.png", "6666");
     look(&mut core);
-    assert_eq!(
-        old(&core),
-        0,
-        "old enough to go, and then it is not offered"
-    );
+    assert_eq!(steps(&core), 0, "old enough to go, and then not offered");
     check(&mut core, &bench);
 }
