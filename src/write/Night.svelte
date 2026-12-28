@@ -56,26 +56,43 @@
   /** What is folded out, or in where it would have been out. */
   let flipped = $state.raw<string[]>([]);
 
-  let refused = $state.raw<Record<string, Refused>>({});
+  /** `part`: only one paragraph or step was asked for. */
+  let refused = $state.raw<Record<string, Refused & { part?: boolean }>>({});
   let busy = $state(false);
   const undone = ({ change }: Item) => !!change.undone;
   const stuck = ({ change: c }: Item) => !c.undone && !!c.picture && c.picture !== "yes";
-  async function flip(items: Item[], back: boolean) {
+  function flip(items: Item[], back: boolean) {
+    const all = items.flatMap((i) => [i.change, ...i.with]);
+    return take(back ? all.flatMap((c) => (c.undone ? [[c.undone, c] as const] : [])).reverse() : all.map((c) => [c.id, c]));
+  }
+  /** Undoes these, and says at each change what could not be. */
+  async function take(all: (readonly [id: string, of: Change])[], part = false) {
     if (busy) return false;
     busy = true;
     pressed = document.activeElement;
     near = [pressed?.closest("section"), pressed?.closest("section, header")?.nextElementSibling, pressed?.closest("section")?.previousElementSibling, night];
-    const all = items.flatMap((i) => [i.change, ...i.with]);
     try {
-      const { refused: no } = await changes.undo(back ? all.flatMap((c) => c.undone ?? []).reverse() : all.map((c) => c.id));
-      const byUndo = new Map(all.map((c) => [back ? c.undone : c.id, c.id]));
-      refused = { ...Object.fromEntries(Object.entries(refused).filter(([id]) => !all.some((c) => c.id === id))), ...Object.fromEntries(no.map((r) => [byUndo.get(r.change)!, r])) };
+      const { refused: no } = await changes.undo(all.map(([id]) => id));
+      const of = new Map(all.map(([id, c]) => [id, c.id]));
+      refused = { ...Object.fromEntries(Object.entries(refused).filter(([id]) => !all.some(([, c]) => c.id === id))), ...Object.fromEntries(no.map((r) => [of.get(r.change)!, { ...r, part }])) };
       return !no.length;
     } catch (e) {
       trouble(e);
     } finally {
       busy = false;
     }
+  }
+  /** When a run came back after a while, the last time before that, and what undoes only what came after it. */
+  function late(items: Item[]) {
+    const all = items.flatMap((i) => [i.change, ...i.with]);
+    const times = all.flatMap((c) => [...(c.steps ?? []).map((s) => s.at), c.back?.at ?? c.at]).sort((a, b) => b - a);
+    const at = times.find((t, i) => i && times[i - 1]! - t >= 120_000);
+    if (!at) return;
+    const ids = all.flatMap((c) => {
+      const step = c.steps?.findLast((s) => s.at <= at);
+      return (c.back?.at ?? c.at) <= at ? [] : [[step?.id ?? c.id, c] as const];
+    });
+    return { at, ids };
   }
   /** The button that was pressed may go with what it did. Then the keyboard goes on beside it. */
   let night: HTMLElement;
@@ -171,10 +188,12 @@
     {/if}
     {#each runs.shown as r (r.id)}
       {const open = $derived(r.items.filter((i) => !undone(i) && !stuck(i)))}
+      {const after = $derived(late(open))}
       <header>
         <div>
           <h1>{(([first = "", ...rest]) => first.toUpperCase() + rest.join(""))([...when(r.at)])}</h1>
           <p class="intro">{r.agent ? "What the agent did" : "What was changed outside Minna"}: {sum(r.items)}. Undo never deletes your words.</p>
+          {#if after}<button class="link part" aria-disabled={busy} onclick={() => take(after.ids, true)}>Undo only what came after {time(after.at)}</button>{/if}
         </div>
         {#if open.length > 1}<button class="btn alt" aria-disabled={busy} onclick={() => flip(open, false)}>Undo all {open.length}</button>{/if}
       </header>
@@ -185,7 +204,7 @@
         {const note = $derived(notes.get(c.note))}
         {const cannot = $derived(stuck(item) ? NOT[c.picture as keyof typeof NOT] : "")}
         {const out = $derived(!!problem || (r.items.length < 2) !== flipped.includes(c.id))}
-        <section class={{ off }}>
+        <section class={{ off }} data-change={c.id}>
           <div class="head">
             <h2><button aria-expanded={out} onclick={() => (flipped = flipped.includes(c.id) ? flipped.filter((id) => id !== c.id) : [...flipped, c.id])}>
               <Icon of={out ? "down" : "right"} /><span>{c.title}</span><small>{KINDS[c.kind]} {time(c.at)}</small>
@@ -194,7 +213,14 @@
             {#if !cannot}<button class="btn alt" aria-disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>{/if}
             <p class="quiet" role="status">{off ? back(c) : out ? c.why : ""} {cannot}</p>
           </div>
-          {#if problem}{@render not(problem, c, "undone")}
+          {#if out && !off && (c.back || c.steps?.length)}
+            <p class="quiet more">
+              {#if c.back}{const { at, by } = $derived(c.back)}What came after {time(at)} is undone. <button class="link" aria-disabled={busy} onclick={() => take([[by, c]], true)}>Redo it</button>{/if}
+              {#if c.steps?.length}Go back to how it was at {#each c.steps.slice(-5) as s, i (s.id)}{i ? ", " : ""}<button class="link" aria-disabled={busy} aria-label="Go back to how {c.title} was at {time(s.at)}" onclick={() => take([[s.id, c]], true)}>{time(s.at)}</button>{/each}.{/if}
+            </p>
+          {/if}
+          {#if problem}{@render not(problem, c, problem.part ? "done" : "undone")}{/if}
+          {#if problem && !problem.part}<!-- that is all -->
           {:else if !out}<!-- one line -->
           {:else if c.picture}
             {const there = $derived(c.kind === "removed" ? off : c.kind !== "new" || !off)}
@@ -208,8 +234,12 @@
           {:else if c.kind === "edited" || (c.kind === "moved" && c.pieces.length)}
             {#if c.from && !off}<p class="quiet more">It was {place(c.from)}, and is {now(c.note)} now.</p>{/if}
             {#each c.pieces as p, i (i)}
+              {const gone = $derived(!off && p.undone)}
+              <div class={{ off: gone }}>
               {#if p.from}{@render sides(`Your words, ${place(p.from)}.`, said(p.after ?? ""), ["Before", `After, ${now(c.note)}`], false)}
               {:else}{@render sides(plain(p.before ?? ""), plain(p.after ?? ""), ["Before", c.why && p.after ? "After, in the agent’s words" : "After"], !!p.after, true)}{/if}
+              {#if p.id && !off}<button class="link part" aria-disabled={busy} aria-label="{gone ? 'Redo' : 'Undo'} only paragraph {i + 1} of {c.title}" onclick={() => take([[p.undone ?? p.id!, c]], true)}>{gone ? "Undone. Redo this" : "Undo only this"}</button>{/if}
+              </div>
             {/each}
             {#if c.cut}<p class="quiet more">There is more. Open the note to see all of it.</p>{/if}
           {:else if c.kind === "removed"}
@@ -272,6 +302,7 @@
   small { flex: none; padding-left: 8px; margin-left: auto; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--sub); }
   .head p { flex-basis: 100%; font-size: 15px; }
   .head p:empty { display: none; }
+  .part { margin-top: 8px; font-size: 14px; }
   .btn { height: 34px; padding: 0 14px; font-size: 14px; }
   .btn[aria-disabled="true"] { opacity: .5; }
   .night:focus { outline: none; }

@@ -10,14 +10,13 @@ use crate::{
     names::{self, key},
     notes::{QUIET, discard},
     store::{self, Core},
-    types::{Code, Did, Kept, R, Undone, UndoneOne, fail},
+    types::{Back, Between, Code, Did, Kept, R, Undone, UndoneOne, fail},
     wait,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    hash::Hasher,
     io::{self, Read},
     path::{Path, PathBuf},
     sync::{
@@ -55,6 +54,10 @@ CREATE INDEX IF NOT EXISTS picture_new ON picture_change(new_key);
 CREATE INDEX IF NOT EXISTS picture_undoes ON picture_change(undoes) WHERE undoes IS NOT NULL;
 CREATE INDEX IF NOT EXISTS picture_at ON picture_change(at);
 CREATE INDEX IF NOT EXISTS picture_begun ON picture_change(id) WHERE done=0;
+CREATE TABLE IF NOT EXISTS picture_step( -- what a picture was in the middle of a change, before the run went on with it
+  id INTEGER PRIMARY KEY, change INTEGER NOT NULL, at INTEGER NOT NULL,
+  key TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, copy TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS picture_step_of ON picture_step(change);
 ";
 
 /// In memory, equal to the tables.
@@ -182,12 +185,8 @@ fn bytes(path: &Path) -> io::Result<(Option<Vec<u8>>, Mark)> {
     Ok((fits.then_some(bytes), mark))
 }
 
-/// The same in every version of Minna, since the names are kept. It need not withstand somebody who tries to make two alike.
-#[allow(deprecated)]
 fn name(bytes: &[u8]) -> String {
-    let mut hash = std::hash::SipHasher::new();
-    hash.write(bytes);
-    format!("{:016x}-{}", hash.finish(), bytes.len())
+    format!("{:016x}-{}", names::hash(bytes), bytes.len())
 }
 
 /// Never half a copy: it gets its name when it is whole. One that is there but damaged is replaced.
@@ -349,7 +348,7 @@ impl Core {
         {
             let mut query = self
                 .db
-                .prepare_cached("SELECT old_copy,new_copy,at FROM picture_change")?;
+                .prepare_cached("SELECT old_copy,new_copy,at FROM picture_change UNION ALL SELECT copy,NULL,at FROM picture_step")?;
             let mut rows = query.query([])?;
             while let Some(r) = rows.next()? {
                 for copy in [r.get::<_, Option<String>>(0)?, r.get(1)?]
@@ -604,6 +603,12 @@ impl Core {
             && author == "outside"
             && run == Some(its)
         {
+            self.db
+                .prepare_cached(
+                    "INSERT INTO picture_step(change,at,key,path,size,copy) SELECT id,at,new_key,new_path,new_size,new_copy
+                     FROM picture_change WHERE id=? AND ?-at>=? AND new_copy<>''",
+                )?
+                .execute(params![id, at, changes::CLOSE])?;
             let [k, p, s, c] = columns(new);
             self.db
                 .prepare_cached("UPDATE picture_change SET at=?,new_key=?,new_path=?,new_size=?,new_copy=? WHERE id=?")?
@@ -623,15 +628,7 @@ impl Core {
         old: &Option<Side>,
         new: &Option<Side>,
     ) -> R<i64> {
-        // A number that no version gets.
-        self.db.execute_batch(
-            "INSERT INTO sqlite_sequence(name,seq) SELECT 'version',0 WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='version');
-             UPDATE sqlite_sequence SET seq=seq+1 WHERE name='version'",
-        )?;
-        let id: i64 = self
-            .db
-            .prepare_cached("SELECT seq FROM sqlite_sequence WHERE name='version'")?
-            .query_row([], |r| r.get(0))?;
+        let id = self.number()?;
         let ([a, b, c, d], [e, f, g, h]) = (columns(old), columns(new));
         let author = if undoes.is_some() { "undo" } else { "outside" };
         self.db
@@ -840,6 +837,7 @@ pub fn unkept(db: &Connection) -> R<(usize, Vec<String>)> {
 pub fn sides(db: &Connection, at: &Path, change: &str) -> R<Vec<Option<String>>> {
     let id = change.parse().unwrap_or(0);
     let change = one(db, id)?.ok_or_else(|| fail(Code::Missing, "no such change"))?;
+    let (change, ..) = partly(db, change)?;
     let show = |side: &Option<Side>| {
         let side = side.as_ref().filter(|s| !s.copy.is_empty())?;
         files::address(&side.path, &copy(&dir(at), &side.copy)?)
@@ -849,10 +847,91 @@ pub fn sides(db: &Connection, at: &Path, change: &str) -> R<Vec<Option<String>>>
 
 // ---------------------------------------------------------------- undo
 
+struct Step {
+    id: i64,
+    at: i64,
+    was: Side,
+    /// There is a copy, so that one can go back to it.
+    kept: bool,
+}
+
+/// What a picture was in the middle of a change, oldest first.
+fn steps(db: &Connection, change: i64) -> R<Vec<Step>> {
+    let mut query = db.prepare_cached(
+        "SELECT id,at,path,size,copy,copy IN (SELECT name FROM picture_copy) FROM picture_step WHERE change=? ORDER BY id",
+    )?;
+    let all = query.query_map([change], |r| {
+        let was = Side {
+            path: r.get(2)?,
+            size: r.get::<_, i64>(3)? as u64,
+            copy: r.get(4)?,
+        };
+        Ok(Step {
+            id: r.get(0)?,
+            at: r.get(1)?,
+            was,
+            kept: r.get(5)?,
+        })
+    })?;
+    Ok(all.collect::<Result<_, _>>()?)
+}
+
+/// The change as it is when what has been undone of it is gone, the steps before that, and when that was.
+pub fn partly(db: &Connection, mut change: Change) -> R<(Change, Vec<Between>, Option<Back>)> {
+    let taken = changes::Taken::of(db, change.id)?.step();
+    let mut all = steps(db, change.id)?;
+    let mut back = None;
+    if let Some((step, by)) = taken
+        && let Some(i) = all.iter().position(|s| s.id == step)
+    {
+        let Step { at, was, .. } = all.swap_remove(i);
+        all.truncate(i);
+        change.new = Some(was);
+        let by = by.to_string();
+        back = Some(Back { at, by });
+    }
+    let between = |s: &Step| Between {
+        id: format!("{}@{}", change.id, s.id),
+        at: s.at,
+    };
+    // Not to what it was before, or is: that would be no change.
+    let ends = [&change.old, &change.new];
+    let other = |s: &&Step| s.kept && !ends.into_iter().flatten().any(|e| *e == s.was);
+    let steps = all.iter().filter(other).map(between).collect();
+    Ok((change, steps, back))
+}
+
+/// Takes back what came after a step.
+pub fn undo_part(core: &mut Core, id: i64, what: &str, out: &mut Undone) -> R<()> {
+    let missing = || fail(Code::Missing, "no such change");
+    let step = what.strip_prefix('@').ok_or_else(missing)?;
+    let mut all = steps(&core.db, id)?.into_iter();
+    let to = all.find(|s| s.id.to_string() == step).ok_or_else(missing)?;
+    let (now, ..) = partly(&core.db, one(&core.db, id)?.ok_or_else(missing)?)?;
+    if changes::undone(&core.db, id)?.is_some() {
+        out.refused
+            .push(changes::refusal(id, now.path(), "touched", None, None));
+        return Ok(());
+    }
+    let part = changes::part(core, id, what)?;
+    let old = Some(to.was);
+    let change = Change {
+        id: part,
+        old,
+        ..now
+    };
+    take_back(core, change, out)
+}
+
 /// Undoes one change, if the picture is still as that left it.
 pub fn undo(core: &mut Core, id: i64, out: &mut Undone) -> R<()> {
-    let change = one(&core.db, id)?.filter(|c| c.kind().is_some());
-    let change = change.ok_or_else(|| fail(Code::Missing, "no such change"))?;
+    let change = one(&core.db, id)?.ok_or_else(|| fail(Code::Missing, "no such change"))?;
+    let (change, ..) = partly(&core.db, change)?;
+    take_back(core, change, out)
+}
+
+fn take_back(core: &mut Core, change: Change, out: &mut Undone) -> R<()> {
+    let id = change.id;
     let told = |by: i64, path: &str| UndoneOne {
         change: id.to_string(),
         by: by.to_string(),
@@ -861,6 +940,9 @@ pub fn undo(core: &mut Core, id: i64, out: &mut Undone) -> R<()> {
     if let Some(by) = changes::undone(&core.db, id)? {
         out.done.push(told(by, change.path()));
         return Ok(());
+    }
+    if change.kind().is_none() {
+        return Err(fail(Code::Missing, "no such change"));
     }
     let mut refuse = |why| {
         out.refused

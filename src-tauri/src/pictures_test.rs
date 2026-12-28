@@ -892,3 +892,100 @@ fn a_copy_that_cannot_get_its_name_leaves_nothing() {
     let left = fs::read_dir(&copies).unwrap().count();
     assert_eq!(left, 1, "only the folder that is in the way");
 }
+
+/// The agent's picture, and then the person's own edit of it within ten minutes: one change, with the one in between.
+#[test]
+fn back_to_the_picture_in_between() {
+    let bench = Bench::new("pictures-between");
+    bench.write("a.png", "was");
+    let mut core = ready(&bench);
+    bench.write("a.png", "agent's");
+    look(&mut core);
+    later(&mut core, 2 * MINUTE);
+    bench.write("a.png", "mine");
+    look(&mut core);
+    later(&mut core, 1000);
+    bench.write("a.png", "mine, whole");
+    look(&mut core);
+    let all = list(&core);
+    assert_eq!((all.len(), all[0].steps.len()), (1, 1), "{all:#?}");
+    let one = all[0].clone();
+    assert_eq!(one.steps[0].at, T0);
+    let r = undo(&mut core, &one.steps[0].id);
+    assert_eq!((r.done.len(), &r.done[0].change), (1, &one.steps[0].id));
+    let by = r.done[0].by.clone();
+    assert_eq!(bench.read("a.png").unwrap(), "agent's");
+    let now = list(&core)[0].clone();
+    assert_eq!(now.back.map(|b| (b.at, b.by)), Some((T0, by.clone())));
+    assert_eq!((now.steps.len(), now.undone), (0, None));
+    let after = sides(&core.db, &core.dir, &one.id).unwrap()[1].clone();
+    assert_eq!(after, files::address("a.png", b"agent's"));
+    // The rest of it, and all the way back.
+    let whole = undo(&mut core, &one.id).done[0].by.clone();
+    assert_eq!(bench.read("a.png").unwrap(), "was");
+    assert_eq!(why(&undo(&mut core, &one.steps[0].id)), "touched");
+    undo(&mut core, &whole);
+    assert_eq!(bench.read("a.png").unwrap(), "agent's");
+    undo(&mut core, &by);
+    assert_eq!(bench.read("a.png").unwrap(), "mine, whole");
+    assert_eq!(list(&core), [one]);
+    check(&mut core, &bench);
+    for bad in ["@0", "@x", ":0.0", "@"] {
+        let id = list(&core)[0].id.clone() + bad;
+        assert_eq!(undo_all(&mut core, &[id]).unwrap_err().code, Code::Missing);
+    }
+}
+
+#[test]
+fn a_step_of_a_picture_that_is_cut_off_is_whole_or_not_at_all() {
+    let mut seen = std::collections::BTreeSet::new();
+    for stop in 1..7 {
+        let bench = Bench::new("pictures-step-stop");
+        bench.write("a.png", "was");
+        let mut core = ready(&bench);
+        bench.write("a.png", "agent's");
+        look(&mut core);
+        later(&mut core, 2 * MINUTE);
+        bench.write("a.png", "mine");
+        look(&mut core);
+        let step = list(&core)[0].steps[0].id.clone();
+        core.test.stop = stop;
+        let _ = undo_all(&mut core, std::slice::from_ref(&step));
+        drop(core);
+        let mut core = ready(&bench);
+        let text = bench.read("a.png").unwrap();
+        let is = list(&core)[0].back.is_some();
+        assert_eq!(text, if is { "agent's" } else { "mine" }, "{stop}");
+        seen.insert(is);
+        assert_eq!(undo(&mut core, &step).done.len(), 1);
+        assert_eq!(bench.read("a.png").unwrap(), "agent's");
+        check(&mut core, &bench);
+    }
+    assert_eq!(seen.len(), 2);
+}
+
+/// What there was in between is as young as the change it is in, and counts among the 500 MB.
+#[test]
+fn the_picture_in_between_keeps_its_copy() {
+    let bench = Bench::new("pictures-step-room");
+    bench.write("a.png", "1111");
+    let mut core = ready(&bench);
+    core.pictures.room = 16;
+    for (text, by) in [("2222", 0), ("3333", 2 * MINUTE), ("4444", 8 * DAY)] {
+        later(&mut core, by);
+        bench.write("a.png", text);
+        look(&mut core);
+    }
+    let old = |core: &Core| list(core).last().unwrap().steps.len();
+    assert_eq!(old(&core), 1);
+    bench.write("b.png", "5555");
+    look(&mut core);
+    bench.write("c.png", "6666");
+    look(&mut core);
+    assert_eq!(
+        old(&core),
+        0,
+        "old enough to go, and then it is not offered"
+    );
+    check(&mut core, &bench);
+}

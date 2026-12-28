@@ -8,8 +8,8 @@ use crate::{
     pictures,
     store::Core,
     types::{
-        By, Change, Changes, Code, Did, Note, Piece, R, Refused, Undone, UndoneOne, Unkept,
-        Version, fail,
+        Back, Between, By, Change, Changes, Code, Did, Note, Piece, R, Refused, Undone, UndoneOne,
+        Unkept, Version, fail,
     },
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -19,6 +19,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 const MOST_CHANGES: usize = 500;
 const MOST_PIECES: usize = 20;
 const MOST_LETTERS: usize = 4000;
+/// What comes sooner after another is one step with it: a program that saves twice, or a file that is seen half written.
+pub(crate) const CLOSE: i64 = 10 * 1000;
 /// How long after a change its reason may come, when it is not in the same run.
 const LATE: i64 = 60 * 60 * 1000;
 
@@ -158,6 +160,140 @@ pub(crate) fn undone(db: &Connection, change: i64) -> R<Option<i64>> {
     })
 }
 
+// ---------------------------------------------------------------- parts of a change
+
+/// What has been undone of a change that is not undone as a whole. The id of a part is that of the change and `what`:
+/// `47:9f3a.0` is a paragraph, and `47@123` all that came after version 123 (or row 123 in `picture_step`).
+#[derive(Clone, Default)]
+pub(crate) struct Taken {
+    /// `what` of each, and the undo that holds.
+    parts: BTreeMap<String, i64>,
+}
+
+impl Taken {
+    pub(crate) fn of(db: &Connection, change: i64) -> R<Taken> {
+        let mut query = db.prepare_cached("SELECT id,what FROM part WHERE change=?")?;
+        let rows = query.query_map([change], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut parts = BTreeMap::new();
+        for row in rows {
+            let (id, what): (i64, String) = row?;
+            if let Some(by) = undone(db, id)? {
+                parts.insert(what, by);
+            }
+        }
+        Ok(Taken { parts })
+    }
+    /// The step that is the last one now, and the undo that made it that.
+    pub(crate) fn step(&self) -> Option<(i64, i64)> {
+        let steps = self
+            .parts
+            .iter()
+            .filter_map(|(what, by)| Some((what.strip_prefix('@')?.parse().ok()?, *by)));
+        steps.min()
+    }
+}
+
+/// The row of a part, made when it is first wanted.
+pub(crate) fn part(core: &Core, change: i64, what: &str) -> R<i64> {
+    let known = core
+        .db
+        .prepare_cached("SELECT id FROM part WHERE change=? AND what=?")?
+        .query_row(rusqlite::params![change, what], |r| r.get(0))
+        .optional()?;
+    if let Some(id) = known {
+        return Ok(id);
+    }
+    let id = core.number()?;
+    core.db
+        .prepare_cached("INSERT INTO part(id,change,what) VALUES(?,?,?)")?
+        .execute(rusqlite::params![id, change, what])?;
+    Ok(id)
+}
+
+/// The change and the part that this undo is about, if it is of a part, or an undo of such an undo.
+fn part_of(db: &Connection, undo: i64) -> R<Option<(i64, String)>> {
+    let mut part = db.prepare_cached("SELECT change,what FROM part WHERE id=?")?;
+    let mut undoes = db.prepare_cached(
+        "SELECT undoes FROM version WHERE change=? AND undoes IS NOT NULL LIMIT 1",
+    )?;
+    let mut id = undo;
+    while let Some(of) = undoes.query_row([id], |r| r.get(0)).optional()? {
+        id = of;
+        if let Some(found) = part
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// `what` of each piece: the same as long as it says the same.
+fn named(pieces: &[(Option<String>, Option<String>)]) -> Vec<String> {
+    let mut seen: HashMap<u64, usize> = HashMap::new();
+    let one = |(old, new): &(Option<String>, Option<String>)| {
+        let hash = names::hash(format!("{old:?}{new:?}").as_bytes());
+        let n = seen.entry(hash).or_default();
+        *n += 1;
+        format!(":{hash:x}.{}", *n - 1)
+    };
+    pieces.iter().map(one).collect()
+}
+
+/// The versions in the middle of a change that one can go back to, oldest first, with their times.
+fn steps(db: &Connection, change: i64, note: i64) -> R<Vec<(i64, i64)>> {
+    let mut query = db.prepare_cached(
+        "SELECT id,at,old_gone FROM version WHERE change=? AND note=? ORDER BY id",
+    )?;
+    let rows = query.query_map([change, note], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let all: Vec<(i64, i64, bool)> = rows.collect::<Result<_, _>>()?;
+    let between = all
+        .windows(2)
+        .filter(|w| w[1].1 - w[0].1 >= CLOSE && !w[1].2);
+    Ok(between.map(|w| (w[0].0, w[0].1)).collect())
+}
+
+/// One note's part of a change, some of which is undone.
+struct Partly<'a> {
+    part: &'a Part,
+    /// Paragraphs that came from other notes in the same run.
+    moved: HashSet<&'a str>,
+}
+
+impl Partly<'_> {
+    /// After the last step that is not undone.
+    fn step(&self, db: &Connection, taken: &Taken) -> R<State> {
+        match taken.step() {
+            Some((version, _)) => version_state(db, self.part.note, version),
+            None => Ok(self.part.after.clone()),
+        }
+    }
+
+    /// How the note is when that is undone, if nobody has touched it since. None: that cannot be. And whether nothing is left.
+    fn state(&self, db: &Connection, taken: &Taken) -> R<(Option<State>, bool)> {
+        let to = self.step(db, taken)?;
+        if !taken.parts.keys().any(|what| what.starts_with(':')) {
+            return Ok((Some(to), false));
+        }
+        let [Some((before, _)), Some((after, how))] =
+            [&self.part.before, &to].map(|s| encoding::decode(&s.content))
+        else {
+            return Ok((None, false));
+        };
+        let names = named(&format::pieces(&before, &after, &self.moved));
+        let which: Vec<usize> = (0..names.len())
+            .filter(|i| taken.parts.contains_key(&names[*i]))
+            .collect();
+        if which.len() == names.len() && !which.is_empty() {
+            return Ok((Some(self.part.before.clone()), true));
+        }
+        let content = format::without(&before, &after, &self.moved, &which);
+        let content = content.map(|t| encoding::encode(&t, how));
+        Ok((content.map(|content| State { content, ..to }), false))
+    }
+}
+
 // ---------------------------------------------------------------- the list
 
 /// What one change did, seen as one note: a move with new text is an old note that went and a new one that came.
@@ -259,7 +395,34 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             wrote: String::new(),
             note: id,
             picture: None,
+            steps: vec![],
+            back: None,
         };
+        let mut taken = Taken::default();
+        let mut after = &what.to.after;
+        let last;
+        if one.by == By::Outside && !what.to.mixed && !after.gone {
+            taken = Taken::of(db, change)?;
+            let all = steps(db, change, note)?;
+            let to = taken.step();
+            one.back = to.and_then(|(version, by)| {
+                let at = all.iter().find(|s| s.0 == version)?.1;
+                let by = by.to_string();
+                Some(Back { at, by })
+            });
+            let left = all.iter().filter(|s| to.is_none_or(|t| s.0 < t.0));
+            let id = |version| format!("{change}@{version}");
+            one.steps = left
+                .map(|s| Between {
+                    id: id(s.0),
+                    at: s.1,
+                })
+                .collect();
+            if let Some((version, _)) = to {
+                last = version_state(db, note, version)?;
+                after = &last;
+            }
+        }
         if what.kind == Did::New {
             let n = format::parse(names::id(&what.to.after.path), &text(&what.to.after), "").note;
             let mut told = [n.gist, n.start, n.title].into_iter();
@@ -276,7 +439,9 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             } else {
                 text(&current)
             };
-            (one.pieces, one.cut) = pieces(&text(before), &text(&what.to.after), &current, from);
+            let part = (one.by == By::Outside && !what.to.mixed && !what.to.before.gone)
+                .then_some((change, &taken));
+            (one.pieces, one.cut) = pieces(&text(before), &text(after), &current, from, part);
         }
         if one.by == By::Outside {
             let ours = reasons.iter().filter(|r| {
@@ -316,6 +481,7 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
     let reasons = reasons(db, found.iter().map(|c| c.at).min().unwrap_or(i64::MAX))?;
     let mut notes = notes.into_iter().peekable();
     for c in found {
+        let (c, steps, back) = pictures::partly(db, c)?;
         let Some(kind) = c.kind() else { continue };
         while let Some(note) = notes.next_if(|n| n.at >= c.at) {
             out.list.push(note);
@@ -340,6 +506,8 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
             undone: undone(db, c.id)?.map(|by| by.to_string()),
             wrote: String::new(),
             picture: Some(c.kept(db)?),
+            steps,
+            back,
             from,
             note: path,
         });
@@ -375,6 +543,7 @@ fn pieces(
     after: &str,
     now: &str,
     from: impl Fn(&str) -> Option<String>,
+    part: Option<(i64, &Taken)>,
 ) -> (Vec<Piece>, bool) {
     let own = format::paragraphs(after);
     let moved: HashSet<&str> = own
@@ -388,7 +557,13 @@ fn pieces(
     }
     let mut cut = false;
     let mut out = vec![];
-    for (old, new) in format::pieces(before, after, &moved) {
+    let all = format::pieces(before, after, &moved);
+    // Not when it is the only one, nor lines of the front matter, nor what would take a ``` block apart.
+    let alone = |i| format::without(before, after, &moved, &[i]).is_some();
+    let code = before.contains("```") || after.contains("```");
+    let part = part.filter(|_| all.len() > 1 && (code || alone(0)));
+    let names = part.map_or(vec![], |_| named(&all));
+    for (i, (old, new)) in all.into_iter().enumerate() {
         if out.len() == MOST_PIECES {
             cut = true;
             break;
@@ -405,6 +580,12 @@ fn pieces(
                 Some([start, start + format::units(p)])
             }),
             from: new.as_ref().and_then(|p| from(p)),
+            id: part
+                .filter(|_| {
+                    new.as_ref().is_none_or(|p| !moved.contains(&**p)) && (!code || alone(i))
+                })
+                .map(|p| format!("{}{}", p.0, names[i])),
+            undone: part.and_then(|p| Some(p.1.parts.get(&names[i])?.to_string())),
             before: old.map(&mut short),
             after: new.map(&mut short),
         });
@@ -520,7 +701,8 @@ fn reasons(db: &Connection, since: i64) -> R<Vec<Reason>> {
 /// An undo of several changes, one at a time, so that others can be let in between. Each is all or nothing.
 /// What is written meanwhile is met as if it had been written before: every one looks at how its note is now.
 pub struct Undoing {
-    ids: Vec<i64>,
+    /// The change, and which part of it.
+    ids: Vec<(i64, Option<String>)>,
     one: bool,
     /// `seq` is filled in by `commands.rs`.
     pub out: Undone,
@@ -537,16 +719,19 @@ impl Undoing {
     pub fn new(core: &mut Core, changes: &[String]) -> R<Undoing> {
         // What others wrote a moment ago must be known before we say that a note was not touched.
         core.look_now()?;
-        let mut ids: Vec<(i64, i64)> = vec![];
+        let mut ids: Vec<(i64, i64, Option<String>)> = vec![];
         for change in changes {
-            let id = change.parse().map_err(|_| missing("change"))?;
-            ids.push(resolve(&core.db, id)?.ok_or_else(|| missing("change"))?);
+            let end = change.find([':', '@']).unwrap_or(change.len());
+            let (id, what) = change.split_at(end);
+            let id = id.parse().map_err(|_| missing("change"))?;
+            let (newest, id) = resolve(&core.db, id)?.ok_or_else(|| missing("change"))?;
+            ids.push((newest, id, Some(what.to_string()).filter(|w| !w.is_empty())));
         }
         ids.sort_unstable();
         ids.dedup();
         Ok(Undoing {
             one: ids.len() == 1,
-            ids: ids.into_iter().map(|i| i.1).collect(),
+            ids: ids.into_iter().map(|i| (i.1, i.2)).collect(),
             out: Undone::default(),
         })
     }
@@ -554,10 +739,24 @@ impl Undoing {
     /// The newest of those that are left. False: that was the last one.
     pub fn next(&mut self, core: &mut Core) -> R<bool> {
         let (out, one) = (&mut self.out, self.one);
-        if let Some(change) = self.ids.pop() {
+        if let Some((change, what)) = self.ids.pop() {
             // It may have been joined with another since the last one.
             let change = resolve(&core.db, change)?.map_or(change, |c| c.1);
-            match undo_one(core, change, out) {
+            let whole = |what: &str| format!("{change}{what}");
+            let name = what.as_deref().map_or(change.to_string(), whole);
+            let before = (out.done.len(), out.refused.len());
+            let result = match &what {
+                Some(what) => undo_part(core, change, Which::Part(what), out),
+                None => undo_one(core, change, out),
+            };
+            // Told as it was asked for.
+            out.done[before.0..]
+                .iter_mut()
+                .for_each(|d| d.change = name.clone());
+            out.refused[before.1..]
+                .iter_mut()
+                .for_each(|r| r.change = name.clone());
+            match result {
                 Ok(()) => {}
                 // What is done is done and must be told.
                 Err(e)
@@ -625,9 +824,22 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
     if let Some(picture) = pictures::one(&core.db, change)? {
         return pictures::undo(core, change, out).map_err(|e| e.about(picture.path()));
     }
-    let parts = parts(&core.db, &[change])?
+    if part_of(&core.db, change)?.is_some() && undone(&core.db, change)?.is_none() {
+        return undo_part(core, change, Which::Undo, out);
+    }
+    let mut parts = parts(&core.db, &[change])?
         .remove(&change)
         .unwrap_or_default();
+    let taken = Taken::of(&core.db, change)?;
+    if !taken.parts.is_empty()
+        && let Some(to) = shown(&parts).map(|s| s.to.clone())
+        && let (Some(after), _) = partly(&core.db, change, &to, &taken)?
+    {
+        parts
+            .iter_mut()
+            .filter(|p| p.note == to.note)
+            .for_each(|p| p.after = after.clone());
+    }
     // The note it is about. The others are references that followed a rename, or none.
     let main = shown(&parts).map(|s| s.to.note);
     let main = main
@@ -690,6 +902,127 @@ fn undo_one(core: &mut Core, change: i64, out: &mut Undone) -> R<()> {
     }
     let note = state(&core.db, came.unwrap_or(main))?.path;
     out.done.push(done(by, names::id(&note)));
+    Ok(())
+}
+
+/// How the note is with that undone, and whether nothing of the change is left.
+fn partly(db: &Connection, change: i64, part: &Part, taken: &Taken) -> R<(Option<State>, bool)> {
+    let after = text(&part.after);
+    let mut query = db.prepare_cached("SELECT max(run) FROM version WHERE change=?")?;
+    let run: i64 = query.query_row([change], |r| r.get(0))?;
+    let left = match taken.parts.keys().any(|w| w.starts_with(':')) {
+        true => left_behind(db, &BTreeSet::from([run]))?,
+        false => Left::new(),
+    };
+    let left = left.get(&run);
+    let came = |p: &str| left.is_some_and(|l| l.get(p).is_some_and(|l| l.1 != change));
+    // Also those of an earlier step.
+    let earlier = match taken.step() {
+        Some((version, _)) => text(&version_state(db, part.note, version)?),
+        None => String::new(),
+    };
+    let all = [&after, &earlier].map(|t| format::paragraphs(t));
+    let moved = all
+        .iter()
+        .flatten()
+        .map(|p| p.1)
+        .filter(|p| came(p))
+        .collect();
+    Partly { part, moved }.state(db, taken)
+}
+
+enum Which<'a> {
+    /// `what` of a part.
+    Part(&'a str),
+    /// An undo of a part, or an undo of that.
+    Undo,
+}
+
+/// Undoes one paragraph of a change, or what came after a step, or undoes that. The note is brought from how it is with
+/// what is undone now to how it is with one more or one less, so in which order they are taken does not matter.
+fn undo_part(core: &mut Core, id: i64, which: Which, out: &mut Undone) -> R<()> {
+    let (change, what) = match which {
+        Which::Part(what) => (id, what.to_string()),
+        Which::Undo => part_of(&core.db, id)?.ok_or_else(|| missing("change"))?,
+    };
+    if pictures::one(&core.db, change)?.is_some() {
+        return pictures::undo_part(core, change, &what, out);
+    }
+    let parts = parts(&core.db, &[change])?
+        .remove(&change)
+        .unwrap_or_default();
+    let main = shown(&parts)
+        .map(|s| s.to.clone())
+        .ok_or_else(|| missing("change"))?;
+    let now = state(&core.db, main.note)?;
+    let note = names::id(&now.path).to_string();
+    let mut taken = Taken::of(&core.db, change)?;
+    let mut undoes = id;
+    if let Which::Part(what) = which {
+        let ours: Option<i64> = core
+            .db
+            .prepare_cached("SELECT 1 FROM version WHERE change=? AND author='outside'")?
+            .query_row([change], |r| r.get(0))
+            .optional()?;
+        ours.ok_or_else(|| missing("change"))?;
+        if let Some(step) = what.strip_prefix('@') {
+            let all = steps(&core.db, change, main.note)?;
+            all.iter()
+                .find(|s| s.0.to_string() == step)
+                .ok_or_else(|| missing("step"))?;
+        }
+        if let Some(by) = taken.parts.get(what) {
+            out.done.push(UndoneOne {
+                change: String::new(),
+                by: by.to_string(),
+                note,
+            });
+            return Ok(());
+        }
+    }
+    let refused = |why: &str, to: Option<&State>| refusal(change, &note, why, to, Some(&now));
+    if main.mixed || main.after.gone || undone(&core.db, change)?.is_some() {
+        out.refused.push(refused("touched", None));
+        return Ok(());
+    }
+    let (after, _) = partly(&core.db, change, &main, &taken)?;
+    if taken.parts.remove(&what).is_none() {
+        taken.parts.insert(what.clone(), 0);
+    }
+    let (before, none_left) = partly(&core.db, change, &main, &taken)?;
+    if let Which::Part(what) = which {
+        if none_left {
+            return undo_one(core, change, out);
+        }
+        if what.starts_with(':') && before == after {
+            return Err(missing("paragraph"));
+        }
+        undoes = part(core, change, what)?;
+    }
+    let (Some(before), Some(after)) = (before, after) else {
+        out.refused.push(refused("touched", None));
+        return Ok(());
+    };
+    let to = before.clone();
+    let part = Part {
+        note: main.note,
+        before,
+        after,
+        mixed: false,
+    };
+    let (free, _) = untouched(core, vec![part])?;
+    let Some(free) = free.first() else {
+        out.refused.push(refused("touched", Some(&to)));
+        return Ok(());
+    };
+    match put_back(core, free, undoes, None).map_err(|e| e.about(&note))? {
+        Err(why) => out.refused.push(refused(why, Some(&to))),
+        Ok(version) => out.done.push(UndoneOne {
+            change: String::new(),
+            by: core.change_of(version)?.to_string(),
+            note: names::id(&state(&core.db, main.note)?.path).to_string(),
+        }),
+    }
     Ok(())
 }
 
@@ -848,10 +1181,15 @@ pub fn version_text(db: &Connection, version: i64) -> R<String> {
         .query_row([version], |r| r.get(0))
         .optional()?
         .ok_or_else(|| missing("version"))?;
+    Ok(text(&version_state(&now, note, version)?))
+}
+
+/// How a note was after that version.
+fn version_state(db: &Connection, note: i64, version: i64) -> R<State> {
     let mut found = None;
-    walk(&now, note, version, |step| {
+    walk(db, note, version, |step| {
         if step.id == version {
-            found = Some(text(&step.after));
+            found = Some(step.after);
         }
         found.is_none()
     })?;

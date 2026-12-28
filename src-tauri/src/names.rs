@@ -12,6 +12,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The same in every version of Minna, since it is kept. It need not withstand somebody who tries to make two alike.
+#[allow(deprecated)]
+pub fn hash(bytes: &[u8]) -> u64 {
+    let mut hash = std::hash::SipHasher::new();
+    std::hash::Hasher::write(&mut hash, bytes);
+    std::hash::Hasher::finish(&hash)
+}
+
 /// Two names are the same when their keys are, since the disk does not tell capital letters apart.
 pub fn key(path: &str) -> String {
     if path.is_ascii() {

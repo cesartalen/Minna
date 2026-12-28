@@ -1116,3 +1116,73 @@ test("the keyboard stays in the list after an undo, also when the button that wa
   await press("Bring back what you wrote in Mine");
   await has("Bring back what you wrote in Mine too");
 });
+
+/** What others did, told by the test. `answer`: what `undo` says of each id that is not simply done. */
+const told = (list, answer = {}) => page.evaluate(async ([list, answer]) => {
+  const change = (c) => ({ run: 900, at: Date.now(), by: "outside", note: `The house/${c.title}`, kind: "edited", from: null, pieces: [], cut: false, wrote: "", why: "", undone: null, ...c });
+  const again = () => minna.core.create("inbox", "Something, so that the list is read again");
+  window.asked = [];
+  window.tell = (list) => ((window.list = list.map(change)), again());
+  minna.core.changes = async (_, by) => ({ more: false, list: by === "outside" ? window.list : [] });
+  minna.core.undo = async (ids) => {
+    window.asked.push(ids.join());
+    const no = ids.filter((id) => answer[id]);
+    return { done: ids.filter((id) => !answer[id]).map((id) => ({ change: id, by: `1${id}`, note: "x" })), refused: no.map((id) => ({ change: id, note: "x", why: answer[id], before: "Before", now: "Now" })), seq: 0 };
+  };
+  await window.tell(list);
+  minna.go("form:night");
+}, [list, answer]);
+const asked = (ids) => page.waitForFunction((ids) => window.asked.at(-1) === ids, ids);
+
+test("one paragraph is undone and done again, and what cannot be alone has no button", async () => {
+  const piece = (n, more) => ({ before: `Before ${n}`, after: `After ${n}`, at: null, from: null, ...more });
+  const one = (more = {}) => ({ id: "901", title: "Costs", why: "Tidied.", pieces: [piece(1, { id: "901:a.0", ...more }), piece(2), piece(3, { id: "901:c.0" })] });
+  await told([one()], { "901:c.0": "touched" });
+  const only = page.getByRole("button", { name: /only paragraph/ });
+  await only.first().waitFor();
+  assert.equal(await only.count(), 2);
+  await page.getByRole("button", { name: "Undo only paragraph 1 of Costs" }).focus();
+  await page.keyboard.press("Enter");
+  await asked("901:a.0");
+  await page.evaluate((l) => window.tell(l), [one({ undone: "950" })]);
+  const redo = page.getByRole("button", { name: "Redo only paragraph 1 of Costs" });
+  await redo.waitFor();
+  assert.ok(await redo.evaluate((b) => b === document.activeElement), "the keyboard stays");
+  assert.equal(await page.locator(".night .off").count(), 1, "only that one is struck");
+  await page.keyboard.press("Enter");
+  await asked("950");
+  // One that is refused says so, and the others are still there.
+  await page.getByRole("button", { name: "Undo only paragraph 3 of Costs" }).click();
+  await say("This could not be done. The same paragraph has been written in since");
+  assert.equal(await only.count(), 2);
+  await page.evaluate((l) => window.tell(l), [{ ...one({ undone: "950" }), undone: "960" }]);
+  await page.locator(".night section.off").waitFor();
+  assert.equal(await only.count(), 0, "all of it is undone");
+});
+
+test("back to the version in between, of one note or of a whole run", async () => {
+  const at = new Date();
+  at.setHours(14, 0, 0, 0);
+  const min = (n) => at.getTime() + n * 60_000;
+  const list = [
+    { id: "904", title: "Later", at: min(9), kind: "new" },
+    { id: "903", title: "Both", at: min(8), steps: [{ id: "903@1", at: min(0) }, { id: "903@2", at: min(1) }], pieces: [{ before: "a", after: "b", at: null, from: null }] },
+    { id: "902", title: "Early", at: min(1) },
+  ];
+  await told(list);
+  const run = page.getByRole("button", { name: "Undo only what came after 14:01" });
+  await run.click();
+  await asked("904,903@2");
+  assert.equal(await page.getByText("Go back to how it was").count(), 0, "not before it is opened");
+  await page.getByRole("button", { name: "Both changed" }).click();
+  await page.getByRole("button", { name: "Go back to how Both was at 14:00" }).click();
+  await asked("903@1");
+  await page.evaluate((l) => window.tell(l), [list[2], { ...list[1], steps: undefined, back: { at: min(0), by: "970" } }]);
+  await say("What came after 14:00 is undone.");
+  assert.equal(await run.count(), 0, "nothing came later any more");
+  await page.getByRole("button", { name: "Redo it" }).click();
+  await asked("970");
+  // The usual thing is where it was.
+  await page.getByRole("button", { name: "Undo all 2" }).click();
+  await asked("902,903");
+});

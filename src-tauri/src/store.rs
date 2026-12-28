@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS doing(
   note INTEGER, path TEXT NOT NULL,
   content BLOB,                     -- what the file is to hold; null: it is to go
   part_of INTEGER, undoes INTEGER); -- as in `Put`
+-- A part of a change that somebody has wanted to undo by itself. It has a number as a change has, and is undone and done
+-- again as one: `undoes` of its undo is this id. A row by itself says nothing.
+CREATE TABLE IF NOT EXISTS part(
+  id INTEGER PRIMARY KEY, change INTEGER NOT NULL,
+  what TEXT NOT NULL,               -- ':' and a paragraph, or '@' and what is to be the last step, see `changes.rs`
+  UNIQUE(change, what));
 ";
 
 /// What is kept in memory about a file that is there now.
@@ -149,6 +155,18 @@ pub fn clock() -> i64 {
 }
 
 impl Core {
+    /// A number for a change, that no version gets.
+    pub(crate) fn number(&self) -> R<i64> {
+        self.db.execute_batch(
+            "INSERT INTO sqlite_sequence(name,seq) SELECT 'version',0 WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='version');
+             UPDATE sqlite_sequence SET seq=seq+1 WHERE name='version'",
+        )?;
+        let mut query = self
+            .db
+            .prepare_cached("SELECT seq FROM sqlite_sequence WHERE name='version'")?;
+        Ok(query.query_row([], |r| r.get(0))?)
+    }
+
     pub fn now(&self) -> i64 {
         #[cfg(test)]
         if let Some(at) = self.test.clock {

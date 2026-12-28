@@ -333,6 +333,25 @@ pub struct Piece {
     pub after: Option<String>,
     pub at: Option<Range>,
     pub from: Option<String>,
+    /// For `undo`, when it can be undone without the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undone: Option<String>,
+}
+
+/// How a note or a picture was in the middle of a change. `undo` of the id goes back to it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Between {
+    pub id: String,
+    pub at: i64,
+}
+
+/// What came after this has been undone, by that.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Back {
+    pub at: i64,
+    pub by: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,6 +391,11 @@ pub struct Change {
     /// Only for a picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Kept>,
+    /// Oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Between>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<Back>,
 }
 
 /// Can a change to a picture be undone, and if not, why?

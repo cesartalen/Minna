@@ -270,7 +270,19 @@ impl World {
     fn undo(&mut self, core: &mut Core) {
         let all = changes(&core.db, 0, None).unwrap().list;
         let Some(one) = self.r.of(&all) else { return };
-        let id = one.undone.as_ref().unwrap_or(&one.id).clone();
+        let mut id = one.undone.as_ref().unwrap_or(&one.id).clone();
+        let paragraphs = one
+            .pieces
+            .iter()
+            .filter_map(|p| p.undone.as_ref().or(p.id.as_ref()));
+        let steps = one.steps.iter().map(|s| &s.id);
+        let parts: Vec<&String> = paragraphs
+            .chain(steps)
+            .chain(one.back.iter().map(|b| &b.by))
+            .collect();
+        if one.undone.is_none() && self.r.below(2) == 0 {
+            id = self.r.of(&parts).map_or(id, |p| p.to_string());
+        }
         core.look_now().unwrap();
         self.see();
         let was = self.files();

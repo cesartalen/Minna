@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     folder::sample,
-    notes::tests::{Bench, over},
+    notes::tests::{Bench, Rng, over},
 };
 
 const HOUR: i64 = 60 * 60 * 1000;
@@ -970,4 +970,380 @@ fn a_long_run_is_listed_and_undone_whole() {
     let undone = undo_all(&mut core, &ids);
     assert_eq!((undone.done.len(), undone.refused.len()), (MANY, 0));
     assert_eq!(folder(&core), was);
+}
+
+// ---- parts of a change
+
+const MINUTE: i64 = 60 * 1000;
+
+/// What others did to a note, whatever the person has done since.
+fn theirs(core: &Core, note: &str) -> Change {
+    let mut all = list(core).into_iter();
+    all.find(|c| c.note == note && c.by == By::Outside).unwrap()
+}
+fn piece(core: &Core, note: &str, i: usize) -> String {
+    let id = theirs(core, note).pieces[i].id.clone();
+    id.unwrap_or_else(|| panic!("no id for {i}: {:#?}", theirs(core, note)))
+}
+/// Undoes one thing and gives the undo.
+fn undo_id(core: &mut Core, id: &str) -> String {
+    let r = undo_all(core, &[id]);
+    assert_eq!((r.done.len(), r.refused.len()), (1, 0), "{r:?}");
+    assert_eq!(r.done[0].change, id);
+    r.done[0].by.clone()
+}
+/// Which pieces are undone, and whether the whole is.
+fn off(core: &Core, note: &str) -> (Vec<bool>, bool) {
+    let c = theirs(core, note);
+    let all = c.pieces.iter().map(|p| p.undone.is_some()).collect();
+    (all, c.undone.is_some())
+}
+
+/// Every kind of paragraph: reworded, taken away, added, each alone and beside others.
+const WAS: &str = "---\ngist: a\n---\n# T\n\none\n\n\ntwo\n\n- three\n- 3\n\nfour\n\nfive\n\nsix\n";
+const NOW: &str =
+    "---\ngist: a\n---\n# T\n\nONE\n\n\nnew\n\nnewer\n\nfour\n\nsix\n\nlast\n\nlatest\n";
+
+#[test]
+fn one_paragraph_is_undone_and_done_again() {
+    let (b, mut core) = bench("one-paragraph", &[("a.md", "x\n\none\n\ntwo\n\nthree\n")]);
+    b.write("a.md", "x\n\nONE\n\ntwo\n\nTHREE\n");
+    core.look_now().unwrap();
+    let (first, second) = (piece(&core, "a", 0), piece(&core, "a", 1));
+    let by = undo_id(&mut core, &first);
+    assert_eq!(b.read("a.md").unwrap(), "x\n\none\n\ntwo\n\nTHREE\n");
+    assert_eq!(off(&core, "a"), (vec![true, false], false));
+    assert_eq!(theirs(&core, "a").pieces[0].undone.as_ref(), Some(&by));
+    let again = undo_all(&mut core, &[&first]);
+    assert_eq!(again.done[0].by, by, "twice is once");
+    assert_eq!(
+        list(&core).len(),
+        1,
+        "an undo of a part is no change of its own"
+    );
+    // What the person writes stays, and the other paragraph can still be undone.
+    core.set("a", "mine\n\nx\n\none\n\ntwo\n\nTHREE\n");
+    undo_id(&mut core, &second);
+    assert_eq!(
+        b.read("a.md").unwrap(),
+        "mine\n\nx\n\none\n\ntwo\n\nthree\n"
+    );
+    // Nothing is left of it, so all of it is undone.
+    assert!(theirs(&core, "a").undone.is_some());
+    let whole = theirs(&core, "a").undone.unwrap();
+    undo_id(&mut core, &whole);
+    assert_eq!(off(&core, "a"), (vec![true, false], false));
+    undo_id(&mut core, &by);
+    assert_eq!(
+        b.read("a.md").unwrap(),
+        "mine\n\nx\n\nONE\n\ntwo\n\nTHREE\n"
+    );
+    // Now it is as the agent left it, and goes back whole.
+    let id = theirs(&core, "a").id;
+    undo_id(&mut core, &id);
+    assert_eq!(
+        b.read("a.md").unwrap(),
+        "mine\n\nx\n\none\n\ntwo\n\nthree\n"
+    );
+}
+
+/// In any order they are undone one by one, done again in any order, and the texts are the same both ways.
+#[test]
+fn paragraphs_in_any_order_and_back() {
+    for ending in ["\n", "\r\n"] {
+        let [was, now] = [WAS, NOW].map(|t| t.replace('\n', ending));
+        for seed in 1..30 {
+            let mut r = Rng(seed * 7919 | 1);
+            let (b, mut core) = bench("any-order", &[("a.md", &was)]);
+            b.write("a.md", &now);
+            core.look_now().unwrap();
+            let count = theirs(&core, "a").pieces.len();
+            assert_eq!(count, 6, "{:#?}", theirs(&core, "a").pieces);
+            let ids: Vec<String> = (0..count).map(|i| piece(&core, "a", i)).collect();
+            let text = |b: &Bench| b.read("a.md").unwrap();
+            let mut left = ids.clone();
+            let mut undone: Vec<(String, String)> = vec![];
+            for _ in 0..12 {
+                if left.len() > 1 && r.below(3) > 0 {
+                    let id = left.swap_remove(r.below(left.len()));
+                    let before = text(&b);
+                    let by = undo_id(&mut core, &id);
+                    if r.below(3) == 0 {
+                        // Undo and redo at once, as with the keys.
+                        let again = undo_id(&mut core, &by);
+                        assert_eq!(text(&b), before);
+                        undo_id(&mut core, &again);
+                    }
+                    undone.push((id.clone(), about_by(&core, &id)));
+                } else if !undone.is_empty() {
+                    let (id, by) = undone.swap_remove(r.below(undone.len()));
+                    undo_id(&mut core, &by);
+                    left.push(id);
+                }
+                let gone: BTreeSet<&str> = undone.iter().map(|u| &*u.0).collect();
+                let (flags, whole) = off(&core, "a");
+                let is: Vec<bool> = ids.iter().map(|i| gone.contains(&**i)).collect();
+                assert_eq!((flags, whole), (is, false));
+            }
+            let half = text(&b);
+            let id = theirs(&core, "a").id;
+            let by = undo_id(&mut core, &id);
+            assert_eq!(text(&b), was, "the rest at once gives the same letters");
+            undo_id(&mut core, &by);
+            assert_eq!(text(&b), half);
+            for (_, by) in undone {
+                undo_id(&mut core, &by);
+            }
+            assert_eq!(format::paragraphs(&text(&b)), format::paragraphs(&now));
+            core.check_all();
+        }
+    }
+}
+fn about_by(core: &Core, id: &str) -> String {
+    let c = theirs(core, "a");
+    let p = c.pieces.iter().find(|p| p.id.as_deref() == Some(id));
+    p.unwrap().undone.clone().unwrap()
+}
+
+#[test]
+fn a_paragraph_written_in_since_is_left_alone() {
+    let (b, mut core) = bench("part-touched", &[("a.md", "one\n\ntwo\n\nthree\n")]);
+    b.write("a.md", "ONE\n\ntwo\n\nTHREE\n");
+    core.look_now().unwrap();
+    let ids = [piece(&core, "a", 0), piece(&core, "a", 1)];
+    core.set("a", "ONE, says I\n\ntwo\n\nTHREE\n");
+    let r = undo_all(&mut core, &[&ids[0]]);
+    assert_eq!((r.done.len(), r.refused.len()), (0, 1));
+    let no = &r.refused[0];
+    assert_eq!((&no.change, &*no.why), (&ids[0], "touched"));
+    assert_eq!(no.before.as_deref(), Some("one\n\ntwo\n\nTHREE\n"));
+    assert_eq!(b.read("a.md").unwrap(), "ONE, says I\n\ntwo\n\nTHREE\n");
+    undo_id(&mut core, &ids[1]);
+    assert_eq!(b.read("a.md").unwrap(), "ONE, says I\n\ntwo\n\nthree\n");
+    // The whole is undone already: no part of it.
+    core.set("a", "ONE\n\ntwo\n\nthree\n");
+    let whole = theirs(&core, "a").id;
+    undo_id(&mut core, &whole);
+    let r = undo_all(&mut core, &[&ids[0]]);
+    assert_eq!((r.done.len(), &*r.refused[0].why), (0, "touched"));
+}
+
+#[test]
+fn what_is_no_part_of_a_change_is_an_error() {
+    let (b, mut core) = bench("no-part", &[("a.md", "one\n\ntwo\n"), ("b.md", "b\n")]);
+    b.write("a.md", "ONE\n\nTWO\n");
+    core.look_now().unwrap();
+    core.set("b", "mine\n\nand more\n");
+    let id = theirs(&core, "a").id;
+    let mine = about(&core, "b").id;
+    let head = head(&core, "a");
+    for bad in [
+        format!("{id}:"),
+        format!("{id}:0.0"),
+        format!("{id}:x' OR 1"),
+        format!("{id}@"),
+        format!("{id}@{head}"),
+        format!("{id}@999"),
+        format!("{id}@-1"),
+        format!("{mine}:0.0"),
+        format!(":{id}"),
+        "999:0.0".into(),
+        "@".into(),
+        String::new(),
+    ] {
+        let r = undo(&mut core, std::slice::from_ref(&bad));
+        assert_eq!(r.unwrap_err().code, Code::Missing, "{bad}");
+    }
+    assert_eq!(b.read("a.md").unwrap(), "ONE\n\nTWO\n");
+    assert_eq!(off(&core, "a"), (vec![false, false], false));
+}
+
+/// Nothing is offered that could not be done.
+#[test]
+fn paragraphs_that_cannot_go_alone_have_no_id() {
+    let (b, mut core) = bench(
+        "no-id",
+        &[
+            ("one.md", "one\n\ntwo\n"),
+            ("front.md", "---\ntags: a\ndate: 1\n---\none\n"),
+            ("code.md", "one\n\n```\na\n\nb\n```\n\ntwo\n"),
+            (
+                "from.md",
+                "A paragraph that is long enough to be known.\n\nx\n",
+            ),
+            ("to.md", "to\n\nmore\n"),
+        ],
+    );
+    b.write("one.md", "ONE\n\ntwo\n");
+    b.write("front.md", "---\ntags: b\ndate: 2\n---\none\n");
+    b.write("code.md", "ONE\n\n```\na\n\nb\n\nc\n\ntwo\n");
+    b.write("from.md", "x\n");
+    b.write(
+        "to.md",
+        "to\n\nA paragraph that is long enough to be known.\n\nMORE\n",
+    );
+    core.look_now().unwrap();
+    let ids = |note: &str| -> Vec<bool> {
+        let c = theirs(&core, note);
+        c.pieces.iter().map(|p| p.id.is_some()).collect()
+    };
+    assert_eq!(ids("one"), [false]);
+    assert_eq!(ids("front"), [false, false]);
+    assert_eq!(ids("to"), [false, true]);
+    let code = ids("code");
+    assert!(code[0] && code.contains(&false), "{code:?}");
+    let id = piece(&core, "to", 1);
+    undo_id(&mut core, &id);
+    let text = b.read("to.md").unwrap();
+    assert_eq!(
+        text,
+        "to\n\nA paragraph that is long enough to be known.\n\nmore\n"
+    );
+}
+
+/// Two jobs that are one change: back to between them, on from there, and all of it.
+#[test]
+fn back_to_the_version_in_between() {
+    let (b, mut core) = bench("between", &[("a.md", "one\n\ntwo\n\nthree\n")]);
+    b.write("a.md", "ONE\n\ntwo\n\nTHREE\n");
+    core.look_now().unwrap();
+    assert_eq!(theirs(&core, "a").steps, []);
+    later(&mut core, 3 * MINUTE);
+    b.write("a.md", "ONE\n\nTWO\n\nTHREE\n");
+    core.look_now().unwrap();
+    later(&mut core, 1000);
+    b.write("a.md", "ONE\n\nTWO!\n\nTHREE\n");
+    core.look_now().unwrap();
+    later(&mut core, 3 * MINUTE);
+    b.write("a.md", "ONE!\n\nTWO!\n\nTHREE\n");
+    core.look_now().unwrap();
+    assert_eq!(list(&core).len(), 1);
+    let c = theirs(&core, "a");
+    let at: Vec<i64> = c.steps.iter().map(|s| s.at - T0).collect();
+    assert_eq!(
+        at,
+        [0, 3 * MINUTE + 1000],
+        "two saves in a second are one step"
+    );
+    // The person has written somewhere else since.
+    core.set("a", "ONE!\n\nTWO!\n\nTHREE\n\nmine\n");
+    let last = undo_id(&mut core, &c.steps[1].id);
+    assert_eq!(b.read("a.md").unwrap(), "ONE\n\nTWO!\n\nTHREE\n\nmine\n");
+    let back = undo_id(&mut core, &c.steps[0].id);
+    assert_eq!(b.read("a.md").unwrap(), "ONE\n\ntwo\n\nTHREE\n\nmine\n");
+    let now = theirs(&core, "a");
+    assert_eq!(now.back.as_ref().map(|b| (b.at, &b.by)), Some((T0, &back)));
+    assert_eq!(
+        (now.steps.len(), now.pieces.len(), now.undone.is_some()),
+        (0, 2, false)
+    );
+    // What is left of it is undone and done again as any change.
+    let one = piece(&core, "a", 0);
+    let by = undo_id(&mut core, &one);
+    assert_eq!(b.read("a.md").unwrap(), "one\n\ntwo\n\nTHREE\n\nmine\n");
+    undo_id(&mut core, &by);
+    let whole = undo_id(&mut core, &c.id);
+    assert_eq!(b.read("a.md").unwrap(), "one\n\ntwo\n\nthree\n\nmine\n");
+    undo_id(&mut core, &whole);
+    undo_id(&mut core, &back);
+    assert_eq!(b.read("a.md").unwrap(), "ONE\n\nTWO!\n\nTHREE\n\nmine\n");
+    undo_id(&mut core, &last);
+    assert_eq!(b.read("a.md").unwrap(), "ONE!\n\nTWO!\n\nTHREE\n\nmine\n");
+    assert_eq!(theirs(&core, "a"), c);
+}
+
+#[test]
+fn steps_of_notes_that_are_new_or_renamed() {
+    let (b, mut core) = bench(
+        "step-kinds",
+        &[("r.md", "r\n\nsome words of it\n"), ("gone.md", "g\n")],
+    );
+    b.write("n.md", "first\n");
+    b.write("r.md", "R\n\nsome words of it\n");
+    b.write("gone.md", "G\n");
+    core.look_now().unwrap();
+    later(&mut core, 2 * MINUTE);
+    b.write("n.md", "second\n");
+    b.take_out("r.md");
+    b.write("z/r.md", "R\n\nsome words of it\n");
+    b.take_out("gone.md");
+    core.look_now().unwrap();
+    assert_eq!(
+        theirs(&core, "gone").steps,
+        [],
+        "one that is removed comes back whole"
+    );
+    let new = theirs(&core, "n");
+    assert_eq!((new.kind, new.steps.len()), (Did::New, 1));
+    undo_id(&mut core, &new.steps[0].id);
+    assert_eq!(b.read("n.md").unwrap(), "first\n");
+    let moved = theirs(&core, "z/r");
+    assert_eq!((moved.kind, moved.steps.len()), (Did::Moved, 1));
+    let by = undo_id(&mut core, &moved.steps[0].id);
+    assert_eq!(b.read("r.md").unwrap(), "R\n\nsome words of it\n");
+    assert!(b.read("z/r.md").is_none());
+    undo_id(&mut core, &by);
+    assert!(b.read("r.md").is_none());
+    undo_id(&mut core, &new.id);
+    assert!(b.read("n.md").is_none());
+}
+
+/// Stopped after each step of the undo, and started again: it is done whole or not at all, and can be done and undone.
+#[test]
+fn a_part_that_is_cut_off_is_whole_or_not_at_all() {
+    let [was, first, now] = ["one\n\ntwo\n", "ONE\n\ntwo\n", "ONE\n\nTWO\n"];
+    for step in [false, true] {
+        let to = if step { first } else { "one\n\nTWO\n" };
+        let mut seen = BTreeSet::new();
+        for stop in 1..8 {
+            let (b, mut core) = bench("part-stop", &[("a.md", was)]);
+            b.write("a.md", first);
+            core.look_now().unwrap();
+            later(&mut core, MINUTE);
+            b.write("a.md", now);
+            core.look_now().unwrap();
+            let c = theirs(&core, "a");
+            let id = if step {
+                c.steps[0].id.clone()
+            } else {
+                piece(&core, "a", 0)
+            };
+            core.test.stop = stop;
+            let _ = undo(&mut core, std::slice::from_ref(&id));
+            drop(core);
+            let mut core = b.ready();
+            core.test.clock = Some(T0 + 2 * MINUTE);
+            let text = b.read("a.md").unwrap();
+            assert!([now, to].contains(&&*text), "{stop}: {text}");
+            let c = theirs(&core, "a");
+            let is = c.back.is_some() || c.pieces.iter().any(|p| p.undone.is_some());
+            assert_eq!(is, text == to, "{stop}: what is said is what is there");
+            seen.insert(is);
+            let by = undo_id(&mut core, &id);
+            assert_eq!(b.read("a.md").unwrap(), to);
+            undo_id(&mut core, &by);
+            assert_eq!(b.read("a.md").unwrap(), now);
+            undo_id(&mut core, &c.id);
+            assert_eq!(b.read("a.md").unwrap(), was);
+            core.check_all();
+        }
+        assert_eq!(seen.len(), 2, "some were done and some not");
+    }
+}
+
+/// A history from before there were parts, and one that an older Minna goes on with.
+#[test]
+fn parts_come_to_a_history_from_before() {
+    let (b, mut core) = bench("part-old", &[("a.md", "one\n\ntwo\n")]);
+    b.write("a.md", "ONE\n\nTWO\n");
+    core.look_now().unwrap();
+    core.db
+        .execute_batch("DROP TABLE part; DROP TABLE picture_step")
+        .unwrap();
+    drop(core);
+    let mut core = b.ready();
+    core.test.clock = Some(T0);
+    let id = piece(&core, "a", 0);
+    undo_id(&mut core, &id);
+    assert_eq!(b.read("a.md").unwrap(), "one\n\nTWO\n");
 }

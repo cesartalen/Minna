@@ -201,6 +201,10 @@ export interface Piece {
   at: Range | null;
   /** The same paragraph was taken from this note in the same run: moved, not written by the agent. */
   from: NoteId | null;
+  /** For `undo`, when this one can be undone without the others. The id is the same as long as the change is. */
+  id?: string;
+  /** The change that undid this one alone. Undo that one to redo. */
+  undone?: string;
 }
 /** What one run did to one note. A run is outside changes with less than 10 minutes between them. */
 export interface Change {
@@ -228,6 +232,11 @@ export interface Change {
    *  Otherwise why it cannot. big: it is, or was, over 10 MB. none: there is no copy, for want of room
    *  among the 500 MB that are kept, or because it was only in the cloud or could not be read. */
   picture?: "yes" | "big" | "none";
+  /** How it was in the middle of the change, oldest first, when that took more than some seconds. `undo` of an id goes back to
+   *  it, and leaves the rest of the change as it is. */
+  steps?: { id: string; at: Time }[];
+  /** What came after that time is undone, by that change, and is not in `pieces` or `steps`. Undo `by` to redo. */
+  back?: { at: Time; by: string };
 }
 export interface Changes {
   list: Change[];

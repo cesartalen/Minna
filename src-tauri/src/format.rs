@@ -1396,6 +1396,61 @@ fn parted(t: &str) -> Parted<'_> {
     }
 }
 
+/// `after` with some of its `pieces` as they were before, by their places among them.
+/// None: there are no such pieces, or it cannot be done, see `take_back`.
+pub fn without(
+    before: &str,
+    after: &str,
+    moved: &HashSet<&str>,
+    which: &[usize],
+) -> Option<String> {
+    let [b, a] = [before, after].map(parted);
+    // The same paragraphs as `pieces` compares.
+    let [old, new] = [&b, &a].map(|p| {
+        p.all
+            .iter()
+            .map(|p| p.text.trim_start())
+            .collect::<Vec<_>>()
+    });
+    let mut all = vec![];
+    let mut at = 0;
+    let mut count = 0;
+    let mut wanted = || {
+        count += 1;
+        which.contains(&(count - 1))
+    };
+    for Gap { was, now } in gaps(&old, &new) {
+        all.extend_from_slice(&a.all[at..now.start]);
+        at = now.end;
+        let mut was = b.all[was].iter();
+        for (p, text) in a.all[now.clone()].iter().zip(&new[now]) {
+            let old = if moved.contains(text) {
+                None
+            } else {
+                was.next()
+            };
+            match wanted() {
+                true => all.extend(old),
+                false => all.push(*p),
+            }
+        }
+        all.extend(was.filter(|_| wanted()));
+    }
+    all.extend_from_slice(&a.all[at..]);
+    if which.iter().any(|i| *i >= count) {
+        return None;
+    }
+    let tail = if a.all.is_empty() { b.tail } else { a.tail };
+    joined([a.front, a.head].concat(), &all, tail, between(after))
+}
+
+fn between(text: &str) -> &'static str {
+    match text.contains("\r\n") {
+        true => "\r\n\r\n",
+        false => "\n\n",
+    }
+}
+
 /// `now` without what was done between `before` and `after`, and with all that was done since. None: both are in the same
 /// paragraph, or in the same place between two, or a paragraph would come into a ``` block or out of one.
 pub fn take_back(before: &str, after: &str, now: &str) -> Option<String> {
@@ -1428,19 +1483,19 @@ pub fn take_back(before: &str, after: &str, now: &str) -> Option<String> {
         }
         all.splice(from..from + was.len(), b.all[now.clone()].iter().copied());
     }
-    let between = if now.contains("\r\n") {
-        "\r\n\r\n"
-    } else {
-        "\n\n"
-    };
-    let mut out = [front, n.head].concat();
+    let between = between(now);
+    joined([front, n.head].concat(), &all, n.tail, between)
+}
+
+/// None: a paragraph would come into a ``` block or out of one.
+fn joined(mut out: String, all: &[Paragraph], tail: &str, between: &str) -> Option<String> {
     let last = all.len().saturating_sub(1);
     for (i, p) in all.iter().enumerate() {
         out += p.text;
         out += if i < last {
             p.gap.unwrap_or(between)
         } else {
-            n.tail
+            tail
         };
     }
     let same = parted(&out)
