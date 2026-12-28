@@ -1,6 +1,6 @@
 import { mount, unmount, untrack, type Component } from "svelte";
 import { app } from "./state.svelte.ts";
-import type { Entries, Kind, View } from "./types.ts";
+import type { Entries, Kind, Place, View } from "./types.ts";
 
 interface Owned { by: string; entry: any }
 let stacks = $state.raw<Record<string, Owned[]>>({});
@@ -21,6 +21,9 @@ export function get<K extends Kind>(kind: K, id: string): Entries[K] | undefined
 }
 export const list = <K extends Kind>(kind: K): Entries[K][] =>
   Object.keys(stacks).flatMap((key) => (key.startsWith(`${kind}:`) ? (get(kind, key.slice(kind.length + 1)) ?? []) : []));
+
+/** The commands that are offered here. */
+export const placed = (at: Place) => list("command").filter((c) => [c.at].flat().includes(at));
 
 export const run = (command: string, arg?: unknown) => get("command", command)?.run(arg);
 

@@ -1,7 +1,8 @@
 import {
   cells, cut, DEEPEST, depthIn, END, farIn, inline, isEmpty, kind, letters, make, MARKS, parse, PICTURE, placed, reshape, runs, settled, source, stringify, textOf, withText,
-  type Block, type Mark, type Plan, type Run, type Type,
+  type Block, type Kind, type Mark, type Plan, type Run, type Type,
 } from "./md.ts";
+import type { Block as Drawn } from "../types.ts";
 import { address, fromHtml, safe } from "./html.ts";
 import { differences, follow } from "./versions.ts";
 
@@ -34,7 +35,7 @@ interface Options {
   onpicture?(picture: File): Promise<string | undefined>;
 }
 /** What is selected, for a bar with tools. */
-export interface About { type: Type; level?: number; check?: boolean; empty: boolean; marks: Mark[]; /** An empty line. */ blank: boolean; /** What stands after [[ before the caret. */ name?: string }
+export interface About { type: Type; level?: number; check?: boolean; empty: boolean; marks: Mark[]; /** An empty line. */ blank: boolean; /** What stands after [[ before the caret. */ name?: string; /** What stands before the caret in its paragraph, unless that is code. */ before?: string }
 export interface Editor {
   text(): string;
   /** The text is another one now. The caret stays with its words, and what the person did can still be undone. */
@@ -68,6 +69,18 @@ export interface Editor {
   ask(): void;
   /** The element that shows this paragraph now. `at` tells which, if there are more like it. */
   shown(paragraph: string, at?: number): HTMLElement | undefined;
+  /** What one reads, paragraph by paragraph and cell by cell, and where its letters are on the page. */
+  lines(): { type: Kind; text: string; range(from: number, to: number): Range }[];
+  /** The blocks that somebody else may draw. The name of an embed is as it is written, brackets and all. */
+  blocks(): (Drawn & { at: HTMLElement })[];
+  /** The block the caret is in, while somebody writes. */
+  here(): HTMLElement | undefined;
+  /** The caret goes to the beginning of this block. */
+  into(at: HTMLElement): void;
+  /** What is before the caret in its paragraph, and what is chosen, as Markdown. */
+  said(): { before: string; chosen: string };
+  /** Writes Markdown instead of what is chosen, or of so many letters before the caret. */
+  put(markdown: string, instead?: number): Promise<void>;
 }
 
 /** A place in the text: block, cell, letter. */
@@ -1146,22 +1159,27 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     change(from.b, 1, [b], { b: from.b, c, o: size(read(b, c)) });
     return true;
   }
+  /** What is chosen, as blocks of its own. */
+  function chosenBlocks(s: Selected) {
+    const one = s.from.b === s.to.b && s.from.c === s.to.c;
+    const some = blocks.slice(s.from.b, s.to.b + 1).map((b, i, all) => (b.rows || b.type === "hr" ? b : put(b, 0, cut(read(b), i ? 0 : s.from.o, i === all.length - 1 ? s.to.o : END))));
+    return one ? [paragraph(cut(read(blocks[s.from.b]!, s.from.c), s.from.o, s.to.o))] : s.from.b === s.to.b ? [chosenCells(s)] : some;
+  }
+  const markdown = (some: Block[]) => stringify({ front: "", blocks: some, end: "", eol: file.eol });
   function copy(e: ClipboardEvent) {
     sync();
     hold();
     const s = selection();
     if (!s || s.empty) return;
     e.preventDefault();
-    const one = s.from.b === s.to.b && s.from.c === s.to.c;
-    const some = blocks.slice(s.from.b, s.to.b + 1).map((b, i, all) => (b.rows || b.type === "hr" ? b : put(b, 0, cut(read(b), i ? 0 : s.from.o, i === all.length - 1 ? s.to.o : END))));
-    const mine = one ? [paragraph(cut(read(blocks[s.from.b]!, s.from.c), s.from.o, s.to.o))] : s.from.b === s.to.b ? [chosenCells(s)] : some;
+    const mine = chosenBlocks(s);
     const data = e.clipboardData!;
     data.setData("text/plain", mine.map((b) => {
       const said = cells(b).map((_, c) => flat(read(b, c))[0]!.t);
       return b.rows ? b.rows.map((r) => said.splice(0, r.cells.length).join("\t")).join("\n") : said.join();
     }).join("\n"));
     data.setData("text/html", el("div", {}, getSelection()!.getRangeAt(0).cloneContents()).innerHTML.replaceAll(HOLD, ""));
-    data.setData("text/x-minna", stringify({ front: "", blocks: mine, end: "", eol: file.eol }));
+    data.setData("text/x-minna", markdown(mine));
     if (e.type !== "cut" || !root.isContentEditable) return;
     remove(s);
     cutAt = s.from;
@@ -1216,8 +1234,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     });
     arriving = all;
   }
-  /** Text and pictures from the clipboard, or that were dropped here. */
-  function take(data: DataTransfer, s = selection()) {
+  /** Text and pictures from the clipboard, or that were dropped here. `links`: an address makes a link of the chosen words. */
+  function take(data: DataTransfer, s = selection(), links = true) {
     if (!s) return;
     const text = data.getData("text/plain").replace(/\r\n?/g, "\n");
     const pictures = [...data.files].filter((f) => f.type.startsWith("image/"));
@@ -1234,7 +1252,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
     if (now.type === "table" || isSource(now)) return text ? insert([{ t: now.type === "table" ? text.replace(/\s*\n\s*/g, " ") : text }], s) : undefined;
     const url = safe(text.trim());
-    if (url && !s.empty && !/\s/.test(text.trim())) return mark("a", address(url)); // the chosen words become a link
+    if (links && url && !s.empty && !/\s/.test(text.trim())) return mark("a", address(url)); // the chosen words become a link
     const some = parts().filter((b) => !isEmpty(b));
     const back = cutAt;
     s = back && s.picture && back.b === s.from.b ? only(back) : beside(s);
@@ -1340,6 +1358,36 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     }
   }
 
+  /** The letters before a place, in its paragraph. */
+  const ahead = ({ b, c, o }: Place) => letters(cut(read(blocks[b]!, c), 0, o));
+  async function write(text: string, instead = 0) {
+    while (composing && root.isConnected) await new Promise((go) => setTimeout(go, 50));
+    if (!root.isConnected || !root.isContentEditable) return;
+    sync();
+    if (document.activeElement !== root) focus(caret() ?? seen);
+    hold();
+    let s = selection();
+    if (!s) return;
+    caretBefore = caret(s);
+    next = s.empty ? null : {}; // what is chosen has told its marks, so that they can be written again, or not
+    if (instead && s.empty) {
+      const from = { ...s.f, o: Math.max(0, s.f.o - instead) };
+      s = { a: from, f: s.f, from, to: s.f, empty: false };
+    }
+    if (!text) return s.empty ? undefined : remove(s);
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    data.setData("text/x-minna", `\n${text}`.replace(/\r?\n/g, file.eol)); // after an empty line nothing is front matter
+    const { b, i, s: struck } = cut(read(blocks[s.from.b]!, s.from.c), s.from.o - 1, s.from.o)[0] ?? {};
+    take(data, s, false);
+    next = { b, i, s: struck }; // what is written after it looks like what is before it
+  }
+  function focus(at?: Caret) {
+    root.focus({ preventScroll: true });
+    const end = endOf(blocks.length - 1);
+    select(...(at ?? [end, end]));
+  }
+
   function edit(yes: boolean) {
     if (!yes) sync();
     root.contentEditable = yes ? "true" : "inherit"; // "false" would still look like a field to those who ask
@@ -1386,11 +1434,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     undo: () => travel(true),
     redo: () => travel(false),
     edit,
-    focus(at) {
-      root.focus({ preventScroll: true });
-      const end = endOf(blocks.length - 1);
-      select(...(at ?? [end, end]));
-    },
+    focus,
     type: (keys) =>
       keys.split("\n").forEach((t, i) => {
         if (i) enter();
@@ -1402,7 +1446,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (!s) return null;
       const { type, level, check } = blocks[s.f.b]!;
       const all = within(s);
-      return { type, level, check, blank: type === "p" && s.empty && !letters(read(blocks[s.f.b]!)), name: naming(s)?.words, empty: s.empty || !!s.picture, marks: MARKS.filter((k) => all.length && marked(all, k)) };
+      const before = s.empty && !isSource(blocks[s.f.b]!) ? ahead(s.f) : undefined;
+      return { type, level, check, before, blank: type === "p" && s.empty && !letters(read(blocks[s.f.b]!)), name: naming(s)?.words, empty: s.empty || !!s.picture, marks: MARKS.filter((k) => all.length && marked(all, k)) };
     },
     mark: (k) => mark(k),
     link,
@@ -1422,5 +1467,41 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const i = [at, ...own.keys()].find((i) => some.every((s, k) => own[i + k] && source(own[i + k]!) === s));
       return i === undefined ? i : els[blocks.indexOf(own[i + some.length - 1]!)];
     },
+    lines: () =>
+      blocks.flatMap((block, b) =>
+        cells(block).map((_, c) => ({
+          type: kind(block),
+          text: letters(read(block, c)),
+          range(from: number, to: number) {
+            const range = new Range();
+            range.setStart(...point({ b, c, o: from }));
+            range.setEnd(...point({ b, c, o: to }));
+            return range;
+          },
+        })),
+      ),
+    blocks: () =>
+      blocks.flatMap((b, i) => {
+        const type = b.type === "p" && isPicture(b) ? "embed" : b.type;
+        if (type === "p" || type === "h" || type === "li" || type === "hr") return [];
+        const name = type === "embed" ? read(b)[0]!.e! : type === "code" ? b.pre.replace(/^\s*[`~]+\s*/, "").split(/\s/)[0]! : "";
+        return [{ at: els[i]!, type, name, text: type === "code" ? letters(read(b)) : source(b) }];
+      }),
+    here() {
+      const now = document.activeElement === root && root.isContentEditable && points();
+      return now ? els[place(now[2], now[3])?.b ?? -1] : undefined;
+    },
+    into(at) {
+      const b = els.indexOf(at);
+      if (b >= 0) focus([{ b, c: 0, o: 0 }, { b, c: 0, o: 0 }]);
+    },
+    said() {
+      const s = document.activeElement === root ? selection() : null;
+      const [a, f] = s ? [s.from, s.to] : [...(seen ?? [])].sort(order);
+      if (!a || !f || !blocks[f.b]) return { before: "", chosen: "" };
+      const now = s ?? { a, f, from: a, to: f, empty: !order(a, f) };
+      return { before: ahead(a), chosen: now.empty ? "" : markdown(chosenBlocks(now)) };
+    },
+    put: write,
   };
 }

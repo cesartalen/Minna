@@ -6,6 +6,7 @@ import * as registry from "./registry.svelte.ts";
 import Slot from "./Slot.svelte";
 import { app, atEnd, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
 import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
+import { hand } from "./write/hand.ts";
 
 // Those that ship with the app are part of its code.
 const bundled = import.meta.glob<Plugin>("./plugins/*/main.ts", { eager: true });
@@ -202,7 +203,8 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
   });
 }
 
-const KINDS: Kind[] = ["form", "command", "look", "piece", "layout"];
+const KINDS: Kind[] = ["form", "command", "look", "piece", "layout", "extra", "mark", "drawing", "suggest"];
+const PLACES: Partial<Record<Kind, string[]>> = { command: ["bar", "page", "sheet", "note", "words", "line"], extra: ["note", "bar"] };
 /** As App.svelte puts together what is pressed. */
 const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
 function checkKey(id: string, { id: command, key }: Entries["command"]) {
@@ -240,6 +242,9 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
     url: (file) => url + file,
     add(kind, entry) {
       if (!KINDS.includes(kind)) nothing(`add("${kind}"): there is no such kind, only ${KINDS.join(", ")}`);
+      const { at } = entry as { at?: string | string[] };
+      for (const place of [at ?? (kind === "extra" ? "nowhere" : [])].flat())
+        if (PLACES[kind] && !PLACES[kind].includes(place)) nothing(`add("${kind}"): "${entry.id}" is at "${place}", but there is only ${PLACES[kind].join(", ")}`);
       const end = own(registry.add(kind, entry, id));
       if (away.get(id)?.delete(`${kind} "${entry.id}"`)) tell();
       if (kind === "command") checkKey(id, entry as Entries["command"]);
@@ -263,6 +268,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       untrack(() => compare(id));
       return app;
     },
+    get writing() { return hand.now?.() ?? null; },
     change,
     undo,
     redo,

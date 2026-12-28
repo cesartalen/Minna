@@ -5,7 +5,7 @@
   import Icon from "./Icon.svelte";
   import { notes } from "./notes.svelte.ts";
   import { uncaught } from "./plugins.svelte.ts";
-  import { get, list } from "./registry.svelte.ts";
+  import { get, list, ownerOf } from "./registry.svelte.ts";
   import Slot from "./Slot.svelte";
   import { app, FIRST, trouble, zoom } from "./state.svelte.ts";
   import { hex } from "./ui.ts";
@@ -60,9 +60,10 @@
     const key = `${ctrl ? "Ctrl " : ""}${e.altKey ? "Alt " : ""}${e.shiftKey && (ctrl || e.key.length > 1) ? "Shift " : ""}${e.key}`.toLowerCase().replace("ctrl shift z", "ctrl y");
     // While somebody writes, plain letters are text, and undo is the field's own.
     const field = (e.target as Element).closest("input, textarea, select, [contenteditable]");
-    if (field && (!ctrl || (/^ctrl [zy]$/.test(key) && !field.matches("[type=range], [type=checkbox], [type=radio]")))) return;
+    const typed = !ctrl && !e.altKey && !/^F\d+$/.test(e.key);
+    if (field && (typed || (/^ctrl [zy]$/.test(key) && !field.matches("[type=range], [type=checkbox], [type=radio]")))) return;
     if (app.dialog && !ctrl) return;
-    const command = list("command").find((c) => c.key?.toLowerCase().split(" or ").includes(key));
+    const command = list("command").find((c) => c.key?.toLowerCase().split(" or ").includes(key) && (!field || ctrl || ownerOf(c) !== "minna")); // Alt and an arrow is the text's own, unless a plugin wants it
     if (!command) return;
     e.preventDefault();
     command.run();

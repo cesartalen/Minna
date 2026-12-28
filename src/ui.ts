@@ -7,6 +7,7 @@ export const icons = {
   right: "m6 3 5 5-5 5",
   up: "m4 10 4-4 4 4",
   down: "m4 6 4 4 4-4",
+  none: "",
   dots: "M2.6 7.6h.8v.8h-.8zM7.6 7.6h.8v.8h-.8zM12.6 7.6h.8v.8h-.8z",
   plus: "M8 3v10M3 8h10",
   minus: "M3.5 8h9",

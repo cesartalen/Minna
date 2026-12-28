@@ -22,10 +22,14 @@
   import { untrack, type Snippet } from "svelte";
   import type { Change, ErrorCode, NoteId, Piece } from "../core.ts";
   import { changes, notes } from "../notes.svelte.ts";
-  import { run } from "../registry.svelte.ts";
+  import { fell } from "../plugins.svelte.ts";
+  import { list, run } from "../registry.svelte.ts";
+  import Slot from "../Slot.svelte";
   import { app, go, say } from "../state.svelte.ts";
+  import type { Block, Entries, Kind, TextType } from "../types.ts";
   import { mount, type Editor } from "./editor.ts";
-  import { addPicture, find, picture } from "./links.ts";
+  import { hand as writes } from "./hand.ts";
+  import { addPicture, find, picture, target } from "./links.ts";
   import type { Clash } from "./versions.ts";
   import { differing, latest, said, when } from "./said.ts";
   import Tools from "./Tools.svelte";
@@ -66,7 +70,8 @@
 
   // ---------------------------------------------------------------- what hangs under paragraphs
 
-  interface Hung { at: HTMLElement; clash?: Clash; change?: Change; piece?: Piece }
+  interface Drawn { id: string; block: Block }
+  interface Hung { at: HTMLElement; clash?: Clash; change?: Change; piece?: Piece; drawn?: Drawn }
   let hung = $state.raw<Hung[]>([]);
   const outside = $derived(w?.id ? latest(changes.all).filter((c) => c.note === w.id && !c.undone) : []);
   function look() {
@@ -74,18 +79,64 @@
     headed = page.firstElementChild?.tagName === "H1";
     blank = page.childElementCount === 1 && !page.textContent && !page.querySelector("img, .box");
     const end = page.lastElementChild as HTMLElement;
-    const next: Hung[] = w.clashes.map((clash) => ({ at: ed!.shown(clash.mine, clash.at) ?? end, clash }));
+    const next: Hung[] = drawings();
+    for (const clash of w.clashes) next.push({ at: ed.shown(clash.mine, clash.at) ?? end, clash });
     for (const change of outside)
       for (const piece of change.pieces) {
         const at = piece.after && ed.shown(piece.after);
         if (at && at !== page.firstElementChild) next.push({ at, change, piece });
       }
-    if (next.length !== hung.length || next.some((h, i) => h.at !== hung[i]!.at || h.clash !== hung[i]!.clash || h.piece !== hung[i]!.piece)) hung = next;
+    if (next.length !== hung.length || next.some((h, i) => h.at !== hung[i]!.at || h.clash !== hung[i]!.clash || h.piece !== hung[i]!.piece || h.drawn !== hung[i]!.drawn)) hung = next;
+    fold();
   }
   $effect(() => {
     void [w?.clashes, outside];
     look();
   });
+
+  /** What plugins add must not stop the text: one that throws is taken out. Not at once, since an effect may be reading the registry. */
+  function tried<K extends Kind, T>(kind: K, entry: Entries[K], ask: () => T): T | undefined {
+    try {
+      return ask();
+    } catch (e) {
+      queueMicrotask(() => fell(kind, entry, e));
+    }
+  }
+  /** Blocks that a plugin draws. They hang over their source, which stays in the text and is folded away. */
+  function drawings(): Hung[] {
+    const some = list("drawing").reverse(); // the newest first
+    if (!some.length) return [];
+    const was = hung.flatMap((h) => h.drawn ?? []);
+    let n = 0;
+    return ed!.blocks().flatMap(({ at, type, name, text }) => {
+      const block: Block = { type, name: type === "embed" ? target(name) : name, text, note: w!.id ?? undefined };
+      const id = some.find((d) => tried("drawing", d, () => d.fits({ ...block })))?.id;
+      if (!id) return [];
+      const old = was[n++];
+      const same = old?.id === id && (Object.keys(block) as (keyof Block)[]).every((k) => old.block[k] === block[k]);
+      return { at, drawn: same ? old : { id, block } };
+    });
+  }
+  const extras = $derived(list("extra").filter((x) => x.at === "note"));
+  /** The block with the caret, whose source is shown. It stays as it is while the pointer is down, so that nothing moves under it. */
+  let within: HTMLElement | undefined;
+  let down = false;
+  let folded: HTMLElement[] = [];
+  function fold() {
+    if (!down) within = ed?.here();
+    const next = hung.flatMap((h) => (h.drawn && h.at !== within ? h.at : []));
+    if (next.length === folded.length && next.every((e, i) => e === folded[i] && "folded" in e.dataset)) return;
+    for (const e of folded) delete e.dataset.folded;
+    for (const e of next) e.dataset.folded = "";
+    folded = next;
+    place();
+  }
+  const moved = () => (folded.length || hung.length) && fold();
+  /** A drawing is pressed: its source is written in, unless it did something of its own. */
+  function unfold(e: MouseEvent & { currentTarget: Element }, at: HTMLElement) {
+    const own = (e.target as Element).closest("a, button, input, select, textarea, summary, [tabindex]");
+    if (editing && !e.defaultPrevented && !e.currentTarget.contains(own)) ed?.into(at);
+  }
 
   let first = $state<HTMLElement>();
   let caps = $state<HTMLElement[]>([]);
@@ -124,34 +175,59 @@
 
   // ---------------------------------------------------------------- what is chosen, and questions
 
-  const fold = (s: string) => s.toLowerCase().replace(/[\u00c0-\u024f]/g, (c) => c.normalize("NFD")[0]!);
-  const own: Range[] = [];
+  const plain = (s: string) => s.toLowerCase().replace(/[\u00c0-\u024f]/g, (c) => c.normalize("NFD")[0]!);
+  const own: [name: string, range: Range][] = [];
   /** Coloured by the browser, so that not even this puts anything into the text. */
   function colour() {
     if (!page || typeof Highlight === "undefined") return;
-    const [picked, asked] = ["picked", "asked"].map((name) => {
+    const mark = (name: string, range: Range) => {
       if (!CSS.highlights.has(name)) CSS.highlights.set(name, new Highlight());
-      return CSS.highlights.get(name)!;
-    }) as [Highlight, Highlight];
+      CSS.highlights.get(name)!.add(range);
+      own.push([name, range]);
+    };
     clear();
-    const words = fold(app.pick?.word ?? "").match(/[\p{L}\p{N}]+/gu) ?? [];
+    marks(mark);
+    const words = plain(app.pick?.word ?? "").match(/[\p{L}\p{N}]+/gu) ?? [];
     const wanted = words.length ? new RegExp(`(?<![\\p{L}\\p{N}])(${words.join("|")})[\\p{L}\\p{N}]*`, "gu") : null;
     const walker = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const text = n.nodeValue!;
-      const mark = (to: Highlight, from: number, length: number) => {
+      const some = (name: string, from: number, length: number) => {
         const range = new Range();
         range.setStart(n!, from);
         range.setEnd(n!, from + length);
-        own.push(range);
-        to.add(range);
+        mark(name, range);
       };
-      if (wanted) for (const m of fold(text).matchAll(wanted)) mark(picked, m.index, m[0].length);
-      if (/::|[QA]: /.test(text)) for (const m of text.matchAll(/^[QA]:(?= )| :: /gm)) mark(asked, m.index, m[0].length);
+      if (wanted) for (const m of plain(text).matchAll(wanted)) some("picked", m.index, m[0].length);
+      if (/::|[QA]: /.test(text)) for (const m of text.matchAll(/^[QA]:(?= )| :: /gm)) some("asked", m.index, m[0].length);
     }
   }
   function clear() {
-    for (const range of own.splice(0)) for (const name of ["picked", "asked"]) CSS.highlights.get(name)?.delete(range);
+    for (const [name, range] of own.splice(0)) CSS.highlights.get(name)?.delete(range);
+  }
+  /** What plugins have found, by the text they were asked about, until something they have read changes. */
+  let found = new Map<object, Map<string, [number, number][]>>();
+  function marks(mark: (name: string, range: Range) => void) {
+    const some = list("mark");
+    if (!some.length || !ed || ed.composing()) return;
+    const lines = ed.lines();
+    const note = w?.id ?? undefined;
+    const next: typeof found = new Map();
+    for (const m of some)
+      tried("mark", m, () => {
+        const mine = new Map<string, [number, number][]>();
+        for (const { type, text, range } of lines) {
+          const key = `${type} ${text}`;
+          const all = mine.get(key) ?? found.get(m)?.get(key) ?? [...(m.find(text, type as TextType, note) ?? [])].map(([from, to]) => {
+            if (!Number.isInteger(from) || !Number.isInteger(to)) throw new TypeError(`mark "${m.id}": find gives pairs of numbers, [from, to]`);
+            return [Math.max(0, from), Math.min(to, text.length)] as [number, number];
+          });
+          mine.set(key, all);
+          for (const [from, to] of all) if (from < to) mark(m.id, range(from, to));
+        }
+        next.set(m, mine);
+      });
+    found = next;
   }
   let later: ReturnType<typeof setTimeout> | undefined;
   const colourSoon = () => {
@@ -160,6 +236,7 @@
   };
   $effect(() => {
     void [app.pick?.word, ed];
+    found.clear();
     colour();
   });
 
@@ -227,10 +304,13 @@
       [page, ed] = [root, editor];
       look();
       const at = w.caret?.();
+      const here = () =>
+        !root.isConnected || !editing ? null : { note: w.id ?? undefined, ...editor.said(), put: (markdown: string) => void editor.put(String(markdown)) };
       root.addEventListener("focus", () => {
         hand = root;
         left = false;
         w.caret = editor.caret;
+        writes.now = here;
       });
       if (draft ? at || app.page === "form:write" : editing) {
         resume(editor);
@@ -293,16 +373,19 @@
   };
 </script>
 
-<svelte:document onkeydown={stray} onkeydowncapture={stray} />
+<svelte:document onkeydown={stray} onkeydowncapture={stray} onselectionchange={moved} onfocusin={moved} onfocusout={() => setTimeout(moved)} />
+<svelte:window onpointerdowncapture={() => (down = true)} onpointerup={() => ((down = false), moved())} onpointercancel={() => ((down = false), moved())} />
 
 {#snippet body(w: Writing)}
   <div class={["text", { titled: draft }]}>
     {#if under}<div class={["first", { hung: headed }]} bind:this={first} {@attach sized}>{@render under(headed)}</div>{/if}
     {#key w}<div {@attach put(w)} {@attach sized} onfocusout={() => void w.save()}></div>{/key}
     {#if draft && blank}<p class="hint" aria-hidden="true">Write anything</p>{/if}
-    {#each hung as h, i (h.clash ?? h.piece)}
-      <aside class="hung cap" bind:this={caps[i]} {@attach sized}>
-        {#if h.clash}
+    {#each hung as h, i (h.clash ?? h.piece ?? `${h.drawn!.id} ${i}`)}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions: the arrow keys go into its source -->
+      <aside class={["hung", h.drawn ? "drawn" : "cap"]} bind:this={caps[i]} {@attach sized} onclick={(e) => h.drawn && unfold(e, h.at)}>
+        {#if h.drawn}<Slot kind="drawing" id={h.drawn.id} props={h.drawn.block} />
+        {:else if h.clash}
           {const [, theirs] = $derived(differing(said(h.clash.mine), said(h.clash.theirs)))}
           <div class="clash">
             <h3>{h.clash.mine ? "This was also changed somewhere else, to:" : "You took away something that was changed somewhere else, to:"}</h3>
@@ -322,6 +405,7 @@
       </aside>
     {/each}
   </div>
+  {#if extras.length}<div>{#each extras as x (x.id)}<div class="extra"><Slot kind="extra" id={x.id} props={{ note: w.id ?? undefined }} /></div>{/each}</div>{/if}
   {#if w.adrift}
     <div class="held" role="status"><p><b>This note was just removed outside Minna.</b> Write on, and it is kept as a new note.</p></div>
   {/if}
@@ -345,6 +429,9 @@
   .first:not(.hung) { padding-bottom: 6px; }
   .cap { padding-bottom: 20px; }
   .cap::before { content: ""; position: absolute; left: -19px; top: calc(-1 * var(--up, 0px)); bottom: 20px; border-left: 5px double var(--blue); }
+  /* In a flow it is as high as what is in it, and not as what is around it. */
+  .extra > :global(.slot), :global(.slot:has(> .text)) { height: auto; }
+  .drawn { min-height: 36px; padding-bottom: 16px; overflow: auto hidden; font-family: var(--face); }
   small { display: block; padding-top: 4px; font-size: 14px; line-height: 20px; color: var(--sub); }
   .clash { margin-top: 10px; padding: 14px 16px 16px; background: var(--col); border-radius: 6px; }
   .clash h3 { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
@@ -401,6 +488,8 @@
     .ed .picture img + span { display: block; font: 14px/20px var(--face); color: var(--sub); margin-top: 6px; }
     .ed .picture img[hidden] + span { display: inline; margin: 0; padding: 4px 8px; background: var(--col); border-radius: 5px; }
     :root[data-theme="dark"] .ed .drawing { filter: invert(.93); }
+    /* A plugin draws it. The caret can still go into it, and then it is seen. */
+    .ed [data-folded] { height: 0; margin-top: 0; padding-block: 0; border-block: 0; overflow: clip; opacity: 0; }
     .ed ::selection { background: color-mix(in oklab, var(--blue) 24%, transparent); }
     ::highlight(picked) { background-color: var(--pen); color: var(--ink); }
     ::highlight(asked) { color: var(--blue); }

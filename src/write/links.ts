@@ -31,14 +31,19 @@ export function titled(words: string, not?: NoteId | null) {
 /** How a link to a note is written: by its title when that leads there. */
 export const nameOf = ({ id, title }: Note) => [title, id.split("/").pop()!].find((name) => !/[[\]|#/]/.test(name) && find(name) === id) ?? id;
 
+/** Where ![[name]] or ![](name) leads. */
+export const target = (written: string) =>
+  (/^!\[\[([^\]|]+)/.exec(written)?.[1] ?? /\]\(\s*(?:<([^>]*)>|([^\s)]+))/.exec(written)?.slice(1).find(Boolean) ?? "")
+    .replace(/(%[\da-f]{2})+/gi, (s) => { try { return decodeURIComponent(s); } catch { return s; } });
+
 interface Wanted { note: NoteId; link: string; img: HTMLImageElement }
 let wanted: Wanted[] = [];
 const shown = new Set<Wanted>();
 /** Shows a picture of the folder. Those asked for in the same moment are fetched together. */
 export function picture(note: NoteId, written: string, img: HTMLImageElement) {
-  const link = /^!\[\[([^\]|]+)/.exec(written)?.[1] ?? /\]\(\s*(?:<([^>]*)>|([^\s)]+))/.exec(written)?.slice(1).find(Boolean) ?? "";
+  const link = target(written);
   if (!link || /^[a-z]+:/i.test(link)) return; // nothing is fetched from the web
-  if (wanted.push({ note, link: link.replace(/(%[\da-f]{2})+/gi, (s) => { try { return decodeURIComponent(s); } catch { return s; } }), img }) === 1) queueMicrotask(show);
+  if (wanted.push({ note, link, img }) === 1) queueMicrotask(show);
 }
 // A picture that is another now is drawn anew.
 core.on("changed", ({ files }) => {

@@ -1,0 +1,9 @@
+.flow-box { padding: 4px 0; }
+.flow { display: block; max-width: 100%; height: auto; margin: 0 auto; font: 550 14px var(--face); }
+.flow rect { fill: var(--soft); stroke: none; }
+.flow text { fill: var(--ink); stroke: none; text-anchor: middle; }
+.flow path { fill: none; stroke: var(--sub); stroke-width: 1.5; }
+.flow marker path { fill: var(--sub); stroke: none; }
+.flow > text { fill: var(--sub); text-anchor: start; font-weight: 400; font-size: 13px; }
+.flow-note { font-size: 14px; color: var(--sub); }
+.flow-note:empty { display: none; }

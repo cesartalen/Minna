@@ -1,8 +1,9 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import { notes } from "../notes.svelte.ts";
-  import { get } from "../registry.svelte.ts";
-  import type { Note } from "../types.ts";
+  import { failed, fell } from "../plugins.svelte.ts";
+  import { get, list, ownerOf, placed } from "../registry.svelte.ts";
+  import type { Entries, Note, Offer } from "../types.ts";
   import { nameOf, titled } from "./links.ts";
   import type { Mark } from "./md.ts";
   import type { About, Editor } from "./editor.ts";
@@ -27,7 +28,9 @@
     const now = here ? ed.about() : null;
     if (now?.name === undefined) shut = false;
     const name = shut ? undefined : now?.name;
-    about = now && (!now.empty || now.type === "table" || now.blank || name !== undefined) && now.type !== "code" && now.type !== "raw" ? now : null;
+    if (name !== undefined || now?.before === undefined) forget();
+    else if (now.before !== before) ask(now.before);
+    about = now && (!now.empty || now.type === "table" || now.blank || name !== undefined || offered.length) && now.type !== "code" && now.type !== "raw" ? now : null;
     if (name !== word) [word, on] = [name, 0];
     plus = null;
     if (!about?.blank) adding = false;
@@ -42,7 +45,7 @@
     const { x, width, top, bottom } = view.getBoundingClientRect();
     if (box.bottom < top || box.top > bottom) return void (at = null);
     if (about.blank && !adding) plus = { x: box.left - x > 40 ? box.left - 38 : box.right - 32, y: (box.top + box.bottom) / 2 - 16 };
-    if (word !== undefined) return void (at = { x: box.left, y: box.bottom > innerHeight / 2 ? box.top - 6 : box.bottom + 6, by: 0 });
+    if (word !== undefined || offered.length) return void (at = { x: box.left, y: box.bottom > innerHeight / 2 ? box.top - 6 : box.bottom + 6, by: 0 });
     // Over the table, or the beginning of what is chosen, so that it stays there while more is chosen. A phone has a bar of its own there.
     const first = innerWidth > 760 && (table ? box : range.getClientRects()[0]);
     if (first && first.top > top + 84) return void (at = { x: first.left, y: first.top - 44, by: 0 });
@@ -73,6 +76,70 @@
   /** Put away by Escape, until another name is begun. */
   let shut = false;
   const found = $derived(word === undefined ? [] : titled(word, note));
+  /** What plugins offer instead of what was just written. */
+  let offered = $state.raw<{ title: string; more?: string; take(): void }[]>([]);
+  /** What can be chosen from the list. */
+  const choices = $derived(
+    word === undefined
+      ? offered.map(({ title, more, take }, i) => ({ key: `${i}`, title, more, take }))
+      : found.map((n) => ({ key: n.id, title: n.title, more: notes.partOf(n)?.title, take: () => take(n) })),
+  );
+
+  // ---------------------------------------------------------------- what plugins offer while one writes
+
+  /** What they were asked about last. */
+  let before: string | undefined;
+  /** The last key wrote something. Nothing is offered to whoever only moves about. */
+  let typed = false;
+  /** Put away by Escape, until something is written that nobody has an offer for. */
+  let quiet = false;
+  /** Counts what is asked, so that a late answer to an old question is not shown. */
+  let turn = 0;
+  function forget() {
+    turn++;
+    before = undefined;
+    if (offered.length) offered = [];
+  }
+  function ask(now: string) {
+    forget();
+    before = now;
+    const some = typed ? list("suggest") : [];
+    if (!some.length) return void (quiet = false);
+    const mine = turn;
+    let any = false;
+    const got = (s: Entries["suggest"], offer: Offer | null | undefined) => {
+      if (!offer?.options?.length) return;
+      any = true;
+      if (mine !== turn || quiet) return;
+      if (typeof offer.instead !== "string" || !now.endsWith(offer.instead)) throw new TypeError(`suggest "${s.id}": instead must be the end of what stands before the caret`);
+      if (!offered.length) on = 0;
+      offered = [...offered, ...offer.options.map((o) => ({ title: String(o.title), more: o.more, take: () => choose(s, offer.instead, o) }))].slice(0, 8);
+    };
+    const wait: Promise<void>[] = [];
+    for (const s of some) {
+      const fall = (e: unknown) => void queueMicrotask(() => fell("suggest", s, e));
+      try {
+        const offer = s.offer(now, note ?? undefined);
+        if (offer instanceof Promise) wait.push(offer.then((o) => (got(s, o), soon())).catch(fall));
+        else got(s, offer);
+      } catch (e) {
+        fall(e);
+      }
+    }
+    if (quiet) void Promise.all(wait).then(() => mine === turn && !any && (quiet = false));
+  }
+  async function choose(s: Entries["suggest"], instead: string, { text = "", run }: Offer["options"][number]) {
+    forget();
+    typed = false;
+    const by = ownerOf(s);
+    try {
+      await ed.put(String(text), instead.length);
+      run?.();
+    } catch (e) {
+      failed(by, e);
+    }
+    soon();
+  }
   /** In the field only a title that begins so is chosen by itself, since what is written there may be a name for a new note. */
   function write(name: string) {
     word = name;
@@ -87,13 +154,19 @@
     soon();
   }
   function keys(e: KeyboardEvent) {
-    if (word === undefined || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!/^(Shift|Control|Alt|AltGraph|Meta|CapsLock)$/.test(e.key)) typed = !/^(Arrow|Home|End|Page|Escape|Enter|Tab|F\d)/.test(e.key) && !((e.ctrlKey || e.metaKey) && !e.altKey);
+    // Written on since they were offered, by somebody fast.
+    if (offered.length && word === undefined && ed.about()?.before !== before) forget();
+    if ((word === undefined && !offered.length) || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
     const by = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-    if (by && found.length) on = (Math.max(on + by, by < 0 ? -1 : 0) + found.length) % found.length;
-    else if ((e.key === "Enter" || (e.key === "Tab" && !asking)) && found[on]) take(found[on]!);
+    if (by && choices.length) on = (Math.max(on + by, by < 0 ? -1 : 0) + choices.length) % choices.length;
+    else if ((e.key === "Enter" || (e.key === "Tab" && !asking)) && choices[on]) choices[on]!.take();
     else if (asking && e.key === "Enter") answer(word);
     else if (e.key === "Escape" && asking) answer();
-    else if (e.key === "Escape" && found.length) [word, shut] = [undefined, true];
+    else if (e.key === "Escape" && choices.length) {
+      if (word === undefined) [offered, quiet, turn] = [[], true, turn + 1];
+      else [word, shut] = [undefined, true];
+    }
     else return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -119,13 +192,13 @@
 </script>
 
 <svelte:document onselectionchange={soon} onscrollcapture={() => at && soon()} />
-<svelte:window onpointerdown={() => (held = true)} onpointerup={() => ((held = false), soon())} onpointercancel={() => (held = false)} onresize={soon} />
+<svelte:window onpointerdown={() => ((held = true), (typed = false))} onpointerup={() => ((held = false), soon())} onpointercancel={() => (held = false)} onresize={soon} />
 
 {#snippet names()}
-  {#if found.length}
-    <div class="names" role="listbox" aria-label="Notes it may lead to">
-      {#each found as n, i (n.id)}
-        <button tabindex="-1" role="option" aria-selected={i === on} onclick={() => take(n)}><b>{n.title}</b> <span>{notes.partOf(n)?.title}</span></button>
+  {#if choices.length}
+    <div class="names" role="listbox" aria-label={word === undefined ? "What it may be" : "Notes it may lead to"}>
+      {#each choices as c, i (c.key)}
+        <button tabindex="-1" role="option" aria-selected={i === on} onclick={c.take}><b>{c.title}</b> <span>{c.more}</span></button>
       {/each}
     </div>
   {/if}
@@ -135,7 +208,7 @@
 <!-- A press takes no focus, so the words stay chosen. -->
 {#if plus}
   <button class="plus" popover="manual" {@attach above} tabindex="-1" title="Add a table, a picture or something else" aria-label="Add a table, a picture or something else" onmousedown={(e) => e.preventDefault()} onclick={act(() => (adding = true))} style:left="{plus.x}px" style:top="{plus.y}px"><Icon of="plus" /></button>
-{:else if at && word !== undefined && !asking}
+{:else if at && (word !== undefined || offered.length) && !asking}
   <div class={["at", { up: at.y > innerHeight / 2 }]} popover="manual" {@attach above} tabindex="-1" role="presentation" onmousedown={(e) => e.preventDefault()} style:left="clamp(8px, {at.x}px, calc(100vw - 348px))" style:top="{at.y}px">{@render names()}</div>
 {:else if about && at && (adding || !about.blank)}
   <div class="tools" popover="manual" {@attach above} role="toolbar" aria-label="What to do with these words" tabindex="-1" onmousedown={(e) => (e.target as Element).tagName !== "INPUT" && e.preventDefault()} style:left="clamp(8px, {at.x - width * at.by}px, calc(100vw - {width + 8}px))" style:top="{at.y}px" bind:offsetWidth={width}>
@@ -164,13 +237,14 @@
           <button tabindex="-1" onclick={() => file!.click()}>Picture</button>
           <button tabindex="-1" title="A line across" onclick={act(() => ed.add("hr"))}>Line</button>
         {:else if get("command", "quiz")}<button tabindex="-1" title="A question with these words as its answer" onclick={act(ed.ask)}>Question</button>{/if}
+        {#each placed(adding ? "line" : "words") as c (c.id)}<button tabindex="-1" onclick={act(() => c.run(note ?? undefined))}>{c.title}</button>{/each}
       {/if}
     {/if}
   </div>
 {/if}
 
 <style>
-  .tools { zoom: calc(1 / var(--tz)); position: fixed; inset: auto; margin: 0; border: 0; overflow: visible; display: flex; align-items: center; gap: 1px; padding: 3px; background: var(--ink); color: var(--bg); border-radius: 8px; box-shadow: 0 6px 24px #0003; animation: in .12s var(--ease); }
+  .tools { zoom: calc(1 / var(--tz)); position: fixed; inset: auto; margin: 0; border: 0; overflow: visible; display: flex; flex-wrap: wrap; max-width: calc(100vw - 16px); align-items: center; gap: 1px; padding: 3px; background: var(--ink); color: var(--bg); border-radius: 8px; box-shadow: 0 6px 24px #0003; animation: in .12s var(--ease); }
   button { height: 32px; min-width: 32px; padding: 0 9px; font-size: 14px; font-weight: 550; text-align: center; white-space: nowrap; }
   button:hover { background: color-mix(in oklab, var(--bg) 16%, transparent); }
   button[aria-pressed="true"] { background: var(--bg); color: var(--ink); }

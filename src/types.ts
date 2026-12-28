@@ -103,12 +103,57 @@ export interface Entries {
     /** For any form where something waits for the person: how much, told beside its name in the column. It is asked often, so it must be cheap. */
     waits?(): number;
   };
-  /** `key`: "Ctrl z", "Alt Shift ArrowLeft", "/ or Ctrl f". */
-  command: { id: string; title: string; key?: string; run(arg?: unknown): void };
+  /** `key`: "Ctrl z", "Alt Shift ArrowLeft", "/ or Ctrl f". `at`: where Minna shows a button or a line in a menu for it. */
+  command: { id: string; title: string; key?: string; at?: Place | Place[]; run(arg?: unknown): void };
   look: { id: string; title: string; vars?: Record<string, string>; dark?: Record<string, string>; values?: Partial<LookValues> };
+  /** Something small beside what is there: under the text of every note that is open, or in the bar at the top. `note` is
+   *  missing in the bar, and in a note that is just being begun. */
+  extra: View<{ note?: NoteId }> & { at: "note" | "bar" };
+  /** Letters in the text that look different, and nothing else: CSS says how, with `::highlight(<id>)`. Asked for each paragraph,
+   *  item and cell when it has changed, and for all when any state it read has. `text` is as it is read, without the signs of Markdown. */
+  mark: { id: string; find(text: string, type: TextType, note?: NoteId): Iterable<readonly [from: number, to: number]> };
+  /** Draws a block in the text in its own way. The block's text shows again while the caret is in it. */
+  drawing: View<Block> & { fits(block: Block): boolean };
+  /** What may come next while somebody writes. `before` is what stands before the caret in its paragraph. */
+  suggest: { id: string; offer(before: string, note?: NoteId): Offer | null | undefined | Promise<Offer | null | undefined> };
 }
 export type Kind = keyof Entries;
-export type ViewKind = "piece" | "layout" | "form";
+export type ViewKind = "piece" | "layout" | "form" | "extra" | "drawing";
+/** Where a command can be offered, and what its `run` gets there.
+ *    bar     a button at the top     nothing
+ *    page    the page's menu         nothing
+ *    sheet   the menu of a sheet     the sheet
+ *    note    below a note            its id
+ *    words   when words are chosen   the note's id
+ *    line    "+" at an empty line    the note's id */
+export type Place = "bar" | "page" | "sheet" | "note" | "words" | "line";
+export type TextType = "p" | "h" | "li" | "quote" | "code" | "raw" | "cell";
+/** `embed` is a paragraph that is only ![[name]] or ![](name). `raw` is such as $$ and HTML. */
+export interface Block {
+  type: "code" | "embed" | "quote" | "table" | "raw";
+  /** The language of code, and what an embed leads to. Otherwise "". */
+  name: string;
+  /** What is in the code. For others the Markdown, signs and all. */
+  text: string;
+  note?: NoteId;
+}
+export interface Offer {
+  /** The end of `before` that the choice takes the place of, such as ":smi". */
+  instead: string;
+  /** `text` is Markdown, and nothing if it is missing. `run` comes after it. */
+  options: { title: string; more?: string; text?: string; run?(): void }[];
+}
+/** The text somebody writes in now. */
+export interface Hand {
+  /** Missing until a new note is kept. */
+  readonly note?: NoteId;
+  /** What stands before the caret in its paragraph. */
+  readonly before: string;
+  /** What is chosen, as Markdown. "" if nothing is. */
+  readonly chosen: string;
+  /** Writes Markdown at the caret, instead of what is chosen. One undo step. */
+  put(markdown: string): void;
+}
 /** What an area's `index.ts` exports a list of. */
 export type Entry = { [K in Kind]: [kind: K, entry: Entries[K]] }[Kind];
 
@@ -137,6 +182,8 @@ export interface Minna extends Powers {
   /** Runs again whenever any state read inside `read` changes. The app's state, that is: signals of a plugin's own are not followed. */
   watch<T>(read: () => T, run: (value: T) => void): () => void;
   readonly state: State;
+  /** The text somebody writes in, or did last if it is still open for writing. Ask when it is needed: `watch` does not follow it. */
+  readonly writing: Hand | null;
   /** One undo step. A plugin has three places to keep things:
    *    change     what a person has decided and may want to undo, such as a goal: in `draft.plugins[id]`
    *    remember   where they were, such as what is open or half written. The latest is all there is
