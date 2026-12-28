@@ -4,7 +4,7 @@ import {
 } from "./md.ts";
 import type { Block as Drawn } from "../types.ts";
 import { address, fromHtml, safe } from "./html.ts";
-import { differences, follow } from "./versions.ts";
+import { between, differences, follow } from "./versions.ts";
 
 /**
  * The editor: one `contenteditable` page over a list of blocks. The blocks decide what the text is, and the page shows
@@ -77,10 +77,12 @@ export interface Editor {
   here(): HTMLElement | undefined;
   /** The caret goes to the beginning of this block. */
   into(at: HTMLElement): void;
-  /** What is before the caret in its paragraph, and what is chosen, as Markdown. */
-  said(): { before: string; chosen: string };
-  /** Writes Markdown instead of what is chosen, or of so many letters before the caret. */
-  put(markdown: string, instead?: number): Promise<void>;
+  /**
+   * What is before the caret in its paragraph, and what is chosen, or so many letters before the caret, as Markdown. `put` writes
+   * instead of just that, wherever it is by then, and goes on after what it wrote. It throws if that is gone or changed, or the
+   * text is not open for writing. The caret and the focus stay where they are, unless the caret was there.
+   */
+  said(letters?: number): { before: string; chosen: string; put(markdown: string): void | Promise<void> };
 }
 
 /** A place in the text: block, cell, letter. */
@@ -88,6 +90,8 @@ export interface Place { b: number; c: number; o: number }
 interface Selected { a: Place; f: Place; from: Place; to: Place; empty: boolean; /** A picture alone in its paragraph. */ picture?: boolean }
 type Points = [Node, number, Node, number];
 type Caret = [anchor: Place, focus: Place] | null;
+/** Where `put` writes. */
+interface Spot { from: Place; to: Place; empty: boolean; /** What is chosen, as Markdown. */ words: string; gone?: boolean; /** What it writes looks so. */ next?: Partial<Run> }
 interface Step { i: number; old: Block[]; put: Block[]; before: Caret; after: Caret; typing: boolean }
 
 const TITLE = 64; // letters; a longer first line is text
@@ -142,6 +146,10 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   let caretBefore: Caret = null;
   /** Places that stay with their words, whatever is changed around them. */
   const kept = new Set<Place>();
+  /** So do these, for as long as somebody has them. */
+  const spots = new Set<WeakRef<Spot>>();
+  /** While a plugin writes: the caret is not moved until all is done, and then to here if it was there. */
+  let writing: { to?: Place } | null = null;
   let arriving: Promise<unknown> | undefined;
   /** Where words were cut beside a picture, which is chosen now. Put back at once they go there, and not after it. */
   let cutAt: Place | null = null;
@@ -302,7 +310,18 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       else delete at[depth!];
     }
   }
-  const keep = (i: number, was: Block[], some: Block[]) => kept.forEach((p) => Object.assign(p, carried(p, i, i + was.length, was, some)));
+  function keep(i: number, was: Block[], some: Block[]) {
+    const to = (p: Place, after = false) => carried(p, i, i + was.length, was, some, after);
+    kept.forEach((p) => Object.assign(p, to(p)));
+    if (seen) seen = [to(seen[0]), to(seen[1])];
+    for (const ref of spots) {
+      const at = ref.deref();
+      if (!at || at.gone) spots.delete(ref);
+      else if (at.empty && gone(at.from, i, was, some)) at.gone = true;
+      // What is written just beside the chosen words is not among them.
+      else [at.from, at.to] = [to(at.from, !at.empty), to(at.to)];
+    }
+  }
   function swap(i: number, count: number, some: Block[]) {
     const here = root.contains(document.activeElement);
     for (const e of els.splice(i, count, ...some.map(draw))) {
@@ -385,8 +404,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     return true;
   }
   let seen: Caret = null;
+  /** The caret is only in `seen`, until the text has the focus again. */
+  let adrift = false;
   /** The caret is where a person, or the editor, has put it. */
   function saw() {
+    adrift = false;
     held = points();
     const s = held && selection();
     if (s) seen = [s.a, s.f];
@@ -456,6 +478,15 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     saw();
     if (follow && document.activeElement === root) reveal();
   }
+  /** As `select`, but the focus stays where it is. The browser would move it to where it puts a caret. */
+  function stay(a: Place, f: Place) {
+    if (document.activeElement === root || !root.isContentEditable) return select(a, f, false);
+    const now = points() && caret();
+    seen = [a, f];
+    if (now && !order(now[0], a) && !order(now[1], f)) return;
+    if (points()) getSelection()!.removeAllRanges(); // it is somewhere else now
+    adrift = true;
+  }
   /** The browser follows the caret only when it types itself. */
   function reveal() {
     const s = getSelection()!;
@@ -493,6 +524,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (on.titled && !i && some[0]) some[0] = titled(some[0]);
     swap(i, count, some);
     record({ i, old, put: some, before, after: to && [to, to], typing });
+    if (writing) return void (writing.to = to ?? undefined);
     if (to) select(to);
     on.onchange?.();
   }
@@ -571,8 +603,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (wrong.length && s) select(s.a, s.f);
     }
     if (b === old) return;
-    seen = caret(s) ?? seen; // before the browser tells, since the page may be another one by then
     if (blocks[i] === old) keep(i, [old], [b]); // or it was done when it was drawn again
+    seen = caret(s) ?? seen; // before the browser tells, since the page may be another one by then
     blocks[i] = b;
     const to = nest(i, i + 1);
     if (to > i + 1) attach(i, to);
@@ -1097,6 +1129,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (/^(arrow|home|end|page)/.test(key) || (ctrl && key === "a")) held = null;
   });
 
+  listen("focus", () => {
+    if (!adrift || !seen) return;
+    select(...seen, false);
+    held = null; // a press may move it
+  });
   listen("mousedown", (e) => {
     next = held = cutAt = null;
     const picture = (e.target as Element).closest(".picture");
@@ -1142,20 +1179,28 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     );
     return make({ type: "table", cells: some, eol: file.eol });
   }
-  /** Cells go into cells, from where the caret is. What there is no room for makes the table larger. */
-  function fillCells({ from }: Selected, [first, ...rest]: Block[]) {
+  /**
+   * Cells go into cells, from where the caret is. What there is no room for makes the table larger. A plugin fills only those
+   * that are empty or wholly chosen: if there are others in the way, nothing is done.
+   */
+  function fillCells(s: Selected, [first, ...rest]: Block[]) {
     if (rest.length || !first?.rows) return false;
-    let b = blocks[from.b]!;
-    const { row, column } = spot(from);
+    const { from } = s;
+    let b = writing ? without(s)[0] : blocks[from.b]!;
+    const { row, column: at } = spot(from);
+    const column = writing && spot(s.to).row > row ? 0 : at; // as it was given, see `chosenCells`
     const wide = first.rows[0]!.cells.length;
     while (b.rows!.length < row + first.rows.length) b = reshape(b, "row", b.rows!.length, true)!;
     while (b.rows![0]!.cells.length < column + wide) b = reshape(b, "column", b.rows![0]!.cells.length, true)!;
     const all = b.rows![0]!.cells.length;
     let c = 0;
-    cells(first).forEach((_, i) => {
+    for (const i of cells(first).keys()) {
       c = (row + Math.floor(i / wide)) * all + column + (i % wide);
-      b = put(b, c, read(first, i));
-    });
+      const some = read(first, i);
+      if (writing && size(read(b, c))) {
+        if (size(some)) return false;
+      } else b = put(b, c, some);
+    }
     change(from.b, 1, [b], { b: from.b, c, o: size(read(b, c)) });
     return true;
   }
@@ -1165,6 +1210,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const some = blocks.slice(s.from.b, s.to.b + 1).map((b, i, all) => (b.rows || b.type === "hr" ? b : put(b, 0, cut(read(b), i ? 0 : s.from.o, i === all.length - 1 ? s.to.o : END))));
     return one ? [paragraph(cut(read(blocks[s.from.b]!, s.from.c), s.from.o, s.to.o))] : s.from.b === s.to.b ? [chosenCells(s)] : some;
   }
+  /** For a plugin. In code the letters are what they are, and mean nothing else. */
+  const wordsOf = (s: Selected) => (s.from.b === s.to.b && isSource(blocks[s.from.b]!) ? letters(cut(read(blocks[s.from.b]!), s.from.o, s.to.o)) : markdown(chosenBlocks(s)));
   const markdown = (some: Block[]) => stringify({ front: "", blocks: some, end: "", eol: file.eol });
   function copy(e: ClipboardEvent) {
     sync();
@@ -1248,7 +1295,14 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (now.type === "table" && own) {
       const some = parts();
       checked(some, file.eol);
-      return void insert(some.flatMap((b, i) => [...(i ? [{ t: " " }] : []), ...cells(b).flatMap((_, c) => read(b, c))]), s);
+      if (writing && some.some((b) => b.rows)) {
+        const [b, ...rest] = without(s);
+        const last = some.at(-1)!;
+        const c = Math.max(0, cells(last).length - 1);
+        return change(s.from.b, s.to.b - s.from.b + 1, [b, ...some, ...rest], { b: s.from.b + some.length, c, o: size(read(last, c)) });
+      }
+      const rs = some.flatMap((b, i) => [...(i ? [{ t: " " }] : []), ...cells(b).flatMap((_, c) => read(b, c))]);
+      return void insert(letters(rs).trim() ? rs : [{ t: text.replace(/\s*\n\s*/g, " ") }], s); // signs alone, such as "*", are only signs here
     }
     if (now.type === "table" || isSource(now)) return text ? insert([{ t: now.type === "table" ? text.replace(/\s*\n\s*/g, " ") : text }], s) : undefined;
     const url = safe(text.trim());
@@ -1295,7 +1349,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const now = theirs.blocks.filter((b) => !isEmpty(b));
     // An empty paragraph is only here, so nobody else has changed it.
     const own = blocks.flatMap((b, i) => (isEmpty(b) ? [] : [i]));
-    const s = document.activeElement === root ? selection() : null;
+    const s = document.activeElement === root || points() ? selection() : null;
     let moved = false;
     for (const h of differences(own.map((i) => source(blocks[i]!)), now.map(source)).reverse()) {
       const some = now.slice(h.at, h.at + h.put.length);
@@ -1316,23 +1370,36 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (!blocks[k + 1] || !isEmpty(blocks[k + 1]!)) b.sep = sep;
     });
     Object.assign(file, { front: theirs.front, end: theirs.end, eol: theirs.eol });
-    if (s && moved) select(s.a, s.f, false);
+    if (s && moved) stay(s.a, s.f);
   }
-  /** Where a place is, after `some` took the place of the blocks [from, to). */
-  function carried(p: Place, from: number, to: number, was: Block[], some: Block[]): Place {
+  /** The lines of blocks as one text, for places to be counted in. */
+  const flatten = (list: Block[], from: number) => list.flatMap((b, i) => (cells(b).length ? cells(b).map((_, c) => ({ b: from + i, c, t: `${letters(read(b, c))}\n` })) : [{ b: from + i, c: 0, t: "\n" }]));
+  const joined = (list: ReturnType<typeof flatten>) => list.map((x) => x.t).join("");
+  /** Where a place is, after `some` took the place of the blocks [from, to). `after`: after what was put in just there. */
+  function carried(p: Place, from: number, to: number, was: Block[], some: Block[], after = false): Place {
     if (p.b < from) return p;
     if (p.b >= to) return { ...p, b: p.b + some.length - (to - from) };
-    const flat = (list: Block[]) => list.flatMap((b, i) => (cells(b).length ? cells(b).map((_, c) => ({ b: from + i, c, t: `${letters(read(b, c))}\n` })) : [{ b: from + i, c: 0, t: "\n" }]));
-    const [old, now] = [flat(was), flat(some)];
+    const [old, now] = [flatten(was, from), flatten(some, from)];
     if (!now.length) return { b: Math.max(0, from - 1), c: 0, o: from ? END : 0 };
-    const text = (list: typeof old) => list.map((x) => x.t).join("");
     const before = old.slice(0, old.findIndex((x) => x.b === p.b && x.c === p.c));
-    let o = follow(text(old), text(now), text(before).length + p.o);
+    let o = follow(joined(old), joined(now), joined(before).length + p.o, after);
     for (const x of now) {
       if (o < x.t.length) return { b: x.b, c: x.c, o };
       o -= x.t.length;
     }
     return { b: now.at(-1)!.b, c: now.at(-1)!.c, o: now.at(-1)!.t.length - 1 };
+  }
+  /** What stood on both sides of a place was taken away at once, or its whole line was. */
+  function gone(p: Place, i: number, was: Block[], some: Block[]) {
+    if (p.b < i || p.b >= i + was.length) return false;
+    if (!some.length) return true;
+    const old = flatten(was, i);
+    const n = old.findIndex((x) => x.b === p.b && x.c === p.c);
+    const start = joined(old.slice(0, n)).length;
+    const end = start + Math.max(1, old[n]!.t.length - 1);
+    const all = [false, true].map((early) => between(joined(old), joined(flatten(some, i)), early));
+    const line = ([from, to]: [number, number]) => from <= start && to >= end;
+    return all.every((x) => line(x) || (x[0] < start + p.o && start + p.o < x[1])) || (old[n]!.t === "\n" && all.some(line));
   }
   /**
    * Steps are numbered as the text was when they were made. So the way back goes from the newest, and each step in front of
@@ -1360,28 +1427,68 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
 
   /** The letters before a place, in its paragraph. */
   const ahead = ({ b, c, o }: Place) => letters(cut(read(blocks[b]!, c), 0, o));
-  async function write(text: string, instead = 0) {
-    while (composing && root.isConnected) await new Promise((go) => setTimeout(go, 50));
-    if (!root.isConnected || !root.isContentEditable) return;
+  /** Writes at a place, or instead of the words there, as one step to undo. */
+  function write(at: Spot, text: string) {
+    if (!root.isConnected || !root.isContentEditable) throw new Error("put: the note is not open for writing any more, so nothing was written");
     sync();
-    if (document.activeElement !== root) focus(caret() ?? seen);
-    hold();
-    let s = selection();
-    if (!s) return;
-    caretBefore = caret(s);
-    const written = next;
-    if (!s.empty) next = {}; // what is chosen has told its marks, so that they can be written again, or not
-    if (instead && s.empty) {
-      const from = { ...s.f, o: Math.max(0, s.f.o - instead) };
-      s = { a: from, f: s.f, from, to: s.f, empty: false };
+    const [from, to] = [{ ...at.from }, { ...at.to }];
+    const s: Selected = at.empty ? only(from) : { a: from, f: to, from, to, empty: false };
+    if (at.gone || (!at.empty && (order(from, to) >= 0 || wordsOf(s) !== at.words))) throw new Error("put: the words it was to write at are gone or changed, so nothing was written");
+    if (!text && at.empty) return;
+    const own = caret() ?? seen;
+    const [x, y] = [...(own ?? [])].sort(order);
+    const here = !own || (order(x!, from) >= 0 && order(y!, to) <= 0);
+    const mine = here ? [] : own.map((p) => ({ ...p }));
+    const [last, was, look] = [past.at(-1), [...blocks], next];
+    const { b, i, s: struck } = cut(read(blocks[from.b]!, from.c), from.o - 1, from.o)[0] ?? {};
+    at.next = (here ? next : null) ?? at.next ?? { b, i, s: struck }; // what is written after it looks like what is before it
+    next = at.empty ? at.next : {}; // what is chosen has told its marks, so that they can be written again, or not
+    cutAt = null;
+    mine.forEach((p) => kept.add(p));
+    const now: NonNullable<typeof writing> = (writing = {});
+    try {
+      if (!text) remove(s);
+      else {
+        const data = new DataTransfer();
+        data.setData("text/plain", text);
+        const end = parse(text).blocks.at(-1)!;
+        const fence = end.post ? "" : (/^[ \t]*(`{3,}|~{3,})(?=[^`]*$)/m.exec(end.type === "code" ? end.pre : end.text)?.[0] ?? ""); // left open, it would take in all that comes after it
+        data.setData("text/x-minna", `\n${text}${fence && `\n${fence}`}`.replace(/\r?\n/g, file.eol)); // after an empty line nothing is front matter
+        take(data, s, false);
+      }
+    } finally {
+      writing = null;
+      mine.forEach((p) => kept.delete(p));
+      next = here ? at.next : look;
     }
-    if (!text) return s.empty ? undefined : remove(s);
-    const data = new DataTransfer();
-    data.setData("text/plain", text);
-    data.setData("text/x-minna", `\n${text}`.replace(/\r?\n/g, file.eol)); // after an empty line nothing is front matter
-    const { b, i, s: struck } = cut(read(blocks[s.from.b]!, s.from.c), s.from.o - 1, s.from.o)[0] ?? {};
-    take(data, s, false);
-    next = written ?? { b, i, s: struck }; // what is written after it looks like what is before it
+    const steps = past.length - past.lastIndexOf(last!) - 1;
+    const end = now.to;
+    if (!steps || !end) return;
+    let [front, back] = [0, 0];
+    while (was[front] && was[front] === blocks[front]) front++;
+    while (back < Math.min(was.length, blocks.length) - front && was.at(-1 - back) === blocks.at(-1 - back)) back++;
+    const [a, f] = (mine.length ? mine : [end, end]) as [Place, Place];
+    past.splice(-steps, steps, { i: front, old: was.slice(front, was.length - back), put: blocks.slice(front, blocks.length - back), before: own, after: [{ ...a }, { ...f }], typing: false });
+    Object.assign(at, { from: { ...end }, to: { ...end }, empty: true, words: "", gone: false });
+    stay(a, f);
+    if (here && document.activeElement === root) reveal();
+    on.onchange?.();
+  }
+  /** What waits for a word that is being composed, in order. */
+  let queue: Promise<unknown> | undefined;
+  function soon(run: () => void): void | Promise<void> {
+    if (!composing && !queue) return run();
+    const before = queue;
+    const wait = async () => {
+      await before?.catch(() => {});
+      while (composing && root.isConnected) await new Promise((go) => setTimeout(go, 50));
+    };
+    const mine = wait().then(() => {
+      if (queue === mine) queue = undefined;
+      run();
+    });
+    queue = mine;
+    return mine;
   }
   function focus(at?: Caret) {
     root.focus({ preventScroll: true });
@@ -1496,13 +1603,15 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const b = els.indexOf(at);
       if (b >= 0) focus([{ b, c: 0, o: 0 }, { b, c: 0, o: 0 }]);
     },
-    said() {
+    said(instead = 0) {
       const s = document.activeElement === root ? selection() : null;
-      const [a, f] = s ? [s.from, s.to] : [...(seen ?? [])].sort(order);
-      if (!a || !f || !blocks[f.b]) return { before: "", chosen: "" };
-      const now = s ?? { a, f, from: a, to: f, empty: !order(a, f) };
-      return { before: ahead(a), chosen: now.empty ? "" : markdown(chosenBlocks(now)) };
+      const end = endOf(blocks.length - 1);
+      let [from, to] = (s ? [s.from, s.to] : [...(seen ?? [end, end])].sort(order)) as [Place, Place];
+      if (instead) from = { ...to, o: Math.max(0, to.o - instead) };
+      const empty = !order(from, to);
+      const at: Spot = { from: { ...from }, to: { ...to }, empty, words: empty ? "" : wordsOf({ a: from, f: to, from, to, empty }) };
+      spots.add(new WeakRef(at));
+      return { before: ahead(from), chosen: at.words, put: (text) => soon(() => write(at, text)) };
     },
-    put: write,
   };
 }

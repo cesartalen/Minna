@@ -149,9 +149,12 @@ export interface Hand {
   readonly note?: NoteId;
   /** What stands before the caret in its paragraph. */
   readonly before: string;
-  /** What is chosen, as Markdown. "" if nothing is. */
+  /** What is chosen, as Markdown, or as it stands in code. "" if nothing is. */
   readonly chosen: string;
-  /** Writes Markdown at the caret, instead of what is chosen. One undo step. */
+  /** Writes Markdown at the place this was read at, instead of just what was chosen there, wherever the caret is now and
+   *  whatever has changed around it. The next one goes on after it. One undo step each. Throws, and writes nothing, if those
+   *  words are gone or changed, if the note is not open for writing any more, or if it is called from `find`, `fits`, `offer`,
+   *  `mount` or `update`. */
   put(markdown: string): void;
 }
 /** What an area's `index.ts` exports a list of. */

@@ -1683,3 +1683,159 @@ test("what is left of an item is a paragraph, and the next number is still an it
   await page.keyboard.press("Control+z");
   await same("Top\n\n1. a\n   - b\n\n     more\n2. c\n");
 });
+
+// ---------------------------------------------------------------- what a plugin writes
+
+/** Writes instead of what is chosen, as a plugin does, and undoes it in one step. */
+async function puts(first, from, to, words, want) {
+  await mount(first);
+  if (from) await caret(from, to);
+  await page.evaluate((words) => E.said().put(words), words);
+  await same(want, JSON.stringify(words));
+  await page.evaluate(() => E.undo());
+  await same(first, `${JSON.stringify(words)}, undone in one step`);
+}
+
+test("a plugin writes over nothing that was not chosen, and signs that mean nothing where they come are written as they are", async () => {
+  const table = "| ab | cd |\n|---|---|\n| ef | gh |\n";
+  const own = "| 1 | 2 |\n|---|---|\n| 3 | 4 |";
+  await puts(table, "|ab", "|ab", own, `${table}\n${own}\n`);
+  await puts(table, "a|b", "e|f", own, `| a |  |\n|---|---|\n| f | gh |\n\n${own}\n`);
+  await puts(table, "|ab", "gh|", own, `| 1 | 2 |\n|---|---|\n| 3 | 4 |\n`);
+  // A person's own paste does, and one step brings back what was there.
+  await mount(table);
+  await caret("|ab");
+  await page.evaluate((own) => { const data = new DataTransfer(); data.setData("text/plain", own); data.setData("text/x-minna", own); document.querySelector(".ed").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); }, own);
+  await same(`${own}\n`);
+  await page.keyboard.press("Control+z");
+  await same(table);
+  await puts("| ab |  |\n|---|---|\n| ef |  |\n", "|ab", "ab|", "| x | y |\n|---|---|", "| x |  y|\n|---|---|\n| ef |  |\n");
+  await puts(table, "|ab", "ab|", "*", "| * | cd |\n|---|---|\n| ef | gh |\n");
+  await puts(table, "|ab", "ab|", "---", "| --- | cd |\n|---|---|\n| ef | gh |\n");
+  await puts("One\n\n![a](pictures/a.png)\n\nTwo\n", null, null, "", "One\n\n![a](pictures/a.png)\n\nTwo\n");
+  await mount("One\n\n![a](pictures/a.png)\n\nTwo\n");
+  await page.locator(".ed .picture").click();
+  await page.evaluate(() => E.said().put("words"));
+  await same("One\n\nwords\n\nTwo\n", "a chosen picture gives way");
+  for (const [words, want] of [["```", "Fir\n\n```\n```\n\nst\n\nNext\n"], ["~~~js\nx", "Fir\n\n~~~js\nx\n~~~\n\nst\n\nNext\n"]]) {
+    await puts("First\n\nNext\n", "Fir|st", "Fir|st", words, want);
+    await mount(want);
+    assert.equal(await page.locator(".ed pre").count(), 1);
+    assert.equal(await page.locator(".ed p").count(), 3);
+  }
+  for (const words of ["- x\n- y", "word", "two\n\nparts", "```\nz\n```", "> q", "---", "| a |\n|---|\n| b |"])
+    for (const first of ["- one\n- two\n", "> one\n> more\n\nEnd\n", "1. one\n2. two\n", "![one](pictures/a.png)\n"]) {
+      await mount(first);
+      if (first[0] !== "!") await caret("o|ne");
+      await page.evaluate((words) => E.said().put(words), words);
+      assert.notEqual(await text(), first);
+      await page.evaluate(() => E.undo());
+      await same(first, `${words} in ${first}`);
+    }
+  await mount("```js\nlet *a* = b_c_d;\n```\n");
+  await caret("|*a*", "b_c_d|");
+  await page.evaluate(() => { const at = E.said(); at.put(`(${at.chosen})`); });
+  await same("```js\nlet (*a* = b_c_d);\n```\n");
+});
+
+test("what a plugin was given stays with its words, and writes nothing when they are gone", async () => {
+  const first = "zero\n\nalpha beta gamma\n\n\n\nlast words\n";
+  const take = () => page.evaluate(() => void (window.at = E.said()));
+  const say = (words) => page.evaluate((words) => { try { at.put(words); } catch (e) { return e.message; } }, words);
+  // Written just beside what was chosen, on both sides, with the same letters.
+  await mount(first);
+  await caret("|beta", "beta|");
+  await take();
+  await caret("alpha |");
+  await page.keyboard.type("b");
+  await caret("bbeta|");
+  await page.keyboard.type("a");
+  assert.equal(await say("BETA"), undefined);
+  await same(first.replace("beta", "bBETAa"));
+  // The caret stays where the person has it, and what was undone in between does no harm.
+  await caret("last| words");
+  await page.keyboard.type("!");
+  await page.evaluate(() => { at.put(" more"); at.put(" and *more*"); });
+  await page.keyboard.type("?");
+  await same(first.replace("beta", "bBETA more and *more*a").replace("last", "last!?"));
+  for (const [name, from, to, act] of [
+    ["taken away", "|beta", "beta|", async () => { await caret("alp|ha", "gam|ma"); await page.keyboard.press("Delete"); }],
+    ["changed", "|beta", "beta|", async () => { await caret("be|ta"); await page.keyboard.type("x"); }],
+    ["bold now", "|beta", "beta|", async () => { await caret("b|eta", "bet|a"); await page.keyboard.press("Control+b"); }],
+    ["on both sides", "be|ta", "be|ta", async () => { await caret("alp|ha", "gam|ma"); await page.keyboard.press("Delete"); }],
+    ["taken away by others", "|alpha", "|alpha", () => page.evaluate(() => E.outside("zero\n\nlast words\n"))],
+    ["written anew by others", "be|ta", "be|ta", () => page.evaluate(() => E.outside("zero\n\nQuite another text\n\nlast words\n"))],
+    ["only read now", "be|ta", "be|ta", () => page.evaluate(() => E.edit(false))],
+    ["another text", "be|ta", "be|ta", () => page.evaluate(() => { window.old = E; document.querySelector("#app").replaceChildren(); })],
+  ]) {
+    await mount(first);
+    await caret(from, to);
+    await take();
+    await act();
+    const now = await page.evaluate(() => (window.old ?? E).text());
+    assert.match((await say("LATE")) ?? "", /nothing was written/, name);
+    assert.equal(await page.evaluate(() => (window.old ?? E).text()), now, name);
+  }
+  // While a word is composed it waits, and what is asked for after that comes after.
+  await mount("one\n");
+  await caret("one|");
+  await page.evaluate(() => {
+    const root = document.querySelector(".ed");
+    root.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    window.at = E.said();
+    at.put("A");
+    at.put("B");
+  });
+  await same("one\n");
+  await page.evaluate(() => {
+    document.querySelector(".ed").dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
+    window.at.put("C");
+  });
+  await page.waitForTimeout(200);
+  await same("oneABC\n");
+});
+
+test("a plugin that writes anything anywhere: nothing else is lost, the caret stays, and one undo takes it back", async () => {
+  const wrong = await page.evaluate(() => {
+    let x = 11;
+    const random = (n) => ((x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff) >>> 8) % n;
+    const some = (list) => list[random(list.length)];
+    const BLOCKS = ["Plain words here", "One **bold words** and *slanted* end", "- one\n- Buy **milk**\n  - deep `x y`\n- last", "1. first\n2. second", "- [ ] to do", "> quote **one**\n> quote two", "```js\nlet a = `x`;\n\n  b();\n```", "| a b | **c** |\n|---|---|\n| d | [[Lena|x y]] |\n| å |  |", "***", "![photo](pictures/a.png)", "# Heading", "Line\nbreak"];
+    const PUTS = ["word", "**bold** x", " lead", "# Head", "- a\n- b", "```flow\na -> b\n```", "| a | b |\n|---|---|\n| 1 | 2 |", "two\n\nparas", "> q", "---", "![[x.board]]", "a\r\nb", "\\", "*", "```", "<b>", "\n\n", "`c`"];
+    const all = () => E.lines().map((l) => l.text).join("").replace(/\s/g, "");
+    const out = [];
+    for (let i = 0; i < 1500 && out.length < 4; i++) {
+      const eol = random(3) ? "\n" : "\r\n";
+      const text = `${Array.from({ length: 1 + random(4) }, () => some(BLOCKS)).join("\n\n")}\n`.replace(/\n/g, eol);
+      const root = document.createElement("div");
+      document.querySelector("#app").replaceChildren(root);
+      window.E = Editor.mount(root, text, { picture: show });
+      root.focus();
+      const lines = E.lines();
+      if (!lines.length) continue;
+      const spot = () => { const l = some(lines); const o = random(l.text.length + 1); const g = l.range(o, o); return [g.startContainer, g.startOffset]; };
+      const go = (a, f) => { root.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); getSelection().setBaseAndExtent(...a, ...f); };
+      const a = spot();
+      go(a, random(2) ? a : spot());
+      const at = E.said();
+      const away = random(2) && spot();
+      if (away) go(away, away);
+      const words = some(PUTS);
+      const letters = all();
+      const fault = (what) => out.push(JSON.stringify([what, text, at.before, at.chosen, words, E.text()]));
+      at.put(words);
+      const now = E.text();
+      if (!at.chosen) {
+        const left = [...all()];
+        for (const c of letters) { const k = left.indexOf(c); if (k < 0) { fault(`lost ${c}`); break; } left.splice(k, 1); }
+      }
+      if (/\r/.test(text) && /[^\r]\n/.test(now)) fault("line ends");
+      E.undo();
+      if (E.text() !== text) fault("undo");
+      E.redo();
+      if (E.text() !== now) fault("redo");
+    }
+    return out;
+  });
+  assert.deepEqual(wrong, []);
+});

@@ -92,11 +92,22 @@ export function lacking(mine: string, theirs: string): Clash[] {
   return differences(a, b).flatMap((h) => h.put.map((mine, i) => ({ mine, theirs: i ? "" : a.slice(h.from, h.to).join("\n\n"), at: h.at + i })));
 }
 
-/** Where a place in the old text is in the new one. */
-export function follow(a: string, b: string, at: number) {
+/** The letters a[from, to) are others in `b`. The same letters may stand on both sides: then it is as late as it can be, or as early. */
+export function between(a: string, b: string, early = false): [from: number, to: number] {
+  const most = Math.min(a.length, b.length);
   let s = 0;
   let e = 0;
-  while (s < a.length && a[s] === b[s]) s++;
-  while (e < Math.min(a.length, b.length) - s && a[a.length - 1 - e] === b[b.length - 1 - e]) e++;
-  return at <= s ? at : at >= a.length - e ? at + b.length - a.length : Math.min(at, b.length - e);
+  const back = () => {
+    while (e < most - s && a[a.length - 1 - e] === b[b.length - 1 - e]) e++;
+  };
+  if (early) back();
+  while (s < most - e && a[s] === b[s]) s++;
+  if (!early) back();
+  return [s, a.length - e];
+}
+/** Where a place in the old text is in the new one: before what was put in just there, or `after` it. */
+export function follow(a: string, b: string, at: number, after = false) {
+  const [from, to] = between(a, b, after);
+  const by = b.length - a.length;
+  return after && at >= to ? at + by : at <= from ? at : at >= to ? at + by : Math.min(at, to + by);
 }

@@ -3,6 +3,7 @@
   import { failed, fell } from "./plugins.svelte.ts";
   import { get, later } from "./registry.svelte.ts";
   import type { Handle, View, ViewKind } from "./types.ts";
+  import { asking } from "./write/hand.ts";
 
   /** Of several ids the first that exists is shown, so a sheet can fall back when its plugin is off. */
   let { kind, id, props = {}, by }: { kind: ViewKind; id: string | string[]; props?: object; /** The plugin that shows it, if one does. */ by?: string } = $props();
@@ -16,9 +17,11 @@
       const now = props;
       untrack(() => {
         try {
-          if (up) return handle?.update?.(now);
-          up = true;
-          handle = view.mount(el, now);
+          asking(() => {
+            if (up) return handle?.update?.(now);
+            up = true;
+            handle = view.mount(el, now);
+          });
         } catch (e) {
           // Not at once: the registry must not change in the middle of an effect that reads it.
           queueMicrotask(() => fell(kind, view, e, by));

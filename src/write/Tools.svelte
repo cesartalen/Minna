@@ -3,6 +3,7 @@
   import { notes } from "../notes.svelte.ts";
   import { failed, fell } from "../plugins.svelte.ts";
   import { get, list, ownerOf, placed } from "../registry.svelte.ts";
+  import { asking as unwritten, hand } from "./hand.ts";
   import type { Entries, Note, Offer } from "../types.ts";
   import { nameOf, titled } from "./links.ts";
   import type { Mark } from "./md.ts";
@@ -76,8 +77,9 @@
   /** Put away by Escape, until another name is begun. */
   let shut = false;
   const found = $derived(word === undefined ? [] : titled(word, note));
-  /** What plugins offer instead of what was just written. */
-  let offered = $state.raw<{ title: string; more?: string; take(): void }[]>([]);
+  /** What plugins offer instead of what was just written, for as long as they are on. */
+  let offers = $state.raw<{ by: Entries["suggest"]; title: string; more?: string; take(): void }[]>([]);
+  const offered = $derived(offers.filter((o) => list("suggest").includes(o.by)));
   /** What can be chosen from the list. */
   const choices = $derived(
     word === undefined
@@ -89,51 +91,52 @@
 
   /** What they were asked about last. */
   let before: string | undefined;
-  /** The last key wrote something. Nothing is offered to whoever only moves about. */
-  let typed = false;
-  /** Put away by Escape, until something is written that nobody has an offer for. */
-  let quiet = false;
+  /** What stood before the caret when they were put away by Escape, until something is written that nobody has an offer for. */
+  let quiet: string | undefined;
   /** Counts what is asked, so that a late answer to an old question is not shown. */
   let turn = 0;
   function forget() {
     turn++;
     before = undefined;
-    if (offered.length) offered = [];
+    if (offers.length) offers = [];
   }
   function ask(now: string) {
     forget();
     before = now;
-    const some = typed ? list("suggest") : [];
-    if (!some.length) return void (quiet = false);
+    const some = hand.typed ? list("suggest") : [];
+    if (!some.length) return void (quiet = undefined);
     const mine = turn;
     let any = false;
     const got = (s: Entries["suggest"], offer: Offer | null | undefined) => {
-      if (!offer?.options?.length) return;
+      if (!offer) return;
+      if (!Array.isArray(offer.options)) throw new TypeError(`suggest "${s.id}": offer gives { instead, options: [...] }, or nothing`);
+      if (!offer.options.length) return;
       any = true;
-      if (mine !== turn || quiet) return;
+      if (mine !== turn) return;
       if (typeof offer.instead !== "string" || !now.endsWith(offer.instead)) throw new TypeError(`suggest "${s.id}": instead must be the end of what stands before the caret`);
+      if (quiet !== undefined && (!offer.instead || now.length - offer.instead.length < quiet.length)) return; // not begun since then
       if (!offered.length) on = 0;
-      offered = [...offered, ...offer.options.map((o) => ({ title: String(o.title), more: o.more, take: () => choose(s, offer.instead, o) }))].slice(0, 8);
+      offers = [...offers, ...offer.options.map((o) => ({ by: s, title: String(o.title), more: o.more, take: () => choose(s, offer.instead, o) }))].slice(0, 8);
     };
     const wait: Promise<void>[] = [];
     for (const s of some) {
       const fall = (e: unknown) => void queueMicrotask(() => fell("suggest", s, e));
       try {
-        const offer = s.offer(now, note ?? undefined);
+        const offer = unwritten(() => s.offer(now, note ?? undefined));
         if (offer instanceof Promise) wait.push(offer.then((o) => (got(s, o), soon())).catch(fall));
         else got(s, offer);
       } catch (e) {
         fall(e);
       }
     }
-    if (quiet) void Promise.all(wait).then(() => mine === turn && !any && (quiet = false));
+    if (quiet !== undefined) void Promise.all(wait).then(() => mine === turn && !any && (quiet = undefined));
   }
   async function choose(s: Entries["suggest"], instead: string, { text = "", run }: Offer["options"][number]) {
     forget();
-    typed = false;
+    hand.typed = false;
     const by = ownerOf(s);
     try {
-      await ed.put(String(text), instead.length);
+      await ed.said(instead.length).put(String(text));
       run?.();
     } catch (e) {
       failed(by, e);
@@ -154,7 +157,7 @@
     soon();
   }
   function keys(e: KeyboardEvent) {
-    if (!/^(Shift|Control|Alt|AltGraph|Meta|CapsLock)$/.test(e.key)) typed = !/^(Arrow|Home|End|Page|Escape|Enter|Tab|F\d)/.test(e.key) && !((e.ctrlKey || e.metaKey) && !e.altKey);
+    if (!/^(Shift|Control|Alt|AltGraph|Meta|CapsLock)$/.test(e.key)) hand.typed = !/^(Arrow|Home|End|Page|Escape|Enter|Tab|F\d)/.test(e.key) && !((e.ctrlKey || e.metaKey) && !e.altKey);
     // Written on since they were offered, by somebody fast.
     if (offered.length && word === undefined && ed.about()?.before !== before) forget();
     if ((word === undefined && !offered.length) || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -164,8 +167,9 @@
     else if (asking && e.key === "Enter") answer(word);
     else if (e.key === "Escape" && asking) answer();
     else if (e.key === "Escape" && choices.length) {
-      if (word === undefined) [offered, quiet, turn] = [[], true, turn + 1];
+      if (word === undefined) [offers, quiet, turn] = [[], before, turn + 1];
       else [word, shut] = [undefined, true];
+      soon(); // a table has its bar again
     }
     else return;
     e.preventDefault();
@@ -192,7 +196,7 @@
 </script>
 
 <svelte:document onselectionchange={soon} onscrollcapture={() => at && soon()} />
-<svelte:window onpointerdown={() => ((held = true), (typed = false))} onpointerup={() => ((held = false), soon())} onpointercancel={() => (held = false)} onresize={soon} />
+<svelte:window onpointerdown={() => ((held = true), (hand.typed = false))} onpointerup={() => ((held = false), soon())} onpointercancel={() => (held = false)} onresize={soon} />
 
 {#snippet names()}
   {#if choices.length}
@@ -210,7 +214,7 @@
   <button class="plus" popover="manual" {@attach above} tabindex="-1" title="Add a table, a picture or something else" aria-label="Add a table, a picture or something else" onmousedown={(e) => e.preventDefault()} onclick={act(() => (adding = true))} style:left="{plus.x}px" style:top="{plus.y}px"><Icon of="plus" /></button>
 {:else if at && (word !== undefined || offered.length) && !asking}
   <div class={["at", { up: at.y > innerHeight / 2 }]} popover="manual" {@attach above} tabindex="-1" role="presentation" onmousedown={(e) => e.preventDefault()} style:left="clamp(8px, {at.x}px, calc(100vw - 348px))" style:top="{at.y}px">{@render names()}</div>
-{:else if about && at && (adding || !about.blank)}
+{:else if about && at && (adding || asking || !about.empty || about.type === "table")}
   <div class="tools" popover="manual" {@attach above} role="toolbar" aria-label="What to do with these words" tabindex="-1" onmousedown={(e) => (e.target as Element).tagName !== "INPUT" && e.preventDefault()} style:left="clamp(8px, {at.x - width * at.by}px, calc(100vw - {width + 8}px))" style:top="{at.y}px" bind:offsetWidth={width}>
     {#if asking}
       <input aria-label="Where the words lead" placeholder="An address or a note's name" value="" oninput={(e) => write(e.currentTarget.value)} {@attach (el) => el.focus()} onkeydown={keys} onblur={() => ((asking = false), soon())} />

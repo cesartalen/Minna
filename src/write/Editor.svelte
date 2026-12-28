@@ -23,12 +23,12 @@
   import type { Change, ErrorCode, NoteId, Piece } from "../core.ts";
   import { changes, notes } from "../notes.svelte.ts";
   import { fell } from "../plugins.svelte.ts";
-  import { list, run } from "../registry.svelte.ts";
+  import { get, list, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
   import { app, go, say } from "../state.svelte.ts";
   import type { Block, Entries, Kind, TextType } from "../types.ts";
   import { mount, type Editor } from "./editor.ts";
-  import { hand as writes } from "./hand.ts";
+  import { asking, hand as hands } from "./hand.ts";
   import { addPicture, find, picture, target } from "./links.ts";
   import type { Clash } from "./versions.ts";
   import { differing, latest, said, when } from "./said.ts";
@@ -97,7 +97,9 @@
   /** What plugins add must not stop the text: one that throws is taken out. Not at once, since an effect may be reading the registry. */
   function tried<K extends Kind, T>(kind: K, entry: Entries[K], ask: () => T): T | undefined {
     try {
-      return ask();
+      const answer = asking(ask);
+      if (answer instanceof Promise) throw new TypeError(`${kind} "${entry.id}": it must answer at once, not with a promise`);
+      return answer;
     } catch (e) {
       queueMicrotask(() => fell(kind, entry, e));
     }
@@ -121,6 +123,12 @@
   /** The block with the caret, whose source is shown. It stays as it is while the pointer is down, so that nothing moves under it. */
   let within: HTMLElement | undefined;
   let down = false;
+  /** Words are being chosen with the pointer, which the drawings do not stand in the way of. */
+  let picking = $state(false);
+  const lift = () => {
+    down = picking = false;
+    moved();
+  };
   let folded: HTMLElement[] = [];
   function fold() {
     if (!down) within = ed?.here();
@@ -153,10 +161,14 @@
     };
     if (headed) hang(first, page.firstElementChild as HTMLElement);
     hung.forEach((h, i) => hang(caps[i], h.at));
-    for (const e of made) if (!room.has(e)) e.style.marginBottom = "";
-    for (const [e, height] of room) e.style.marginBottom = `${height}px`;
+    for (const e of made) if (!room.has(e)) e.style.marginBottom = e.style.height = "";
+    for (const [e, height] of room) {
+      const over = "folded" in e.dataset; // it lies under its drawing, so that words can be chosen from here to there
+      e.style.marginBottom = over ? "0" : `${height}px`;
+      e.style.height = over ? `${height}px` : "";
+    }
     made = [...room.keys()];
-    const tops = all.map(([, at, below]) => [at.offsetTop, at.offsetHeight, below] as const);
+    const tops = all.map(([, at, below]) => [at.offsetTop, "folded" in at.dataset ? 0 : at.offsetHeight, below] as const);
     all.forEach(([cap], i) => {
       const [top, height, below] = tops[i]!;
       cap.style.top = `${top + height + below}px`;
@@ -304,13 +316,24 @@
       [page, ed] = [root, editor];
       look();
       const at = w.caret?.();
-      const here = () =>
-        !root.isConnected || !editing ? null : { note: w.id ?? undefined, ...editor.said(), put: (markdown: string) => void editor.put(String(markdown)) };
+      const here = () => {
+        if (!root.isConnected || !editing) return null;
+        const at = editor.said();
+        return {
+          note: w.id ?? undefined,
+          ...at,
+          put(markdown: string) {
+            if (hands.asked) throw new Error("put: nothing can be written from `find`, `fits`, `offer`, `mount` or `update`. Write from a command, or when something is pressed");
+            hands.typed = false;
+            void at.put(String(markdown));
+          },
+        };
+      };
       root.addEventListener("focus", () => {
         hand = root;
         left = false;
         w.caret = editor.caret;
-        writes.now = here;
+        hands.now = here;
       });
       if (draft ? at || app.page === "form:write" : editing) {
         resume(editor);
@@ -374,16 +397,16 @@
 </script>
 
 <svelte:document onkeydown={stray} onkeydowncapture={stray} onselectionchange={moved} onfocusin={moved} onfocusout={() => setTimeout(moved)} />
-<svelte:window onpointerdowncapture={() => (down = true)} onpointerup={() => ((down = false), moved())} onpointercancel={() => ((down = false), moved())} />
+<svelte:window onpointerdowncapture={(e) => ((down = true), (picking = editing && !!page?.contains(e.target as Node)))} onpointerup={lift} onpointercancel={lift} />
 
 {#snippet body(w: Writing)}
-  <div class={["text", { titled: draft }]}>
+  <div class={["text", { titled: draft, picking }]}>
     {#if under}<div class={["first", { hung: headed }]} bind:this={first} {@attach sized}>{@render under(headed)}</div>{/if}
     {#key w}<div {@attach put(w)} {@attach sized} onfocusout={() => void w.save()}></div>{/key}
     {#if draft && blank}<p class="hint" aria-hidden="true">Write anything</p>{/if}
     {#each hung as h, i (h.clash ?? h.piece ?? `${h.drawn!.id} ${i}`)}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions: the arrow keys go into its source -->
-      <aside class={["hung", h.drawn ? "drawn" : "cap"]} bind:this={caps[i]} {@attach sized} onclick={(e) => h.drawn && unfold(e, h.at)}>
+      <aside class={["hung", h.drawn ? "drawn" : "cap"]} role={h.drawn && "figure"} aria-label={h.drawn && `Drawing: ${get("drawing", h.drawn.id)?.title || h.drawn.block.name || h.drawn.block.type}`} style:user-select={h.drawn && editing ? "none" : undefined} bind:this={caps[i]} {@attach sized} onclick={(e) => h.drawn && unfold(e, h.at)}>
         {#if h.drawn}<Slot kind="drawing" id={h.drawn.id} props={h.drawn.block} />
         {:else if h.clash}
           {const [, theirs] = $derived(differing(said(h.clash.mine), said(h.clash.theirs)))}
@@ -431,6 +454,7 @@
   .cap::before { content: ""; position: absolute; left: -19px; top: calc(-1 * var(--up, 0px)); bottom: 20px; border-left: 5px double var(--blue); }
   /* In a flow it is as high as what is in it, and not as what is around it. */
   .extra > :global(.slot), :global(.slot:has(> .text)) { height: auto; }
+  .picking .drawn { pointer-events: none; }
   .drawn { min-height: 36px; padding-bottom: 16px; overflow: auto hidden; font-family: var(--face); }
   small { display: block; padding-top: 4px; font-size: 14px; line-height: 20px; color: var(--sub); }
   .clash { margin-top: 10px; padding: 14px 16px 16px; background: var(--col); border-radius: 6px; }
