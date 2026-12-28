@@ -725,6 +725,7 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
     };
     // What has no power, and what comes with Minna, is as before.
     person.allow(&page, "plain", false).unwrap();
+    page.until("changed", |v| v["stale"]["plugins"] == true); // told to the page, whoever asked
     person.allow(&page, "flashcards", false).unwrap();
     assert_eq!(person.asked(), 0);
 
@@ -808,13 +809,12 @@ fn only_a_person_can_say_that_a_plugin_is_being_made() {
     assert!(!make(false, false).unwrap());
     assert_eq!(person.asked(), 2);
     // Neither closing nor a start leaves a picture of the window in the folder.
-    for forget in [App::forget_picture, |app: &App| {
-        app.start(channel().0).unwrap();
-    }] {
-        bench.write(".minna/shot.png", "private");
-        forget(&page.app);
-        assert_eq!(bench.read(".minna/shot.png"), None);
-    }
+    bench.write(".minna/shot.png", "private");
+    page.app.forget_picture();
+    assert_eq!(bench.read(".minna/shot.png"), None);
+    bench.write(".minna/shot.png", "private");
+    page.app.start(channel().0).unwrap();
+    assert_eq!(bench.read(".minna/shot.png"), None);
     // Nobody is worn down.
     for _ in 0..5 {
         assert!(make(true, false).is_err());

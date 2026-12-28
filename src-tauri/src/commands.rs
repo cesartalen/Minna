@@ -473,6 +473,8 @@ impl App {
                 return Err(fail(Code::Changed, "it was turned off meanwhile").about(&id));
             }
             let allowed = plugins::allow(&c.db, &c.root, &id, &offer)?;
+            // Not only to whoever asked: the page says when a plugin has done it by itself.
+            c.delta.stale.plugins = true;
             Ok((allowed, By::App))
         };
         powers::off(move || {
