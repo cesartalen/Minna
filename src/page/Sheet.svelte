@@ -45,8 +45,9 @@
   let said = $state.raw<Answer>({ count: 0, more: "" });
   // The name comes first. The control beside it gets shorter, then becomes a picture.
   const title = $derived(many ? leaf.tabs.map(nameOf).join("") : alone && nameOf(sheet) === pageName(page) ? "" : nameOf(sheet));
-  /** The bar says its name and has its tools, on a phone also those above. What is left of the heading is a margin to hold it by. */
-  const bare = $derived(!!stage.bar && (narrow.current ? !many && !said.count && (!alone || !title) : alone && !title && !filled && page.layout === "tidy"));
+  /** The bar says its name and has its tools, on a phone also those above. What is left of the heading is a margin to hold it by.
+   *  A note begins with its title, but nothing else says what a file is called. */
+  const bare = $derived(!!stage.bar && (narrow.current ? !many && !said.count && sheet.form !== "file" && (!alone || !title) : alone && !title && !filled && page.layout === "tidy"));
   /** What it shows begins with a coloured area from edge to edge, which then reaches the bar. */
   let flush = $state(false);
   const top = $derived(bare ? (flush ? 0 : 14) : head());

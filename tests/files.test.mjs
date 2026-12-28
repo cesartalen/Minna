@@ -165,6 +165,14 @@ test("two plugins want the same ending: the last wins, the person can choose, an
   assert.equal(await page.evaluate(() => minna.core.others().then((x) => x.length)), 0, "the core has been told");
 });
 
+test("on a phone the name of the file is above it", async () => {
+  await canvas();
+  await page.setViewportSize({ width: 360, height: 740 });
+  await run("open", "The house/Kitchen plan.canvas");
+  await card("Buy flour").waitFor();
+  assert.ok(await page.locator(beside + "h2", { hasText: "Kitchen plan.canvas" }).isVisible());
+});
+
 test("a new canvas is made from the page's menu, and undone it is gone", async () => {
   await allow("canvas");
   await run("canvas-new");
