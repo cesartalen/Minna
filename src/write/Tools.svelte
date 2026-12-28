@@ -248,7 +248,7 @@
 {/if}
 
 <style>
-  .tools { zoom: calc(1 / var(--tz)); position: fixed; inset: auto; margin: 0; border: 0; overflow: visible; display: flex; flex-wrap: wrap; max-width: calc(100vw - 16px); align-items: center; gap: 1px; padding: 3px; background: var(--ink); color: var(--bg); border-radius: 8px; box-shadow: 0 6px 24px #0003; animation: in .12s var(--ease); }
+  .tools { zoom: calc(1 / var(--tz)); position: fixed; inset: auto; margin: 0; border: 0; overflow: visible; display: flex; flex-wrap: wrap; width: max-content; max-width: calc(100vw - 16px); align-items: center; gap: 1px; padding: 3px; background: var(--ink); color: var(--bg); border-radius: 8px; box-shadow: 0 6px 24px #0003; animation: in .12s var(--ease); }
   button { height: 32px; min-width: 32px; padding: 0 9px; font-size: 14px; font-weight: 550; text-align: center; white-space: nowrap; }
   button:hover { background: color-mix(in oklab, var(--bg) 16%, transparent); }
   button[aria-pressed="true"] { background: var(--bg); color: var(--ink); }
