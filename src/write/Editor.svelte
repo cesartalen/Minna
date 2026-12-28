@@ -294,13 +294,15 @@
     look();
     colourSoon();
   };
+  /** To a note, or to a file that a plugin shows. */
+  const leads = (to: string) => find(to) ?? files.get(to)?.id;
   const put = (w: Writing) => (root: HTMLElement) =>
     untrack(() => {
       const text = w.text!;
       const editor = mount(root, text, {
         titled: !!draft,
         below: w.named && !w.dirty,
-        find,
+        find: leads,
         picture: (written, img) => picture(w.id ?? "", written, img),
         onchange() {
           w.typed(field);
@@ -317,7 +319,7 @@
         onredo: () => app.undone.length && run("redo"),
         onlink(to) {
           if ("url" in to) return void window.open(to.url, "_blank", "noopener");
-          const id = find(to.note) ?? files.get(to.note)?.id;
+          const id = leads(to.note);
           if (id) run("open", id);
           else say(`There is no note called “${to.note}” yet.${/\.[a-z]\w*$/i.test(to.note) ? " If it is a file, no plugin that is on shows it." : ""}`, { title: "Write it", run: () => run("write", to.note) });
         },

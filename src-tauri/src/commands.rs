@@ -720,8 +720,9 @@ pub fn read_other(app: Now, id: String) -> R<Response> {
 /// The body is the file, and the headers `id`, `base` and `by` are as in `write`.
 #[tauri::command(async)]
 pub fn write_other(app: Now, request: Request<'_>) -> R<Wrote> {
-    let [id, base, by] = ["id", "base", "by"].map(|name| told(&request, name));
-    let (id, base, by, bytes) = (id?, base?, by?, body(&request)?);
+    // A header with nothing in it does not come through.
+    let [base, by] = ["base", "by"].map(|name| told(&request, name).unwrap_or_default());
+    let (id, bytes) = (told(&request, "id")?, body(&request)?);
     let (mut wrote, seq) = app.change(|c| {
         let wrote = c.as_plugin(Some(by), |c| c.write_file(&id, &base, &bytes))?;
         let by = if wrote.ok { By::App } else { By::Outside };

@@ -61,12 +61,12 @@ export function start(minna) {
         field.focus();
       }
       function card(node) {
-        const leads = node.type === "file" ? node.file : undefined;
-        const one = make("div", `canvas-card canvas-${node.type}`, node.text ?? node.label ?? node.url ?? leads?.replace(/\.md$/, ""));
+        const leads = node.type === "file" ? String(node.file).replace(/\.md$/, "") : undefined;
+        const one = make("div", `canvas-card canvas-${node.type}`, node.text ?? node.label ?? node.url ?? minna.notes.get(leads)?.title ?? leads);
         Object.assign(one.style, { left: `${node.x}px`, top: `${node.y}px`, width: `${node.width}px`, height: `${node.height}px` });
         one.tabIndex = 0;
         one.dataset.id = node.id;
-        const open = () => (leads ? minna.run("open", leads.replace(/\.md$/, "")) : node.type === "text" && write(one, node));
+        const open = () => (leads ? minna.run("open", leads) : node.type === "text" && write(one, node));
         one.ondblclick = open;
         one.onkeydown = (e) => {
           const step = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[e.key];
@@ -107,7 +107,8 @@ export function start(minna) {
           const line = lines.appendChild(document.createElementNS(SVG, "path"));
           line.setAttribute("d", `M${middle(from, edge.fromSide)}L${middle(to, edge.toSide)}`);
         }
-        board.replaceChildren(lines, ...nodes.toSorted((a, b) => (b.type === "group") - (a.type === "group")).map(card));
+        const [groups, others] = [true, false].map((group) => nodes.filter((n) => (n.type === "group") === group).map(card));
+        board.replaceChildren(...groups, lines, ...others);
         Object.assign(board.style, { transform: `scale(${scale}) translate(${-left}px, ${-top}px)` });
         if (on && document.activeElement === document.body) board.querySelector(`[data-id="${CSS.escape(on)}"]`)?.focus({ preventScroll: true });
       }

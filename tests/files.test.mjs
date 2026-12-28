@@ -118,6 +118,7 @@ test("a link in a note leads to a file, on the wall it is a sheet, and without i
   const id = "The house/Boiler service";
   await page.evaluate(async (id) => { const [{ head, text }] = await minna.core.read([id]); await minna.core.write(id, head, `${text.trimEnd()}\n\n[[Kitchen plan.canvas]] and [[gone.canvas]]\n`, "outside"); }, id);
   await run("open", id);
+  assert.deepEqual(await page.locator(beside + ".ed a", { hasText: ".canvas" }).evaluateAll((all) => all.map((a) => a.className)), ["", "nowhere"]);
   await page.locator(beside + ".ed a", { hasText: "Kitchen plan" }).click();
   await card("Buy flour").waitFor();
   await run("back");
