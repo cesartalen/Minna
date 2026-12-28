@@ -226,6 +226,7 @@ export async function together(say: string, run: () => Promise<void>) {
 const WHY: Record<Why, string> = {
   busy: "is used by another program. Try again in a moment.",
   touched: "has been changed since, so it was left as it is.",
+  gone: "is gone already.",
   taken: "was left as it is, since something else has its name now.",
   lost: "could not be brought back, since there is no copy of it.",
   readonly: "was left as it is, since it may not be changed.",
@@ -235,7 +236,7 @@ const WHY: Record<Why, string> = {
   failed: "may not be done, since something went wrong. Look at it again in a moment.",
 };
 /** Trying again does not help. */
-const OVER: Why[] = ["touched", "taken", "lost"];
+const OVER: Why[] = ["touched", "gone", "taken", "lost"];
 async function hop(from: "steps" | "undone", to: "steps" | "undone") {
   const s = app[from].at(-1);
   if (!s) return;

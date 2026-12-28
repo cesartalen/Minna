@@ -134,6 +134,7 @@
 
   const WHY: Record<Why, string> = {
     touched: "The same paragraph has been written in since, so nothing was done. Change the note yourself, or keep the earlier text.",
+    gone: "It is gone already, so there was nothing left to undo.",
     taken: "Another note has its old name now, so nothing was done. Move that one to another part, and try again.",
     busy: "Another program is using the file. Try again in a moment.",
     lost: "There is no copy of the picture.",
@@ -269,7 +270,7 @@
               <div class={{ off: gone }}>
               {#if p.from}{@render sides(`Your words, ${place(p.from)}.`, said(p.after ?? ""), ["Before", `After, ${now(c.note)}`], false)}
               {:else}{@render sides(plain(p.before ?? ""), plain(p.after ?? ""), ["Before", c.why && p.after ? "After, in the agent’s words" : "After"], !!p.after, true)}{/if}
-              {#if p.id && !off}<button class="link part" aria-disabled={busy} aria-label="{gone ? 'Redo' : 'Undo'} only paragraph {i + 1} of {c.title}" onclick={() => take([[p.undone ?? p.id!, c]], true)}>{gone ? "Undone. Redo this" : "Undo only this"}</button>{/if}
+              {#if p.id && !off}<button class="link part" aria-disabled={busy} aria-label="{gone ? 'Redo' : 'Undo'} only paragraph {i + 1} of {c.title}" onclick={() => take([[p.undone ?? p.id!, c]], true)}>{gone ? "Undone. Redo this" : "Undo only this"}</button>{:else if gone}<p class="quiet part">Undone.</p>{/if}
               </div>
             {/each}
             {#if c.cut}<p class="quiet more">There is more. Open the note to see all of it.</p>{/if}

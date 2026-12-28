@@ -1151,6 +1151,12 @@ test("one paragraph is undone and done again, and what cannot be alone has no bu
   assert.equal(await page.locator(".night .off").count(), 1, "only that one is struck");
   await page.keyboard.press("Enter");
   await asked("950");
+  // One that cannot be done again now, since the words would be there twice.
+  await page.evaluate((l) => window.tell(l), [one({ id: null, undone: "950" })]);
+  await page.locator(".night .off", { hasText: "Undone." }).waitFor();
+  assert.equal(await only.count(), 1);
+  await page.evaluate((l) => window.tell(l), [one({ undone: "950" })]);
+  await page.waitForFunction(() => document.querySelectorAll("button[aria-label*='only paragraph']").length === 2);
   // One that is refused says so, and the others are still there.
   await page.getByRole("button", { name: "Undo only paragraph 3 of Costs" }).click();
   await say("This could not be done. The same paragraph has been written in since");
@@ -1212,6 +1218,9 @@ test("what cannot go back to in between is left out, and that is said", async ()
 });
 
 test("what could not be undone is said also to somebody who went somewhere else meanwhile", async () => {
+  await told([{ id: "903", title: "Draft", kind: "new" }], { 903: "gone" });
+  await page.getByRole("button", { name: "Undo the change to Draft" }).click();
+  await say("It is gone already, so there was nothing left to undo.");
   await told([{ id: "901", title: "Costs" }, { id: "902", title: "Milk" }], { 902: "busy" });
   await page.evaluate(() => {
     const undo = minna.core.undo;
