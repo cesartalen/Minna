@@ -408,6 +408,23 @@ test("in a long note only what is in sight is marked, also after it was scrolled
   assert.ok((await lines()).length < 150);
 });
 
+test("the bar over chosen words stays with the hand in it when others change the paragraph", async () => {
+  for (const [button, want] of [["Bold (Ctrl B)", "THEIRS alpha **beta**"], ["List (- and a space)", "- THEIRS alpha beta"]]) {
+    await start();
+    await show("alpha beta");
+    await write();
+    await page.keyboard.press("Control+Shift+ArrowLeft");
+    const bar = page.locator(".tools").getByRole("button", { name: button });
+    await bar.focus();
+    await page.evaluate(async (id) => { const [{ head, text }] = await minna.core.read([id]); await minna.core.write(id, head, text.replace("alpha beta", "THEIRS alpha beta"), "outside"); }, boiler);
+    await until(() => document.querySelector("section.beside .ed").textContent.includes("THEIRS"));
+    await page.waitForTimeout(300);
+    assert.equal(await bar.evaluate((b) => b === document.activeElement), true, button);
+    await page.keyboard.press("Enter");
+    await has(want);
+  }
+});
+
 test("a sign that AltGr writes is no key of a plugin", async () => {
   await own(`for (const key of ["Ctrl Alt @", "Ctrl Alt q"]) minna.add("command", { id: "hello-" + key.at(-1).charCodeAt(), title: key, key, run() { (window.hit ??= []).push(key); } });`);
   await show("Mail");

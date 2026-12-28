@@ -23,8 +23,9 @@
   let file = $state<HTMLInputElement>();
 
   function look() {
-    if (asking) return;
     const s = getSelection();
+    // The words are not shown as chosen while the hand is in the bar and others have changed the text. They still are.
+    if (asking || (document.activeElement!.closest(".tools") && !s?.rangeCount)) return;
     const here = !held && document.activeElement === page && s?.rangeCount && page.contains(s.anchorNode);
     const now = here ? ed.about() : null;
     if (now?.name === undefined) shut = false;
@@ -61,6 +62,7 @@
   $effect(() => () => cancelAnimationFrame(frame));
 
   const act = (what: () => void) => () => {
+    if (!getSelection()?.rangeCount) page.focus({ preventScroll: true });
     what();
     soon();
   };
