@@ -16,8 +16,8 @@
 .table-chip button + button { margin-left: -6px; }
 .table-remove { justify-self: start; }
 
-.table-list { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--p) 24px; }
-.table table { border-collapse: separate; border-spacing: 0; min-width: calc(100% + 2 * var(--p)); }
+.table-list { flex: 1; min-height: 0; overflow: auto; padding-bottom: 24px; }
+.table table { border-collapse: separate; border-spacing: 0; min-width: 100%; }
 .table thead th { position: sticky; top: 0; z-index: 2; padding: 0; background: var(--bg); border-bottom: 1px solid var(--line); text-align: start; }
 .table thead button { width: 100%; padding: 6px 12px 6px 0; font-size: 13px; font-weight: 600; color: var(--sub); white-space: nowrap; outline-offset: -2px; }
 .table thead button::first-letter { text-transform: uppercase; }
@@ -29,16 +29,15 @@
 .table td[data-column="date"], .table td[data-column="words"] { font-variant-numeric: tabular-nums; }
 .table-title { font-weight: 600; }
 .table-title:hover { color: var(--blue); }
-.table td:first-child, .table thead th:first-child { position: sticky; left: calc(-1 * var(--p)); padding-left: var(--p); background: var(--bg); }
+.table td:first-child, .table thead th:first-child { position: sticky; left: 0; padding-left: var(--p); background: var(--bg); }
 .table td:first-child { z-index: 1; }
 .table thead th:first-child { z-index: 3; }
-.table table { margin-left: calc(-1 * var(--p)); }
 .table td .table-field { width: 100%; min-width: 120px; height: 30px; margin-left: -6px; padding: 0 5px; }
 .table-group { padding: 16px 0 5px; text-align: start; font-size: 14px; font-weight: 650; }
 .table tbody .table-group { padding-left: var(--p); }
 .table-group span { color: var(--sub); font-weight: 400; }
-.table-show { margin: 14px 0; }
-.table-none { padding: 8px 0; color: var(--sub); }
+.table-show { margin: 14px var(--p); }
+.table-none { padding: 8px var(--p); color: var(--sub); }
 .table-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 760px) {
   .table :is(input, select), .table-chip, .table-chip button { height: 44px; font-size: 16px; }

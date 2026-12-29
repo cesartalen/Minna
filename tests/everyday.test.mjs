@@ -138,13 +138,26 @@ test("board: cards are moved by keyboard and mouse, ticked and written, each as 
   await page.keyboard.press("Escape");
   await page.locator(".board-field").waitFor({ state: "detached" });
   assert.equal(await file(id), steps.at(-1), "nothing is pulled when it was let go, and an empty card is none");
+  // A press on something else keeps what is written, and is a press.
+  await card("Order").click();
+  await page.keyboard.type(" too");
+  await card("Rake").getByRole("checkbox").click();
+  steps.push(steps.at(-1).replace("|soil]]", "|soil]] too"));
+  await now(steps.at(-1).replace("[ ] Rake", "[x] Rake"));
+  await card("Order").click();
+  await page.keyboard.type(" now");
+  await card("Mend").click();
+  await until(() => document.querySelector(".board-field")?.value === "Mend the fence");
+  await now(steps.at(-1).replace("|soil]] too", "|soil]] too now"));
+  assert.equal(await page.locator(".board-field").count(), 1);
+  await page.keyboard.press("Escape");
   await page.getByLabel("The name of a new column").fill("Later");
   await page.keyboard.press("Enter");
   await now(`${steps.at(-1)}\n## Later\n`);
   // Another column, for whoever cannot pull.
   await card("Rake").click();
   await page.getByLabel("In the column").selectOption("Later");
-  await becomes(id, steps.at(-1).replace("- [ ] Rake\n", "") + "- [ ] Rake\n");
+  await becomes(id, steps.at(-1).replace("- [x] Rake\n", "") + "- [x] Rake\n");
   steps.push(await file(id));
   for (const text of steps.reverse().slice(1)) {
     await run("undo");

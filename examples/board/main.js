@@ -15,6 +15,7 @@ function mount(el, props, minna) {
   const said = make("p", "board-said", "", { ariaLive: "polite" });
   let field; // what somebody writes in: { key, column, text, save }
   let held = false; // a card is being pulled
+  let pressing; // leaving a field changes something, and what is drawn anew under a press is not pressed: { asked, focus }
   let on; // the card that the keyboard is at, by its key
   let more = new Set(); // columns that are shown whole
   let turn = Promise.resolve();
@@ -190,7 +191,7 @@ function mount(el, props, minna) {
       e.stopPropagation();
       void close(!card && e.key === "Enter" && text.value.trim() ? "new" : "card");
     };
-    form.onfocusout = (e) => !form.contains(e.relatedTarget) && form.isConnected && document.hasFocus() && void close();
+    form.addEventListener("focusout", (e) => !form.contains(e.relatedTarget) && form.isConnected && document.hasFocus() && void close());
     field = { form, save };
     place.replaceWith(form);
     text.focus();
@@ -240,20 +241,27 @@ function mount(el, props, minna) {
     it.ariaLabel = `${first}${card.done ? ", done" : ""}`;
     it.dataset.key = card.key;
     it.dataset.done = !!card.done;
-    const box = make("button", "board-box", "", { tabIndex: -1, role: "checkbox", ariaChecked: !!card.done, ariaLabel: `Done: ${first}` });
-    box.onclick = () => done(card);
+    const tickbox = make("button", "board-box", "", { tabIndex: -1, role: "checkbox", ariaChecked: !!card.done, ariaLabel: `Done: ${first}` });
+    tickbox.onclick = () => done(card);
     const words = make("div", "board-words", first);
     if (rest.some((l) => l.trim())) words.append(make("p", "", rest.filter((l) => l.trim()).slice(0, 4).join("\n")));
-    it.append(box, words);
+    it.append(tickbox, words);
     it.onkeydown = (e) => keys(e, columns, at, k);
     it.onfocus = () => {
-      box.closest(".board").querySelector('.board-card[tabindex="0"]')?.setAttribute("tabindex", "-1");
+      box.querySelector('.board-card[tabindex="0"]')?.setAttribute("tabindex", "-1");
       it.tabIndex = 0;
       on = card.key;
     };
     let from;
     it.onpointerdown = (e) => ((from = [e.clientX, e.clientY]), pull(e, it, card.key));
-    it.onclick = (e) => !e.target.closest("button") && from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 6 && it.isConnected && open(it, columns[at], card);
+    it.onclick = async (e) => {
+      if (e.target.closest("button") || !from || Math.hypot(e.clientX - from[0], e.clientY - from[1]) >= 6) return;
+      // What was written in another card is saved first, and then all is drawn anew.
+      await turn;
+      await new Promise((ok) => setTimeout(ok));
+      if (!field) box.querySelector(`[data-key="${CSS.escape(card.key)}"]`)?.write();
+    };
+    it.write = () => open(it, columns[at], card);
     li.append(it);
     return li;
   }
@@ -280,6 +288,7 @@ function mount(el, props, minna) {
   }
   function draw(focus = false) {
     if (field || held) return;
+    if (pressing) return void (pressing = { asked: true, focus: pressing.focus || focus });
     const now = note();
     if (!now) return void choose();
     const text = minna.notes.text(now.id);
@@ -354,6 +363,15 @@ function mount(el, props, minna) {
     box.replaceChildren(list, said);
   }
 
+  const release = () => setTimeout(() => {
+    const { asked, focus } = pressing ?? {};
+    pressing = undefined;
+    if (asked) draw(focus);
+  });
+  box.addEventListener("pointerdown", () => (pressing = {}), true);
+  addEventListener("pointerup", release);
+  addEventListener("pointercancel", release);
+
   const stop = minna.watch(() => { const n = note(); return [n, n ? minna.notes.text(n.id) : minna.notes.all]; }, () => draw());
   const staying = minna.leaving(() => field?.save());
   if (props.opened) requestAnimationFrame(() => requestAnimationFrame(() => box.contains(document.activeElement) || box.querySelector('.board-card[tabindex="0"], .row, .btn')?.focus({ preventScroll: true })));
@@ -369,6 +387,8 @@ function mount(el, props, minna) {
       stop();
       staying();
       gone();
+      removeEventListener("pointerup", release);
+      removeEventListener("pointercancel", release);
       void field?.save();
       field = { save() {} }; // nothing is drawn any more
       box.remove();

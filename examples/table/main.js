@@ -333,8 +333,8 @@ function mount(el, props, minna) {
 
   const release = () => setTimeout(() => pressing && ((pressing = false), draw()));
   box.addEventListener("pointerdown", () => (pressing = true), true);
-  addEventListener("pointerup", release, { signal: minna.signal });
-  addEventListener("pointercancel", release, { signal: minna.signal });
+  addEventListener("pointerup", release);
+  addEventListener("pointercancel", release);
 
   const stop = minna.watch(() => [minna.notes.all, minna.notes.parts, minna.notes.text(FILE), minna.state.remembered[key], props.sheet.part && minna.notes.of(props.sheet.part)], draw);
   const staying = minna.leaving(() => field?.save());
