@@ -5,7 +5,9 @@ use crate::{
     desktop::{self, How, Small},
     edit,
     elsewhere::{Closed, Listed},
-    files, folder, format, names, others, pictures, plugins,
+    files, folder, format,
+    listen::{self, Listener},
+    names, others, pictures, plugins,
     powers::{self, Answer, Ask, News, Powers, Thing},
     programs::{Program, What},
     search, secrets, shot,
@@ -1008,6 +1010,40 @@ pub async fn program(app: Now<'_>, page: u64, plugin: String, id: String, what: 
     let start = move || Program::start(&what, &notes, &data);
     app.powers.program((page, &plugin, &id), may, start).await
 }
+
+/// Gives the key, which stays the same until a new one is asked for, so that other programs can keep it. `powerRead` gives each
+/// question and `powerWrite` takes the answer, see `listen.rs`.
+#[tauri::command]
+pub async fn listen(
+    app: Now<'_>,
+    page: u64,
+    plugin: String,
+    id: String,
+    port: u16,
+    fresh: bool,
+) -> R<String> {
+    app.may(&plugin, "listen")?;
+    let by = plugin.clone();
+    let key = powers::off(move || {
+        let had = match fresh {
+            true => None,
+            false => secrets::get(&by, LISTENS)?,
+        };
+        if let Some(key) = had.filter(|key| key.len() >= 32) {
+            return Ok(key);
+        }
+        let key = listen::key();
+        secrets::set(&by, LISTENS, Some(&key))?;
+        Ok(key)
+    })
+    .await?;
+    let may = || app.may(&plugin, "listen");
+    let its = key.clone();
+    let make = move || Ok(Thing::Listener(Box::new(Listener::start(port, its)?)));
+    app.powers.begin((page, &plugin, &id), may, make).await?;
+    Ok(key)
+}
+const LISTENS: &str = "the key for other programs";
 
 // Files outside the notes. A slow or lost network drive holds a thread, so there is an end to how many.
 static FILES: Semaphore = Semaphore::const_new(32);

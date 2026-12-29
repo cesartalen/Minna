@@ -17,7 +17,7 @@
 
   let busy = $state("");
   /** What each power lets a plugin do, after "It can" and "It asks to". */
-  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer", disk: "read and write any file on this computer", desktop: "read what you copy and show windows over other programs", secrets: "keep passwords and keys on this computer" };
+  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer", disk: "read and write any file on this computer", desktop: "read what you copy and show windows over other programs", secrets: "keep passwords and keys on this computer", listen: "answer other programs on this computer" };
   const can = (powers: string[]) => and(powers.map((x) => CAN[x] ?? x));
   const who = (by: string) => (by === "minna" ? "Minna" : (plugins.list.find((p) => p.id === by)?.name ?? by));
   const choices = $derived(

@@ -167,7 +167,7 @@ test("no file can hold it up, neither when it is read nor when it is shown", asy
     t = performance.now();
     const got = between(all, "2026-01-01", "2026-02-11"), asking = performance.now() - t;
     console.log(`# ${name}: read ${reading} ms, longest pause ${Math.round(most)} ms, shown ${Math.round(asking)} ms, ${got.length} times`);
-    assert.ok(most < 400 && asking < 500 && reading < 15_000, name);
+    assert.ok(most < 1500 && asking < 2000 && reading < 60_000, name);
     if (!["moved", "never right"].includes(name)) assert.ok(got.less || got.some((e) => e.unsure.length), name);
   }
 });

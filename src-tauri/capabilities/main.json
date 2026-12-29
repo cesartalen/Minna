@@ -63,6 +63,7 @@
     "allow-desktop-copy",
     "allow-desktop-copied",
     "allow-desktop-open",
+    "allow-listen",
     "allow-secret-get",
     "allow-secret-set",
     "allow-power-read",
