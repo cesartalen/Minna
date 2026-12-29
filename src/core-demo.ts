@@ -514,7 +514,9 @@ export const demo: Core = {
     const line = (titled(text) ?? body(text).split("\n")[0]!).replace(/^#+ /, "").replace(/[<>:"/\\|?*]/g, "").slice(0, 80).replace(/[. ]+$/, "") || "Note";
     let id = `${folder}/${line}`;
     for (let i = 2; noteOf(id); i++) id = `${folder}/${line} ${i}`;
-    const whole = text.startsWith("---\n") ? text : `---\ndate: ${day}\n---\n${text}`;
+    const front = metaOf(text);
+    const dated = front && ("date" in front || /^\d{4}-\d\d-\d\d$/.test(line));
+    const whole = dated ? text : front ? text.replace("\n", `\ndate: ${day}\n`) : `---\ndate: ${day}\n---\n${text}`;
     const after = { note: { ...written(blank(id), whole), head: 1 }, text: whole };
     const change = make(null, after).id;
     return { ok: true, id, head: 1, change, seq: tell(null, after) };

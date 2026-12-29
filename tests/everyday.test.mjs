@@ -445,3 +445,71 @@ test("table: how it looks", { skip: !process.env.SHOTS }, async () => {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     }
 });
+
+// ------------------------------------------------------------------ templates
+
+const MEETING = "---\ntemplate: Meeting\nfolder: Work/Meetings\nwith: {{ask: Who?}}\n---\n# {{title}}\n\nMet {{ask: Who?}} on {{date}}. It was {{choose: How was it? | Good | Bad}}.\n\n- one\n";
+const typed = (name) => page.locator(".templates").getByLabel(name);
+
+test("templates: a new note by the keyboard alone, and an answer is only text", async () => {
+  await allow("templates");
+  await make("Templates", MEETING);
+  await make("Templates", "---\ntemplate: Letter\n---\nDear\n");
+  await page.keyboard.press("Control+Shift+t");
+  await page.getByRole("option", { name: "Letter" }).waitFor();
+  assert.equal(await page.getByRole("option").count(), 2);
+  await page.keyboard.type("mee");
+  await until(() => document.querySelectorAll(".templates [role=option]").length === 1);
+  await page.keyboard.press("Enter");
+  await typed("Title of the new note").waitFor();
+  await page.keyboard.type("Plans");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("{{title}}: <img src=x onerror=window.bad=1>");
+  await typed("How was it?").selectOption("Bad");
+  await typed("Who?").focus();
+  await page.keyboard.press("Enter");
+  await until(() => minna.notes.get("Work/Meetings/Plans"));
+  assert.equal(await file("Work/Meetings/Plans"), `---\ndate: ${day(0)}\nwith: "{{title}}: <img src=x onerror=window.bad=1>"\n---\n# Plans\n\nMet {{title}}: <img src=x onerror=window.bad=1> on ${day(0)}. It was Bad.\n\n- one\n`);
+  await until(() => document.activeElement?.closest(".ed[contenteditable=true]"));
+  assert.equal(await page.evaluate(() => window.bad), undefined);
+  await page.keyboard.press("Escape");
+  await run("undo");
+  await until(() => !minna.notes.get("Work/Meetings/Plans"));
+});
+
+test("templates: put where the caret is, as one step", async () => {
+  await allow("templates");
+  await make("Templates", MEETING);
+  const id = await make("The house", "---\ndate: 2026-12-01\n---\n# Mine\n\nBefore.\n\nAfter.\n");
+  await run("edit", id);
+  const text = page.locator("section.beside .ed");
+  await text.locator("p", { hasText: "Before" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+Shift+t");
+  await page.keyboard.press("Enter");
+  await typed("Who?").fill("Ada");
+  await page.getByRole("button", { name: "Put it where the caret is" }).click();
+  const put = `---\ndate: 2026-12-01\n---\n# Mine\n\nBefore.\n\nMet Ada on ${day(0)}. It was Good.\n\n- one\n\nAfter.\n`;
+  await becomes(id, put);
+  assert.equal(await page.locator(".templates").count(), 0);
+  await until(() => document.activeElement?.closest(".ed[contenteditable=true]"));
+  await page.keyboard.press("Control+z");
+  await becomes(id, "---\ndate: 2026-12-01\n---\n# Mine\n\nBefore.\n\nAfter.\n");
+});
+
+test("templates: how it looks", { skip: !process.env.SHOTS }, async () => {
+  for (const [name, width, height] of [["desk", 1280, 800], ["phone", 390, 800]])
+    for (const colorScheme of ["light", "dark"]) {
+      await start({ viewport: { width, height }, colorScheme });
+      await allow("templates");
+      await make("Templates", MEETING);
+      await make("Templates", "---\ntemplate: Letter\n---\nDear\n");
+      await run("templates");
+      await page.getByRole("option").first().waitFor();
+      await shot(`templates-${name}-${colorScheme}`);
+      await page.getByRole("option", { name: "Meeting" }).click();
+      await typed("Who?").waitFor();
+      await shot(`templates-${name}-${colorScheme}-ask`);
+    }
+});

@@ -1,0 +1,20 @@
+.templates { width: min(440px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 32px)); margin: 12vh auto auto; padding: 14px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--ink); font-family: var(--face); box-shadow: 0 18px 50px rgb(0 0 0 / 0.25); }
+.templates::backdrop { background: rgb(0 0 0 / 0.3); }
+.templates :is(input, select) { width: 100%; height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; font-size: 15px; }
+.templates ::placeholder { color: var(--sub); opacity: 1; }
+.templates-list { padding-top: 8px; }
+.templates-one { padding: 8px 10px; border-radius: 7px; overflow-wrap: anywhere; cursor: default; }
+.templates-one:hover { background: var(--hover); }
+.templates-one[aria-selected="true"] { background: var(--soft); }
+.templates-none { padding: 8px 10px 14px; color: var(--sub); }
+.templates-form { display: grid; gap: 12px; }
+.templates-form h2 { font-size: 18px; line-height: 26px; font-weight: 700; }
+.templates-form label { display: grid; gap: 4px; font-size: 14px; }
+.templates-trouble { color: var(--del); }
+.templates-trouble:empty { display: none; }
+.templates-ways { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 2px; }
+@media (max-width: 760px) {
+  .templates { margin-top: 16px; }
+  .templates :is(input, select) { height: 44px; font-size: 16px; }
+  .templates-one { padding-block: 12px; }
+}
