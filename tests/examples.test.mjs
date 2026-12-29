@@ -713,3 +713,43 @@ test("terminal: started when it is pressed, drawn, typed in, pasted with care, a
   await box.getByRole("button", { name: "End" }).click();
   await box.getByText(/ended/).waitFor();
 });
+
+test("local-server: off until it is turned on, answers with the notes, and writes only when the person says so", async () => {
+  await allow("local-server");
+  await go("form:local-server");
+  const box = page.locator("main .local-server"), says = (text) => box.getByText(text).first().waitFor(), ask = (path, init) => page.evaluate(([path, init]) => computer.ask(path, init), [path, init]);
+  await says("Off. When it is on");
+  assert.equal(await page.evaluate(() => computer.ask), undefined);
+  await box.getByRole("button", { name: "Turn on", exact: true }).click();
+  await says("Programs on this computer can ask");
+  assert.equal(await box.getByText("made-up-key").count(), 0);
+  await box.getByRole("button", { name: "Show" }).click();
+  await says("made-up-key");
+  await says("Nobody has asked yet.");
+  assert.match((await ask("/")).text, /GET {2}\/notes/);
+  const all = JSON.parse((await ask("/notes")).text), { path } = all.find((note) => note.title === "Boiler service");
+  const one = await ask(`/note?path=${encodeURIComponent(path)}`);
+  assert.deepEqual([one.status, /oiler/.test(one.text), /^"\d+"$/.test(one.headers.etag)], [200, true, true]);
+  const found = JSON.parse((await ask("/search?q=boiler")).text);
+  assert.ok(found.total > 0 && found.notes.some((note) => note.path === path && note.text));
+  // Nothing but notes.
+  for (const other of [".minna/data/local-server/settings.json", ".minna/arrangement.json", "../x.md", ""]) assert.equal((await ask(`/note?path=${encodeURIComponent(other)}`)).status, 404, other);
+  assert.equal((await ask("/other")).status, 404);
+  // Writing, first not and then.
+  const put = (body, etag) => ask(`/note?path=${encodeURIComponent(path)}`, { method: "PUT", body, headers: etag ? { "if-match": etag } : {} });
+  assert.deepEqual([(await ask("/notes", { method: "POST", body: "New one" })).status, (await put("x", one.headers.etag)).status], [403, 403]);
+  await box.getByLabel("Programs may write too").check();
+  const made = await ask("/notes?folder=Work", { method: "POST", body: "# From a program å\n\nwords" });
+  assert.equal(made.status, 201, JSON.stringify(made));
+  assert.match((await ask(`/note?path=${encodeURIComponent(JSON.parse(made.text).path)}`)).text, /From a program å/);
+  assert.equal((await put("x")).status, 428);
+  const now = await put(`${one.text}\nMore.\n`, one.headers.etag);
+  assert.equal(now.status, 200);
+  assert.equal((await put("over it", one.headers.etag)).status, 412);
+  assert.match((await ask(`/note?path=${encodeURIComponent(path)}`)).text, /More\.\n$/);
+  await says(/^Asked \d+ times/);
+  await box.getByRole("button", { name: "Make a new key" }).click();
+  await says("new-key");
+  await box.getByRole("button", { name: "Turn off" }).click();
+  await says("Off. When it is on");
+});
