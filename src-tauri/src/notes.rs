@@ -206,12 +206,32 @@ impl Core {
             None => self.new_row(&to.path, &store::day(&self.db, at / 1000)?)?,
         };
         let before = old.as_ref().map(|o| &o.0);
+        // What others did, and is found on the way, is not the plugin's.
+        let (put, who) = match put.author {
+            Author::User if !self.who.is_empty() => {
+                let author = Author::Outside;
+                (Put { author, ..put }, self.who.clone())
+            }
+            _ => (put, String::new()),
+        };
         let version = match self.join_sitting(note, &put, before, at)? {
             Some(version) => version,
-            None => self.new_version(note, &put, before, at)?,
+            None => self.new_version(note, &put, before, at, &who)?,
         };
         self.stored(note, to, before, version, mark)?;
         Ok(version)
+    }
+
+    /// What is done in `run` is told as this plugin's doing, and is undone like what an agent does. "": as the person's.
+    pub fn as_plugin<T>(
+        &mut self,
+        who: Option<String>,
+        run: impl FnOnce(&mut Core) -> R<T>,
+    ) -> R<T> {
+        self.who = who.unwrap_or_default();
+        let answer = run(self);
+        self.who.clear();
+        answer
     }
 
     /// A row for a file that was just listed or is about to be written. Not there until `stored` says so.
@@ -222,7 +242,14 @@ impl Core {
         Ok(self.db.last_insert_rowid())
     }
 
-    fn new_version(&self, note: i64, put: &Put, before: Option<&State>, at: i64) -> R<i64> {
+    fn new_version(
+        &self,
+        note: i64,
+        put: &Put,
+        before: Option<&State>,
+        at: i64,
+        who: &str,
+    ) -> R<i64> {
         let old = before.map_or(&[][..], |b| &b.content);
         let (pre, suf, mid) = patch(old, &put.to.content);
         self.db
@@ -244,7 +271,8 @@ impl Core {
         let mut change = put.part_of.unwrap_or(version);
         let mut run = change;
         if put.author == Author::Outside {
-            run = self.run_now(version, at)?.unwrap_or(run);
+            run = self.run_now(version, at, who)?.unwrap_or(run);
+            self.is_run_of(run, who)?;
             // Not over what the person wrote in between: then it is another change, with its own before and after.
             let same: Option<i64> = self
                 .db
@@ -259,6 +287,7 @@ impl Core {
                 Ok(put.to.gone && first.query_row([at, CLOSE, *same, note], |r| r.get(0))?)
             };
             if let Some(same) = same
+                && put.part_of.is_none()
                 && !came_and_went(&same)?
             {
                 change = same;

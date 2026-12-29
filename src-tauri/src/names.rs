@@ -186,7 +186,19 @@ fn device(part: &str) -> bool {
     matches!(rest.next(), Some('0'..='9' | '¹' | '²' | '³')) && rest.next().is_none()
 }
 
-/// The full path of a file in the folder. Refused if a link or junction on the way leads out, or the file itself is a link.
+/// Is this the name it has? Windows gives long names a short one too: `OBSIDI~1` is `.obsidian`, and does not begin with a dot.
+/// A link or junction has the name that was asked for, wherever it leads.
+fn has_name(full: &Path) -> std::io::Result<bool> {
+    if fs::symlink_metadata(full)?.is_symlink() {
+        return Ok(true);
+    }
+    let real = fs::canonicalize(full)?;
+    let name = |p: &Path| p.file_name().map(|n| key(&n.to_string_lossy()));
+    Ok(name(&real) == name(full))
+}
+
+/// The full path of a file in the folder. Refused if a link or junction on the way leads out, the file itself is a link, or
+/// anything on the way is asked for by another name than its own.
 /// `root` is the folder's real path.
 pub fn inside(root: &Path, path: &str) -> R<PathBuf> {
     let mut full = root.to_path_buf();
@@ -209,8 +221,30 @@ pub fn inside(root: &Path, path: &str) -> R<PathBuf> {
         .ancestors()
         .skip(1)
         .find_map(|p| Some((p, fs::canonicalize(p).ok()?)));
+    // All of them have their own names when the whole is as it was asked for, and that is nearly always.
+    let by_name = |at: &Path, real: &Path| {
+        let same = |p: &Path| key(&p.to_string_lossy());
+        let folders = || at.ancestors().take_while(|p| *p != root);
+        same(at) == same(real) || folders().all(|p| has_name(p).unwrap_or(false))
+    };
+    let other = || Err(fail(Code::Name, format!("another name: {path:?}")).about(id(path)));
     match real {
-        Some((_, real)) if real.starts_with(root) => Ok(full),
+        Some((at, real)) if real.starts_with(root) => {
+            if !by_name(at, &real) {
+                return other();
+            }
+            // Only short names have the sign, and to ask for the name opens the file, which may not answer.
+            if leaf(path).contains('~') && fs::symlink_metadata(&full).is_ok() {
+                let file = full.clone();
+                match wait::timed(&full, move |_| has_name(&file)) {
+                    Ok(true) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Ok(false) => return other(),
+                    Err(e) => return Err(CoreError::from(e).about(id(path))),
+                }
+            }
+            Ok(full)
+        }
         // Not when the folder itself was away for a moment, and what was found is above it.
         Some((at, _)) if at.starts_with(root) && root.exists() => {
             Err(fail(Code::Name, format!("leads out of the folder: {path:?}")).about(id(path)))
@@ -529,5 +563,58 @@ mod tests {
         fs::create_dir_all(root.join("real")).unwrap();
         bench.junction("alias", &bench.root().join("real"));
         assert!(inside(&root, "alias/x.md").is_ok());
+    }
+
+    /// Windows gives long names a short one too, and `.obsidian` is then `OBSIDI~1`, which does not begin with a dot.
+    #[cfg(windows)]
+    #[test]
+    fn a_hidden_place_has_no_other_name() {
+        let bench = Bench::new("short");
+        bench.write(".obsidian/plugins/x/main.js", "theirs");
+        bench.write(".obsidian/kept.md", "theirs");
+        bench.write(".hidden note.md", "theirs");
+        bench.write("A long folder/A long name.md", "ours");
+        bench.write("real~1/x~1.md", "its real name");
+        let mut core = bench.ready();
+        let root = core.root.clone();
+        if !root.join("OBSIDI~1").exists() {
+            return; // this disk gives no short names
+        }
+        for bad in [
+            "OBSIDI~1/new.md",
+            "obsidi~1/kept.md",
+            "OBSIDI~1/plugins/x/main.js",
+            "OBSIDI~1/not/yet/there.md",
+            "MINNA~1/x.md",
+            "HIDDEN~1.MD",
+            "ALONGF~1/new.md",
+            "A long folder/ALONGN~1.MD",
+        ] {
+            assert_eq!(inside(&root, bad).unwrap_err().code, Code::Name, "{bad:?}");
+        }
+        for good in [
+            "real~1/x~1.md",
+            "REAL~1/new~2.md",
+            "a LONG folder/new/one.md",
+            ".obsidian/kept.md",
+        ] {
+            assert!(inside(&root, good).is_ok(), "{good:?}");
+        }
+        // And so for all that writes.
+        assert!(core.create("OBSIDI~1", "# New\n").is_err());
+        assert!(core.write("OBSIDI~1/kept", 0, "changed").is_err());
+        assert!(core.write("HIDDEN~1", 0, "changed").is_err());
+        assert!(core.rename("real~1/x~1", "OBSIDI~1/x").is_err());
+        assert!(
+            core.save_picture("OBSIDI~1/kept", b"\x89PNG\r\n\x1a\n")
+                .is_err()
+        );
+        core.show_endings(vec!["canvas".into()]).unwrap();
+        assert!(core.write_file("OBSIDI~1/x.canvas", "", b"x").is_err());
+        assert!(!root.join(".obsidian/new.md").exists());
+        assert!(!root.join(".obsidian/x.canvas").exists());
+        assert_eq!(bench.read(".obsidian/kept.md").unwrap(), "theirs");
+        assert_eq!(bench.read(".hidden note.md").unwrap(), "theirs");
+        assert!(bench.read("real~1/x~1.md").is_some());
     }
 }

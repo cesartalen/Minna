@@ -23,6 +23,7 @@ export const formOf = (sheet: Sheet): Form | undefined =>
 export const nameOf = (sheet: Sheet): string =>
   partOf(sheet)?.title ||
   (sheet.note && notes.get(sheet.note)?.title) ||
+  (sheet.form === "file" && sheet.note?.split("/").pop()) ||
   (sheet.query && `“${sheet.query}”`) ||
   (sheet.note ? "A note" : sheet.part ? "A part that is gone" : (formNamed(sheet.form)?.title ?? "A sheet"));
 /** A part's own page has the part's name, whatever else has been put on it. */

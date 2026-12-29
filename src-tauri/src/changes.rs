@@ -411,6 +411,7 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
     let left = left_behind(db, &runs)?;
     let reasons = reasons(db, found.iter().map(|f| f.4).min().unwrap_or(0))?;
     let names = Names::load(db)?;
+    let plugins = plugins(db)?;
     // For each note in a run its changes, newest first, since each may have a reason of its own.
     let mut same: HashMap<(i64, i64), Vec<i64>> = HashMap::new();
     for (change, _, run, ..) in &found {
@@ -453,6 +454,7 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             pieces: vec![],
             cut: false,
             why: String::new(),
+            plugin: plugins.get(&run).cloned(),
             undone: undone.map(|by| by.to_string()),
             wrote: String::new(),
             note: id,
@@ -504,7 +506,7 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
                 loses,
             )?;
         }
-        if one.by == By::Outside {
+        if one.by == By::Outside && one.plugin.is_none() {
             let ours = reasons.iter().filter(|r| {
                 let same = |id: &str| names::key(id) == names::key(&r.note);
                 names.resolve(&r.note) == Some(&one.note)
@@ -521,6 +523,13 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
         add_pictures(db, since, &mut out)?;
     }
     Ok(out)
+}
+
+/// Whose run it was, when it was a plugin's.
+fn plugins(db: &Connection) -> R<HashMap<i64, String>> {
+    let mut query = db.prepare_cached("SELECT run,plugin FROM plugin_run")?;
+    let all = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(all.collect::<Result<_, _>>()?)
 }
 
 /// What has been undone of a change by itself, the steps one can go back to, and the last one of them that was gone back to.
@@ -574,6 +583,7 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
         found.push(c);
     }
     let reasons = reasons(db, found.iter().map(|c| c.at).min().unwrap_or(i64::MAX))?;
+    let plugins = plugins(db)?;
     let mut notes = notes.into_iter().peekable();
     for c in found {
         let began = pictures::began(db, c.id)?;
@@ -598,7 +608,11 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
             kind,
             pieces: vec![],
             cut: false,
-            why: why(reasons.iter().filter(same), c.run, c.at, 0, true),
+            why: match plugins.get(&c.run) {
+                Some(_) => String::new(),
+                None => why(reasons.iter().filter(same), c.run, c.at, 0, true),
+            },
+            plugin: plugins.get(&c.run).cloned(),
             undone: undone(db, c.id)?.map(|by| by.to_string()),
             wrote: String::new(),
             picture: Some(c.kept(db)?),

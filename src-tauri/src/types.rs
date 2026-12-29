@@ -311,6 +311,23 @@ pub struct Saved {
     pub text: Option<Option<String>>,
 }
 
+/// A file that a plugin shows. `mark` is another one when its bytes are.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct File {
+    pub id: String,
+    pub size: u64,
+    pub mark: String,
+}
+
+/// What saving such a file came to. `mark`: of what is there now, "" if nothing is. `change` as in `Saved`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Wrote {
+    pub seq: u64,
+    pub ok: bool,
+    pub mark: String,
+    pub change: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Removed {
@@ -388,6 +405,9 @@ pub struct Change {
     pub cut: bool,
     pub wrote: String,
     pub why: String,
+    /// The plugin that did it by itself. Then `by` is outside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
     pub undone: Option<String>,
     /// Only for a picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -509,6 +529,9 @@ pub struct PluginInfo {
     pub had: Vec<String>,
     /// It was turned on before it had to be asked about, and is off until the person has said what it may do.
     pub waits: bool,
+    /// The endings of the files that it shows, in the same way.
+    pub files: Vec<String>,
+    pub shows: Vec<String>,
     /// Somebody is making it: what is saved in its folder runs at once.
     pub making: bool,
     /// Only while it is being made: when a picture of the window was asked for last.

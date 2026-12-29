@@ -5,7 +5,7 @@ use crate::{
     desktop::{self, How, Small},
     edit,
     elsewhere::{Closed, Listed},
-    files, folder, format, names, pictures, plugins,
+    files, folder, format, names, others, pictures, plugins,
     powers::{self, Answer, Ask, News, Powers, Thing},
     programs::{Program, What},
     search, secrets, shot,
@@ -29,6 +29,7 @@ use std::{
 };
 use tauri::{
     Manager, State, WebviewWindow,
+    http::HeaderMap,
     ipc::{Channel, InvokeBody, Request, Response},
 };
 use tokio::sync::Semaphore;
@@ -722,15 +723,56 @@ pub fn pictures(app: Now, of: Vec<Of>) -> R<Vec<Option<String>>> {
 /// as `encodeURIComponent` writes it.
 #[tauri::command(async)]
 pub fn save_picture(app: Now, request: Request<'_>) -> R<String> {
-    let note = told(&request, "note")?;
+    let note = told(request.headers(), "note")?;
     let bytes = body(&request)?;
     let saved = app.change(|c| Ok((c.save_picture(&note, &bytes)?, By::App)));
     saved.map(|s| s.0)
 }
 
+/// What plugins that are on show besides notes and pictures. Their files are met in a moment.
+#[tauri::command(async)]
+pub fn show_endings(app: Now, endings: Vec<String>) -> R<()> {
+    let folder = app.chosen()?;
+    folder.core()?.show_endings(endings)?;
+    let _ = folder.wake.send(Wake::Look);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn others(app: Now) -> R<Vec<File>> {
+    app.ask(|_, r| others::list(&r.db))
+}
+
+#[tauri::command(async)]
+pub fn read_other(app: Now, id: String) -> R<Response> {
+    // Not with the reader held, since a large file takes a while.
+    let folder = app.chosen()?;
+    others::may_read(&folder.reader().db, &id)?;
+    Ok(Response::new(others::read(&folder.root, &id)?))
+}
+
+/// `id`, `base` and `by`. A header with nothing in it does not come through, as for a new file.
+fn to_write(headers: &HeaderMap) -> R<[String; 3]> {
+    let [base, by] = ["base", "by"].map(|name| told(headers, name).unwrap_or_default());
+    Ok([told(headers, "id")?, base, by])
+}
+
+/// The body is the file, and the headers `id`, `base` and `by` are as in `write`.
+#[tauri::command(async)]
+pub fn write_other(app: Now, request: Request<'_>) -> R<Wrote> {
+    let ([id, base, by], bytes) = (to_write(request.headers())?, body(&request)?);
+    let (mut wrote, seq) = app.change(|c| {
+        let wrote = c.as_plugin(Some(by), |c| c.write_file(&id, &base, &bytes))?;
+        let by = if wrote.ok { By::App } else { By::Outside };
+        Ok((wrote, by))
+    })?;
+    wrote.seq = seq;
+    Ok(wrote)
+}
+
 /// A header, as `encodeURIComponent` writes it.
-fn told(request: &Request<'_>, name: &str) -> R<String> {
-    let value = request.headers().get(name).and_then(|n| n.to_str().ok());
+fn told(headers: &HeaderMap, name: &str) -> R<String> {
+    let value = headers.get(name).and_then(|n| n.to_str().ok());
     let value = value.ok_or_else(|| fail(Code::Missing, format!("no {name}")))?;
     Ok(format::unescape(value))
 }
@@ -768,27 +810,41 @@ pub fn related(app: Now, text: String, count: usize, except: Option<String>) -> 
 }
 
 #[tauri::command(async)]
-pub fn write(app: Now, id: String, base: i64, text: String, on: Option<String>) -> R<Saved> {
+pub fn write(
+    app: Now,
+    id: String,
+    base: i64,
+    text: String,
+    on: Option<String>,
+    by: Option<String>,
+) -> R<Saved> {
+    if by.is_some() {
+        return app.save(|c| c.as_plugin(by, |c| c.write(&id, base, &text)));
+    }
     let on = on.and_then(|c| c.parse().ok());
     app.typed(Some(&id), &text, |c| c.write_on(&id, base, &text, on))
 }
 
 #[tauri::command(async)]
-pub fn create(app: Now, folder: String, text: String) -> R<Saved> {
+pub fn create(app: Now, folder: String, text: String, by: Option<String>) -> R<Saved> {
+    if by.is_some() {
+        return app.save(|c| c.as_plugin(by, |c| c.create(&folder, &text)));
+    }
     app.typed(None, &text, |c| c.create(&folder, &text))
 }
 
 #[tauri::command(async)]
-pub fn rename(app: Now, id: String, to: String) -> R<Renamed> {
-    let (mut done, seq) = app.change(|c| Ok((c.rename(&id, &to)?, By::App)))?;
+pub fn rename(app: Now, id: String, to: String, by: Option<String>) -> R<Renamed> {
+    let rename = |c: &mut Core| c.as_plugin(by, |c| c.rename(&id, &to));
+    let (mut done, seq) = app.change(|c| Ok((rename(c)?, By::App)))?;
     done.seq = seq;
     Ok(done)
 }
 
 #[tauri::command(async)]
-pub fn remove(app: Now, id: String, base: i64) -> R<Removed> {
+pub fn remove(app: Now, id: String, base: i64, by: Option<String>) -> R<Removed> {
     let (done, seq) = app.change(|c| {
-        let done = c.remove(&id, base)?;
+        let done = c.as_plugin(by, |c| c.remove(&id, base))?;
         let by = if done.is_ok() { By::App } else { By::Outside };
         Ok((done, by))
     })?;
@@ -911,7 +967,7 @@ pub fn plugin_report(app: Now, text: String, which: Option<String>) -> R<()> {
 /// The body is what is sent, and the header `ask` the rest, as JSON.
 #[tauri::command]
 pub async fn http(app: Now<'_>, request: Request<'_>) -> R<Answer> {
-    let ask: Ask = serde_json::from_str(&told(&request, "ask")?)?;
+    let ask: Ask = serde_json::from_str(&told(request.headers(), "ask")?)?;
     let plugin = ask.plugin.clone();
     let may = || app.may(&plugin, "internet");
     app.powers.http(ask, body(&request)?.into(), may).await
@@ -939,7 +995,7 @@ async fn elsewhere<T: Send + 'static>(
     plugin: &str,
     work: impl FnOnce(Closed) -> R<T> + Send + 'static,
 ) -> R<T> {
-    app.may(plugin, "files")?;
+    app.may(plugin, "disk")?;
     let app = app.inner().clone();
     let turn = FILES.acquire().await;
     let turn = turn.map_err(|e| fail(Code::Inside, e.to_string()))?;
@@ -959,7 +1015,10 @@ pub async fn file_read(app: Now<'_>, plugin: String, path: String) -> R<Response
 /// The body is what is written, with the headers `plugin` and `path`.
 #[tauri::command]
 pub async fn file_write(app: Now<'_>, request: Request<'_>) -> R<()> {
-    let (plugin, path) = (told(&request, "plugin")?, told(&request, "path")?);
+    let (plugin, path) = (
+        told(request.headers(), "plugin")?,
+        told(request.headers(), "path")?,
+    );
     let bytes = body(&request)?.into_owned();
     elsewhere(app, &plugin, move |c| c.write(&path, &bytes)).await
 }
@@ -983,7 +1042,7 @@ pub async fn file_watch(
     path: String,
     deep: bool,
 ) -> R<()> {
-    let may = || app.may(&plugin, "files");
+    let may = || app.may(&plugin, "disk");
     let closed = app.closed()?;
     let make = move || {
         let news = Arc::new(News::settled());
@@ -1002,7 +1061,7 @@ pub async fn file_choose(
     what: String,
     name: String,
 ) -> R<Option<String>> {
-    app.may(&plugin, "files")?;
+    app.may(&plugin, "disk")?;
     let _one = app
         .choosing
         .try_lock()
@@ -1127,7 +1186,10 @@ pub async fn power_read(app: Now<'_>, id: String, which: String, timeout: u64) -
 /// The body is what is written, with the headers `id` and `how`.
 #[tauri::command]
 pub async fn power_write(app: Now<'_>, request: Request<'_>) -> R<()> {
-    let (id, how) = (told(&request, "id")?, told(&request, "how")?);
+    let (id, how) = (
+        told(request.headers(), "id")?,
+        told(request.headers(), "how")?,
+    );
     app.powers.write(&id, &how, body(&request)?.into()).await
 }
 

@@ -245,7 +245,7 @@ function removing(how: string, kind: string | undefined, words: string, w: World
   if (thing.part) return { say: `${thing.name} is not a part or a note, so there is nothing to remove.` };
   const here = placeOf(thing, w);
   const forGood = kind || ["delete", "erase", "throw away", "get rid of"].includes(how) || (how === "remove" && !here);
-  if (thing.sheet.note && forGood) return { say: `Remove the note ${thing.name}. Undo brings it back`, button: "Remove it", remove: thing.sheet.note };
+  if (thing.sheet.form === "note" && forGood) return { say: `Remove the note ${thing.name}. Undo brings it back`, button: "Remove it", remove: thing.sheet.note };
   if (thing.sheet.part && forGood && (kind || !here)) return removePart(w.parts.find((p) => p.id === thing.sheet.part)!, w);
   if (!here) return { say: `${thing.name} is not on this page.` };
   const root = drop(w.page.root, here.tabs.find((s) => same(thing.sheet, s))!.id);

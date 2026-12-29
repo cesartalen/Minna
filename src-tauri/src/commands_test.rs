@@ -109,7 +109,12 @@ fn every_call_in_the_contract_exists_and_is_allowed() {
     assert_eq!(called, handled);
     assert_eq!(called, allowed);
     // Their arguments are the bytes themselves.
-    called.retain(|c| !matches!(&**c, "save_picture" | "http" | "file_write" | "power_write"));
+    called.retain(|c| {
+        !matches!(
+            &**c,
+            "save_picture" | "http" | "file_write" | "power_write" | "write_other"
+        )
+    });
 
     // The names of the arguments too: Tauri turns snake_case into camelCase, and all of ours are single words.
     let ours = include_str!("commands.rs").replace("pub async fn", "pub fn");
@@ -133,7 +138,7 @@ fn every_call_in_the_contract_exists_and_is_allowed() {
             Some((_, rest)) => rest
                 .trim_end_matches('}')
                 .split([',', '}'])
-                .map(str::trim)
+                .map(|a| a.split(':').next().unwrap().trim())
                 .filter(|a| !a.is_empty())
                 .collect(),
             None => BTreeSet::new(),
@@ -1085,4 +1090,30 @@ fn a_save_is_let_in_while_many_are_undone() {
     let mut core = folder.core().unwrap();
     core.look_now().unwrap();
     core.check_all();
+}
+
+#[test]
+fn a_new_file_is_written_though_empty_headers_do_not_come_through() {
+    let mut headers = HeaderMap::new();
+    assert!(to_write(&headers).is_err(), "it must have a place");
+    headers.insert("id", "b/%C3%A5.canvas".parse().unwrap());
+    let [id, base, by] = to_write(&headers).unwrap();
+    assert_eq!([&*id, &*base, &*by], ["b/å.canvas", "", ""]);
+
+    let bench = Bench::new("write-other");
+    let page = Page::open(&bench);
+    let folder = page.app.chosen().unwrap();
+    folder
+        .core()
+        .unwrap()
+        .show_endings(vec!["canvas".into()])
+        .unwrap();
+    let write = |base: &str, text: &[u8]| {
+        let write = |c: &mut Core| c.as_plugin(Some(by.clone()), |c| c.write_file(&id, base, text));
+        page.app.change(|c| Ok((write(c)?, By::App))).unwrap().0
+    };
+    let new = write(&base, b"one");
+    assert!(new.ok);
+    assert!(!write(&base, b"two").ok, "it is there now");
+    assert!(write(&new.mark, b"two").ok);
 }

@@ -14,7 +14,7 @@ test("half an emoji does not stop a text from being saved", async () => {
   await core.setSetting("app", "draft", { texts: [half, 1, null] });
   await core.search(half);
   assert.deepEqual(sent, [
-    ["write", { id: "a", base: 1, text: "one \ufffd 😀", on: "7" }],
+    ["write", { id: "a", base: 1, text: "one \ufffd 😀", on: "7", by: undefined }],
     ["set_setting", { owner: "app", key: "draft", value: { texts: ["\ufffd", 1, null] } }],
     ["search", { query: "\ufffd" }],
   ]);

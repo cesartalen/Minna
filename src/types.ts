@@ -1,4 +1,4 @@
-import type { Change, Core, Found, Json, LogEntry, Note, NoteId, Part, Question, Saved, Term, Undone } from "./core.ts";
+import type { Change, Core, File, Found, Json, LogEntry, Note, NoteId, Part, Question, Saved, Term, Undone } from "./core.ts";
 export type * from "./core.ts";
 import type { Powers } from "./powers.ts";
 export type * from "./powers.ts";
@@ -116,11 +116,38 @@ export interface Entries {
   mark: { id: string; find(text: string, type: TextType, note?: NoteId): Iterable<readonly [from: number, to: number]> };
   /** Draws a block in the text in its own way. The block's text shows again while the caret is in it. */
   drawing: View<Block> & { fits(block: Block): boolean };
+  /** Shows files that are no notes, such as ".canvas". `id` is the ending, in small letters. Of several with one ending the last wins, as with
+   *  everything else, and the person can choose. ".md" and pictures are Minna's own. `update` comes when the size is another. */
+  file: View<{ file: string; w: number; h: number }>;
+  /** Something done when something happens to a note, or now and then. Whatever it changes is told in "What changed", by the plugin's name, and
+   *  so is all else that a plugin with a hook does to notes and files. None is asked about what its own plugin does.
+   *  `before`: a note is about to be moved or removed, which waits for at most 300 ms, or was written. The words are in the file by then, and a
+   *  text that is given back within a second is saved in their place, unless somebody has written on meanwhile. Then it is asked again.
+   *  `after`: it is done, by anybody, also outside Minna. `tick`: every so many seconds, at least 10. */
+  hook: Hook;
   /** What may come next while somebody writes. `before` is what stands before the caret in its paragraph. */
   suggest: { id: string; offer(before: string, note?: NoteId): Offer | null | undefined | Promise<Offer | null | undefined> };
 }
+export interface Hook {
+  id: string;
+  before?(deed: Deed): string | void | Promise<string | void>;
+  after?(deed: Deed): void | Promise<void>;
+  every?: number;
+  tick?(): void | Promise<void>;
+}
+export interface Deed {
+  kind: "save" | "make" | "move" | "remove";
+  /** For a move, where it was. */
+  note: NoteId;
+  /** Only for a move. */
+  to?: NoteId;
+  /** All of the file. Only before a save or for a new note. */
+  text?: string;
+  /** app: the person, here. outside: an agent or another program. Else the id of a plugin. */
+  by: string;
+}
 export type Kind = keyof Entries;
-export type ViewKind = "piece" | "layout" | "form" | "extra" | "drawing";
+export type ViewKind = "piece" | "layout" | "form" | "extra" | "drawing" | "file";
 /** Where a command can be offered, and what its `run` gets there.
  *    bar     a button at the top     nothing
  *    page    the page's menu         nothing
@@ -225,6 +252,18 @@ export interface Minna extends Powers {
     save(id: NoteId, text: string): Promise<Saved>;
     create(text: string): Promise<Saved>;
     remove(id: NoteId): Promise<void>;
+  };
+  /** Files with the endings that plugins show. */
+  readonly files: {
+    /** By name. `mark` is another one when somebody has changed the file, so `watch` it. */
+    readonly all: File[];
+    /** By its path, or its name alone. */
+    get(link: string): File | undefined;
+    /** At most 100 MB. */
+    read(id: string): Promise<{ mark: string; bytes: Uint8Array<ArrayBuffer> }>;
+    /** Whole or not at all, at most 10 MB. `mark` is that of what it was made from, and is left out for a new file. If the answer has
+     *  ok false, somebody else was first and nothing is saved: read again. One undo step. */
+    save(id: string, data: string | Uint8Array, mark?: string): Promise<{ ok: boolean; mark: string }>;
   };
   readonly questions: {
     /** False while they are fetched the first time, so that "none" is not said too early. */

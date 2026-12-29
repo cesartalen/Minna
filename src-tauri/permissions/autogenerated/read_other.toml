@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-other"
+description = "Enables the read_other command without any pre-configured scope."
+commands.allow = ["read_other"]
+
+[[permission]]
+identifier = "deny-read-other"
+description = "Denies the read_other command without any pre-configured scope."
+commands.deny = ["read_other"]

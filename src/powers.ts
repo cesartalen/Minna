@@ -25,7 +25,7 @@ export interface Powers {
   };
   /** Files outside the notes folder, by their whole path: "C:/Users/me/list.txt". They have no history and no undo. The notes themselves cannot
    *  be reached this way, only with `minna.notes`. */
-  readonly files: {
+  readonly disk: {
     /** At most 100 MB. */
     read(path: string): Promise<Uint8Array<ArrayBuffer>>;
     /** The same as text, in UTF-8. */
@@ -348,7 +348,7 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
       },
       open: (what) => core.desktopOpen(plugin, what),
     },
-    files: {
+    disk: {
       read: (path) => core.fileRead(plugin, path),
       text: async (path) => new TextDecoder().decode(await core.fileRead(plugin, path)),
       write: (path, what) => core.fileWrite(plugin, path, bytesOf(what)),

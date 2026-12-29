@@ -7,6 +7,7 @@ use crate::{
     wait::{Go, timed},
 };
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -68,8 +69,15 @@ impl Listing {
     }
 }
 
-/// Every text and picture in the folder. Error `folder` if the folder itself cannot be listed.
-pub fn list(root: &Path) -> R<Listing> {
+/// How a name ends, in small letters: "canvas". "": it has no ending.
+pub fn ending(name: &str) -> String {
+    let last = names::leaf(name).rsplit_once('.');
+    last.map_or(String::new(), |n| key(n.1))
+}
+
+/// Every text in the folder, and every picture and other file that ends like one of `endings`. Error `folder` if the folder
+/// itself cannot be listed.
+pub fn list(root: &Path, endings: &BTreeSet<String>) -> R<Listing> {
     let mut all = Listing::default();
     let mut todo = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, at)) = todo.pop() {
@@ -109,7 +117,7 @@ pub fn list(root: &Path) -> R<Listing> {
                     // Minna's own places have none.
                     name if !at.starts_with('.')
                         && !name.starts_with('.')
-                        && address_of(&name).is_some() =>
+                        && (is_picture(&name) || endings.contains(&ending(&name))) =>
                     {
                         &mut all.pictures
                     }
@@ -610,6 +618,10 @@ pub fn address(name: &str, bytes: &[u8]) -> Option<String> {
     Some(format!("{}{}", address_of(name)?, base64(bytes)))
 }
 
+pub fn is_picture(name: &str) -> bool {
+    address_of(name).is_some()
+}
+
 /// How the address of a picture with this name begins. None: it is not one that we show.
 fn address_of(name: &str) -> Option<String> {
     let ending = key(name.rsplit_once('.')?.1);
@@ -703,7 +715,7 @@ mod tests {
         fs::create_dir_all(&out).unwrap();
         fs::write(out.join("secret.md"), "x").unwrap();
         bench.junction("junction", &out);
-        let listing = list(&bench.root()).unwrap();
+        let listing = list(&bench.root(), &BTreeSet::new()).unwrap();
         assert_eq!(
             paths(&listing),
             [
@@ -721,7 +733,9 @@ mod tests {
         );
         assert!(listing.unknown.is_empty());
         assert_eq!(
-            list(&bench.root().join("gone")).unwrap_err().code,
+            list(&bench.root().join("gone"), &BTreeSet::new())
+                .unwrap_err()
+                .code,
             Code::Folder
         );
     }
@@ -752,7 +766,7 @@ mod tests {
             (fs::read(&to).unwrap(), fs::read(&old).unwrap()),
             (b"new".into(), b"old".into())
         );
-        assert_eq!(paths(&list(&root).unwrap()), [&long]);
+        assert_eq!(paths(&list(&root, &BTreeSet::new()).unwrap()), [&long]);
         // Never over a file that is there.
         assert!(move_new(&old, &to).is_err());
         assert_eq!(fs::read(&to).unwrap(), b"new");

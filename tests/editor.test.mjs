@@ -2119,3 +2119,30 @@ test("pieces that a plugin writes stay in order and in place, whatever is typed,
   assert.deepEqual(wrong, []);
   assert.ok(wrote > 2000 && wrote > refused, `${wrote} written, ${refused} refused`);
 });
+
+test("an accent that comes or goes alone changes no other letter, whatever the next one is to look like", async () => {
+  for (const [first, keys, want] of [
+    ["ab ก\u0e33\n", ["Control+b", "Backspace"], "ab ก\n"],
+    ["ab e\u0323\n", ["Control+b", "Backspace"], "ab e\n"],
+    ["ab e\u0323\n", ["Control+i", "Backspace", "x"], "ab ex\n"],
+    ["\u0323b c\n", ["Home", "x", "y"], "x\u0323yb c\n"], // the browser goes on after the whole sign
+  ]) {
+    await mount(first);
+    await page.locator(".ed").press("Control+End");
+    for (const key of keys) await page.keyboard.press(key);
+    await same(want, `${JSON.stringify(first)} ${keys}`);
+    await page.evaluate(() => { for (let i = 0; i < 9; i++) E.undo(); });
+    await same(first);
+  }
+  // An accent that has no letter keeps its own look when something is written in front of it, or the space there goes.
+  for (const [first, at, key, want] of [
+    ["a [\u0323b](https://a.se) c\n", 2, "x", "a x[\u0323b](https://a.se) c\n"],
+    ["a [\u0323b](https://a.se) c\n", 1, "Delete", "a[\u0323b](https://a.se) c\n"],
+    ["*b*\u0323 c\n", 1, "x", "*bx*\u0323 c\n"],
+  ]) {
+    await mount(first);
+    await page.evaluate((o) => { const g = E.lines()[0].range(o, o); document.querySelector(".ed").dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); getSelection().collapse(g.startContainer, g.startOffset); }, at);
+    await page.keyboard.press(key);
+    await same(want, `${JSON.stringify(first)} ${key}`);
+  }
+});

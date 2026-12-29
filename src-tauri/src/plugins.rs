@@ -4,7 +4,7 @@
 use crate::{
     encoding, files,
     format::cut,
-    names, secrets,
+    names, others, secrets,
     store::clock,
     types::{Code, PluginInfo, R, fail},
     wait,
@@ -32,7 +32,7 @@ const POWERS: &[(&str, &str, &str)] = &[
         "A program it starts can do anything you can do on this computer: read, change and delete any file, and install things.",
     ),
     (
-        "files",
+        "disk",
         "read and write any file on this computer",
         "It can read everything you have saved, and change it with no history to undo it from. A file that it puts in the right place is also a program that starts by itself.",
     ),
@@ -98,6 +98,9 @@ struct About {
     api: i64,
     #[serde(default)]
     powers: Vec<String>,
+    /// Endings: [".canvas"].
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 /// The files of one plugin, or in plain words why it cannot be used.
@@ -145,6 +148,16 @@ fn read_now(root: &Path, id: &str) -> Result<(About, Files), String> {
             "It asks for \"{}\", which this Minna does not have.",
             cut(odd, 40)
         ));
+    }
+    let ending = |f: &&String| !f.strip_prefix('.').is_some_and(others::may_show);
+    if let Some(odd) = about.files.iter().find(ending) {
+        return Err(format!(
+            "It wants to show files that end in \"{}\". It must be like \".canvas\", and may not be \".md\" or a picture.",
+            cut(odd, 40)
+        ));
+    }
+    if about.files.len() > 20 {
+        return Err("It wants to show more than 20 kinds of files.".into());
     }
     if !about.powers.is_empty() {
         let has = POWERS.iter().map(|p| p.0);
@@ -260,6 +273,13 @@ pub fn waits(db: &Connection, id: &str) -> R<bool> {
     Ok(on(db, id)? == (true, false))
 }
 
+/// The endings that its `plugin.json` tells of.
+fn shows(files: &Files) -> Vec<String> {
+    let about = files.get("plugin.json");
+    let about = about.and_then(|a| serde_json::from_slice::<About>(a).ok());
+    about.map_or(vec![], |a| a.files)
+}
+
 /// Has a person said yes to this power for this plugin? Asked before each use, of the approved copy and never of the folder.
 pub fn may(db: &Connection, id: &str, power: &str) -> R<()> {
     let not = |why: String| Err(fail(Code::Power, why).about(id));
@@ -317,6 +337,7 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
         Files::new()
     };
     out.had = powers(&copy);
+    out.shows = shows(&copy);
     if let Some(known) = known.as_ref().filter(|k| k.on) {
         out.url = Some(format!("/plugins/{id}/{}/", known.rev));
         out.since = known.since;
@@ -352,6 +373,7 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
             }
             out.api = api;
             out.powers = powers(&files);
+            out.files = shows(&files);
             out.state = match known {
                 None => "new",
                 Some(_) if !on => "off",
@@ -436,6 +458,14 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
     if new.iter().any(|p| p.0 == "secrets") && secrets::any(id)? {
         means.push("A plugin with this folder's name has kept passwords or keys here before, and this one can read them.");
     }
+    let shown = shows(&files);
+    let shown = match shown.is_empty() {
+        true => String::new(),
+        false => format!(
+            "\nIt also shows files that end in {}, and can read and save all of those in your notes folder.",
+            and(&shown)
+        ),
+    };
     let maker = match own {
         Some(_) if before => {
             "It comes with Minna, and you turned it on before Minna asked about this. Until you say yes it is off."
@@ -446,7 +476,7 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
         }
     };
     Ok(Some(format!(
-        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.{made}\n\n{maker}",
+        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.{shown}{made}\n\n{maker}",
         and(&can),
         own.map_or_else(|| called(&files), |b| b.1.into()),
         means.join("\n"),
@@ -481,7 +511,12 @@ pub fn making_question(db: &Connection, root: &Path, id: &str) -> R<String> {
     let can: Vec<_> = POWERS.iter().filter(has).collect();
     let means = can.iter().map(|p| format!("\n{}", p.2));
     let means = means.collect::<String>();
-    let does = ["read all your notes", "change them", "send them to others"];
+    let does = [
+        "read all your notes",
+        "change them",
+        "send them to others",
+        "show and change other files in your notes folder",
+    ];
     let does = does.into_iter().chain(can.iter().map(|p| p.1));
     let does = and(&does.collect::<Vec<_>>());
     Ok(format!(
@@ -766,6 +801,72 @@ mod tests {
     }
 
     #[test]
+    fn which_files_a_plugin_shows_is_told_before_the_yes() {
+        let bench = Bench::new("shows");
+        let asks = |files: &str| {
+            lamp(&bench, "one");
+            let about = format!(r#"{{"name":"Lamp","api":1,"files":{files}}}"#);
+            bench.write(".minna/plugins/lamp/plugin.json", about);
+        };
+        let core = bench.open();
+        let (db, root) = (&core.db, &core.root);
+        asks(r#"[".canvas"]"#);
+        let p = get(list(db, root), "lamp");
+        assert_eq!((&*p.files, &*p.shows), (&[".canvas".into()][..], &[][..]));
+        assert_eq!(allow(db, root, "lamp", &p.offer).unwrap().shows, p.files);
+        // What runs shows what the person was told of.
+        asks(r#"[".canvas", ".env"]"#);
+        let p = get(list(db, root), "lamp");
+        assert_eq!((p.files.len(), p.shows.len(), &*p.state), (2, 1, "changed"));
+        for bad in [
+            r#"[".md"]"#,
+            r#"["canvas"]"#,
+            r#"[".Canvas"]"#,
+            r#"[".png"]"#,
+            r#"[""]"#,
+        ] {
+            asks(bad);
+            let p = get(list(db, root), "lamp");
+            assert!(p.error.starts_with("It wants to show"), "{bad} {}", p.error);
+            assert_eq!(p.shows, [".canvas"], "the one that runs goes on");
+        }
+    }
+
+    #[test]
+    fn powers_and_the_files_it_shows_are_kept_and_asked_about_each_in_its_way() {
+        let bench = Bench::new("both");
+        let core = bench.open();
+        let (db, root) = (&core.db, &core.root);
+        let asks = |powers: &str, files: &str| {
+            lamp(&bench, "one");
+            let about = format!(r#"{{"name":"Lamp","api":1,"powers":{powers},"files":{files}}}"#);
+            bench.write(".minna/plugins/lamp/plugin.json", about);
+            let p = get(list(db, root), "lamp");
+            let asked = question(db, root, "lamp", &p.offer);
+            (p, asked.unwrap_or_default().unwrap_or_default())
+        };
+        let (p, asked) = asks(r#"["internet"]"#, r#"[".canvas", ".pdf"]"#);
+        assert!(asked.contains("Let a plugin use the internet?"));
+        assert!(asked.contains("files that end in .canvas and .pdf, and can read and save"));
+        allow(db, root, "lamp", &p.offer).unwrap();
+        make(db, root, "lamp", true).unwrap();
+        // Another ending is told of in the page, and is no power.
+        let (p, asked) = asks(r#"["internet"]"#, r#"[".canvas", ".env"]"#);
+        assert_eq!((&*p.state, &*asked), ("changed", ""));
+        assert_eq!(p.shows, [".canvas", ".pdf"]);
+        let p = allow(db, root, "lamp", &p.offer).unwrap();
+        assert_eq!((p.shows, p.had), (p.files, p.powers));
+        assert!(making(db, "lamp").unwrap());
+        // The whole disk is one, also for a plugin that shows files, and has a name of its own.
+        let (p, asked) = asks(r#"["internet", "disk"]"#, r#"[".canvas"]"#);
+        assert!(asked.contains("Let a plugin read and write any file on this computer?"));
+        assert_eq!(p.had, ["internet"]);
+        assert!(may(db, "lamp", "disk").is_err());
+        let (p, _) = asks(r#"["files"]"#, r#"[".canvas"]"#);
+        assert!(p.error.contains("files"), "{}", p.error);
+    }
+
+    #[test]
     fn a_power_is_had_only_by_the_copy_that_a_person_said_yes_to() {
         let bench = Bench::new("powers");
         let asks = |powers: &str| {
@@ -924,7 +1025,7 @@ mod tests {
             assert!(text.contains(part), "{text}");
         }
         assert!(!text.contains("start programs"));
-        assert!(text.contains("change them, send them to others and use the internet."));
+        assert!(text.contains("change them, send them to others, show and change other files in your notes folder and use the internet."));
         make(db, root, "lamp", true).unwrap();
         make(db, root, "lamp", true).unwrap();
         let p = now();
@@ -1108,7 +1209,7 @@ mod tests {
         bench.write(".minna/plugins/quick-capture/main.js", "");
         bench.write(
             ".minna/plugins/quick-capture/plugin.json",
-            r#"{"api":1,"powers":["files"]}"#,
+            r#"{"api":1,"powers":["disk"]}"#,
         );
         let now = info(db, root, capture).unwrap();
         assert!(now.bundled && now.powers == ["desktop"]);

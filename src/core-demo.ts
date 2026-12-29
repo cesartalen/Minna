@@ -1,4 +1,5 @@
 import type { Change, Core, CoreError, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
+import { who } from "./who.ts";
 import { merge } from "./write/versions.ts";
 import json from "../tests/demo.json"; // what the Rust core makes of tests/folder.txt
 
@@ -122,6 +123,16 @@ function written(note: Note, text: string): Note {
   return placed({ ...note, kind: day && note.kind === "note" ? "day" : note.kind, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !named, start, date, words: all.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length });
 }
 
+/** Files that a plugin shows. A test changes them as another program does. */
+const others = new Map<string, { mark: string; bytes: Uint8Array<ArrayBuffer> }>();
+let endings: string[] = [];
+const fileUndo = new Map<string, () => number>();
+const letters = (s: string) => new TextEncoder().encode(s);
+function putFile(id: string, bytes: Uint8Array, by: "app" | "outside" = "app") {
+  const mark = `m${++count}`;
+  others.set(id, { mark, bytes: new Uint8Array(bytes) });
+  return { mark, seq: emit({ files: [id], by }) };
+}
 /** Until the page is loaded again. */
 const pasted: Record<string, string> = {};
 const world = begin();
@@ -149,13 +160,15 @@ const listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { ch
 /** Keeps everything, and tells the page what is new. */
 function emit(more: Partial<Events["changed"]>, stale: Partial<Events["changed"]["stale"]> = {}) {
   store?.setItem(KEY, JSON.stringify(world));
-  const event: Events["changed"] = { seq: ++seq, by: "app", renamed: [], removed: [], notes: [], files: [], parts: null, ...more, stale: { questions: false, index: false, changes: true, plugins: false, ...stale } };
+  const event: Events["changed"] = { seq: ++seq, by: "app", ...((more.by ?? "app") === "app" && { plugin: who()?.id }), renamed: [], removed: [], notes: [], files: [], parts: null, ...more, stale: { questions: false, index: false, changes: true, plugins: false, ...stale } };
   for (const run of listeners.changed) run(event);
   return seq;
 }
 
 /** Puts `after` where `before` was, and lists it as a change. `on`: as in `write`. */
 function make(before: Side, after: Side, more: Partial<Change> = {}, on?: string) {
+  const by = who();
+  if (by?.listed) more = { ...more, by: "outside", plugin: by.id };
   const now = (after ?? before)!.note;
   const kind = !before ? "new" : !after ? "removed" : before.note.id !== after.note.id ? "moved" : "edited";
   put(after, (before ?? after)!.note.id);
@@ -300,14 +313,14 @@ function gather(about: string) {
 // ------------------------------------------------------------------ plugins
 
 // Those of the app, then the examples that the tests use.
-const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number; on?: boolean; powers?: string[] }>(["./plugins/*/plugin.json", "../examples/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
+const files = Object.entries(import.meta.glob<{ id: string; name: string; api: number; on?: boolean; powers?: string[]; files?: string[] }>(["./plugins/*/plugin.json", "../examples/*/plugin.json", "../tests/plugins/*/plugin.json"], { eager: true, import: "default" }));
 const made = new Set<string>();
 const plugins = (): PluginInfo[] =>
   files.map(([path, p]) => {
     const bundled = path.startsWith("./");
     const since = world.allowed[p.id] ?? (bundled && p.on !== false ? 0 : -1); // -1: off
     const on = since >= 0;
-    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null, powers: p.powers ?? [], had: (on && p.powers) || [], waits: world.waits === p.id && !(p.id in world.allowed), making: on && made.has(p.id), shot: null };
+    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null, powers: p.powers ?? [], had: (on && p.powers) || [], files: p.files ?? [], shows: (on && p.files) || [], waits: world.waits === p.id && !(p.id in world.allowed), making: on && made.has(p.id), shot: null };
   });
 function allow(id: string, since: number) {
   world.allowed[id] = since;
@@ -342,7 +355,6 @@ async function next<T>(id: string, look: (g: Going) => T | undefined, timeout = 
   }
 }
 const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-const letters = (s: string) => new TextEncoder().encode(s);
 /** What tests look at and press, in place of the computer's own: nothing here touches the real clipboard, keys or windows. */
 const outside = {
   /** As after an upgrade. */
@@ -362,7 +374,7 @@ const outside = {
 Object.assign(globalThis, { computer: outside });
 /** One drive, "C:/". What is under "C:/Notes" cannot be reached. */
 const disk = new Map<string, Uint8Array>([["C:/Lists/shopping.txt", letters("milk")]]);
-const place = (plugin: string, path: string) => (may(plugin, "files"), /^C:\/(?!Notes(\/|$))/.test(path) ? path : fail("name", `${path} cannot be reached`));
+const place = (plugin: string, path: string) => (may(plugin, "disk"), /^C:\/(?!Notes(\/|$))/.test(path) ? path : fail("name", `${path} cannot be reached`));
 /** Those who watch hear it. */
 function moved(path: string) {
   for (const g of going.values()) if (g.watch && path.startsWith(g.watch)) (g.pieces[""]!.push(letters(JSON.stringify([path]))), woken(g));
@@ -420,6 +432,24 @@ export const demo: Core = {
     const link = `pictures/${new Date().toLocaleDateString("sv-SE")}-${Object.keys(pasted).length + 1}.${kind === "jpeg" ? "jpg" : kind}`;
     pasted[link] = `data:image/${kind};base64,${btoa(text)}`;
     return link;
+  },
+  showEndings: async (now) => void (endings = now),
+  others: async () => [...others].filter(([id]) => endings.includes(id.split(".").pop()!)).map(([id, { mark, bytes }]) => ({ id, mark, size: bytes.length })).sort((a, b) => a.id.localeCompare(b.id)),
+  async readOther(id) {
+    const { mark, bytes } = others.get(id) ?? fail("missing", id);
+    return new Uint8Array([...letters(`${mark}\n`), ...bytes]);
+  },
+  /** With the mark "outside" as another program does it. */
+  async writeOther(id, mark, bytes) {
+    if (mark === "outside") return { ok: true, change: "", ...putFile(id, bytes, mark) };
+    if (!endings.includes(id.split(".").pop()!)) fail("name", id);
+    const now = others.get(id)?.mark ?? "";
+    if (mark !== now) return { ok: false, mark: now, change: "", seq };
+    const old = others.get(id);
+    const saved = putFile(id, bytes);
+    const change = String(count);
+    fileUndo.set(change, () => (old ? putFile(id, old.bytes).seq : (others.delete(id), emit({ files: [id] }))));
+    return { ok: true, change, ...saved };
   },
   questions: async () => world.questions,
   index: async () => ({ list: world.index, bad: [] }),
@@ -492,6 +522,12 @@ export const demo: Core = {
       const already = undone(id);
       if (already) {
         answer.done.push({ change: id, by: already, note: world.changes.find((c) => c.id === id)?.note ?? ".minna/parts" });
+        continue;
+      }
+      const file = fileUndo.get(id);
+      if (file) {
+        answer.seq = file();
+        answer.done.push({ change: id, by: String(++count), note: "file.canvas" });
         continue;
       }
       if (world.oldParts[id]) {
@@ -590,7 +626,7 @@ export const demo: Core = {
   async fileWatch(plugin, id, path) {
     hold(id, { "": [] }).watch = place(plugin, path);
   },
-  fileChoose: async (plugin, what, name) => (may(plugin, "files"), what === "folder" ? "C:/Lists" : `C:/Lists/${name || "shopping.txt"}`),
+  fileChoose: async (plugin, what, name) => (may(plugin, "disk"), what === "folder" ? "C:/Lists" : `C:/Lists/${name || "shopping.txt"}`),
   async desktopWindow(plugin, id, file) {
     may(plugin, "desktop");
     hold(id).small = file;

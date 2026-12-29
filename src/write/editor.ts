@@ -40,7 +40,8 @@ export interface About { type: Type; level?: number; check?: boolean; empty: boo
 export interface Editor {
   text(): string;
   /** The text is another one now. The caret stays with its words, and what the person did can still be undone. */
-  outside(text: string): void;
+  /** `step`: it is a step to undo here, as when a plugin mends what is written. */
+  outside(text: string, step?: boolean): void;
   /** In the middle of a composed word, when nobody else may change the text. */
   composing(): boolean;
   /** Pictures that are still being saved, and come into the text when they are, even if it is no longer on the page. */
@@ -672,11 +673,13 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       let [from, same] = [0, 0];
       while (same < Math.min(after, was.length) && was.at(-1 - same) === now.at(-1 - same)) same++;
       while (from < Math.min(was.length, now.length) - same && was[from] === now[from]) from++;
-      // Two signs may begin or end alike inside.
+      // Two signs may begin or end alike inside. An accent may come or go alone, but a place is never before it in its sign.
+      if (/[\udc00-\udfff]/.test(was[from] ?? now[from] ?? "") && /[\ud800-\udbff]/.test(was[from - 1] ?? "")) from--;
+      if (/[\udc00-\udfff]/.test(was.at(-same) ?? "") && same && /[\ud800-\udbff]/.test(was.at(-1 - same) ?? now.at(-1 - same) ?? "")) same--;
+      b = put(b, c, over(read(b, c), from, was.length - same, [{ t: now.slice(from, now.length - same) }]));
       from = Math.min(wholeSign(was, from, true), wholeSign(now, from, true));
       same = Math.min(was.length - wholeSign(was, was.length - same), now.length - wholeSign(now, now.length - same));
       how.push({ at: offset([blocks[i]!], { b: 0, c, o: from }), del: was.length - same - from, ins: now.length - same - from });
-      b = put(b, c, over(read(b, c), from, was.length - same, [{ t: now.slice(from, now.length - same) }]));
     });
     const old = blocks[i]!;
     let places: Places | undefined;
@@ -1227,6 +1230,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     select(...seen, false);
     held = null; // a press may move it
   });
+  // The browser tells of a moved caret a little later, and by then a button may have written where it was before.
+  listen("blur", () => points() && !composing && saw());
   listen("mousedown", (e) => {
     next = held = cutAt = null;
     const picture = (e.target as Element).closest(".picture");
@@ -1435,8 +1440,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
 
   // ---------------------------------------------------------------- what others do
 
-  function outside(text: string) {
+  function outside(text: string, step = false) {
     sync();
+    step &&= root.isContentEditable;
+    const [all, before] = [[...blocks], caret()];
+    let [top, end] = [Infinity, 0];
     const theirs = parse(text);
     checked(theirs.blocks, theirs.eol);
     const now = theirs.blocks.filter((b) => !isEmpty(b));
@@ -1460,8 +1468,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const was = blocks.slice(from, to);
       swap(from, to - from, some);
       moved = true;
+      [top, end] = [from, Math.max(end, to)]; // they come from the last to the first
       if (s) [s.a, s.f] = [s.a, s.f].map((p) => carrier(from, was, some)(p).at) as [Place, Place];
-      rebase(past, true, from, to, was, some);
+      if (!step) rebase(past, true, from, to, was, some);
       rebase(future, false, from, to, was, some);
     }
     let i = 0;
@@ -1472,6 +1481,10 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     });
     Object.assign(file, { front: theirs.front, end: theirs.end, eol: theirs.eol });
     if (s && moved) stay(s.a, s.f);
+    if (!step || !moved) return;
+    const [redo, typed] = [future, lastTyped];
+    record({ i: top, old: all.slice(top, end), put: blocks.slice(top, blocks.length - all.length + end), before, after: caret(), typing: false, places: new WeakMap() });
+    [future, lastTyped] = [redo, typed]; // it is no doing of the person's
   }
   /**
    * Steps are numbered as the text was when they were made. So the way back goes from the newest, and each step in front of

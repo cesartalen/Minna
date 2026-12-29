@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-write-other"
+description = "Enables the write_other command without any pre-configured scope."
+commands.allow = ["write_other"]
+
+[[permission]]
+identifier = "deny-write-other"
+description = "Denies the write_other command without any pre-configured scope."
+commands.deny = ["write_other"]

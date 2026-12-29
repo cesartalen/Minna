@@ -18,11 +18,11 @@
   let asking = $state.raw<{ id: string; offer: string; again?: boolean } | null>(null);
   let busy = $state("");
   /** What each power lets a plugin do, after "It can" and "It asks to". */
-  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer", files: "read and write any file on this computer", desktop: "read what you copy and show windows over other programs", secrets: "keep passwords and keys on this computer" };
+  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer", disk: "read and write any file on this computer", desktop: "read what you copy and show windows over other programs", secrets: "keep passwords and keys on this computer" };
   /** What a person may not think of. */
   const MEANS: [power: string, text: string][] = [
     ["programs", "A program that a plugin starts can do anything you can do on this computer: read, change and delete any file, and install things."],
-    ["files", "With files a plugin can read all that you have saved and change it, and there is no undo for that. A file in the right place is also a program that starts by itself."],
+    ["disk", "With that a plugin can read all that you have saved and change it, and there is no undo for that. A file in the right place is also a program that starts by itself."],
     ["desktop", "What you copy can be passwords. And a window that a plugin shows can look like another program's."],
   ];
   const can = (powers: string[]) => and(powers.map((x) => CAN[x] ?? x));
@@ -96,7 +96,7 @@
       <li id="plugin-{p.id}">
         <div>
           <b>{p.name}</b>
-          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? `${p.waits ? "Off until you say what it may do" : "Comes with Minna"}${p.powers.length ? `. It can ${can(p.powers)}.` : ""}` : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On, with its files as they were ${new Date(p.since!).toLocaleString("sv").slice(0, 16)}. It can ${can(p.had)}.` : "On"}</span>
+          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? `${p.waits ? "Off until you say what it may do" : "Comes with Minna"}${p.powers.length ? `. It can ${can(p.powers)}.` : ""}` : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On, with its files as they were ${new Date(p.since!).toLocaleString("sv").slice(0, 16)}. It can ${can(p.had)}.` : "On"}{on && p.shows.length ? `${p.had.length ? "" : "."} It shows ${and(p.shows)} files.` : ""}</span>
           {#if p.state === "changed"}<button class="btn alt" disabled={!!busy} onclick={() => (asking = p)}>Use the new one</button>{/if}
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken" && asking?.id !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, p.offer) : (asking = p))}>Turn on</button>{/if}
@@ -109,6 +109,7 @@
           <div class="box" role="group" aria-label="Turn on {p.name}?">
             {#if asking.again}<p role="alert"><b>The files of {p.name} were changed while you were being asked.</b> This is about the new files.</p>{/if}
             <p>{p.name} will be able to read all your notes, change them, and send them to others. Minna cannot check what it does. Turn it on only if you trust whoever made it.</p>
+            {#if p.files.length}<p>It shows files that end in <b>{and(p.files)}</b>. It can read and save all of those in your notes folder, also the ones you have not opened.</p>{/if}
             {#if p.powers.length}
               {const more = $derived(p.state === "changed" ? p.powers.filter((x) => !p.had.includes(x)) : [])}
               <p>It also asks to <b>{can(p.powers)}</b>.{#if more.length}{" "}<b>New since you last said yes:</b> {can(more)}.{/if} There is no wall between plugins, so the others that you have turned on could make use of this too.</p>

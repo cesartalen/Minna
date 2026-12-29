@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-show-endings"
+description = "Enables the show_endings command without any pre-configured scope."
+commands.allow = ["show_endings"]
+
+[[permission]]
+identifier = "deny-show-endings"
+description = "Denies the show_endings command without any pre-configured scope."
+commands.deny = ["show_endings"]

@@ -6,7 +6,7 @@ A plugin can add to Minna or replace any part of it, up to the whole window. It 
 
 ```
 .minna/plugins/tide-table/      small letters, digits and "-"; this is the plugin's id
-  plugin.json                   { "id": "tide-table", "name": "Tide table", "api": 1 }, and "powers" if it needs any, see below
+  plugin.json                   { "id": "tide-table", "name": "Tide table", "api": 1 }, and "powers" and "files" if it needs any, see below
   main.js                       exports start(minna)
   main.css                      optional, loaded by itself
 ```
@@ -57,7 +57,7 @@ export function start(minna) {
 .titles { height: 100%; overflow: auto; padding: 0 var(--p) 24px; }
 ```
 
-`start` must not be async, and everything it adds must be added before it returns. What you add goes away by itself when the plugin is turned off. If you start something else, such as a timer or a listener on `window`, end it in a function that `start` returns, or give `minna.signal` to `addEventListener`.
+`start` must not be async, and everything it adds must be added before it returns. What you add goes away by itself when the plugin is turned off. For work now and then there is `hook`. If you start something else, such as a listener on `window`, end it in a function that `start` returns, or give `minna.signal` to `addEventListener`.
 
 ## What can be added
 
@@ -134,6 +134,64 @@ minna.add("command", { id: "todo-line", title: "To do", key: "Alt t", at: "line"
   - It throws in `find`, `fits`, `offer`, `mount` and `update`. Write from a command, or when something of yours is pressed.
 - One that throws is taken away until the plugin is turned on again, and the text shows as it is. So catch what can fail now and then, such as a program that does not answer.
 
+## Show files of your own kind
+
+A plugin can show files that are no notes, such as `.canvas` or `.pdf`. They lie in the notes folder like everything else, and this needs no power. Files anywhere else on the computer are another thing: `minna.disk`, with the power `disk`, see below.
+
+Name the endings in `plugin.json`: `"files": [".canvas"]`. The person is told of them when they turn the plugin on. An ending that is not there cannot be added.
+
+```js
+minna.add("file", {
+  id: ".canvas",                                     // the ending, in small letters
+  title: "Canvas",
+  mount(el, { file, w, h }) {                        // file: "The house/Plan.canvas"
+    let mark;
+    const stop = minna.watch(() => minna.files.get(file)?.mark, async (now) => {
+      if (now === mark) return;                      // what you saved yourself
+      const read = await minna.files.read(file);
+      mark = read.mark;
+      el.textContent = new TextDecoder().decode(read.bytes);
+    });
+    return { stop };
+  },
+});
+```
+
+- As long as the plugin is on, such files are found by name, opened from a link (`[[Plan.canvas]]`) and with `minna.run("open", path)`, and can be put on a page. They are not in the lists of notes. What is written in them is not searched.
+- `minna.files.all` is a list of `{ id, size, mark }`, where `id` is the path. `mark` is another one when the bytes are. `minna.files.get(path)` also takes the name alone.
+- `await minna.files.read(path)` gives `{ mark, bytes }`, at most 100 MB. More fails with the code `big`.
+- `await minna.files.save(path, textOrBytes, mark)` writes all of the file or nothing. `mark` is that of what you made it from. Leave it out for a new file. If the answer has `ok: false`, somebody else was first and nothing was written: read again and do your change over. The answer has the new `mark`. Each save is one step to undo, so save when a movement ends and not during it.
+- What is saved, and what agents and other programs do to these files, can be undone, like changes to pictures. A file over 10 MB cannot be saved from here, since there would be no way back, and what others do to one is listed but cannot be undone.
+- Files that run cannot be saved here, whatever powers the plugin has: `.bat`, `.cmd`, `.exe`, `.dll`, `.msi`, `.ps1`, `.vbs`, `.js`, `.py`, `.lnk`, `.url`, `.reg`, texts with macros and their like. They can be shown. The error has the code `name`.
+- You can read every file in the notes folder that has your ending, also one the person never thought of, such as `server.env` with passwords. Files and folders whose own names begin with a dot are not seen, such as `.env` and `.git`. So name only what you show.
+- If two plugins want the same ending, the one that was turned on last shows it, and the person can choose in Settings. `.md` and pictures are Minna's own. When no plugin that is on shows a file, Minna says so, and the file is left as it was.
+- Keep what you do not know in a file. Say so when you cannot read one, and do not write over it then.
+
+`examples/canvas` is a whole one.
+
+## Do something by itself
+
+```js
+minna.add("hook", {
+  id: "todo-tidy",
+  before({ kind, text }) { if (text) return text.replaceAll("[X]", "[x]"); },
+  async after({ kind, note, to, by }) { if (kind === "make" && by === "outside") minna.say(`New: ${note}`); },
+  every: 600,                                        // seconds, at least 10
+  tick() { },
+});
+```
+
+All are optional. Leave out `every` if you have no `tick`.
+
+- They get `{ kind, note, to, text, by }`. `kind` is `save`, `make`, `move` or `remove`. `note` is an id: for a move the one it had, and `to` is the new one. `by` is `app` (the person, here), `outside` (an agent or another program: Minna cannot tell which) or the id of another plugin.
+- **before** a save or a new note comes with `text`, the whole file. What the person wrote is in the file already, so nothing you do can lose it. Give back another text within a second and it is saved in its place, unless the person has written on: then yours is dropped, and you are asked again about the new text. Give back nothing to leave it. An empty text is refused, and the person is told when much of one goes. It comes only for what is written in Minna, and often: every time somebody rests while writing. Change only what surely is finished, and let your own result come through unchanged.
+- **before** a move or a removal has no `text`. It is waited for at most 300 milliseconds, and cannot stop it.
+- **after** comes when it is done, whoever did it. `minna.notes` may still have the older text, so read with `const [now] = await minna.core.read([note])` and save with `minna.notes.save(note, text, now.head)`. It can come for thousands of notes at once, when a folder is moved.
+- **tick** comes every so many seconds while Minna is open. If the computer has slept it comes once and not for each time missed. It is not begun again before it is done.
+- Your hook hears nothing of what your own plugin does. If two plugins go on changing notes because of each other, both are left without news for a minute, and it is in the errors.
+- When a plugin has a hook, whatever it changes in notes and files is listed under "What changed" with its name, and undone there. While the person writes in the note, Ctrl Z also takes back what you changed, as a step of its own. You are not asked about that same text again, so it stays as they want it.
+- It throws, or is late, three times in a row? Then the hook is taken away until the plugin is turned on again. `minna.writing` is null in a hook, for as long as it works and at most 30 seconds.
+
 ## Show something of Minna's inside your own
 
 ```js
@@ -167,7 +225,7 @@ Changing notes:
 
 - `await minna.core.create("Diary", "# A walk\n\nIt snowed.")` makes a note in a folder and answers `{ ok, id }`. Its date is today. For another day, begin the text with `---\ndate: 2026-10-14\n---\n`. The first line names the file, or `title:` between the `---` lines. For a day in the diary, let the title be the date: `---\ntitle: 2026-10-14\n---\n`.
 - `await minna.notes.save(id, wholeText)`. If the answer has `ok: false`, somebody else was first: read again and do it over.
-- Change notes only when the person asked for it by pressing something. They can undo it with Ctrl Z.
+- Change notes only when the person asked for it by pressing something, or in a hook. They can undo it with Ctrl Z, or for a plugin with a hook under "What changed".
 
 Keeping things:
 
@@ -179,9 +237,9 @@ Keeping things:
 
 `minna.core` has everything the app itself can do. All types are in the app's source, `src/types.ts` and `src/core.ts`.
 
-## Outside Minna: the internet, programs, files, the desktop and secrets
+## Outside Minna: the internet, programs, the disk, the desktop and secrets
 
-These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]`, `["files"]`, `["desktop"]`, `["secrets"]` or several. The person is told what each one means when they turn the plugin on, and then Minna asks them once more in a window of its own, which no plugin can answer. The same happens when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
+These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]`, `["disk"]`, `["desktop"]`, `["secrets"]` or several. The person is told what each one means when they turn the plugin on, and then Minna asks them once more in a window of its own, which no plugin can answer. The same happens when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
 
 ```js
 // "internet"
@@ -214,14 +272,14 @@ for await (const text of program.out.pipeThrough(new TextDecoderStream())) show(
 - The program may not be installed. Then the code is `missing`: say so to the person in plain words.
 
 ```js
-// "files"
-const path = await minna.files.choose(); // or { folder: true }, or { save: "list.txt" } for a new one. null: they chose nothing
-const text = await minna.files.text(path);
-await minna.files.write("C:/Users/me/Documents/list.txt", text.trim());
-const stop = await minna.files.watch("C:/Users/me/Documents", (paths) => show(paths), { deep: true });
+// "disk"
+const path = await minna.disk.choose(); // or { folder: true }, or { save: "list.txt" } for a new one. null: they chose nothing
+const text = await minna.disk.text(path);
+await minna.disk.write("C:/Users/me/Documents/list.txt", text.trim());
+const stop = await minna.disk.watch("C:/Users/me/Documents", (paths) => show(paths), { deep: true });
 ```
 
-- These are for files outside the notes folder, by their whole path. The notes, the plugins beside them and Minna's own data are refused with `name`, however the path is written: use `minna.notes` for notes, so that they have their history.
+- These are for files outside the notes folder, by their whole path. The notes, the plugins beside them and Minna's own data are refused with `name`, however the path is written: use `minna.notes` for notes and `minna.files` for files of a kind that you show, so that they have their history.
 - `read(path)` gives a `Uint8Array` and `text(path)` the same as text, at most 100 MB. `list(path)` gives `{ name, path, folder, size, changed }` for each thing in a folder.
 - `write(path, textOrBytes)` replaces the whole file and makes the folders that are missing. It is the old file or the new one, never half, also if the computer stops. But there is no history and no undo, and it does not look whether somebody else has changed the file: read it again just before.
 - `watch` tells the paths that have changed, a moment after, also when you changed them yourself. If too much changes at once it tells only the folder, so look through it again. If the folder itself is renamed it is still told of under its old name, so when `list` fails, stop and choose it again.
@@ -319,4 +377,4 @@ Whoever makes a plugin can be spared from pressing "Use the new one" each time. 
 - It works in a small sheet, in the dark, and with the largest text.
 - Tell the person in one or two sentences what it does, and how to turn it on.
 
-Five whole plugins to learn from: https://github.com/cesartalen/Minna/tree/main/examples
+Six whole plugins to learn from: https://github.com/cesartalen/Minna/tree/main/examples

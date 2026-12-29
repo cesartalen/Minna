@@ -21,6 +21,7 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
   import type { Change, ErrorCode, NoteId, Piece } from "../core.ts";
+  import { files } from "../files/files.svelte.ts";
   import { changes, notes } from "../notes.svelte.ts";
   import { fell } from "../plugins.svelte.ts";
   import { get, list, run } from "../registry.svelte.ts";
@@ -293,13 +294,15 @@
     look();
     colourSoon();
   };
+  /** To a note, or to a file that a plugin shows. */
+  const leads = (to: string) => find(to) ?? files.get(to)?.id;
   const put = (w: Writing) => (root: HTMLElement) =>
     untrack(() => {
       const text = w.text!;
       const editor = mount(root, text, {
         titled: !!draft,
         below: w.named && !w.dirty,
-        find,
+        find: leads,
         picture: (written, img) => picture(w.id ?? "", written, img),
         onchange() {
           w.typed(field);
@@ -321,9 +324,9 @@
             if (username || password || href.length > 2000) return say("This link was not opened: it is too long, or hides where it leads.");
             return; // the core sees the press itself, and opens the browser
           }
-          const id = find(to.note);
+          const id = leads(to.note);
           if (id) run("open", id);
-          else say(`There is no note called “${to.note}” yet.`, { title: "Write it", run: () => run("write", to.note) });
+          else say(`There is no note called “${to.note}” yet.${/\.[a-z]\w*$/i.test(to.note) ? " If it is a file, no plugin that is on shows it." : ""}`, { title: "Write it", run: () => run("write", to.note) });
         },
       });
       const field = {
@@ -332,8 +335,8 @@
         arriving: editor.arriving,
         editing: () => editing,
         resume: () => resume(editor),
-        outside(text: string) {
-          editor.outside(text);
+        outside(text: string, tool?: boolean) {
+          editor.outside(text, tool);
           changed();
         },
       };

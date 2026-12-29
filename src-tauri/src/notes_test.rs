@@ -268,7 +268,7 @@ impl Core {
     }
     /// Memory, database and folder say the same.
     pub fn check_all(&mut self) {
-        let listing = files::list(&self.root).unwrap();
+        let listing = files::list(&self.root, &Default::default()).unwrap();
         let mut disk: Vec<String> = listing.files.into_iter().map(|f| f.path).collect();
         let mut known: Vec<String> = self.files.values().map(|r| r.path.clone()).collect();
         disk.sort();

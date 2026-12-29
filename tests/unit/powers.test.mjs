@@ -26,9 +26,9 @@ test("an answer is as the browser's own, with its cookies", async () => {
 });
 
 test("without the power there is a clear error, and nothing happens", async () => {
-  const { internet, programs, files, desktop, secrets } = begin("hello");
-  for (const work of [() => internet.fetch("https://a.test"), () => internet.socket("wss://a.test"), () => programs.start("echo"), () => programs.run("echo"), () => files.read("C:/a"), () => files.text("C:/a"), () => files.write("C:/a", ""), () => files.list("C:/"), () => files.bin("C:/a"), () => files.watch("C:/", () => {}), () => files.choose(), () => desktop.copy("a"), () => desktop.copied(), () => desktop.notify("a"), () => desktop.key("Alt Shift N", () => {}), () => desktop.window("a.html"), () => desktop.open("C:/"), () => secrets.get("a"), () => secrets.set("a", "b")])
-    await assert.rejects(work, (e) => e.code === "power" && /"hello" may not use "(internet|programs|files|desktop|secrets)"/.test(e.message));
+  const { internet, programs, disk, desktop, secrets } = begin("hello");
+  for (const work of [() => internet.fetch("https://a.test"), () => internet.socket("wss://a.test"), () => programs.start("echo"), () => programs.run("echo"), () => disk.read("C:/a"), () => disk.text("C:/a"), () => disk.write("C:/a", ""), () => disk.list("C:/"), () => disk.bin("C:/a"), () => disk.watch("C:/", () => {}), () => disk.choose(), () => desktop.copy("a"), () => desktop.copied(), () => desktop.notify("a"), () => desktop.key("Alt Shift N", () => {}), () => desktop.window("a.html"), () => desktop.open("C:/"), () => secrets.get("a"), () => secrets.set("a", "b")])
+    await assert.rejects(work, (e) => e.code === "power" && /"hello" may not use "(internet|programs|disk|desktop|secrets)"/.test(e.message));
 });
 
 test("a request is stopped before it begins, while it waits and in the middle", async () => {
@@ -194,33 +194,33 @@ test("one pipe that is left does not end the program while the other is read", a
 });
 
 test("files outside the notes are read, written, listed and watched", async () => {
-  const { files, stop } = begin();
-  assert.equal(await files.text("C:/Lists/shopping.txt"), "milk");
+  const { disk, stop } = begin();
+  assert.equal(await disk.text("C:/Lists/shopping.txt"), "milk");
   const heard = [];
-  const end = await files.watch("C:/Lists", (paths) => {
+  const end = await disk.watch("C:/Lists", (paths) => {
     heard.push(...paths);
     if (heard.length === 1) throw new Error("the plugin's own mistake");
   });
   const wrong = [];
   globalThis.reportError = (e) => wrong.push(e.message);
-  await files.write("C:/Lists/a.txt", "\u00e5");
-  await files.write("C:/Lists/b.txt", new Uint8Array([1, 2]));
+  await disk.write("C:/Lists/a.txt", "\u00e5");
+  await disk.write("C:/Lists/b.txt", new Uint8Array([1, 2]));
   await new Promise((go) => setTimeout(go, 20));
-  assert.deepEqual([await files.read("C:/Lists/a.txt"), await files.read("C:/Lists/b.txt")], [new Uint8Array([0xc3, 0xa5]), new Uint8Array([1, 2])]);
-  assert.deepEqual((await files.list("C:/Lists")).map((f) => f.name), ["shopping.txt", "a.txt", "b.txt"]);
-  await files.bin("C:/Lists/a.txt");
-  await assert.rejects(files.read("C:/Lists/a.txt"), { code: "missing" });
-  await assert.rejects(files.write("C:/Notes/x.md", ""), { code: "name" });
+  assert.deepEqual([await disk.read("C:/Lists/a.txt"), await disk.read("C:/Lists/b.txt")], [new Uint8Array([0xc3, 0xa5]), new Uint8Array([1, 2])]);
+  assert.deepEqual((await disk.list("C:/Lists")).map((f) => f.name), ["shopping.txt", "a.txt", "b.txt"]);
+  await disk.bin("C:/Lists/a.txt");
+  await assert.rejects(disk.read("C:/Lists/a.txt"), { code: "missing" });
+  await assert.rejects(disk.write("C:/Notes/x.md", ""), { code: "name" });
   await new Promise((go) => setTimeout(go, 20));
   assert.deepEqual([heard, wrong], [["C:/Lists/a.txt", "C:/Lists/b.txt", "C:/Lists/a.txt"], ["the plugin's own mistake"]]);
   end();
-  await files.write("C:/Lists/c.txt", "");
-  await files.watch("C:/Lists", (paths) => heard.push(...paths));
+  await disk.write("C:/Lists/c.txt", "");
+  await disk.watch("C:/Lists", (paths) => heard.push(...paths));
   stop();
-  await files.write("C:/Lists/d.txt", "");
+  await disk.write("C:/Lists/d.txt", "");
   await new Promise((go) => setTimeout(go, 20));
   assert.equal(heard.length, 3, "nothing after the end");
-  assert.deepEqual([await files.choose(), await files.choose({ folder: true }), await files.choose({ save: "x.txt" })], ["C:/Lists/shopping.txt", "C:/Lists", "C:/Lists/x.txt"]);
+  assert.deepEqual([await disk.choose(), await disk.choose({ folder: true }), await disk.choose({ save: "x.txt" })], ["C:/Lists/shopping.txt", "C:/Lists", "C:/Lists/x.txt"]);
 });
 
 test("a key, a small window, a message and the clipboard, until the plugin stops", async () => {

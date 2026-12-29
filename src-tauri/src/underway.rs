@@ -132,6 +132,9 @@ impl Core {
         content: &[u8],
         stuck: bool,
     ) -> R<i64> {
+        if !self.who.is_empty() {
+            return Ok(0);
+        }
         let at = self.now();
         // A new note has sent nothing before, even if one with its name has.
         let mine = base.and_then(|_| self.page.sent.get(&key(path)).copied());

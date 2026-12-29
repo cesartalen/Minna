@@ -7,6 +7,9 @@
   import { onDestroy } from "svelte";
   import { core, type Change, type Undone, type Why } from "../core.ts";
   import { changes, notes } from "../notes.svelte.ts";
+  import { files } from "../files/files.svelte.ts";
+  import { plugins } from "../plugins.svelte.ts";
+  import { isPicture } from "../ui.ts";
   import Icon from "../Icon.svelte";
   import { run } from "../registry.svelte.ts";
   import { go, say, trouble } from "../state.svelte.ts";
@@ -17,7 +20,7 @@
   type Refused = Undone["refused"][number];
   /** One thing to look at. `with`: notes that were taken away because their words moved into this one. */
   interface Item { change: Change; with: Change[] }
-  interface Run { id: number; at: number; items: Item[]; agent: boolean }
+  interface Run { id: number; at: number; items: Item[]; agent: boolean; plugin?: string }
 
   let count = $state(1);
   const runs = $derived.by(() => {
@@ -33,6 +36,7 @@
       return {
         id,
         at: list[0]!.at,
+        plugin: list[0]!.plugin,
         agent: told.some((c) => c.why) && told.every((c) => c.why || c.picture),
         items: told.map((change) => ({ change, with: list.filter((c) => folded(c) && into.get(c.note) === change) })),
       };
@@ -153,6 +157,8 @@
     big: "This cannot be undone: Minna keeps no copies of pictures over 10 MB.",
     none: "This cannot be undone: Minna had no copy of the picture. It keeps at most 500 MB of them, and none that are only in the cloud.",
   };
+  /** Other files are cared for as pictures are. */
+  const of = (c: Change, words: string) => (c.picture && !isPicture(c.note) ? words.replaceAll("picture", "file") : words);
   const place = (id: string, folder = id.slice(0, Math.max(0, id.lastIndexOf("/")))) =>
     `in ${folder === "inbox" ? "your inbox" : (notes.parts.find((p) => p.folders.includes(folder))?.title ?? (folder || "your folder"))}`;
   const name = (id: string) => id.slice(id.lastIndexOf("/") + 1);
@@ -197,7 +203,7 @@
 
 {#snippet not(problem: Refused, c: Change, done: string)}
   <div class="refused">
-    <p><b>This could not be {done}.</b> {(c.picture && WHY_PICTURE[problem.why]) || WHY[problem.why]}</p>
+    <p><b>This could not be {done}.</b> {of(c, (c.picture && WHY_PICTURE[problem.why]) || WHY[problem.why])}</p>
     {#if problem.why === "touched" && problem.before !== null && problem.now !== null}
       {@render sides(plain(problem.before), plain(problem.now), ["Before, what undo would bring back", "Now"], false, true)}
       <button class="link" onclick={() => keepEarlier(c, problem.before!)}>Keep the earlier text as a note of its own</button>
@@ -218,7 +224,7 @@
       <header>
         <div>
           <h1>{(([first = "", ...rest]) => first.toUpperCase() + rest.join(""))([...when(r.at)])}</h1>
-          <p class="intro">{r.agent ? "What the agent did" : "What was changed outside Minna"}: {sum(r.items)}. Undo never deletes your words.</p>
+          <p class="intro">{r.plugin ? `What the plugin ${plugins.list.find((p) => p.id === r.plugin)?.name ?? r.plugin} did by itself` : r.agent ? "What the agent did" : "What was changed outside Minna"}: {sum(r.items)}. Undo never deletes your words.</p>
           {#if after?.ids.length}
             <button class="link part" aria-disabled={busy} onclick={() => take(after.ids, true)}>Undo only what came after {time(after.at)}</button>
             {#if after.stay.length}<p class="quiet">{after.stay.length > 1 ? `${after.stay.length} of them stay as they are` : `“${after.stay[0]!.title}” stays as it is`}, since there is no copy from in between.</p>{/if}
@@ -234,16 +240,17 @@
         {const off = $derived(undone(item))}
         {const problem = $derived(no(item))}
         {const note = $derived(notes.get(c.note))}
-        {const cannot = $derived(stuck(item) ? NOT[c.picture as keyof typeof NOT] : "")}
+        {const cannot = $derived(stuck(item) ? of(c, NOT[c.picture as keyof typeof NOT]) : "")}
         {const out = $derived(!!problem || (r.items.length < 2) !== flipped.includes(c.id))}
         <section class={{ off }} data-change={c.id}>
           <div class="head">
             <h2><button aria-expanded={out} onclick={() => (flipped = flipped.includes(c.id) ? flipped.filter((id) => id !== c.id) : [...flipped, c.id])}>
               <Icon of={out ? "down" : "right"} /><span>{c.title}</span><small>{!off && c.from && place(c.from) === place(c.note) ? "renamed" : KINDS[c.kind]} {time(c.back?.at ?? c.at)}</small>
             </button></h2>
+            {#if out && !note && files.get(c.note)}<button class="btn alt" onclick={() => run("open", c.note)}>Open file</button>{/if}
             {#if note && out}<button class="btn alt" data-note={note.id} onclick={() => run("open", note.id)}>Open note</button>{/if}
             {#if !cannot}<button class="btn alt" aria-disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>{/if}
-            <p class={["quiet", { line: !out && !off && !cannot }]} role="status">{off ? back(c) : [!out && c.back && `What came after ${time(c.back.at)} is undone.`, !out && c.kind === "moved" && was(c), c.why].filter(Boolean).join(" ")} {cannot}</p>
+            <p class={["quiet", { line: !out && !off && !cannot }]} role="status">{off ? of(c, back(c)) : [!out && c.back && `What came after ${time(c.back.at)} is undone.`, !out && c.kind === "moved" && was(c), c.why].filter(Boolean).join(" ")} {cannot}</p>
           </div>
           {const strays = $derived(changes.all.filter((x) => c.strays?.includes(x.id)))}
           {#if strays.length}
@@ -261,13 +268,13 @@
           {:else if !out}<!-- one line -->
           {:else if c.picture}
             {const there = $derived(c.kind === "removed" ? off : c.kind !== "new" || !off)}
-            <p class="quiet more">{c.kind === "moved" && !off ? was(c, place(c.note)) : `The picture ${there ? "is" : "was"} ${place(c.from ?? c.note)}.`}</p>
-            {#await core.pictureSides(c.id) then [before, after]}
+            <p class="quiet more">{c.kind === "moved" && !off ? was(c, place(c.note)) : `The ${of(c, "picture")} ${there ? "is" : "was"} ${place(c.from ?? c.note)}.`}</p>
+            {#if isPicture(c.note)}{#await core.pictureSides(c.id) then [before, after]}
               <div class="sides">
                 <div><h3>Before</h3>{@render side(before, c.kind === "new" ? "Nothing. This is new." : "Not kept.", c.title)}</div>
                 <div><h3>After</h3>{@render side(after, c.kind === "removed" ? "Taken away." : "Not kept.", c.title)}</div>
               </div>
-            {:catch}<p class="quiet more">The picture cannot be shown.</p>{/await}
+            {:catch}<p class="quiet more">The picture cannot be shown.</p>{/await}{/if}
           {:else if c.kind === "edited" || (c.kind === "moved" && c.pieces.length)}
             {#if c.from && !off}<p class="quiet more">{was(c, now(c.note))}</p>{/if}
             {#each c.pieces as p, i (i)}
@@ -319,7 +326,7 @@
     {:else if changes.more}<p class="quiet earlier">There are older changes that are not shown here.</p>{/if}
     {#if changes.unkept}
       {const { count, some } = $derived(changes.unkept)}
-      <p class="quiet earlier">Minna keeps copies of your pictures, so that changes to them can be undone, but has none of {some.map((p) => p.split("/").pop()).join(", ")}{count > some.length ? ` and ${count - some.length} more` : ""}. Pictures over 10 MB, or beyond 500 MB in all, are not kept, nor those that are only in the cloud.</p>
+      <p class="quiet earlier">Minna keeps copies of your pictures{some.every(isPicture) ? "" : " and other files"}, so that changes to them can be undone, but has none of {some.map((p) => p.split("/").pop()).join(", ")}{count > some.length ? ` and ${count - some.length} more` : ""}. {some.every(isPicture) ? "Pictures" : "Files"} over 10 MB, or beyond 500 MB in all, are not kept, nor those that are only in the cloud.</p>
     {/if}
   </div>
 </div>

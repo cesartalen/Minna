@@ -1,4 +1,4 @@
-//! Files outside the notes, for plugins that may use `files`. The notes have a way of their own, with history and undo, and Minna's
+//! Files outside the notes, for plugins with the power `disk`. The notes have a way of their own, with history and undo, and Minna's
 //! own data holds what a person has said yes to, so neither can be reached from here, however the path is written.
 
 use crate::{

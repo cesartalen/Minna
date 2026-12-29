@@ -141,6 +141,26 @@ test("a button elsewhere writes where the caret was, and in no note that is only
   assert.equal((await inFolder()).split("(A)").length, 2);
 });
 
+test("a caret that moves right before the hand leaves the text is where a button writes", async () => {
+  await allow("adds-a");
+  await show("The last line");
+  await write();
+  // The browser tells of a moved caret a little later, and here there is no later.
+  await page.evaluate(() => {
+    for (let i = 0; i < 5; i++) getSelection().modify("move", "backward", "character");
+    [...document.querySelectorAll(".bar button")].find((b) => b.textContent.trim() === "bar A").focus();
+    minna.run("adds-a-key");
+  });
+  await has("The last(A) line");
+  await page.locator(beside + ".ed").focus();
+  await page.evaluate(() => {
+    getSelection().modify("move", "forward", "character");
+    document.querySelector("header input, .side input, input").focus(); // a field takes the caret with it
+    minna.run("adds-a-key");
+  });
+  await has("The last(A) (A)line");
+});
+
 test("suggestions of several plugins: one is taken by the keyboard, one by the pointer, and Escape puts them away", async () => {
   await allow("adds-a", "adds-b");
   await show("Well");
@@ -287,10 +307,20 @@ for (const [kind, code] of [["mark", "find: async () => [[0, 1]]"], ["drawing", 
 
 test("additions in the bar without room are among the dots, and not on the way of Tab", async () => {
   await start({ viewport: { width: 780, height: 800 } });
+  // From the moment they are there, and not only when the next frame is drawn.
+  await page.evaluate(() => {
+    new MutationObserver((_, own) => {
+      const more = document.querySelector(".bar .more");
+      if (!more) return;
+      own.disconnect();
+      const { bottom } = more.getBoundingClientRect();
+      window.early = [...more.children].filter((x) => !x.inert && x.getBoundingClientRect().top > bottom - 1).length;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
   await own(`for (let i = 0; i < 4; i++) minna.add("command", { id: "hello-" + i, title: "Long button " + i, at: "bar", run() {} });
     for (const i of ["first", "second"]) minna.add("extra", { id: "hello-" + i, at: "bar", mount(el) { el.append(Object.assign(document.createElement("button"), { textContent: i + " extra", className: "tool" })); } });`);
   await page.locator(".bar .more").getByText("first extra").waitFor();
-  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => window.early), 0);
   const reached = new Set();
   for (let i = 0; i < 40; i++) {
     await page.keyboard.press("Tab");
@@ -406,6 +436,23 @@ test("in a long note only what is in sight is marked, also after it was scrolled
   await page.evaluate(() => [...document.querySelectorAll("section.beside .ed p")].at(-1).scrollIntoView());
   await until(() => [...CSS.highlights.get("adds-a")].some((r) => r.startContainer.textContent === "The bar 599"));
   assert.ok((await lines()).length < 150);
+});
+
+test("the bar over chosen words stays with the hand in it when others change the paragraph", async () => {
+  for (const [button, want] of [["Bold (Ctrl B)", "THEIRS alpha **beta**"], ["List (- and a space)", "- THEIRS alpha beta"]]) {
+    await start();
+    await show("alpha beta");
+    await write();
+    await page.keyboard.press("Control+Shift+ArrowLeft");
+    const bar = page.locator(".tools").getByRole("button", { name: button });
+    await bar.focus();
+    await page.evaluate(async (id) => { const [{ head, text }] = await minna.core.read([id]); await minna.core.write(id, head, text.replace("alpha beta", "THEIRS alpha beta"), "outside"); }, boiler);
+    await until(() => document.querySelector("section.beside .ed").textContent.includes("THEIRS"));
+    await page.waitForTimeout(300);
+    assert.equal(await bar.evaluate((b) => b === document.activeElement), true, button);
+    await page.keyboard.press("Enter");
+    await has(want);
+  }
 });
 
 test("a sign that AltGr writes is no key of a plugin", async () => {

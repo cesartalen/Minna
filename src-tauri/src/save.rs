@@ -39,12 +39,14 @@ struct Pending {
     part_of: Option<i64>,
     undoes: Option<i64>,
     on: Option<i64>,
+    /// As in `Core`.
+    who: String,
 }
 
 impl Pending {
-    /// An undo, or the references of a rename.
+    /// An undo, the references of a rename, or what a plugin does by itself.
     fn ours(&self) -> bool {
-        self.part_of.is_some() || self.undoes.is_some()
+        self.part_of.is_some() || self.undoes.is_some() || !self.who.is_empty()
     }
 }
 
@@ -90,6 +92,8 @@ impl Core {
     pub(crate) fn save(&mut self, path: String, base: Option<Vec<u8>>, put: Put) -> R<Outcome> {
         let row = match put.part_of.or(put.undoes) {
             Some(_) => self.begin(&path, Some(&put.to.content), &put)?,
+            // Not something that the person has typed.
+            None if !self.who.is_empty() => self.begin(&path, Some(&put.to.content), &put)?,
             None => self.hold(&path, base.as_deref(), &put.to.content, false)?,
         };
         self.step(1, &path)?;
@@ -103,6 +107,7 @@ impl Core {
             part_of: put.part_of,
             undoes: put.undoes,
             on: put.on,
+            who: self.who.clone(),
         });
         // With an old file set aside, the row is what recovers it.
         if result.as_ref().is_err_and(|e| e.code != Code::Inside)
@@ -237,7 +242,10 @@ impl Core {
                 undoes: p.undoes,
                 on: p.on,
             };
-            let version = c.record(put, mark)?;
+            let who = std::mem::replace(&mut c.who, p.who.clone());
+            let version = c.record(put, mark);
+            c.who = who;
+            let version = version?;
             match p.ours() {
                 true => c.end(p.row)?,
                 false => c.saved(&p.path, p.row, &p.content)?,
@@ -291,6 +299,7 @@ impl Core {
                     part_of: None,
                     undoes: None,
                     on: None,
+                    who: String::new(),
                 });
             }
         }

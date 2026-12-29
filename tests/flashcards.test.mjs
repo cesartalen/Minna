@@ -390,9 +390,22 @@ test("a plugin that has stopped can read, and nothing else that it was given wor
     }
     return { works: works.sort(), count: all.length, same: before === now(), late: !!own.get("command", "late") };
   });
-  assert.deepEqual(said.works, ["core.read", "core.search", "get", "list", "log.read", "notes.get", "notes.links", "notes.of", "notes.partOf", "notes.search", "notes.text", "url"]);
+  assert.deepEqual(said.works, ["core.others", "core.read", "core.readOther", "core.search", "files.get", "files.read", "get", "list", "log.read", "notes.get", "notes.links", "notes.of", "notes.partOf", "notes.search", "notes.text", "url"]);
   assert.ok(said.count > 40, String(said.count));
   assert.deepEqual([said.same, said.late], [true, false]);
+});
+
+test("a quiz that is closed before the letters have come measures nothing any more", async () => {
+  await page.evaluate(() => {
+    Object.defineProperty(document.fonts, "status", { value: "loading" });
+    Object.defineProperty(document.fonts, "ready", { value: new Promise((go) => (window.come = go)) });
+  });
+  await quiz();
+  await guess().waitFor();
+  await page.evaluate(() => minna.deny("flashcards"));
+  await page.locator(".quiz").waitFor({ state: "detached" });
+  await page.evaluate(() => come());
+  await page.waitForTimeout(200); // an error in the page fails it
 });
 
 test("the guess is on the line where the question ends, and in a very large window they stay together", async () => {
