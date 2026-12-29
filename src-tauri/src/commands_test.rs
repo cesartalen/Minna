@@ -1239,3 +1239,20 @@ fn a_new_file_is_written_though_empty_headers_do_not_come_through() {
     assert!(!write(&base, b"two").ok, "it is there now");
     assert!(write(&new.mark, b"two").ok);
 }
+
+#[test]
+fn one_that_starts_itself_again_waits_for_the_one_before_it() {
+    let data = Bench::new("again").data();
+    let before = crate::first(&data).unwrap();
+    // The number of a window that still shows would make the next one give way.
+    std::fs::write(data.join("window"), "65552").unwrap();
+    App::new(data.clone(), false).no_window();
+    assert_eq!(std::fs::read_to_string(data.join("window")).unwrap(), "");
+    let ending = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(before);
+    });
+    assert!(!ending.is_finished());
+    assert!(crate::first(&data).is_some());
+    ending.join().unwrap();
+}

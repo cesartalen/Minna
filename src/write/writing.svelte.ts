@@ -66,6 +66,8 @@ export class Writing {
   #key: string;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #telling: ReturnType<typeof setTimeout> | undefined;
+  #untold = false;
+  #told = false;
   #kept = 0;
   #since: number | undefined;
   #tries = 0;
@@ -188,11 +190,18 @@ export class Writing {
     const key = place() + this.#key;
     this.#kept = Date.now();
     const now = () => (this.dirty ? JSON.stringify({ id: this.id, base: this.#base, text: this.text!, folder: this.#folder, at: this.#kept } satisfies Kept) : null);
-    // The browser writes its store down only every few seconds, so the core is told too, five times a second.
-    this.#telling ??= setTimeout(() => {
-      this.#telling = undefined;
+    // The browser writes its store down only every few seconds, so the core is told too: at once, then five times a second.
+    const tell = () => {
+      this.#untold = false;
+      this.#told = this.dirty;
       core.draft(key, now()).catch(() => {});
-    }, 200 + this.text!.length / 1000);
+      this.#telling = setTimeout(() => {
+        this.#telling = undefined;
+        if (this.#untold) tell();
+      }, 200 + this.text!.length / 1000);
+    };
+    this.#untold = this.dirty || this.#told;
+    if (this.#untold && !this.#telling) tell();
     try {
       if (this.dirty) store?.setItem(key, now()!);
       else store?.removeItem(key);

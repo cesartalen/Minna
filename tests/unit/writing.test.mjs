@@ -334,17 +334,23 @@ test("a text from before the last save never comes back, also not its odd letter
 });
 
 test("the core is told of what is typed, a few times a second, and that it is saved", async () => {
-  await wait(300); // what the tests above have written is told
+  const id = "The house/Warranties and receipts";
   const told = [];
-  const back = instead("draft", async (_, key, text) => void told.push(text && JSON.parse(text).text), Infinity);
-  const [w, f] = await opened(boiler);
+  let mine; // others may still tell of what the tests above have written
+  const hear = (key, now) => {
+    if (now?.id === id) mine = key;
+    if (key === mine) told.push(now && now.text);
+  };
+  const back = instead("draft", async (_, key, text) => hear(key, JSON.parse(text)), Infinity);
+  const [w, f] = await opened(id);
   const was = f.text();
   for (const c of "quick") f.type(f.text() + c);
-  await until(() => told.length, "not told");
-  assert.deepEqual(told, [`${was}quick`]);
+  assert.deepEqual(told, [`${was}q`], "at once");
+  await until(() => told.length > 1, "not told");
+  assert.deepEqual(told.splice(0), [`${was}q`, `${was}quick`]);
   await w.done();
-  await until(() => told.length === 2, "not told that it is saved");
-  assert.equal(told[1], null);
+  await until(() => told.length, "not told that it is saved");
+  assert.equal(told[0], null);
   back();
   w.fields.clear();
   w.close();
