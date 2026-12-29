@@ -235,6 +235,19 @@ test("addresses, pictures and frames are read, and only the lines that are wrong
   await suggest("");
 });
 
+test("titles, names and cards that are alike come back as they were", async () => {
+  const web = { form: "web", data: { address: "https://example.org/", title: "[28] a](b] tram" } };
+  const picture = { form: "picture", data: { picture: "pictures/a]b (1) 50%.png", title: "[Tram] 28" } };
+  const all = [web, web, picture, { form: "picture", data: { picture: "pictures/x.png" } }];
+  const kids = all.map((s, i) => ({ t: "leaf", id: `l${i}`, on: 0, tabs: [{ id: `s${i}`, ...s }] }));
+  const at = Object.fromEntries(kids.map((k, i) => [k.id, { x: 16 + i * 400, y: 16, w: 300, h: 150, z: i }]));
+  await suggest(written({ id: "w", name: "Same", layout: "free", root: { t: "row", size: [0.25, 0.25, 0.25, 0.25], kids }, data: { free: { at, areas: [] } } }));
+  const { page } = offers.list[0];
+  assert.deepEqual(leaves(page.root).map(({ tabs: [{ form, data }] }) => ({ form, data })), all);
+  assert.deepEqual(Object.values(page.data.free.at).map((r) => r.x), [16, 416, 816, 1216]);
+  await suggest("");
+});
+
 test("a wall holds a hundred things, and other pages what they did", () => {
   const some = "- form:night\n".repeat(120);
   const { list, faults } = read(`## A\nlay: wall\n${some}## B\n${some}`);

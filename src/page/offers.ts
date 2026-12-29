@@ -91,8 +91,8 @@ export function written({ name, root, data }: Page) {
     const { title, address, picture } = (data ?? {}) as Record<string, string | undefined>;
     if (part) return `part:${part}${form ? ` as ${form}` : ""}`;
     if (note) return `[[${note}]]`;
-    if (address) return title ? `[${title.replace(/[[\]]/g, " ")}](${address})` : address;
-    return picture ? `![[${picture}]]` : `form:${form}`;
+    if (address) return title ? `[${title}](${address})` : address;
+    return picture ? `![${title ?? ""}](${encodeURI(picture).replaceAll(")", "%29")})` : `form:${form}`;
   };
   return [`## ${name}`, `lay: ${WALL}`, ...areas.map((a) => `- frame ${a.name}${where(a)}`), ...leaves(root).flatMap((l) => l.tabs.map((s) => `- ${what(s)}${where(at[l.id])}`))].join("\n");
 }

@@ -19,10 +19,10 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** What a line stands for, or in words why it stands for nothing. */
 function sheetOf({ what, form }: Thing): Omit<Sheet, "id"> | string {
-  const [, sign, name = "", to] = /^(!?)\[(?!\[)(.*)\]\((\S+)\)$/.exec(what) ?? [];
+  const [, sign, name = "", to] = /^(!?)\[(.*)\]\((\S+)\)$/.exec(what) ?? [];
   const title = plain(name, 200);
   if (sign || what.startsWith("![[")) {
-    const picture = target(what);
+    const picture = target(to ? `![](${to})` : what);
     return form || !isPicture(picture) || /^[a-z]+:/i.test(picture) ? "a picture is written ![[pictures/tram.png]], by its place in the folder" : { form: "picture", data: { picture, ...(title && { title }) } };
   }
   if (to || /^https?:/i.test(what)) {
@@ -74,7 +74,9 @@ const all = $derived.by(() => {
     const frames: Thing[] = [];
     for (const [i, thing] of s.things.entries()) {
       const sheet = sheets[i]!;
-      const leaf = `${id}-${hash(JSON.stringify(sheet))}`;
+      let leaf = `${id}-${hash(JSON.stringify(sheet))}`;
+      // Twice in different places is meant so.
+      if (thing.at && s.lay === WALL && some.some((l) => l.id === leaf)) leaf += `-${i}`;
       const bad = (why: string) => void told.faults.push(`line ${thing.line}: ${why}`);
       if (/^frame(\s|$)/.test(thing.what)) thing.at && s.lay === WALL ? frames.push(thing) : bad(`a frame needs a page with lay: ${WALL}, and a place, such as: - frame Hotels at 0 0 900 500`);
       else if (typeof sheet === "string") bad(sheet);
