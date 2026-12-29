@@ -362,20 +362,44 @@ fn a_page_that_went_down_is_told_of_once_and_loses_its_plugins_only_if_it_goes_o
         let start = app.start(Channel::new(|_| Ok(()))).unwrap();
         (start.fell, start.safe)
     };
+    let now = std::cell::Cell::new(1000);
+    let fell = || {
+        now.set(now.get() + 20);
+        app.fell_at("main", now.get())
+    };
     let started = || app.keep(|k| k.starting = false).unwrap();
     for _ in 0..2 {
         started();
-        assert_eq!(app.fell(), Then::Again);
+        assert_eq!(fell(), Then::Again);
         assert_eq!(start(), (true, "".into()));
         assert_eq!(start(), (false, "".into()), "loaded again by hand");
     }
     started();
-    assert_eq!(app.fell(), Then::Safe);
+    assert_eq!(fell(), Then::Safe);
     assert_eq!(start(), (true, "failed".into()));
     // Also when all of Minna had to be started again.
-    assert_eq!(app.fell(), Then::Safe);
+    assert_eq!(fell(), Then::Safe);
     assert_eq!(App::new(bench.data(), false).safe, "failed");
-    assert_eq!(app.fell(), Then::Stop);
+    assert_eq!(fell(), Then::Stop);
+}
+
+#[test]
+fn windows_that_go_down_together_are_one_fall() {
+    use crate::fallen::Then;
+    let app = App::new(Bench::new("blow").data(), false);
+    let small = ["lamp-1", "lamp-2", "lamp-3", "lamp-4"];
+    for window in small {
+        assert_eq!(app.fell_at(window, 1000), Then::Again);
+    }
+    assert!(!app.kept().fell, "nothing to tell the next page");
+    assert_eq!(app.fell_at("main", 1001), Then::Again);
+    assert_eq!(app.fell_at("", 1001), Then::Again, "and the browser itself");
+    assert_eq!(app.kept().falls, [1000]);
+    assert!(app.kept().fell);
+    // One that goes on by itself is counted each time.
+    let one = [1002, 1003, 1004].map(|now| app.fell_at("lamp-1", now));
+    assert_eq!(one, [Then::Again, Then::Safe, Then::Safe]);
+    assert_eq!(app.fell_at("lamp-1", 1005), Then::Stop);
 }
 
 #[test]

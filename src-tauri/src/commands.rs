@@ -96,6 +96,14 @@ pub struct Kept {
     pub fell: bool,
 }
 
+/// Windows that go down in the same moment have one cause, which counts once.
+#[derive(Default)]
+struct Blow {
+    at: u64,
+    windows: Vec<String>,
+}
+const BLOW: u64 = 5;
+
 pub struct App {
     data: PathBuf,
     /// "", "failed" or "asked"
@@ -113,6 +121,7 @@ pub struct App {
     choosing: tokio::sync::Mutex<()>,
     /// A thread is waiting for the folder to come back.
     waiting: AtomicBool,
+    blow: Mutex<Blow>,
 }
 
 impl App {
@@ -136,6 +145,7 @@ impl App {
             asked: Default::default(),
             choosing: Default::default(),
             waiting: AtomicBool::new(false),
+            blow: Mutex::default(),
         }
     }
 
@@ -237,14 +247,31 @@ impl App {
         }
     }
 
-    /// The page has gone down.
-    pub(crate) fn fell(&self) -> fallen::Then {
+    /// The page in this window has gone down. "": the browser has, and all windows with it.
+    pub(crate) fn fell(&self, window: &str) -> fallen::Then {
         let now = SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default();
-        let mut then = fallen::Then::Stop;
+        self.fell_at(window, now.as_secs())
+    }
+
+    pub(crate) fn fell_at(&self, window: &str, now: u64) -> fallen::Then {
+        let mut blow = lock(&self.blow);
+        // The same one again is another fall, however soon.
+        let counted = now.abs_diff(blow.at) < BLOW && !blow.windows.iter().any(|w| w == window);
+        if !counted {
+            *blow = Blow {
+                at: now,
+                ..Blow::default()
+            };
+        }
+        blow.windows.push(window.into());
+        let mut then = fallen::Then::Again;
         let _ = self.keep(|k| {
-            then = fallen::then(&mut k.falls, now.as_secs(), k.starting);
-            k.starting = then != fallen::Then::Again;
-            k.fell = true;
+            if !counted {
+                then = fallen::then(&mut k.falls, now, k.starting);
+                k.starting = then != fallen::Then::Again;
+            }
+            // Nobody needs to be told of a small window that is there again.
+            k.fell |= matches!(window, "" | "main") || then != fallen::Then::Again;
         });
         then
     }

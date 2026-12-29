@@ -73,7 +73,8 @@ fn up(app: &tauri::AppHandle, label: &str, whole: bool) {
     if crate::wait::is_leaving() {
         return app.exit(0);
     }
-    let then = main.state::<std::sync::Arc<crate::App>>().fell();
+    let kept = main.state::<std::sync::Arc<crate::App>>();
+    let then = kept.fell(if whole { "" } else { label });
     if then == Then::Stop {
         let words = "The part of Windows that shows Minna's window goes down again and again, so Minna closes. Your notes are in their folder as before. It may help to start the computer again.";
         app.dialog().message(words).title("Minna").blocking_show();
