@@ -1350,6 +1350,20 @@ test("one press opens the one link it went down on, however the browser passes i
   await page.evaluate(() => two.addEventListener("pointerdown", (e) => { const link = e.currentTarget; link.replaceWith(link.cloneNode(true)); }, { once: true }));
   await page.mouse.click(...(await spot("#two")));
   assert.equal(await opened(), "", "another link is in its place");
+  // To Minna itself, and in a drawing: alone, where one writes, and in what is put into it.
+  await page.evaluate(() => {
+    const a = (id) => `<a id="${id}" href="https://a.test/${id}"><rect width="40" height="20" fill="red"/></a>`;
+    const svg = (inside, at = "") => `<svg width="50" height="24" ${at}>${inside}</svg>`;
+    document.querySelector("#none").innerHTML = `<a id="own" href="/x">own</a><a id="same" href="${location.origin}/x">same</a>${svg(a("alone"))}
+      <span contenteditable="true">${svg(a("deep"))}${svg(svg(a("deeper")))}${svg(`<foreignObject width="50" height="24"><a xmlns="http://www.w3.org/1999/xhtml" id="inner" href="https://a.test/inner">inner</a></foreignObject>`)}</span>`;
+  });
+  for (const id of ["own", "same", "deep", "deeper", "inner"]) await page.mouse.click(...(await spot(`#${id}`)));
+  assert.equal(await opened(), "");
+  await page.mouse.click(...(await spot("#alone")));
+  await page.keyboard.down("Control");
+  for (const id of ["own", "deep", "deeper", "inner"]) await page.mouse.click(...(await spot(`#${id}`)));
+  await page.keyboard.up("Control");
+  assert.equal(await opened(), "alone,deep,deeper,inner");
   // The keyboard: once, and also here not passed on.
   await page.locator("#one").focus();
   await page.keyboard.down("Enter");
