@@ -257,6 +257,15 @@ test("ask my agent: what was asked follows its note to another name, and goes aw
   await button("Put at the end of the note").click();
   await button("Put it there again").waitFor();
   assert.equal(await page.evaluate(() => minna.core.read(["Trips/Eins"]).then(([n]) => n.text.split('["a').length)), 2);
+  // Of a line that cannot be broken only the end is shown, and all of it is put in the note.
+  await box.locator("textarea").last().fill("x".repeat(9000));
+  await button("Ask").click();
+  await box.getByText("letters are not shown").first().waitFor();
+  await button("Stop").click();
+  await button("Put at the end of the note").click();
+  await button("Put it there again").waitFor();
+  assert.ok(await page.evaluate(() => minna.core.read(["Trips/Eins"]).then(([n]) => n.text.includes("x".repeat(9000)))));
+  assert.ok((await box.locator(".ask-agent-text").textContent()).length < 5000);
   // Removed while it works: it is stopped, and a new one with the name begins from nothing.
   await button("Ask").click();
   await button("Stop").waitFor();
