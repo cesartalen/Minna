@@ -40,7 +40,7 @@
     {const id = $derived(`set-${plugin}-${f.id}`)}
     {const now = $derived(kept(f))}
     <div>
-      <label for={id}>{f.title ?? f.id}<small id="{id}-more">{f.more}</small></label>
+      <span><label for={id}>{f.title ?? f.id}</label><small id="{id}-more">{f.more}</small></span>
       {#if f.type === "choice"}<select {id} aria-describedby="{id}-more" onchange={(e) => onchange(e, f)} {@attach put(f, now)}>{#each optionsOf(f) as [value, title = value] (value)}<option {value}>{title}</option>{/each}</select>
       {:else if f.type === "list"}<textarea {id} aria-describedby="{id}-more" rows="3" placeholder="One on each line" onchange={(e) => onchange(e, f)} {@attach put(f, now)}></textarea>
       {:else}<input {id} aria-describedby="{id}-more" type={f.type === "switch" ? "checkbox" : f.type} role={f.type === "switch" ? "switch" : null} min={f.min} max={f.max} step={f.step ?? "any"} list="{id}-all"
@@ -54,9 +54,9 @@
 <style>
   summary { width: max-content; padding: 6px 0; font-weight: 550; color: var(--blue); cursor: pointer; }
   div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 7px 0; }
-  label { flex: 1 1 200px; }
+  span { flex: 1 1 160px; }
   small { display: block; font-size: 14px; line-height: 20px; color: var(--sub); }
-  input, select, textarea { width: 260px; min-height: 36px; padding: 5px 10px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  input, select, textarea { width: 240px; font: inherit; min-height: 36px; padding: 5px 10px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
   [role] { width: 20px; min-height: 20px; accent-color: var(--blue); }
   @media (max-width: 760px) {
     summary { padding: 11px 0; }

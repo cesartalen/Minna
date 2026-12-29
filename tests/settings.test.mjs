@@ -142,6 +142,7 @@ test("every kind of setting: the plugin hears of it, it is kept in a file, and i
   await now("folder", "The house");
   assert.deepEqual(await page.evaluate(() => window.now), { place: "Porto", glasses: 12, loud: true, size: "l", days: ["Monday", "Friday"], note: "The house/Boiler service", folder: "The house" });
   assert.deepEqual(JSON.parse(await inFile()), await page.evaluate(() => window.now));
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-wide.png` });
   assert.equal(await own.getByLabel("New ones go to").inputValue(), "The house", "as it is called");
   await page.evaluate(() => minna.undo());
   await now("folder", "");
@@ -225,6 +226,6 @@ test("on a phone the fields are as wide as the page, and each is told by its nam
   assert.equal(await page.evaluate(() => { const d = document.querySelector("#plugin-hello").closest("dialog, [role=dialog]"); return d.scrollWidth > d.clientWidth; }), false);
   const sizes = await own.locator("details > div").evaluateAll((all) => all.map((d) => { const e = d.lastElementChild.matches("datalist") ? d.children[d.children.length - 2] : d.lastElementChild; const r = e.getBoundingClientRect(); return [e.type, Math.round(r.width), Math.round(r.height), Math.round(d.getBoundingClientRect().width)]; }));
   for (const [type, w, h, all] of sizes) assert.ok(type === "checkbox" ? h >= 24 : w === all && h >= 44, JSON.stringify(sizes));
-  assert.equal(await own.getByRole("textbox", { name: "Place" }).evaluate((e) => document.getElementById(e.getAttribute("aria-describedby")).textContent), "Where you look at the sea.");
+  assert.equal(await own.getByRole("textbox", { name: "Place", exact: true }).evaluate((e) => document.getElementById(e.getAttribute("aria-describedby")).textContent), "Where you look at the sea.");
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-phone.png` });
 });
