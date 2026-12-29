@@ -281,6 +281,46 @@ test("closed in the middle of a sentence: a note and a new note come back, once"
   assert.equal(kept().length, 0);
 });
 
+test("a text from before the last save never comes back, also not its odd letters, but what is newer does", async () => {
+  const where = "minna writing Documents/Minna ";
+  const count = notes.all.length;
+  const [w, f] = await opened(boiler);
+  const base = f.text();
+  const keep = (key, more) => box.set(where + key, JSON.stringify({ id: boiler, base, folder: "inbox", ...more }));
+  const old = Date.now() - 9000;
+  f.type(`${base}\nOne two three`);
+  await w.done();
+  f.type(`${base}\nOne two three four, and more words`);
+  await w.done();
+  w.fields.clear();
+  w.close();
+  const now = await inFolder();
+  // Typed between two saves, with letters that were taken away again.
+  keep("d", { text: `${base}\nOne two thrx`, at: old });
+  await recover();
+  await wait(50);
+  assert.equal(await inFolder(), now);
+  assert.equal(kept().length, 0);
+  // Words that were taken away since do not come back either.
+  keep("e", { text: `${now} that were taken away`, at: old });
+  await recover();
+  await wait(50);
+  assert.equal(await inFolder(), now);
+  // Typed while the save was on its way: the browser never heard that it was done.
+  keep("f", { text: `${now} and the last`, at: Date.now() });
+  await recover();
+  await until(async () => (await inFolder()) === `${now} and the last`, "it was lost");
+  assert.deepEqual(writing(boiler).clashes, []);
+  // A new note that was made and written on since is not made twice.
+  const { id } = await notes.create("# A thought about bread\n\nIt needs time.", "inbox");
+  box.set(`${where}h`, JSON.stringify({ id: null, base: "", text: "# A thought ab", folder: "inbox", at: Date.now() - 1000 }));
+  await recover();
+  await wait(50);
+  assert.equal(notes.all.length, count + 1);
+  assert.match(await inFolder(id), /It needs time/);
+  await notes.remove(id);
+});
+
 test("a storm: a core that is late, busy, or was changed first, and no word is lost", async () => {
   let seed = 5;
   const random = (k) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >>> 8) % k;
