@@ -396,3 +396,55 @@ test("a plugin cannot fill what Minna keeps, neither at once nor bit by bit", as
   assert.ok(all.includes("half written") && all.includes("minemine") && all.length < 250_000);
   assert.equal(JSON.parse(await kept("arrangement")).look.size, 2);
 });
+
+/** Opens a note and writes in it, and it must be in the file. */
+async function saves(words) {
+  await page.evaluate(() => minna.run("edit", "The house/Boiler service"));
+  await page.locator("section.beside .ed:focus").waitFor();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(words);
+  await page.waitForFunction(async (words) => (await minna.core.read(["The house/Boiler service"]))[0].text.includes(words), words);
+}
+
+test("watch says only what has become another, so that what it does can add an entry", async () => {
+  await allow("hello", `
+    let mark, off;
+    window.runs = [];
+    minna.watch(() => ({ glasses: minna.state.remembered["hello/n"] ?? 1, parts: minna.notes.parts.map((p) => p.id) }), ({ glasses }) => {
+      runs.push(glasses);
+      off?.();
+      off = minna.add("mark", { id: "hello", find: () => [] });
+    });
+    minna.watch(() => minna.state.remembered["hello/n"], () => setTimeout(() => { mark?.(); mark = minna.add("mark", { id: "hello-2", find: () => [] }); }));`);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => runs), [1]);
+  await page.evaluate(() => { M.hello.remember("hello/n", 2); });
+  await until(() => runs.length === 2);
+  await page.evaluate(() => { M.hello.remember("hello/n", 2); M.hello.add("command", { id: "hello-more", title: "More", run() {} }); });
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => runs), [1, 2]);
+  await saves("quite calm");
+});
+
+test("a plugin that goes round for ever is ended and named, at once or later, and what is written is saved", async () => {
+  expected = /goes round for ever|without end/;
+  await allow("hello", `let off; window.runs = 0;
+    minna.watch(() => [minna.list("mark").length, Math.random()], () => { runs++; off?.(); off = minna.add("command", { id: "hello-" + runs, title: "Hello", run() {} }); });`);
+  await until(() => window.report?.includes("Hello (hello): runs") && window.report.includes("watch goes round for ever"));
+  assert.ok((await page.evaluate(() => runs)) <= 300);
+  await saves("after the first");
+  await allow("hook-b", `let off; window.turns = 0;
+    minna.watch(() => [minna.list("mark").length, Math.random()], () => setTimeout(() => { turns++; off?.(); off = minna.add("mark", { id: "hook-b", find: () => [] }); }));`);
+  await until(() => window.report?.includes('the mark "hook-b" is added again and again without end'));
+  const n = await page.evaluate(() => turns);
+  await page.waitForTimeout(500);
+  assert.ok((await page.evaluate(() => turns)) - n < 3, "and it is still");
+  await saves("after the second");
+});
+
+test("one that goes round and is not caught keeps nothing from the file, and the core is not asked each time", async () => {
+  await page.evaluate(() => { const { colours } = minna.core; window.told = 0; minna.core.colours = (...all) => (told++, colours(...all)); });
+  await allow("hello", `let hue = 0; const go = () => { minna.change("", (draft) => void (draft.look.hue = hue++ % 360)); if (!minna.signal.aborted) setTimeout(go); }; go();`);
+  await saves("in the middle of it");
+  assert.ok((await page.evaluate(() => told)) < 20, `asked ${await page.evaluate(() => told)} times`);
+});

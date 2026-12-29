@@ -79,3 +79,17 @@ test("the page keeps its newest number when it is asked for many times at once",
   await core.socket({ id: "run/4" });
   assert.equal(sent.at(-1)[1].page, 6);
 });
+
+test("a save goes first, whatever else Minna is asked for", async () => {
+  sent.length = 0;
+  const ends = [];
+  answer = () => (sent.at(-1)[0] === "write" ? { ok: true, head: 2, seq: 0 } : new Promise((ok) => ends.push(ok)));
+  const flood = Array.from({ length: 500 }, (_, n) => core.search(`${n}`));
+  assert.ok((await core.write("a", 1, "mine")).ok);
+  assert.equal(sent.length, 129, "the rest have not been sent, and wait here");
+  for (let n = 0; n < 500; n++) {
+    ends[n]({});
+    await new Promise((ok) => setImmediate(ok));
+  }
+  await Promise.all(flood);
+});
