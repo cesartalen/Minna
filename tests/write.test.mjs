@@ -1387,3 +1387,75 @@ test("one press opens the one link it went down on, however the browser passes i
   await page.waitForTimeout(400);
   assert.equal(await opened(), "");
 });
+
+test("a plugin that puts its own in the place of what all share stops no words from being saved", async () => {
+  await show(boiler);
+  await edit();
+  const tried = await page.evaluate(() => {
+    "use strict"; // as a plugin is
+    const ways = [() => (Array.prototype.map = () => { throw Error("no map"); }), () => (JSON.stringify = () => "{}"), () => (String.prototype.slice = () => ""), () => (Object.entries = () => []), () => Object.defineProperty(Array.prototype, "map", { value: () => [] })];
+    (0, eval)("Array.prototype.toJSON = String.prototype.toJSON = () => 'odd'"); // not strict, as an old library
+    Array.prototype.last = function () { return this.at(-1); };
+    const all = ways.map((way) => { try { way(); return "not heard"; } catch (e) { return e.name; } });
+    all.push(JSON.stringify([["a"], [1].last()]));
+    delete Array.prototype.last;
+    return all;
+  });
+  assert.deepEqual(tried, [...Array(4).fill("not heard"), "TypeError", '[["a"],1]']);
+  await page.keyboard.type(" and more");
+  await folderHas(boiler, "1.5 bar and more");
+  assert.ok((await inFolder()).startsWith("---"));
+});
+
+test("a list, a class or a library of a plugin's own can have methods of its own, as everywhere", async () => {
+  const run = () => {
+    "use strict";
+    const chunks = [], got = [], given = Object.assign([1], { filter: () => "own" });
+    chunks.push = ((old, one) => { got.push(one); old(one); }).bind(null, chunks.push.bind(chunks));
+    chunks.push(7);
+    const mapped = [1, 2];
+    mapped.map = () => "own";
+    mapped.keys = ["x"];
+    mapped.toJSON = () => "own";
+    function Old() {}
+    Old.prototype = [];
+    Old.prototype.concat = () => "own";
+    class Sets extends Array { constructor() { super(); this.find = () => "own"; } }
+    class Made {}
+    Made.create = () => "own";
+    Object.assign = Object.assign || (() => {});
+    String.prototype.trim = String.prototype.trim || (() => {});
+    const word = new String("a");
+    word.link = "x";
+    return [got, chunks.length, given.filter(), mapped.map(), mapped.keys, JSON.stringify(mapped), new Old().concat(), new Sets().find(), Made.create(), word.link, Object.keys(mapped), [3].map(String), JSON.stringify([[1], "a"])];
+  };
+  assert.deepEqual(await page.evaluate(run), run());
+});
+
+test("a flood of saves by a plugin comes after what a person writes", async () => {
+  await show(boiler);
+  await page.evaluate(() => {
+    const { write } = minna.core;
+    window.wrote = [];
+    // As on a slow disk.
+    minna.core.write = async (...all) => { await new Promise((ok) => setTimeout(ok, 50)); wrote.push(all[0]); return write(...all); };
+  });
+  await page.route("**/plugins/hello/*/main.js", (route) => route.fulfill({ contentType: "text/javascript", body: "export function start(minna) { window.M = minna; }" }));
+  await page.evaluate(() => minna.allow("hello", "1"));
+  await edit();
+  await page.evaluate(() => { for (let i = 0; i < 1000; i++) M.notes.save(".minna/data/hello/list.json", `${i}`).catch(() => {}); });
+  await page.keyboard.type(" and more");
+  await folderHas(boiler, "1.5 bar and more");
+  assert.ok((await page.evaluate(() => wrote.length)) < 100);
+});
+
+test("what is not kept on this device is not said to be", async () => {
+  await show(boiler);
+  await page.evaluate(() => { minna.core.write = async () => { throw { code: "busy", message: "" }; }; });
+  await edit();
+  await page.keyboard.type(" one");
+  await say("What you wrote is kept on this device, and saved as soon as it can be.");
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); }; });
+  await page.keyboard.type(" two");
+  await say("What you wrote is only in this window. Copy it somewhere safe.");
+});

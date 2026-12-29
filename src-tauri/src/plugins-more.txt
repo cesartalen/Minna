@@ -101,7 +101,7 @@ All are optional. `kind` is `save`, `make`, `move` or `remove`. `note` is an id,
 
 ## Outside Minna: powers
 
-`"powers": ["internet"]` in `plugin.json`, or `programs`, `disk`, `desktop`, `secrets`. The person is told what each means, and Minna asks them once more in a window that no plugin can answer. Ask only for what you use, and tell them why. Without it a call fails with the code `power`.
+`"powers": ["internet"]` in `plugin.json`, or `programs`, `disk`, `desktop`, `secrets`, `listen`. The person is told what each means when Minna asks them about your plugin, and again when you add one. Ask only for what you use, and tell them why. Without it a call fails with the code `power`.
 
 All fail with a `code`; catch it and say it in plain words: `outside` (no connection, cut off, could not be started), `late` (no answer in time), `missing` (no such file or program, or it was stopped), `name` (a wrong address, path or header), `big`. What `signal` stopped fails with its reason. All you have going stops when the plugin stops. At most 250 things at once, and 50 of them programs.
 
@@ -130,10 +130,10 @@ for await (const text of program.out.pipeThrough(new TextDecoderStream())) conso
 ```
 
 - `run(file, args, { input, folder, env, signal })` waits for the end. A `code` other than 0 is no error here, so look at it. What the program left behind is ended too.
-- `start(file, args, { folder, env, signal })` gives `out`, `err` (streams of bytes: read or cancel both, or it stops at a megabyte), `write(textOrBytes)`, `end()`, `exit` (a promise of its number, null if stopped), `stop()` and `pid`.
+- `start(file, args, { folder, env, signal, size })` gives `out`, `err` (streams of bytes: read or cancel both, or it stops at a megabyte), `write(textOrBytes)`, `end()`, `exit` (a promise of its number, null if stopped), `stop()` and `pid`.
 - `file` is a name Windows finds or a path, with the ending if it is `.cmd`: `npm.cmd`. There is no shell: `|`, `>` and `%PATH%` mean nothing. Never let words from notes or the internet become a program's name or an option. The person chooses which program to run: ask, show it where it is run, and keep it with `minna.remember`.
 - It works in an empty folder of Minna's, cleared the next time Minna starts, unless you give another `folder`: a whole path, or one from the notes folder, which itself is `"."`. **Take care with that one.** Notes are shared, and Windows looks for programs in the folder it works in first, so a `git.exe` among the notes would run instead of the real one, and agents obey an `AGENTS.md` there. Better write the notes to its input, or give it their whole path. What it changes there is told under "What changed".
-- It may never end, or leave something that keeps `out` open: show that it works, give a way to stop it, limit what you keep, and call `stop()` a moment after `exit`. Many write colours and half signs for a terminal: `examples/ask-agent/plain.js` makes plain text of that. A program that is not installed fails with `missing`.
+- It may never end, or leave something that keeps `out` open: show that it works, give a way to stop it, limit what you keep, and call `stop()` a moment after `exit`. Many write colours and half signs for a terminal: `examples/ask-agent/plain.js` makes plain text of that. With `size: [80, 24]` (columns, rows) it runs in a real terminal, for a program that wants colours, the whole screen or a password: all it shows comes as `out`, with escape codes, `write` is what is typed ("\r" is Enter), and `program.resize(100, 30)` gives it another size. `file` must be an `.exe`. `examples/terminal` does so. A program that is not installed fails with `missing`.
 
 ```js
 // "disk"
@@ -168,6 +168,22 @@ const key = await minna.secrets.get("key"); // null if there is none
 ```
 
 - Keys and passwords belong here and nowhere else. Windows keeps them for this person on this computer, at most 2,560 bytes each. A plugin has the same ones in all of the person's notes folders here, and they do not follow the notes to another computer. Capital letters in a name make no difference. They stay when the plugin is removed, so offer a way to take them away. Never show one, or put one in an error.
+
+```js
+// "listen": other programs on this computer ask your plugin, over HTTP
+const server = await minna.listen(async (question) => {
+  const { pathname } = new URL(question.url);
+  if (question.method === "GET" && pathname === "/notes") return Response.json(minna.notes.all.map(({ id, title }) => ({ id, title })));
+  return new Response("There is no such thing here.\n", { status: 404 });
+}, { port: 27200 });
+server.url; server.key; server.stop();
+```
+
+- `question` is an ordinary `Request` and you give a `Response`. Minna refuses pages in a browser, and whoever does not send `Authorization: Bearer <key>`, before you hear of it. Nothing on the network can ask, only programs on this computer.
+- Show the person `server.key` and never put it in a note, a file or an error: whoever has it can do all that you answer. It is the same each time and in all the person's folders. `{ port, newKey: true }` makes another one, and the old is refused.
+- Let the person turn it on, and let writing be a choice of its own that is off at first. Keep both with `minna.remember`, not in settings, which any program that can write in the folder can change.
+- What a plugin with this power changes in notes and files is listed under "What changed" with its name, and undone there, as with a hook.
+- A question has at most 10 MB, 40 MB for all at once, and an answer may take two minutes. `port` is from 1024 to 65535. The code `taken` means that another program has it.
 
 ## Minna's own views inside yours
 

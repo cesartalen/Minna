@@ -61,6 +61,7 @@ const COMMANDS: &[&str] = &[
     "desktop_copy",
     "desktop_copied",
     "desktop_open",
+    "listen",
     "secret_get",
     "secret_set",
     "power_read",

@@ -7,7 +7,7 @@ use crate::{files, watch::lock};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
     thread,
@@ -83,8 +83,8 @@ impl Drafts {
         lock(&self.all).drafts.clone()
     }
 
-    /// None: all of it is saved.
-    pub fn tell(&self, key: String, draft: Option<Draft>) {
+    /// None: all of it is saved. An error: it is only here, and not on the disk.
+    pub fn tell(&self, key: String, draft: Option<Draft>) -> io::Result<()> {
         let all = &mut *lock(&self.all);
         match draft {
             Some(mut draft) => {
@@ -97,11 +97,11 @@ impl Drafts {
             None => {
                 all.saved.remove(&key);
                 if all.drafts.remove(&key).is_none() && !all.behind {
-                    return;
+                    return Ok(());
                 }
             }
         }
-        self.write(all);
+        self.write(all)
     }
 
     /// The page told of `text`, or more than that, before it was saved in the note `id`.
@@ -117,7 +117,7 @@ impl Drafts {
             saved.put_in(draft);
         }
         all.saved.insert(key, saved);
-        self.write(all);
+        let _ = self.write(all); // `behind` knows
     }
 
     /// Was somebody typing just now, and is not all of it saved? The page tells five times a second.
@@ -131,12 +131,12 @@ impl Drafts {
     pub fn end(&self) {
         let all = &mut *lock(&self.all);
         if all.behind {
-            self.write(all);
+            let _ = self.write(all);
         }
     }
 
     /// Something else may hold the file for a moment.
-    fn write(&self, all: &mut All) {
+    fn write(&self, all: &mut All) -> io::Result<()> {
         let new = self.file.with_extension("json.tmp");
         let write = || {
             fs::create_dir_all(self.file.parent().unwrap_or(Path::new("")))?;
@@ -155,6 +155,7 @@ impl Drafts {
             eprintln!("what is typed cannot be kept: {e}");
         }
         all.behind = done.is_err();
+        done
     }
 }
 
@@ -177,7 +178,9 @@ mod tests {
     fn what_was_typed_is_there_until_it_is_saved_whatever_goes_down() {
         let bench = Bench::new("drafts");
         let drafts = Drafts::new(&bench.data());
-        drafts.tell("a".into(), Some(draft(Some("n"), "one", "one two", 3)));
+        drafts
+            .tell("a".into(), Some(draft(Some("n"), "one", "one two", 3)))
+            .unwrap();
         assert!(drafts.typing());
         // As after a fall, and once more before anybody has done anything about it.
         for _ in 0..2 {
@@ -185,7 +188,7 @@ mod tests {
             assert_eq!(next.all()["a"], draft(Some("n"), "one", "one two", 3));
             assert!(!next.typing());
         }
-        Drafts::new(&bench.data()).tell("a".into(), None);
+        Drafts::new(&bench.data()).tell("a".into(), None).unwrap();
         assert!(Drafts::new(&bench.data()).all().is_empty());
     }
 
@@ -193,7 +196,10 @@ mod tests {
     fn what_is_typed_after_a_save_goes_on_from_what_was_saved() {
         let bench = Bench::new("drafts-saved");
         let drafts = Drafts::new(&bench.data());
-        let typed = |text, head| drafts.tell("a".into(), Some(draft(Some("n"), "one", text, head)));
+        let typed = |text, head| {
+            let draft = draft(Some("n"), "one", text, head);
+            drafts.tell("a".into(), Some(draft)).unwrap();
+        };
         typed("one two", 3);
         typed("one three", 3); // while it is saved
         drafts.saved("a".into(), "n", 4, "one two", false);
@@ -214,9 +220,13 @@ mod tests {
     fn a_new_note_is_known_as_soon_as_it_is_made() {
         let bench = Bench::new("drafts-new");
         let drafts = Drafts::new(&bench.data());
-        drafts.tell("a".into(), Some(draft(None, "", "Ask Al", 0)));
+        drafts
+            .tell("a".into(), Some(draft(None, "", "Ask Al", 0)))
+            .unwrap();
         drafts.saved("a".into(), "inbox/Ask Al", 1, "Ask Al", true);
-        drafts.tell("a".into(), Some(draft(None, "", "Ask Alice", 0)));
+        drafts
+            .tell("a".into(), Some(draft(None, "", "Ask Alice", 0)))
+            .unwrap();
         let known = draft(Some("inbox/Ask Al"), "Ask Al", "Ask Alice", 0);
         assert_eq!(drafts.all()["a"], known);
     }
@@ -228,5 +238,21 @@ mod tests {
         fs::write(bench.data().join("drafts.json"), "{\"a\": 1").unwrap();
         assert!(Drafts::new(&bench.data()).all().is_empty());
         assert!(bench.data().join("drafts.bad").exists());
+    }
+
+    #[test]
+    fn what_the_disk_does_not_take_is_said_not_to_be_kept() {
+        let bench = Bench::new("drafts-none");
+        let drafts = Drafts::new(&bench.data());
+        let tell = |text| drafts.tell("a".into(), Some(draft(Some("n"), "one", text, 3)));
+        // Nothing can be written where a folder is in the way.
+        let new = bench.data().join("drafts.json.tmp");
+        fs::create_dir_all(&new).unwrap();
+        assert!(tell("one two").is_err());
+        assert_eq!(drafts.all()["a"].text, "one two", "the next page gets it");
+        fs::remove_dir(&new).unwrap();
+        drafts.end();
+        assert_eq!(Drafts::new(&bench.data()).all()["a"].text, "one two");
+        tell("one two three").unwrap();
     }
 }

@@ -39,16 +39,16 @@ async function start(options) {
     window.calls = [];
     const own = (p) => {
       if (p.id !== "hello" || !p.url) return p;
-      const { n, copy, powers, had, shot, error = "" } = window.file;
+      const { n, copy, powers, had, shot, error = "", files = [], shows = [] } = window.file;
       const now = n === copy;
-      return { ...p, state: now ? "on" : "changed", offer: now || error ? "" : String(n), url: `/plugins/hello/${copy}/`, css: false, powers, had, error, shot: p.making ? shot : null };
+      return { ...p, state: now ? "on" : "changed", offer: now || error ? "" : String(n), url: `/plugins/hello/${copy}/`, css: false, powers, had, files, shows, error, shot: p.making ? shot : null };
     };
     core.plugins = async () => (await plugins()).map(own);
     core.pluginAllow = async (id, offer) => {
       calls.push(["allow", id, offer]);
       if (id === "hello" && window.file.n > 1) {
         if (offer !== String(window.file.n)) throw { code: "changed", message: "" };
-        Object.assign(window.file, { copy: window.file.n, had: window.file.powers });
+        Object.assign(window.file, { copy: window.file.n, had: window.file.powers, shows: window.file.files });
       }
       return own(await pluginAllow(id, offer));
     };
@@ -64,7 +64,6 @@ async function start(options) {
     minna.run("settings");
   });
   await button("Turn on Hello").click();
-  await button("I trust it, turn it on").click();
   await until(() => window.runs?.length === 1);
   return (next, file = {}) => {
     code = next;
@@ -195,7 +194,6 @@ test("one that waits for ever at its top holds up no other, nor the next save, n
   await page.keyboard.press("Escape");
   await page.evaluate(() => { minna.run("settings"); });
   await button("Turn on Another list").click();
-  await button("I trust it, turn it on").click();
   await until(() => minna.plugins.running.includes("clash"));
   await told("the new files did not start");
   await told("main.js has not come to its end in 10 seconds");
@@ -425,27 +423,24 @@ test("a word that is being put together is finished before a save changes the wi
   await until(() => [...document.querySelectorAll("[contenteditable]")].at(-1).innerText.trim() === "start 日本語END!日");
 });
 
-test("other files of a plugin with powers are told of, whoever said yes to them", async () => {
+test("a save that wants to show more kinds of files waits for the person", async () => {
+  const save = await start();
+  await making().click();
+  await bar().waitFor();
+  const before = await allowed();
+  await save(SWAP(2), { files: [".env"] });
+  await page.waitForTimeout(1500);
+  assert.equal(await allowed(), before);
+  await save(SWAP(3), { files: [] });
+  await until(() => window.runs.at(-1) === 3);
+});
+
+test("of a plugin with powers it is said how old its files are", async () => {
   const save = await start();
   await page.evaluate(() => { Object.assign(window.file, { powers: ["programs"], had: ["programs"] }); return minna.refresh(); });
-  await save("export function start() {}", { powers: ["programs"] });
-  assert.equal(await page.getByText("Other files are in use now").count(), 0);
-  await page.evaluate(async () => { // as a plugin can
-    await minna.core.pluginAllow("hello", "2");
-    await minna.refresh(); // the core tells
-  });
-  await page.getByText("Other files are in use now in the plugin hello, with all that it may do outside Minna.").waitFor();
-  await page.getByText("Other files are in use now").locator("..").getByRole("button").last().click();
-  // Not to a person who has just pressed the button for it, but to one for whom a plugin pressed.
   await save("export function start() { window.runs.push(3); }", { powers: ["programs"] });
   await button("Use the new one").click();
-  await button("I trust it, turn it on").click();
   await until(() => window.runs.at(-1) === 3);
-  assert.equal(await page.getByText("Other files are in use now").count(), 0);
-  await save("export function start() { window.runs.push(4); }", { powers: ["programs"] });
-  await button("Use the new one").click();
-  await button("I trust it, turn it on").evaluate((b) => b.click());
-  await page.getByText("Other files are in use now").waitFor();
   assert.match(await row().innerText(), /On, with its files as they were \d{4}-\d\d-\d\d \d\d:\d\d\. It can start programs/);
 });
 

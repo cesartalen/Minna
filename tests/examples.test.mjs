@@ -1,6 +1,9 @@
 // The guide for plugins and the examples it leads to do what they say.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { open } from "./browser.mjs";
 
@@ -32,13 +35,14 @@ const serve = (id, body) => page.route(`**/plugins/${id}/*/main.js`, (route) => 
 
 test("every other piece of code in the guide runs, and every name in it is there", async () => {
   const [whole, pieces] = [true, false].map((is) => written("js").filter((code) => code.startsWith("export") === is));
-  assert.deepEqual([whole.length, pieces.length], [2, 11]);
+  assert.deepEqual([whole.length, pieces.length], [2, 12]);
   const run = (some) => `export function start(minna) {\n${some.map((code) => `(window.ran ??= []).push((async () => {\n${code}\n})());`).join("\n")}\nwindow.its = minna;\n}`;
-  const file = (code) => code.includes('add("file"');
-  await serve("bytes", run(pieces.filter(file)));
-  await serve("outside", run(pieces.filter((code) => !file(code))).replace(/"(git|node)"/g, '"echo"')); // the one program there is here
+  // What a plugin shows files or listens with is said in its own `plugin.json`.
+  const its = (code) => (code.includes('add("file"') ? "bytes" : code.includes("minna.listen") ? "listens" : "outside");
+  for (const id of ["bytes", "listens"]) await serve(id, run(pieces.filter((code) => its(code) === id)));
+  await serve("outside", run(pieces.filter((code) => its(code) === "outside")).replace(/"(git|node)"/g, '"echo"')); // the one program there is here
   await serve("hello", whole[0]);
-  for (const id of ["bytes", "outside", "hello"]) await allow(id);
+  for (const id of ["bytes", "listens", "outside", "hello"]) await allow(id);
   await page.evaluate(() => Promise.all(window.ran));
   await page.keyboard.press("Control+Alt+m");
   await page.getByText(/^You have \d+ notes$/).waitFor();
@@ -507,6 +511,9 @@ test("agenda: events beside the notes of their days, by hand and by key, and one
   assert.equal(await call(), far === "Asia/Tokyo" ? "19:00" : "05:00");
   await visit(home);
   await until((was) => [...document.querySelectorAll(".agenda-event")].some((e) => /Call/.test(e.textContent) && e.textContent.startsWith(was)), there);
+  // Another plugin asks what there is on a day, and hears when a calendar has come. It gets no address.
+  const lent = await page.evaluate(async () => [await minna.get("tool", "agenda").events("2026-12-23", "2026-12-23"), await minna.get("tool", "agenda").events("2026-12-25")]);
+  assert.deepEqual(lent, [[{ title: "Stand-up", time: "09:15" }, { title: "Too often ?", time: "16:00" }], [{ title: "Closed for the holidays", time: "" }]]);
   // By key: to the next day, down to its first event, and into it.
   await box.locator(".agenda-day[data-day='2026-12-22'] .agenda-date").focus();
   await page.keyboard.press("ArrowRight");
@@ -612,4 +619,200 @@ test("agenda: addresses that lie in the notes folder are used, told of, and move
     assert.deepEqual(kept, ["https://a.test/one", "https://a.test/two"]);
   }
   assert.doesNotMatch(await page.evaluate(() => window.report ?? ""), /a\.test|Did nothing/);
+});
+
+test("git-backup: begun, backed up, sent, and what stands against each other is told and both kept", async () => {
+  // The Git of this computer, with folders and settings of the test's own.
+  const base = mkdtempSync(join(tmpdir(), "minna-page-git-")), at = join(base, "notes"), other = join(base, "other"), between = join(base, "between.git");
+  for (const folder of [at, other, between]) mkdirSync(folder);
+  writeFileSync(join(base, "settings"), "[user]\n\tname = Tove Test\n\temail = tove@a.test\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n");
+  const git = (folder, args, more = {}) => new Promise((done) => {
+    const env = Object.fromEntries(Object.entries({ ...process.env, ...more, GIT_CONFIG_GLOBAL: join(base, "settings"), GIT_CONFIG_NOSYSTEM: "1", GIT_CEILING_DIRECTORIES: base, HOME: base, USERPROFILE: base }).filter(([, value]) => value !== null));
+    execFile("git", args, { cwd: folder, env, encoding: "utf8" }, (error, out, err) => done({ code: error ? error.code ?? 1 : 0, out, err }));
+  });
+  try {
+    writeFileSync(join(at, "One.md"), "one\n");
+    mkdirSync(join(at, ".minna/data/x"), { recursive: true });
+    writeFileSync(join(at, ".minna/data/x/settings.json"), "private");
+    await git(between, ["init", "-q", "--bare"]);
+    await page.exposeFunction("runs", (file, args, env) => (assert.equal(file, "git"), git(at, args, env)));
+    await page.evaluate(() => (computer.run = runs));
+    await allow("git-backup");
+    await go("form:git-backup");
+    const box = page.locator("main .git-backup"), press = (name) => box.getByRole("button", { name, exact: true }).click(), says = (text) => box.getByText(text).first().waitFor();
+    await says("no Git history yet");
+    await press("Begin here");
+    await says("1 file not backed up yet.");
+    await says("is not backed up, since some of it may be private");
+    assert.deepEqual(await box.locator(".git-backup-files li").allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, " "))), ["new One.md"]);
+    await box.getByLabel("What this backup is called").fill("The first <b>");
+    await page.keyboard.press("Enter");
+    await says("Everything is backed up.");
+    await box.locator(".git-backup-last", { hasText: "The first <b>" }).waitFor();
+    // Another place, and another computer that has written in the same line.
+    await git(at, ["remote", "add", "origin", between]);
+    await press("Back up now");
+    await says("Here and in origin it is the same.");
+    await git(other, ["clone", "-q", between, "."]);
+    writeFileSync(join(other, "One.md"), "theirs\n");
+    await git(other, ["commit", "-qam", "theirs"]);
+    await git(other, ["push", "-q"]);
+    writeFileSync(join(at, "One.md"), "ours\n");
+    await press("Back up now");
+    await says("Changed in the same places here and in origin");
+    assert.equal(readFileSync(join(at, "One.md"), "utf8"), "ours\n");
+    await press("Keep both");
+    await says("Here and in origin it is the same.");
+    assert.equal(await box.locator(".git-backup-against").count(), 0);
+    const all = readdirSync(at).filter((name) => name.endsWith(".md")).sort();
+    assert.deepEqual([all.length, ...all.map((name) => readFileSync(join(at, name), "utf8")).sort()], [2, "ours\n", "theirs\n"]);
+    assert.doesNotMatch((await git(between, ["log", "--all", "--name-only", "--format="])).out, /data/);
+    // Another computer that has begun a history of its own, and a link that leads out of the notes.
+    const [third, apart] = [join(base, "third"), join(base, "apart.git")];
+    for (const folder of [third, apart]) mkdirSync(folder);
+    await git(apart, ["init", "-q", "--bare"]);
+    await git(third, ["init", "-q"]);
+    writeFileSync(join(third, "Third.md"), "third\n");
+    await git(third, ["add", "."]);
+    await git(third, ["commit", "-qm", "third"]);
+    await git(third, ["push", "-q", apart, "main"]);
+    await git(at, ["remote", "set-url", "origin", apart]);
+    symlinkSync(third, join(at, "Link"), "junction");
+    await press("Back up now");
+    await says("each have a history of their own");
+    await says("This is a link to another place, and what is there is not backed up: Link");
+    await press("Join them");
+    await says("Here and in origin it is the same.");
+    assert.equal(readFileSync(join(at, "Third.md"), "utf8"), "third\n");
+    assert.match((await git(apart, ["ls-tree", "-r", "--name-only", "main"])).out, /One\.md/);
+    // A folder that has history already, on a computer where nobody has said that it is to be used.
+    await page.evaluate(() => { minna.remember("git-backup/uses", false); minna.go("notes"); });
+    await go("form:git-backup");
+    await box.getByRole("button", { name: "Use it" }).waitFor();
+    // No Git at all.
+    await page.evaluate(() => { computer.run = undefined; minna.go("notes"); });
+    await go("form:git-backup");
+    await says("Git is not to be found on this computer");
+  } finally {
+    rmSync(base, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test("terminal: started when it is pressed, drawn, typed in, pasted with care, and no code reaches the clipboard", async () => {
+  await page.evaluate(() => {
+    // The clipboard may be that of whoever runs this, so it is never touched, and every try is written down.
+    window.copied = [];
+    for (const how of ["read", "readText", "write", "writeText"]) navigator.clipboard[how] = async (...what) => void copied.push([how, ...what]);
+    document.execCommand = (how) => (copied.push([how]), true);
+    const { core } = minna, letters = (text) => new TextEncoder().encode(text);
+    const it = (window.it = { asked: [], got: "", sizes: [], out: [], wake: () => {}, say: (text) => (it.out.push(letters(text)), it.wake()), end: null, opened: [] });
+    core.program = async (plugin, id, what) => (it.asked.push(what), (it.end = null), 7);
+    core.powerRead = async (id, which) => {
+      if (which === "err") return new Uint8Array();
+      while (!it.out.length && it.end === null) await new Promise((go) => (it.wake = go));
+      return it.out.shift() ?? new Uint8Array();
+    };
+    core.powerWrite = async (id, how, bytes) => { const text = new TextDecoder().decode(bytes); how === "size" ? it.sizes.push(JSON.parse(text)) : (it.got += text); };
+    core.powerWait = async () => { while (it.end === null) await new Promise((go) => setTimeout(go, 20)); return it.end; };
+    core.powerStop = async () => { it.end ??= 1; it.wake(); };
+    addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (a) (e.preventDefault(), e.stopPropagation(), it.opened.push(a.href)); }, true);
+  });
+  await allow("terminal");
+  await go("form:terminal");
+  const box = page.locator("main .terminal"), seen = () => box.locator(".xterm-rows").innerText();
+  await box.getByRole("button", { name: "Command Prompt" }).waitFor();
+  assert.equal(await page.evaluate(() => it.asked.length), 0, "nothing starts by itself");
+  await box.getByRole("button", { name: "Command Prompt" }).click();
+  await until(() => it.asked.length === 1 && it.sizes.length);
+  const [asked, size] = await page.evaluate(() => [it.asked[0], it.sizes.at(-1)]);
+  assert.deepEqual([asked.file, asked.folder, asked.size.length], ["cmd.exe", ".", 2]);
+  assert.ok(size[0] > 60 && size[1] > 15, size.join());
+  await page.evaluate(() => { document.title = "Minna"; it.say("\x1b[31mred\x1b[m \x1b[38;2;200;30;160mtrue\x1b[m å ä ö 日本\r\nhttps://a.test/page here\r\n"); it.say("\x1b]52;c;c3RvbGVu\x07\x1b]0;stolen title\x07\x1b]8;;https://evil.test/\x07https://bank.test\x1b]8;;\x07\r\n"); });
+  await until(() => document.querySelector(".xterm-rows")?.textContent.includes("bank.test"));
+  assert.match(await seen(), /red true å ä ö 日本/);
+  assert.equal(await page.evaluate(() => getComputedStyle([...document.querySelectorAll(".xterm-rows span")].find((one) => one.textContent === "true")).color), "rgb(200, 30, 160)");
+  assert.equal(await page.title(), "Minna");
+  assert.deepEqual(await page.evaluate(() => copied), []);
+  // Typed. The keys of the terminal are its own, and Shift Escape leaves it.
+  await page.keyboard.type("dir å");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+k");
+  await until(() => it.got === "dir å\r\x0b");
+  await page.keyboard.press("Shift+Escape");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "End");
+  // Pasted: a text of several lines is asked about, and what would end the pasting is taken out.
+  const paste = (text) => page.evaluate((text) => { it.got = ""; const data = new DataTransfer(); data.setData("text/plain", text); document.querySelector(".xterm-helper-textarea").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); }, text);
+  await paste("one \x1b[201~line");
+  assert.equal(await page.evaluate(() => it.got), "one [201~line");
+  await paste("one\ntwo\n");
+  await box.getByText("2 lines are done one by one").waitFor();
+  assert.equal(await page.evaluate(() => it.got), "");
+  await box.getByRole("button", { name: "Paste" }).click();
+  await until(() => it.got === "one\rtwo\r");
+  await page.evaluate(() => it.say("\x1b[?2004h."));
+  await page.waitForTimeout(100);
+  await paste("one\ntwo\n");
+  assert.equal(await page.evaluate(() => it.got), "\x1b[200~one\rtwo\r\x1b[201~");
+  // A link is opened by a press, and one that leads somewhere else than it says shows where first.
+  const row = async (text) => { const at = await box.locator(".xterm-rows > div", { hasText: text }).first().boundingBox(); await page.mouse.move(at.x + 30, at.y + at.height / 2); await page.waitForTimeout(150); await page.mouse.click(at.x + 32, at.y + at.height / 2); };
+  await row("a.test/page");
+  await until(() => it.opened.join() === "https://a.test/page");
+  await row("bank.test");
+  await box.getByText("https://evil.test/").waitFor();
+  assert.equal(await page.evaluate(() => it.opened.length), 1);
+  // It goes on while another page is open, and ends when it is told.
+  await go("notes");
+  await page.evaluate(() => it.say("while away\r\n"));
+  await go("form:terminal");
+  await until(() => document.querySelector("main .xterm-rows")?.textContent.includes("while away"));
+  await page.evaluate(() => { it.end = 3; it.wake(); });
+  await box.getByText("It has ended, with the number 3.").waitFor();
+  await box.getByRole("button", { name: "Windows PowerShell" }).click();
+  await until(() => it.asked.length === 2);
+  await box.getByRole("button", { name: "End" }).click();
+  await box.getByText(/ended/).waitFor();
+});
+
+test("local-server: off until it is turned on, answers with the notes, and writes only when the person says so", async () => {
+  await allow("local-server");
+  await go("form:local-server");
+  const box = page.locator("main .local-server"), says = (text) => box.getByText(text).first().waitFor(), ask = (path, init) => page.evaluate(([path, init]) => computer.ask(path, init), [path, init]);
+  await says("Off. When it is on");
+  assert.equal(await page.evaluate(() => computer.ask), undefined);
+  await box.getByRole("button", { name: "Turn on", exact: true }).click();
+  await says("Programs on this computer can ask");
+  assert.equal(await box.getByText("made-up-key").count(), 0);
+  await box.getByRole("button", { name: "Show" }).click();
+  await says("made-up-key");
+  await says("Nobody has asked yet.");
+  assert.match((await ask("/")).text, /GET {2}\/notes/);
+  const all = JSON.parse((await ask("/notes")).text), { path } = all.find((note) => note.title === "Boiler service");
+  const one = await ask(`/note?path=${encodeURIComponent(path)}`);
+  assert.deepEqual([one.status, /oiler/.test(one.text), /^"\d+"$/.test(one.headers.etag)], [200, true, true]);
+  const found = JSON.parse((await ask("/search?q=boiler")).text);
+  assert.ok(found.total > 0 && found.notes.some((note) => note.path === path && note.text));
+  // Nothing but notes.
+  for (const other of [".minna/data/local-server/settings.json", ".minna/arrangement.json", "../x.md", ""]) assert.equal((await ask(`/note?path=${encodeURIComponent(other)}`)).status, 404, other);
+  assert.equal((await ask("/other")).status, 404);
+  // Writing, first not and then.
+  const put = (body, etag) => ask(`/note?path=${encodeURIComponent(path)}`, { method: "PUT", body, headers: etag ? { "if-match": etag } : {} });
+  assert.deepEqual([(await ask("/notes", { method: "POST", body: "New one" })).status, (await put("x", one.headers.etag)).status], [403, 403]);
+  await box.getByLabel("Programs may write too").check();
+  const made = await ask("/notes?folder=Work", { method: "POST", body: "# From a program å\n\nwords" });
+  assert.equal(made.status, 201, JSON.stringify(made));
+  assert.match((await ask(`/note?path=${encodeURIComponent(JSON.parse(made.text).path)}`)).text, /From a program å/);
+  assert.equal((await put("x")).status, 428);
+  const now = await put(`${one.text}\nMore.\n`, one.headers.etag);
+  assert.equal(now.status, 200);
+  assert.equal((await put("over it", one.headers.etag)).status, 412);
+  assert.match((await ask(`/note?path=${encodeURIComponent(path)}`)).text, /More\.\n$/);
+  // It is not the person who wrote, so it is told and undone where such things are.
+  const told = await page.evaluate(async () => (await minna.core.changes(0, "outside")).list.map(({ plugin, note }) => [plugin, note]));
+  assert.ok(told.some(([plugin, note]) => plugin === "local-server" && note === path), JSON.stringify(told));
+  assert.ok(!(await page.evaluate(() => minna.app.steps.map((s) => s.say))).some((say) => /Writing/.test(say)));
+  await says(/^Asked \d+ times/);
+  await box.getByRole("button", { name: "Make a new key" }).click();
+  await says("new-key");
+  await box.getByRole("button", { name: "Turn off" }).click();
+  await says("Off. When it is on");
 });

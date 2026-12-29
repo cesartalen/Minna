@@ -7,7 +7,7 @@ import test from "node:test";
 import { choose, fresh, launch, many, put, run, sleep, words } from "./window.mjs";
 
 async function open(data, args = []) {
-  const { page, began, ended, kill } = await launch(data, args);
+  const { page, began, ended, kill, yes } = await launch(data, args);
   // The page itself has asked for `start` by then, or it would take the events from us when it does.
   let there = false;
   for (let i = 0; !there && i < 300; i++) there = await page.evaluate(() => !!document.querySelector("#app > *")).catch(() => false) || (await sleep(25), false);
@@ -40,7 +40,7 @@ async function open(data, args = []) {
   const until = (like) => page.evaluate((l) => window.test.until(l), like);
   /** The folder may have been read before anybody listened. */
   const ready = (start) => start.status.phase === "ready" || until("e.event === 'status' && e.value.phase === 'ready'");
-  return { page, call, begin, until, ready, close: kill, began, ended };
+  return { page, call, begin, until, ready, close: kill, began, ended, yes };
 }
 
 test("notes, others, undo, pictures, plugins and a second start", { timeout: 120_000 }, async (t) => {
@@ -115,7 +115,7 @@ test("notes, others, undo, pictures, plugins and a second start", { timeout: 120
 
     const lamp = (await call("plugins")).find((p) => p.id === "lamp");
     assert.deepEqual([lamp.state, lamp.url], ["new", null]);
-    const on = await call("plugin_allow", { id: "lamp", offer: lamp.offer });
+    const [on] = await Promise.all([call("plugin_allow", { id: "lamp", offer: lamp.offer }), app.yes()]);
     assert.equal(await page.evaluate((url) => import(url + "main.js").then((m) => m.start()), on.url), "lit");
     const status = (path) => page.evaluate((p) => import(p).then(() => "came", () => "refused"), path);
     assert.equal(await status("/plugins/lamp/99/main.js"), "refused");

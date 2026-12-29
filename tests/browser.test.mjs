@@ -124,7 +124,6 @@ test("a view that throws is taken out, and the message names the plugin", async 
 test("turned on by a person in Settings, on after a reload, off in safe mode", async () => {
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Turn on The Atlas" }).click();
-  await page.getByRole("button", { name: "I trust it, turn it on" }).click();
   await page.locator(".atlas").waitFor();
   assert.equal(await count("dialog[open]"), 1, "no shell can lose Settings");
   await page.reload();

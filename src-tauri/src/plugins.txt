@@ -29,20 +29,21 @@ export function start(minna) {
 }
 ```
 
+- All plugins and Minna share one page. The functions of arrays, texts, `JSON` and `Object` cannot be replaced there: `Array.prototype.map = ...` does nothing. New names can be added, and a class of your own can have a `map` of its own.
 - `start` is not async, and adds everything before it returns. What you added goes away by itself when the plugin stops. End anything else (a timer, a listener on `window`) in a function that `start` returns, or give `minna.signal` to `addEventListener`.
 - Other files may lie beside these: js, css, html, json, svg, png, jpg, webp, woff2, at most 5 MB in all. `minna.url("moon.svg")` is the address of one, and `import "./tides.js"` works.
 - `plugin.json` can also have `"files"` (kinds of files it shows) and `"powers"` (what it does outside Minna): see the other file.
 
 ## Turn it on, and see how it goes
 
-**You cannot turn a plugin on.** Ask the person to open Settings (Ctrl and comma), press "Turn on" and then "I trust it, turn it on". They are told that a plugin can read all notes, change them and send them to others, and that Minna cannot check what it does. After you change files the old version runs on, until they press "Use the new one" and say yes again.
+**You cannot turn a plugin on.** Ask the person to open Settings (Ctrl and comma), press "Turn on" and say yes when Minna asks, in a window of its own that no plugin can answer. They are told that a plugin can read all notes, change them and send them to others, and that Minna cannot check what it does. After you change files the old version runs on, until they press "Use the new one" and say yes again.
 
-To be spared that, ask them to press **"Run each save at once"** under the plugin's name in Settings and say yes to the question, which is a small window of its own that Windows shows. It lasts until they press "Stop" at the foot of the window, so remind them when you are done. Then:
+To be spared that, ask them to press **"Run each save at once"** under the plugin's name in Settings and say yes to that question too. It lasts until they press "Stop" at the foot of the window, so remind them when you are done. Then:
 
 - Save `main.js` last, wait two seconds and read `.minna/errors.txt`. "runs since" has the time: if that is before your save, the new files did not start, and it says why. While the person is typing, the new files wait.
 - What you write with `console.log` is there too: the last 40 lines, 500 letters each, begun anew at each save.
 - For a picture of the window, write anything in `shot.txt` in the plugin's folder. Soon `errors.txt` says that it is in `.minna/shot.png`, or why not. It shows what the person has in front of them, perhaps their notes: take no more than you need, and keep it to yourself. For another page ask them to open it, or end `start` with `minna.go("form:titles")` while you try.
-- A new power still needs "Use the new one".
+- A new power, or a new kind of file, still needs "Use the new one".
 
 If `minna` is a command on this computer, `minna errors` shows the file, and while each save runs at once `minna screenshot` takes the picture and `minna reload` loads the window again.
 
@@ -169,7 +170,7 @@ later:                     meta.later    "". What is not there at all is undefin
 A person may write `genres: fantasy` too: `[note.meta.genres ?? []].flat()` is always a list. There are no comments and nothing deeper: `stars: 4 # good` is "4 # good".
 
 - Of many notes at once: `await minna.core.read(ids)` gives the texts of at most 1,000, null for one that is missing. `search` gives at most 50 hits, by words and not by signs such as `- [ ]`; `const [found] = await minna.core.gather(["boiler"])` gives the ids of all, in `core` and `rest`.
-- `minna.watch(read, run)` calls `run(read())` now, and again when anything of the above, or a setting, that `read` used changes. It gives a function that ends it. Inside `mount` the first call comes just after `mount` has returned. Your own variables are not followed.
+- `minna.watch(read, run)` calls `run(read())` now, and again when anything of the above, or a setting, that `read` used has changed and `read` gives something else than last time. Lists and plain objects are the same when all in them is, so let `read` give all that `run` uses: `[minna.notes.all, minna.state.remembered["my-id/year"]]`. It gives a function that ends it. Inside `start` and `mount` the first call comes just after they have returned. Your own variables are not followed. What `run` does must not change what `read` gives, or it goes round for ever: then it is ended, and the person is told.
 - `await minna.core.pictures([{ note: note.id, link: note.picture.link }])` gives addresses for `<img src>`, null for one that is missing.
 - The note open beside the page: `const open = minna.state.remembered.open; const id = open?.page === minna.state.page ? open.beside?.tabs[open.beside.on].note : undefined`.
 - Spaces, such as work and home, have parts, pages and a look of their own. `minna.state.arrangement` has `pages` and `look` of the open one, `spaces` (`{ id, name }[]`, or undefined) and `space`, the open one's id.
@@ -207,6 +208,8 @@ Keeping things:
 | something else they decided, with undo | `minna.change("Six glasses", (draft) => { draft.plugins["my-id"] = { goal: 6 }; })` | `minna.state.arrangement.plugins["my-id"] ?? { goal: 8 }` |
 | where they were, or half written | `minna.remember("my-id/open", value)`, null takes it away | `minna.state.remembered["my-id/open"]` |
 | what happened, never changed | `await minna.log.append(data)`, at most 64 kB | `await minna.log.read()`: `{ id, at, data }[]`, oldest first |
+
+`minna.change` and `minna.remember` are for small things: all that one plugin puts there may be 100 kB, and more than that throws. What is larger belongs in a file of your own in `.minna/data/my-id/`, written with `minna.notes.save` or `minna.core.write`, or in `minna.log`.
 
 `minna.leaving(run)` calls `run` before the plugin stops, also when the window closes, which `stop` is not called for. Save there what somebody is writing. A promise is waited for, at most two seconds. It gives a function that takes it back.
 

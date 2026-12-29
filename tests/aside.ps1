@@ -1,5 +1,5 @@
 # Starts a program on a desktop of its own, so that its window neither shows nor takes the keyboard from whoever sits here.
-# Writes the process id, the milliseconds until its window showed (0: never), and at the end its exit code. The line "close" does what the cross in the window's corner does.
+# Writes the process id, the milliseconds until its window showed (0: never), and at the end its exit code. The line "close" does what the cross in the window's corner does, and "yes" answers Minna's own question.
 param([string]$exe, [string]$arguments = "")
 Add-Type -TypeDefinition @'
 using System; using System.ComponentModel; using System.Runtime.InteropServices;
@@ -15,6 +15,7 @@ public static class Aside {
   [DllImport("user32")] static extern int GetWindowThreadProcessId(IntPtr window, out int pid);
   [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32")] static extern int GetWindowTextLength(IntPtr window);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
   [DllImport("user32")] static extern bool PostMessage(IntPtr window, int message, IntPtr a, IntPtr b);
   [DllImport("kernel32")] static extern int WaitForSingleObject(IntPtr handle, int ms);
   [DllImport("kernel32")] static extern bool GetExitCodeProcess(IntPtr process, out int code);
@@ -29,8 +30,15 @@ public static class Aside {
     Console.WriteLine(made.pid);
     var asked = new System.Threading.Thread(() => {
       SetThreadDesktop(desktop); // messages do not reach from one desktop to another
-      while (Console.ReadLine() == "close")
-        EnumDesktopWindows(desktop, (w, _) => { int pid; GetWindowThreadProcessId(w, out pid); if (pid == made.pid && GetWindowTextLength(w) > 0) PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero); return true; }, IntPtr.Zero);
+      for (var line = Console.ReadLine(); line != null; line = Console.ReadLine())
+        EnumDesktopWindows(desktop, (w, _) => {
+          int pid; GetWindowThreadProcessId(w, out pid);
+          if (pid != made.pid || GetWindowTextLength(w) == 0) return true;
+          var name = new System.Text.StringBuilder(99); GetClassName(w, name, 99);
+          if (line == "close") PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero);
+          else if (name.ToString() == "#32770") PostMessage(w, 0x466, (IntPtr)1001, IntPtr.Zero); // TDM_CLICK_BUTTON, the second one
+          return true;
+        }, IntPtr.Zero);
     }) { IsBackground = true };
     asked.Start();
     var shown = false;

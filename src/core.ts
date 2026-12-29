@@ -1,4 +1,5 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { inLine } from "./line.ts";
 import { who } from "./who.ts";
 
 /**
@@ -457,7 +458,7 @@ export interface Core {
 
   /** Kept on this device for this folder, apart from the notes. `owner`: "app" or a plugin's id. The page writes `arrangement` and `remembered` here. */
   settings(owner: string): Promise<Record<string, Json>>;
-  /** null takes it away. At most 1 MB. The last call for a key wins. */
+  /** null takes it away. At most 1 MB, and 20 for "app". The last call for a key wins. */
   setSetting(owner: string, key: string, value: Json): Promise<void>;
   /** Append only, on disk when it resolves. At most 64 kB an entry. There is no call that changes or removes entries. */
   logAppend(owner: string, data: Json[]): Promise<LogEntry[]>;
@@ -467,8 +468,8 @@ export interface Core {
   /** Bundled ones first. Reads the folder now, so the offers are what is there. */
   plugins(): Promise<PluginInfo[]>;
   /** A person has said yes to this offer. The core keeps those bytes and serves only them, and stops what the copy before had going.
-   *  If it has a power that the approved copy lacks, the core asks them itself first, in a window that no plugin can press, and after
-   *  three noes in a row not again until Minna is restarted. Errors: changed (the folder differs now), power (they said no). */
+   *  The core asks them itself first, in a window that no plugin can press. After three noes in a row to what a plugin asked for it asks
+   *  nothing more for that one, and the person waits a minute. Not when it is being made and asks for no more than it has, nor for one that comes with Minna and has no power. Errors: changed (the folder differs now), power (they said no). */
   pluginAllow(id: string, offer: string): Promise<PluginInfo>;
   pluginDeny(id: string): Promise<PluginInfo>;
   /** Whether it is being made. `on`: the core asks the person, as for a new power. Its powers stay what they are. Errors: power (they said no),
@@ -487,8 +488,12 @@ export interface Core {
   http(ask: Outside & { method: string; follow: boolean }, body: Uint8Array): Promise<{ status: number; text: string; url: string; headers: [string, string][] }>;
   /** Gives the protocol that was chosen, or "". */
   socket(ask: Outside): Promise<string>;
-  /** `folder`: whole, or from the notes folder, and "" is an empty one outside it. Gives its number in the system. Errors: missing (the program or the folder), outside. */
-  program(plugin: string, id: string, what: { file: string; args: string[]; folder: string; env: Record<string, string | null> }): Promise<number>;
+  /** `size`: columns and rows, in a terminal. Then `powerWrite(id, "size", "[80,24]")` changes it. `folder`: whole, or from the notes folder, and "" is an empty one outside it. Gives its number in the system. Errors: missing (the program or the folder), outside. */
+  program(plugin: string, id: string, what: { file: string; args: string[]; folder: string; env: Record<string, string | null>; size?: [number, number] }): Promise<number>;
+  /** Other programs on this computer can ask, at 127.0.0.1 and the port, with the key that this gives. `powerRead(id, "", 0)` gives each question:
+   *  four bytes with the length of { number, method, path, headers } as JSON, that, and what came with it. `powerWrite(id, "bytes", …)` takes the
+   *  answer in the same way, { number, status, headers }. `fresh`: a new key. Errors: taken (the port), name, outside. */
+  listen(plugin: string, id: string, port: number, fresh: boolean): Promise<string>;
   // Files outside the notes, for plugins with the power "disk". A path is whole: "C:/Users/me/list.txt". What is in the notes folder or in Minna's own
   // data is refused with "name".
   /** At most 100 MB. */
@@ -572,13 +577,19 @@ function whole(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, whole(v)]));
 }
 
-/** What fails before it reaches our own code answers with a plain text. */
-async function call<T>(command: string, args = {}, headers?: Record<string, string>): Promise<T> {
+/** Past the line, for what must come through whatever else is asked for. What fails before it reaches our own code answers with a plain text. */
+async function first<T>(command: string, args = {}, headers?: Record<string, string>): Promise<T> {
   try {
     return await invoke<T>(command, whole(args), headers && { headers });
   } catch (e) {
     throw typeof e === "object" && e && "code" in e ? e : ({ code: "inside", message: String(e) } satisfies CoreError);
   }
+}
+function call<T>(command: string, args = {}, headers?: Record<string, string>): Promise<T> {
+  // What goes on by itself for long has a limit in the core.
+  const long = /^(power|http|socket|program|file|desktop|secret)/.test(command);
+  // Minna's own too: a plugin that goes round for ever can make her ask without end, and a save would come after all of it.
+  return inLine(long ? 1000 : 128, () => first<T>(command, args, headers), !long);
 }
 
 /** Which page this is. The core refuses what one that has gone still asks for. */
@@ -599,10 +610,14 @@ let last: Promise<unknown> = Promise.resolve();
 let doing: string | undefined;
 function change<T>(command: string, args: Record<string, unknown> | Uint8Array, headers?: Record<string, string>): Promise<T> {
   const plugin = who()?.id;
+  // Few, since they go one at a time anyway, and the person's comes after those that are let in.
+  return inLine(2, () => inTurn<T>(plugin, command, args, headers));
+}
+function inTurn<T>(plugin: string | undefined, command: string, args: Record<string, unknown> | Uint8Array, headers?: Record<string, string>): Promise<T> {
   const next = last.then(async () => {
     doing = plugin;
     try {
-      const done = await call<T & { seq?: number }>(command, args, headers);
+      const done = await first<T & { seq?: number }>(command, args, headers);
       if (done?.seq && done.seq > heard) await new Promise<void>((go) => waiting.push({ seq: done.seq!, go }));
       return done;
     } finally {
@@ -619,9 +634,9 @@ const tauri: Core = {
     return () => void listeners[event].delete(run);
   },
   start: () => begin("start"),
-  started: () => call("started"),
+  started: () => first("started"),
   painted: () => call("painted"),
-  closed: () => call("closed"),
+  closed: () => first("closed"),
   colours: (paper, ink) => call("colours", { paper, ink }),
   pickFolder: () => call("pick_folder"),
   inspectFolder: (path) => call("inspect_folder", { path }),
@@ -647,7 +662,7 @@ const tauri: Core = {
   remove: (id, base) => change("remove", { id, base, by: by() }),
   setParts: (base, list) => change("set_parts", { base, list }),
   forget: (key) => change("forget", { key }),
-  draft: (key, draft) => call("draft", { key, draft }),
+  draft: (key, draft) => (who() ? call("draft", { key, draft }) : first("draft", { key, draft })),
   changes: (since, by) => call("changes", { since, by }),
   pictureSides: (change) => call("picture_sides", { change }),
   undo: (changes) => change("undo", { changes }),
@@ -658,14 +673,15 @@ const tauri: Core = {
   logAppend: (owner, data) => change("log_append", { owner, data }),
   logRead: (owner, after) => call("log_read", { owner, after }),
   plugins: () => call("plugins"),
-  pluginAllow: (id, offer) => call("plugin_allow", { id, offer }),
+  pluginAllow: (id, offer) => call("plugin_allow", { id, offer, by: who()?.id }),
   pluginDeny: (id) => change("plugin_deny", { id }),
-  pluginMake: (id, on) => call("plugin_make", { id, on }),
+  pluginMake: (id, on) => call("plugin_make", { id, on, by: who()?.id }),
   pluginShot: (id) => call("plugin_shot", { id }),
   pluginReport: (text, which) => call("plugin_report", { text, which }),
   http: (ask, body) => call("http", body, { ask: encodeURIComponent(JSON.stringify({ ...ask, page }).toWellFormed()) }),
   socket: (ask) => call("socket", { ask, page }),
   program: (plugin, id, what) => call("program", { page, plugin, id, what }),
+  listen: (plugin, id, port, fresh) => call("listen", { page, plugin, id, port, fresh }),
   fileRead: async (plugin, path) => new Uint8Array((await call("file_read", { plugin, path })) as ArrayBuffer),
   fileWrite: (plugin, path, bytes) => call("file_write", bytes, { plugin, path: encodeURIComponent(path.toWellFormed()) }),
   fileList: (plugin, path) => call("file_list", { plugin, path }),
