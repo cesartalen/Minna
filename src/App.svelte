@@ -12,11 +12,13 @@
 
   const serif = '"Text Serif", Georgia, serif';
 
+  let painting: ReturnType<typeof setTimeout> | undefined;
+  const own = $derived(get("look", app.look.id) ?? get("look", "clear"));
   // A look is variables on the root, and everything else follows by itself. What is undefined is as in app.css.
   // Before the forms fit themselves, which measure with the size of text.
   $effect.pre(() => {
     const v = app.look;
-    const look = get("look", v.id) ?? get("look", "clear");
+    const look = own;
     const { dark } = app;
     const vars: Record<string, string | undefined> = {
       "--h": `${v.hue}`,
@@ -35,7 +37,10 @@
     root.classList.toggle("tinted", (app.space ?? FIRST) !== FIRST);
     for (const [name, value] of Object.entries(vars)) if (value) root.style.setProperty(name, value);
     const now = getComputedStyle(root);
-    core.colours(hex(now.getPropertyValue("--col")), hex(now.getPropertyValue("--ink"))).catch(trouble);
+    const told = () => void core.colours(hex(now.getPropertyValue("--col")), hex(now.getPropertyValue("--ink"))).catch(trouble);
+    // When it has come to rest, but the first time before the window is seen: the core writes them down.
+    clearTimeout(painting);
+    painting = setTimeout(told, painting ? 100 : 0);
     return () => Object.keys(vars).forEach((name) => root.style.removeProperty(name));
   });
 

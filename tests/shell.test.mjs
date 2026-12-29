@@ -794,7 +794,7 @@ test("quick capture is off until somebody wants it, and then a line from its sma
   await small.getByText("Enter keeps it in your inbox.").waitFor();
   const field = small.locator("input");
   assert.equal(await field.evaluate((e) => e === document.activeElement), true);
-  assert.equal(await small.evaluate(() => document.documentElement.style.cssText), await page.evaluate(() => document.documentElement.style.cssText));
+  await small.waitForFunction((look) => document.documentElement.style.cssText === look, await page.evaluate(() => document.documentElement.style.cssText));
 
   await page.evaluate(() => { window.create = minna.core.create; minna.core.create = async () => { throw { code: "full", message: "the disk is full" }; }; });
   await field.fill("Ask Noor about Porto");

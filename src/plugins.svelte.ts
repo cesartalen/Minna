@@ -164,6 +164,15 @@ export function answered<T>(kind: Kind, view: { id: string }, ask: () => T): T |
   }
 }
 
+interface Times { n: number; at: number }
+/** More than `most` times in so many ms? Then it is so until it has been still for as long. */
+function often(times: Times, most: number, ms: number) {
+  const now = performance.now();
+  if (now - times.at > ms) Object.assign(times, { n: 0, at: now });
+  if (++times.n > most) times.at = now;
+  return times.n > most;
+}
+
 /** An edit in place of the arrangement is neither shown nor kept. Seen by its text, since freezing it would stop Minna too.
  *  Only within one task, and when only one plugin has read it there: nobody is named when it is not certain who it was. */
 const readers = new Set<string>();
@@ -382,6 +391,7 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
     ends.add(once);
     return once;
   };
+  const adds = new Map<string, Times>();
   /** Names that do not exist do nothing, without a word. So it is written down. */
   const nothing = (message: string) => note(id, shown({ name: "Did nothing", message, stack: new Error().stack }, id));
   const needs = (kind: Kind, name: string, how: string) => registry.get(kind, name) || away.get(id)?.has(`${kind} "${name}"`) || nothing(`${how}: there is no ${kind} "${name}"`);
@@ -450,6 +460,14 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
         nothing(`add("file"): "${entry.id}" is not in "files" in plugin.json, so the person has not been told of it`);
         return () => {};
       }
+      const what = `${kind} "${entry.id}"`;
+      const times = adds.get(what) ?? { n: 0, at: 0 };
+      adds.set(what, times);
+      if (often(times, 100, 5000)) {
+        // Not an error each time: all that the plugin does goes on, but nothing hears of it.
+        if (times.n === 101) failed(id, new Error(`the ${what} is added again and again without end, so it was left out`));
+        return () => {};
+      }
       if (kind === "settings") {
         const { fields } = entry as Entries["settings"];
         const good: Entries["settings"]["fields"] = [];
@@ -509,7 +527,15 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
       if (/^(open|edit)$/.test(command) && arg !== undefined && !notes.get(String(arg)) && !(command === "open" && files.get(String(arg)))) nothing(`run("${command}"): there is no note "${arg}". Give it the id of one`);
       registry.run(command, arg);
     },
-    watch: (read, then) => own(registry.watch(read, then)),
+    watch(read, then) {
+      const times = { n: 0, at: 0 };
+      const end = own(registry.watch(read, (value) => {
+        if (!often(times, 300, 1000)) return then(value);
+        end();
+        failed(id, new Error("watch goes round for ever, since what it does changes what it reads. It was ended"));
+      }, registry.same));
+      return end;
+    },
     leaving(run) {
       mine.add(run);
       return own(() => void mine.delete(run));

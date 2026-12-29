@@ -566,16 +566,19 @@ function whole(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, whole(v)]));
 }
 
-/** What fails before it reaches our own code answers with a plain text. */
-async function call<T>(command: string, args = {}, headers?: Record<string, string>): Promise<T> {
+/** Past the line, for what must come through whatever else is asked for. What fails before it reaches our own code answers with a plain text. */
+async function first<T>(command: string, args = {}, headers?: Record<string, string>): Promise<T> {
+  try {
+    return await invoke<T>(command, whole(args), headers && { headers });
+  } catch (e) {
+    throw typeof e === "object" && e && "code" in e ? e : ({ code: "inside", message: String(e) } satisfies CoreError);
+  }
+}
+function call<T>(command: string, args = {}, headers?: Record<string, string>): Promise<T> {
   // What goes on by itself for long has a limit in the core.
-  return inLine(/^(power|http|socket|program|file|desktop|secret)/.test(command) ? 1000 : 128, async () => {
-    try {
-      return await invoke<T>(command, whole(args), headers && { headers });
-    } catch (e) {
-      throw typeof e === "object" && e && "code" in e ? e : ({ code: "inside", message: String(e) } satisfies CoreError);
-    }
-  });
+  const long = /^(power|http|socket|program|file|desktop|secret)/.test(command);
+  // Minna's own too: a plugin that goes round for ever can make her ask without end, and a save would come after all of it.
+  return inLine(long ? 1000 : 128, () => first<T>(command, args, headers), !long);
 }
 
 /** Which page this is. The core refuses what one that has gone still asks for. */
@@ -602,7 +605,7 @@ function inTurn<T>(plugin: string | undefined, command: string, args: Record<str
   const next = last.then(async () => {
     doing = plugin;
     try {
-      const done = await call<T & { seq?: number }>(command, args, headers);
+      const done = await first<T & { seq?: number }>(command, args, headers);
       if (done?.seq && done.seq > heard) await new Promise<void>((go) => waiting.push({ seq: done.seq!, go }));
       return done;
     } finally {
@@ -619,9 +622,9 @@ const tauri: Core = {
     return () => void listeners[event].delete(run);
   },
   start: () => begin("start"),
-  started: () => call("started"),
+  started: () => first("started"),
   painted: () => call("painted"),
-  closed: () => call("closed"),
+  closed: () => first("closed"),
   colours: (paper, ink) => call("colours", { paper, ink }),
   pickFolder: () => call("pick_folder"),
   inspectFolder: (path) => call("inspect_folder", { path }),
