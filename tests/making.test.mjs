@@ -362,6 +362,7 @@ test("the hand stays in the field it was in when a save changes the whole window
   await making().click();
   await bar().waitFor();
   await page.keyboard.press("Escape");
+  await page.locator("dialog").waitFor({ state: "detached" }); // until then the page takes no plain key
   const note = () => page.locator("[contenteditable]").last();
   await page.locator("body").press("n");
   await note().click();
@@ -399,6 +400,7 @@ test("a word that is being put together is finished before a save changes the wi
   await making().click();
   await bar().waitFor();
   await page.keyboard.press("Escape");
+  await page.locator("dialog").waitFor({ state: "detached" }); // until then the page takes no plain key
   await page.locator("body").press("n");
   await page.locator("[contenteditable]").last().waitFor();
   await page.keyboard.type("start ");

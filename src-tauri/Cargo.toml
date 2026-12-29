@@ -2,6 +2,7 @@
 name = "minna"
 version = "0.1.0"
 edition = "2024"
+default-run = "minna"
 
 [build-dependencies]
 tauri-build = { version = "=2.8.1", features = [] }

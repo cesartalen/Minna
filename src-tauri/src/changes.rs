@@ -152,6 +152,11 @@ fn there(state: &State) -> String {
 /// Each undo in the tree under a change turned it the other way, whichever of them it was made of: an old one that was
 /// done again can be undone after a newer one was. So the newest tells how it is now, by how deep it lies.
 pub(crate) fn undone(db: &Connection, change: i64) -> R<Option<i64>> {
+    let (newest, is_undone) = newest(db, change)?;
+    Ok(is_undone.then_some(newest))
+}
+/// The last that was done to it, or the change itself, and whether it is undone now.
+fn newest(db: &Connection, change: i64) -> R<(i64, bool)> {
     let mut above = db.prepare_cached(
         "SELECT undoes FROM version WHERE change=?1 AND undoes IS NOT NULL
          UNION ALL SELECT undoes FROM picture_change WHERE id=?1 AND undoes IS NOT NULL LIMIT 1",
@@ -172,7 +177,7 @@ pub(crate) fn undone(db: &Connection, change: i64) -> R<Option<i64>> {
             all.push((by?, !odd));
         }
     }
-    Ok((newest.1 != odd).then_some(newest.0))
+    Ok((newest.0, newest.1 != odd))
 }
 
 // ---------------------------------------------------------------- parts of a change
@@ -456,6 +461,7 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             why: String::new(),
             plugin: plugins.get(&run).cloned(),
             undone: undone.map(|by| by.to_string()),
+            terminal: false,
             wrote: String::new(),
             note: id,
             picture: None,
@@ -521,6 +527,10 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
     }
     if by != Some("app") {
         add_pictures(db, since, &mut out)?;
+    }
+    for one in &mut out.list {
+        let by = one.undone.as_ref().and_then(|by| by.parse().ok());
+        one.terminal = by.map_or(Ok(false), |by| is_from_terminal(db, by))?;
     }
     Ok(out)
 }
@@ -614,6 +624,7 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
             },
             plugin: plugins.get(&c.run).cloned(),
             undone: undone(db, c.id)?.map(|by| by.to_string()),
+            terminal: false,
             wrote: String::new(),
             picture: Some(c.kept(db)?),
             began,
@@ -1008,6 +1019,61 @@ fn resolve(db: &Connection, id: i64) -> R<Option<(i64, i64)>> {
         )?
         .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(found.0.zip(found.1))
+}
+
+/// Why it may not be undone from a terminal, if so. What was made outside Minna may, and what was undone from there. Never what the
+/// person has written or undone themselves, nor what they have done again after an undo.
+pub fn not_free(db: &Connection, id: &str) -> R<Option<&'static str>> {
+    let (number, what) = id.split_at(id.find([':', '@']).unwrap_or(id.len()));
+    let no = || missing(&format!("change: {id}"));
+    let (_, change) = resolve(db, number.parse().map_err(|_| no())?)?.ok_or_else(no)?;
+    let mut query = db.prepare_cached(
+        "SELECT 1 FROM version WHERE change=?1 AND author NOT IN ('outside','found')
+         UNION ALL SELECT 1 FROM picture_change WHERE id=?1 AND author<>'outside'",
+    )?;
+    let mut is_theirs = |id| R::Ok(query.exists([id])? && !is_from_terminal(db, id)?);
+    if is_theirs(change)? {
+        return Ok(Some("person"));
+    }
+    // A paragraph and the whole each have their own undos.
+    let mut parts = db.prepare_cached("SELECT id FROM part WHERE change=?1 AND ?2 IN ('',what)")?;
+    let parts = parts.query_map(rusqlite::params![change, what], |r| r.get(0))?;
+    let parts: Vec<i64> = parts.collect::<Result<_, _>>()?;
+    let asked = match what {
+        "" => Some(change),
+        _ => parts.first().copied(),
+    };
+    if let Some(asked) = asked
+        && undone(db, asked)?.is_some()
+    {
+        return Ok(None); // already, and nothing more is done
+    }
+    for one in parts.into_iter().chain([change]) {
+        let (newest, is_undone) = newest(db, one)?;
+        if !is_undone && is_theirs(newest)? {
+            return Ok(Some("redone"));
+        }
+    }
+    Ok(None)
+}
+/// Has the person written in the note that `change` was about, since then?
+pub fn is_written_since(db: &Connection, change: &str) -> R<bool> {
+    let mut query = db.prepare_cached(
+        "SELECT 1 FROM version WHERE author='user' AND id>?1
+         AND note IN (SELECT note FROM version WHERE change=?1)",
+    )?;
+    Ok(query.exists([change.parse::<i64>().unwrap_or(i64::MAX)])?)
+}
+/// The highest number so far, of notes and pictures alike.
+pub fn last(db: &Connection) -> R<i64> {
+    let all = "SELECT ifnull((SELECT seq FROM sqlite_sequence WHERE name='version'),0)";
+    Ok(db.query_row(all, [], |r| r.get(0))?)
+}
+pub fn from_terminal(db: &Connection, change: &str) -> R<()> {
+    crate::store::set(db, "core", &format!("terminal {change}"), Some("1"))
+}
+fn is_from_terminal(db: &Connection, change: i64) -> R<bool> {
+    Ok(crate::store::get(db, "core", &format!("terminal {change}"))?.is_some())
 }
 
 /// What the page says of an error, when it is one of several changes.

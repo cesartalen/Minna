@@ -409,6 +409,9 @@ pub struct Change {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<String>,
     pub undone: Option<String>,
+    /// It was undone from a terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal: bool,
     /// Only for a picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Kept>,

@@ -152,7 +152,7 @@ impl App {
         Ok(now.clone())
     }
 
-    fn chosen(&self) -> R<Arc<Folder>> {
+    pub(crate) fn chosen(&self) -> R<Arc<Folder>> {
         self.folder()?
             .ok_or_else(|| fail(Code::Folder, "no folder has been chosen"))
     }
@@ -219,6 +219,13 @@ impl App {
         Ok(())
     }
 
+    /// The page says `started` when it hears that it is to close. If it hangs it cannot, and then the next start is a safe one.
+    pub(crate) fn closing(&self) {
+        if self.events.shown.load(Ordering::SeqCst) {
+            let _ = self.keep(|k| k.starting = true);
+        }
+    }
+
     /// What waited for the first frame can begin.
     pub(crate) fn painted(&self) {
         self.events.shown.store(true, Ordering::SeqCst);
@@ -232,10 +239,14 @@ impl App {
         let number = self.powers.new_page();
         // First the number, then the notes: what happens in between is told again, which does no harm.
         let seq = self.events.listen(page);
+        let safe = |on: bool| match (self.safe, on) {
+            ("failed", false) => "", // then it was no plugin's fault
+            (safe, _) => safe,
+        };
         let empty = Start {
             seq,
             page: number,
-            safe: self.safe.into(),
+            safe: safe(false).into(),
             ..Start::default()
         };
         let folder = match self.folder() {
@@ -282,6 +293,7 @@ impl App {
             parts,
             unsaved: underway::unsaved(&reader.db)?,
             repaired,
+            safe: safe(on).into(),
             ..empty
         })
     }
@@ -346,7 +358,7 @@ impl App {
     }
 
     /// Answers from what is known. Without a folder there is nothing, which is no error.
-    fn ask<T: Default>(&self, run: impl FnOnce(&Folder, &mut Reader) -> R<T>) -> R<T> {
+    pub(crate) fn ask<T: Default>(&self, run: impl FnOnce(&Folder, &mut Reader) -> R<T>) -> R<T> {
         let Some(folder) = self.folder()? else {
             return Ok(T::default());
         };
@@ -355,7 +367,7 @@ impl App {
     }
 
     /// Changes something, tells the page, and gives the number of that event with the answer.
-    fn change<T>(&self, run: impl FnOnce(&mut Core) -> R<(T, By)>) -> R<(T, u64)> {
+    pub(crate) fn change<T>(&self, run: impl FnOnce(&mut Core) -> R<(T, By)>) -> R<(T, u64)> {
         self.change_in(&*self.chosen()?, run)
     }
 
@@ -383,7 +395,7 @@ impl App {
     }
 
     /// Hundreds of changes take long, and nobody who writes waits for that: they are let in between two of them.
-    fn undo(&self, changes: &[String]) -> R<Undone> {
+    pub(crate) fn undo(&self, changes: &[String]) -> R<Undone> {
         let folder = self.chosen()?;
         let mut undoing: Option<changes::Undoing> = None;
         loop {
@@ -536,7 +548,7 @@ impl App {
         plugins::may(&self.chosen()?.reader().db, plugin, power)
     }
 
-    fn picture(&self, id: &str, take: impl FnOnce() -> R<Vec<u8>>) -> R<()> {
+    pub(crate) fn picture(&self, id: &str, take: impl FnOnce() -> R<Vec<u8>>) -> R<()> {
         let folder = self.chosen()?;
         if !plugins::making(&folder.reader().db, id)? {
             return Err(fail(Code::Power, "nobody is making this plugin").about(id));

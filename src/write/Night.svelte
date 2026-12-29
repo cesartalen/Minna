@@ -250,7 +250,7 @@
             {#if out && !note && files.get(c.note)}<button class="btn alt" onclick={() => run("open", c.note)}>Open file</button>{/if}
             {#if note && out}<button class="btn alt" data-note={note.id} onclick={() => run("open", note.id)}>Open note</button>{/if}
             {#if !cannot}<button class="btn alt" aria-disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>{/if}
-            <p class={["quiet", { line: !out && !off && !cannot }]} role="status">{off ? of(c, back(c)) : [!out && c.back && `What came after ${time(c.back.at)} is undone.`, !out && c.kind === "moved" && was(c), c.why].filter(Boolean).join(" ")} {cannot}</p>
+            <p class={["quiet", { line: !out && !off && !cannot }]} role="status">{off ? of(c, back(c)) + (c.terminal ? " It was done from a terminal, perhaps by an agent." : "") : [!out && c.back && `What came after ${time(c.back.at)} is undone.`, !out && c.kind === "moved" && was(c), c.why].filter(Boolean).join(" ")} {cannot}</p>
           </div>
           {const strays = $derived(changes.all.filter((x) => c.strays?.includes(x.id)))}
           {#if strays.length}
