@@ -853,7 +853,8 @@ pub fn pictures(app: Now, of: Vec<Of>) -> R<Vec<Option<String>>> {
 /// as `encodeURIComponent` writes it.
 #[tauri::command(async)]
 pub fn save_picture(app: Now, request: Request<'_>) -> R<String> {
-    let note = told(request.headers(), "note")?;
+    // Nothing for a page, and a header with nothing in it does not come through.
+    let note = told(request.headers(), "note").unwrap_or_default();
     let bytes = body(&request)?;
     let saved = app.change(|c| Ok((c.save_picture(&note, &bytes)?, By::App)));
     saved.map(|s| s.0)

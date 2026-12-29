@@ -5,8 +5,10 @@ import * as wall from "./wall.ts";
 import type { Rect } from "../page/tree.ts";
 import type { View } from "./wall.ts";
 
-export const STEPS = [0.15, 0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2];
+export const STEPS = [0.05, 0.1, 0.15, 0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2];
 const KEY = "wall";
+
+const same = (a: View, b: View) => a.x === b.x && a.y === b.y && a.zoom === b.zoom;
 
 /** What the window shows of a wall: rolling, zooming, gliding, and where one was last. Lengths of the window are in pixels, all others in the wall's own measure. */
 export class Looking {
@@ -49,7 +51,7 @@ export class Looking {
     this.soon(ms);
   }
   go(to: View) {
-    if (to.x === this.now.x && to.y === this.now.y && to.zoom === this.now.zoom) return;
+    if (same(to, this.now)) return;
     this.glides = !calm.current;
     this.now = to;
     this.soon(this.glides ? 300 : 0);
@@ -70,9 +72,21 @@ export class Looking {
     const { zoom } = this.now;
     this.zoomTo((way > 0 ? STEPS.find((s) => s > zoom + 0.01) : STEPS.findLast((s) => s < zoom - 0.01)) ?? zoom);
   };
+  /** Where one was before everything was in sight. */
+  #near = $state.raw<View | undefined>();
+  get back() {
+    const all = this.#near && this.#all();
+    return all && same(this.now, wall.seeAll(all, this.#room())) ? this.#near : undefined;
+  }
+  /** And back again. */
   seeAll = () => {
+    const { back } = this;
     const all = this.#all();
-    if (all) this.go(wall.seeAll(all, this.#room()));
+    if (back) return this.go(back);
+    if (!all) return;
+    const to = wall.seeAll(all, this.#room());
+    if (!same(this.now, to)) this.#near = this.now;
+    this.go(to);
   };
   /** By so many pixels. */
   roll = (dx: number, dy: number, from = this.now) => wall.held({ ...from, x: from.x + dx / from.zoom, y: from.y + dy / from.zoom }, this.#all(), this.#room());

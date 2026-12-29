@@ -21,7 +21,13 @@ export const fits = (form: Form, part: string) => answered("form", form, () => f
 export const formOf = (sheet: Sheet): Form | undefined =>
   [formNamed(sheet.form), formNamed(partOf(sheet)?.form)].find((form) => form && (!sheet.part || fits(form, sheet.part))) ?? formNamed("list");
 
+/** What it is called in its `data`. A page on the web without a title is its address. */
+function own({ data }: Sheet) {
+  const { title, address } = (data ?? {}) as { title?: string; address?: string };
+  return [title, address].find((x) => x && typeof x === "string")?.replace(/^https?:\/\/(www\.)?|\/$/g, "");
+}
 export const nameOf = (sheet: Sheet): string =>
+  own(sheet) ||
   partOf(sheet)?.title ||
   (sheet.note && notes.get(sheet.note)?.title) ||
   (sheet.form === "file" && sheet.note?.split("/").pop()) ||
