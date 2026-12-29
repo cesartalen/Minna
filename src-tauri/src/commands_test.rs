@@ -935,9 +935,14 @@ fn only_a_person_can_say_that_a_plugin_is_being_made() {
     // It hangs the page before `started` is called: the next start is a safe one.
     assert!(page.app.kept().starting);
     assert_eq!(make(true, false).unwrap_err().code, Code::Power);
+    page.heard();
     let on = |yes| (make(true, yes).ok(), person.asked());
     assert_eq!(on(true), (Some(true), 2));
     assert!(person.0.borrow()[0].contains("without asking you?"));
+    // The page shows the line with Stop, also when a plugin has asked by itself.
+    page.until("changed", |v| {
+        v["stale"]["plugins"] == true && v["by"] == "app"
+    });
     // The next save runs without a question. To stop needs none either.
     bench.write(".minna/plugins/lamp/main.js", "// two");
     assert!(person.allow(&page, "lamp", false).unwrap().making);

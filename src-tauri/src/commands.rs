@@ -556,7 +556,11 @@ impl App {
             self.asks(&id, ask(question)).await?;
         }
         let app = self.clone();
-        let make = move |c: &mut Core| Ok((plugins::make(&c.db, &c.root, &id, on)?, By::App));
+        let make = move |c: &mut Core| {
+            let made = plugins::make(&c.db, &c.root, &id, on)?;
+            c.delta.stale.plugins = true; // the page shows a line with Stop, whoever asked
+            Ok((made, By::App))
+        };
         powers::off(move || app.change(make).map(|m| m.0)).await
     }
 
