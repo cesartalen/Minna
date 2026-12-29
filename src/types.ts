@@ -1,4 +1,4 @@
-import type { Change, Core, File, Found, Json, LogEntry, Note, NoteId, Part, Question, Saved, Term, Undone } from "./core.ts";
+import type { Change, Core, File, Found, Json, LogEntry, Note, NoteId, Part, Question, Renamed, Saved, Term, Undone } from "./core.ts";
 export type * from "./core.ts";
 import type { Powers } from "./powers.ts";
 export type * from "./powers.ts";
@@ -282,8 +282,12 @@ export interface Minna extends Powers {
     links(id: NoteId): Note[];
     readonly index: Term[];
     search(query: string): Promise<Found>;
-    save(id: NoteId, text: string): Promise<Saved>;
-    create(text: string): Promise<Saved>;
+    /** `head` is that of the text it was made from: without it, the one `text` gave last. */
+    save(id: NoteId, text: string, head?: number): Promise<Saved>;
+    /** Without a folder it goes to the inbox. */
+    create(text: string, folder?: string): Promise<Saved>;
+    /** To another name or folder. What leads to it follows. */
+    rename(id: NoteId, to: NoteId): Promise<Renamed>;
     remove(id: NoteId): Promise<void>;
   };
   /** Files with the endings that plugins show. */
