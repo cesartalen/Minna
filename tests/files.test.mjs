@@ -113,6 +113,57 @@ test("an agent changes the canvas while the person has it open, and neither lose
   await card("Buy flour").waitFor();
 });
 
+test("words written in a card are never lost, whatever an agent does to that card meanwhile", async () => {
+  await canvas();
+  const name = "The house/Kitchen plan.canvas";
+  await run("open", name);
+  const texts = async () => JSON.parse(await read(name)).nodes.map((n) => n.text ?? n.file);
+  const saved = async (all) => {
+    for (let i = 0; i < 50 && `${await texts()}` !== `${all}`; i++) await page.waitForTimeout(100);
+    assert.deepEqual(await texts(), all);
+  };
+  const boiler = plan.nodes[1].file;
+  const write = async (old, words) => {
+    await card(old).dblclick();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type(words);
+  };
+  const theirs = structuredClone(plan);
+  // The card goes.
+  await write("Buy flour", "Buy rye");
+  theirs.nodes.splice(0, 1);
+  await outside(name, JSON.stringify(theirs));
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator(".canvas-field").inputValue(), "Buy rye");
+  await page.keyboard.press("Escape");
+  await saved([boiler, "Buy rye"]);
+  await card("Buy rye").waitFor();
+  // Both change it.
+  await write("Buy rye", "Buy oats");
+  await outside(name, JSON.stringify({ ...plan, nodes: [plan.nodes[1], { ...plan.nodes[0], text: "Buy corn" }] }));
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Escape");
+  await saved([boiler, "Buy corn", "Buy oats"]);
+  await page.getByText("Somebody else changed that card too").waitFor();
+  await card("Buy oats").waitFor();
+  // The file is broken for a while: the words wait in their field.
+  await write("Buy oats", "Buy salt");
+  await outside(name, '{"nodes": 7');
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Escape");
+  await page.getByText("The canvas was not saved").waitFor();
+  assert.equal(await page.locator(".canvas-field").inputValue(), "Buy salt");
+  await outside(name, JSON.stringify(plan));
+  await page.locator(".canvas-field").focus();
+  await page.keyboard.press("Escape");
+  await until(() => document.querySelectorAll(".canvas-card").length === 3 && !document.querySelector(".canvas-field"));
+  assert.deepEqual(await texts(), ["Buy flour", boiler, "Buy salt"]);
+  // Something else is opened in the middle of it.
+  await write("Buy salt", "Buy sugar");
+  await run("open", "The house/Boiler service");
+  await saved(["Buy flour", boiler, "Buy sugar"]);
+});
+
 test("a link in a note leads to a file, on the wall it is a sheet, and without its plugin it says so", async () => {
   await canvas();
   const id = "The house/Boiler service";

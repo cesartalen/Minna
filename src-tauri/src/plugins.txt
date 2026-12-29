@@ -160,11 +160,12 @@ minna.add("file", {
 - As long as the plugin is on, such files are found by name, opened from a link (`[[Plan.canvas]]`) and with `minna.run("open", path)`, and can be put on a page. They are not in the lists of notes. What is written in them is not searched.
 - `minna.files.all` is a list of `{ id, size, mark }`, where `id` is the path. `mark` is another one when the bytes are. `minna.files.get(path)` also takes the name alone.
 - `await minna.files.read(path)` gives `{ mark, bytes }`, at most 100 MB. More fails with the code `big`.
-- `await minna.files.save(path, textOrBytes, mark)` writes all of the file or nothing. `mark` is that of what you made it from. Leave it out for a new file. If the answer has `ok: false`, somebody else was first and nothing was written: read again and do your change over. The answer has the new `mark`. Each save is one step to undo, so save when a movement ends and not during it.
+- `await minna.files.save(path, textOrBytes, mark)` writes all of the file or nothing. `mark` is that of what you made it from. Leave it out for a new file. If the answer has `ok: false`, somebody else was first and nothing was written: read again and do your change over. The answer has the new `mark`. Each save is one step to undo with Ctrl Z, so save when a movement ends and not during it. It is not in `minna.core.changes`, unless your plugin has a hook: then it is undone under "What changed" instead.
 - What is saved, and what agents and other programs do to these files, can be undone, like changes to pictures. A file over 10 MB cannot be saved from here, since there would be no way back, and what others do to one is listed but cannot be undone.
 - Files that run cannot be saved, also not with a power: `.bat`, `.cmd`, `.exe`, `.dll`, `.msi`, `.ps1`, `.vbs`, `.js`, `.py`, `.lnk`, `.url`, `.reg`, texts with macros and their like. They can be shown. The error has the code `name`.
 - You can read every file in the notes folder that has your ending, also one the person never thought of, such as `server.env` with passwords. Files and folders whose own names begin with a dot are not seen, such as `.env` and `.git`. So name only what you show.
 - If two plugins want the same ending, the one that was turned on last shows it, and the person can choose in Settings. `.md` and pictures are Minna's own. When no plugin that is on shows a file, Minna says so, and the file is left as it was.
+- An agent may change the file while the person is in the middle of something. Hold what they have not saved yet, compare with what they began from, and keep both if both have changed. Save what is written also in `stop`.
 - Keep what you do not know in a file. Say so when you cannot read one, and do not write over it then.
 
 `examples/canvas` is a whole one.
@@ -189,7 +190,7 @@ All are optional. Leave out `every` if you have no `tick`.
 - **after** comes when it is done, whoever did it. `minna.notes` may still have the older text, so read with `const [now] = await minna.core.read([note])` and save with `minna.notes.save(note, text, now.head)`. It can come for thousands of notes at once, when a folder is moved.
 - **tick** comes every so many seconds while Minna is open. If the computer has slept it comes once and not for each time missed. It is not begun again before it is done.
 - Your hook hears nothing of what your own plugin does. If two plugins go on changing notes because of each other, both are left without news for a minute, and it is in the errors.
-- When a plugin has a hook, whatever it changes in notes and files is listed under "What changed" with its name, and undone there. While the person writes in the note, Ctrl Z also takes back what you changed, as a step of its own. You are not asked about that same text again, so it stays as they want it.
+- When a plugin has a hook, whatever it changes in notes and files is listed under "What changed" with its name, and undone there. While the person writes in the note, Ctrl Z also takes back what you changed, as a step of its own. Where they have taken it back, that paragraph is left alone from then on, also when they write on in it.
 - It throws, or is late, three times in a row? Then the hook is taken away until the plugin is turned on again. `minna.writing` is null in a hook, for as long as it works and at most 30 seconds.
 
 ## Settings
