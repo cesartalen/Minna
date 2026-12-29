@@ -101,7 +101,7 @@ All are optional. `kind` is `save`, `make`, `move` or `remove`. `note` is an id,
 
 ## Outside Minna: powers
 
-`"powers": ["internet"]` in `plugin.json`, or `programs`, `disk`, `desktop`, `secrets`. The person is told what each means, and Minna asks them once more in a window that no plugin can answer. Ask only for what you use, and tell them why. Without it a call fails with the code `power`.
+`"powers": ["internet"]` in `plugin.json`, or `programs`, `disk`, `desktop`, `web`, `secrets`. The person is told what each means, and Minna asks them once more in a window that no plugin can answer. Ask only for what you use, and tell them why. Without it a call fails with the code `power`.
 
 All fail with a `code`; catch it and say it in plain words: `outside` (no connection, cut off, could not be started), `late` (no answer in time), `missing` (no such file or program, or it was stopped), `name` (a wrong address, path or header), `big`. What `signal` stopped fails with its reason. All you have going stops when the plugin stops. At most 250 things at once, and 50 of them programs.
 
@@ -160,6 +160,23 @@ await minna.desktop.copy("a line");
 - `key(name, then)` takes a key from every program: two or more of `Ctrl`, `Alt`, `Shift`, `Win`, and a letter, digit, `F1` to `F24`, `Space` or an arrow (`ArrowUp`). It gives a function that lets go. Code `taken`: another program has it, so say so. Avoid `Ctrl Alt` alone, which writes signs on many keyboards.
 - `notify(title, text)`: true when it is pressed, false when it has gone. `copied()` reads the clipboard: only when the person asks.
 - `open(what)` opens an `https:` address, or a document, picture, sound or film. A folder or any other file is shown in Explorer.
+
+```js
+// "web"
+const view = await minna.web.open("https://example.com", { keys: ["Ctrl l"], on: (what, more, view) => console.log(what, more) });
+const { x, y, width, height } = el.getBoundingClientRect();
+await minna.web.place([{ view, x, y, width, height }]);
+await view.show();
+```
+
+- A page from the internet, in a view that **lies over all that you draw**, at the place you say. It does not follow `el`: call `place` again when that moves, with all views at once. `cut` is a rectangle too, and what is outside it is not seen, as when a sheet is scrolled half away. `zoom` is 0.25 to 5.
+- While something moves, is held or has to lie over the page, show a picture: `img.src = await view.hide()`, and when it is still again `place`, `await view.show()`, and take the picture away. When a menu, a dialog or a question of Minna's opens, views are hidden by themselves: `on` is told `covered` with a picture, and `false` when they are back.
+- `view` has `go(url)`, `back()`, `forward()`, `reload()`, `stop()`, `picture()` (only while it is seen), `find(words, back)`, `focus()`, `leave()` (the keyboard to Minna), `rest()` (hidden, with little memory), `forget()` (all logins and cookies of your plugin) and `close()`. At most 25 views; keep few of them awake.
+- `on(what, more, view)`: `title`, `icon`, `address` `{ url, back, forward }`, `loading` `{ on, ok }`, `closed`, `crashed`, `wheel` `{ by, x, y }` (Ctrl and the wheel, or two fingers), `key` (one of `keys`), `focus`, `tabbed`, `found` `{ at, count }`, `download` `{ name, how }`, `refused` `{ what, which }`.
+- `new` `{ url, view }`: the page has opened another. It is hidden and yours: place it, or close it.
+- With the keyboard in the page Minna and you hear no keys but those in `keys`: such as `Ctrl t`, `Alt ArrowLeft`, `Escape`, `F5`.
+- You cannot read or change what is in a page. A site can use no camera, microphone, place or notices, start no program and ask nothing, and Minna asks the person about each download. Titles and addresses are a stranger's words: show them as text, never as HTML.
+- `examples/web-page` is the smallest use of all this.
 
 ```js
 // "secrets"
