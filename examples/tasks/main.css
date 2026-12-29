@@ -1,0 +1,31 @@
+/* --tz is how large the person wants the text. */
+.tasks { zoom: var(--tz, 1); container: tasks / inline-size; position: relative; height: 100%; display: flex; flex-direction: column; font-family: var(--face); }
+.tasks-head { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 2px var(--p) 10px; }
+.tasks-kinds { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.tasks-kinds button { flex: none; white-space: nowrap; }
+.tasks-kinds span { font-weight: 400; font-variant-numeric: tabular-nums; }
+.tasks-folder, .tasks-word { flex: 1 1 130px; min-width: 0; max-width: 240px; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; }
+.tasks-word::placeholder { color: var(--sub); opacity: 1; }
+.tasks-list { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--p) 24px; }
+.tasks-list h3 { padding: 12px 0 2px; font-size: 14px; line-height: 20px; font-weight: 650; color: var(--sub); }
+.tasks-row { display: flex; gap: 11px; padding: 8px 0 9px; border-bottom: 1px solid var(--line); }
+.tasks-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tasks-note { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; color: var(--sub); }
+.tasks-note:hover { color: var(--blue); text-decoration: underline; }
+.tasks-row time { flex: none; font-size: 13px; color: var(--sub); }
+.tasks-row .tasks-late { color: var(--del); }
+.tasks-row[data-done="true"] .tasks-words { color: var(--sub); text-decoration: line-through; }
+.tasks-box { position: relative; flex: none; width: 18px; height: 18px; margin-top: 2px; border: 1.5px solid var(--sub); border-radius: 5px; }
+.tasks-box::before { content: ""; position: absolute; inset: -12px; } /* large enough for a finger */
+.tasks-box:hover { border-color: var(--blue); }
+.tasks-box[aria-checked="true"] { border-color: var(--blue); background: var(--blue); }
+.tasks-box[aria-checked="true"]::after { content: ""; position: absolute; left: 5px; top: 1px; width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2px 2px 0; rotate: 42deg; }
+.tasks-more { margin: 14px 0; }
+.tasks-none { padding: 10px 0; color: var(--sub); }
+.tasks-none code { color: var(--ink); white-space: nowrap; }
+.tasks-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 760px) {
+  .tasks-kinds button { height: 38px; }
+  .tasks-folder, .tasks-word { height: 44px; font-size: 16px; }
+  .tasks-note { min-height: 26px; line-height: 26px; }
+}

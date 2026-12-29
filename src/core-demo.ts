@@ -112,6 +112,21 @@ const blank = (id: NoteId): Note => ({
 const placed = (note: Note): Note => ({ ...note, folder: note.id.includes("/") ? note.id.slice(0, note.id.lastIndexOf("/")) : "" });
 const titled = (text: string) => /^---\n(?:[^]*\n)?title: (.+)\n[^]*?---\n/.exec(text)?.[1];
 const body = (text: string) => text.replace(/^---\n[^]*?\n---\n/, "").trim();
+/** The front matter, in its plain forms. */
+function metaOf(text: string) {
+  const front = /^---\r?\n(?:([^]*?)\r?\n)?---(?:\r?\n|$)/.exec(text)?.[1];
+  const bare = (s: string) => s.trim().replace(/^(["'])(.*)\1$/, "$2");
+  const meta: Note["meta"] = {};
+  let name = "";
+  for (const line of front?.split(/\r?\n/) ?? []) {
+    const [, key, value = ""] = /^([\p{L}\p{N}_][\p{L}\p{N}_ -]*):(?!\/\/)(.*)$/u.exec(line) ?? [];
+    const [, item] = /^\s*- (.*)$/.exec(line) ?? [];
+    const list = /^\[(?!\[)(.*)\]$/.exec(value.trim())?.[1];
+    if (key) meta[(name = key.trim().toLowerCase())] = list === undefined ? bare(value) : list.split(",").map(bare).filter(Boolean);
+    else if (item && name) meta[name] = [meta[name] || [], bare(item)].flat();
+  }
+  return front === undefined ? undefined : meta;
+}
 function written(note: Note, text: string): Note {
   const all = body(text);
   const heading = /^# +(.+)/m.exec(all);
@@ -120,9 +135,7 @@ function written(note: Note, text: string): Note {
   const start = (named ? all : all.slice(Math.min(title.length, 200))).replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
   const day = /^\d{4}-\d\d-\d\d/.exec(note.id.split("/").pop()!)?.[0];
   const date = /^date: (.+)$/m.exec(text)?.[1] ?? day ?? note.date;
-  const front = /^---\n([^]*?\n)---\n/.exec(text)?.[1] ?? "";
-  const meta = Object.fromEntries([...front.matchAll(/^(\w[\w -]*): *(.*)$/gm)].map(([, name, value]) => [name!.toLowerCase(), value!]));
-  return placed({ ...note, meta, kind: day && note.kind === "note" ? "day" : note.kind, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !named, start, date, words: all.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length });
+  return placed({ ...note, meta: metaOf(text) ?? note.meta, kind: day && note.kind === "note" ? "day" : note.kind, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !named, start, date, words: all.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length });
 }
 
 /** Files that a plugin shows. A test changes them as another program does. */
@@ -504,8 +517,10 @@ export const demo: Core = {
     const at = folder && `${folder}/`;
     let id = at + line;
     for (let i = 2; noteOf(id); i++) id = `${at}${line} ${i}`;
-    const whole = text.startsWith("---\n") ? text : `---\ndate: ${day}\n---\n${text}`;
-    const after = { note: { ...written({ ...blank(id), date: day }, whole), head: 1 }, text: whole };
+    const front = metaOf(text);
+    const dated = front && ("date" in front || /^\d{4}-\d\d-\d\d$/.test(line));
+    const whole = dated ? text : front ? text.replace("\n", `\ndate: ${day}\n`) : `---\ndate: ${day}\n---\n${text}`;
+    const after = { note: { ...written(blank(id), whole), head: 1 }, text: whole };
     const change = make(null, after).id;
     return { ok: true, id, head: 1, change, seq: tell(null, after) };
   },
