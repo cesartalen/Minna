@@ -218,6 +218,64 @@ test("a plugin sets its own, many at once, and what it describes wrongly is said
   assert.equal(await page.evaluate(() => M.hello.settings.get("a") ?? "none"), "none");
 });
 
+test("whatever is wrong with what a plugin says, Settings opens and it can be turned off", async () => {
+  const bad = {
+    '"x" has the same option twice': `{ id: "x", type: "choice", value: "a", options: ["a", "a"] }`,
+    "it broke": `{ id: "x", type: "text", value: "", get title() { throw new Error("it broke"); } }`,
+    '"x" has a title that is not a text': `{ id: "x", type: "text", value: "", title: Object.create(null) }`,
+    "a field has no id": `{ id: Symbol("x"), type: "text", value: "" }`,
+    '"x" has options that are not': `{ id: "x", type: "choice", value: "a", options: { a: 1 } }`,
+    '"y" has options that are not': `{ id: "y", type: "choice", value: "a", options: ["a", null] }`,
+    '"x" has the type "Symbol(q)"': `{ id: "x", type: Symbol("q"), value: "" }`,
+    '"x" has a limit that is not': `{ id: "x", type: "number", value: 1, min: "none" }`,
+  };
+  await allow("hello", `minna.add("settings", { id: "hello", fields: [${Object.values(bad)}, { id: "good", title: "Good", type: "text", value: "" }] });`);
+  for (const says of Object.keys(bad)) await until((says) => window.report?.includes(says), says);
+  const own = await opened();
+  await own.getByLabel("Good").waitFor();
+  assert.equal(await own.locator("details > div").count(), 1);
+  await own.getByRole("button", { name: "Turn off Hello" }).click();
+  await own.getByRole("button", { name: "Turn on Hello" }).waitFor();
+  await page.keyboard.press("Escape");
+  // One that has no fields, and entries of other kinds.
+  await allow("hook-a", `for (const [kind, entry] of [["settings", { id: "hook-a" }], ["form", { id: "f", title: Object.create(null) }], ["command", { id: Symbol("c"), title: "C", run() {} }], ["command", null],
+    ["command", { id: "k", title: "K", key: 5, run() {} }], ["form", { id: "s", title: "S", sizes: 3, mount() {} }], ["look", { id: "l", title: "L", vars: { "--ink": Object.create(null) } }]]) minna.add(kind, entry);
+    minna.add("form", { id: "waits", title: "Waits", waits() { throw new Error("no count"); }, fits(notes) { throw new Error("no fit"); }, mount() {} });`);
+  for (const says of ['"fields" must be a list', '"f": "title" must be a text', '"id" must be a text', "there is nothing to add", '"k": "key" must be a text', '"s": "sizes" must be like', '"l": every variable']) await until((says) => window.report?.includes(says), says);
+  await until(() => window.report?.includes("no count"));
+  expected = /no count|no fit/;
+  await page.evaluate(() => minna.run("settings"));
+  await page.getByRole("button", { name: "Turn off Hook A" }).click();
+  await page.getByRole("button", { name: "Turn on Hook A" }).waitFor();
+});
+
+test("fields named as what every object has are settings like others", async () => {
+  await allow("hello", `minna.add("settings", { id: "hello", fields: ["constructor", "toString", "__proto__"].map((id) => ({ id, title: id, type: "text", value: "standard" })) });`);
+  assert.deepEqual(await page.evaluate(() => ["constructor", "toString", "__proto__"].map((id) => M.hello.settings.get(id))), ["standard", "standard", "standard"]);
+  await page.evaluate(() => M.hello.settings.set("__proto__", "mine"));
+  assert.equal(await page.evaluate(() => M.hello.settings.get("__proto__")), "mine");
+  await page.waitForTimeout(500);
+  assert.doesNotMatch(await page.evaluate(() => window.report), /takes a text/);
+});
+
+test("what is typed in a setting is not replaced by an agent, and is kept when the window closes", async () => {
+  await allow("hello", FIELDS + `minna.leaving(() => new Promise(() => {})); minna.leaving(() => { window.left = true; }); minna.leaving(() => { throw new Error("no leave"); });`);
+  const own = await opened();
+  await own.getByLabel("Place").fill("Por");
+  await put(`{ "place": "Faro", "glasses": 3 }`);
+  await now("glasses", 3);
+  await until(() => document.querySelectorAll("#plugin-hello input")[1].value === "3");
+  assert.equal(await own.getByLabel("Place").inputValue(), "Por");
+  await page.keyboard.type("to");
+  const from = Date.now();
+  await page.evaluate(() => dispatchEvent(new Event("closing")));
+  await now("place", "Porto");
+  assert.deepEqual(JSON.parse(await inFile()), { place: "Porto", glasses: 3 });
+  assert.equal(await page.evaluate(() => window.left), true);
+  await until(() => window.report?.includes("no leave"));
+  assert.ok(Date.now() - from < 5000, "the one that never answers does not hold it");
+});
+
 test("on a phone the fields are as wide as the page, and each is told by its name", async () => {
   await start({ viewport: { width: 390, height: 800 } });
   await allow("hello", FIELDS);

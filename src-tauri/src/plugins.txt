@@ -59,6 +59,8 @@ export function start(minna) {
 
 `start` must not be async, and everything it adds must be added before it returns. What you add goes away by itself when the plugin is turned off. For work now and then there is `hook`. If you start something else, such as a listener on `window`, end it in a function that `start` returns, or give `minna.signal` to `addEventListener`.
 
+`minna.leaving(run)` calls `run` before the plugin stops: when the window closes, when another folder is opened, and when the plugin is turned off or gets new files. Save there what somebody is writing. A promise from it is waited for, at most two seconds, and until then you can save as usual. It gives a function that takes it back, for the `stop` of a view.
+
 ## What can be added
 
 `minna.add(kind, entry)`. A new id adds, and an id that exists replaces. A person can choose between them in Settings.
@@ -165,7 +167,7 @@ minna.add("file", {
 - Files that run cannot be saved, also not with a power: `.bat`, `.cmd`, `.exe`, `.dll`, `.msi`, `.ps1`, `.vbs`, `.js`, `.py`, `.lnk`, `.url`, `.reg`, texts with macros and their like. They can be shown. The error has the code `name`.
 - You can read every file in the notes folder that has your ending, also one the person never thought of, such as `server.env` with passwords. Files and folders whose own names begin with a dot are not seen, such as `.env` and `.git`. So name only what you show.
 - If two plugins want the same ending, the one that was turned on last shows it, and the person can choose in Settings. `.md` and pictures are Minna's own. When no plugin that is on shows a file, Minna says so, and the file is left as it was.
-- An agent may change the file while the person is in the middle of something. Hold what they have not saved yet, compare with what they began from, and keep both if both have changed. Save what is written also in `stop`.
+- An agent may change the file while the person is in the middle of something. Hold what they have not saved yet, compare with what they began from, and keep both if both have changed. Save what is written also in `stop`, and in `minna.leaving`, since `stop` is not called when the window closes.
 - Keep what you do not know in a file. Say so when you cannot read one, and do not write over it then.
 
 `examples/canvas` is a whole one.
@@ -222,6 +224,7 @@ minna.watch(() => minna.get("tool", "tides"), (tides) => { button.hidden = !tide
 - Each function gives a promise, whatever it gives where it was made. It fails if the function throws, and also when the other plugin is turned off or gets new files before it has answered. An object you have kept from before fails as well, so do not keep it. There is no limit of time: if it matters, `Promise.race` with one of your own.
 - What is not a function comes as it is, such as `version: 2`. When you change what a function takes or gives, give the tool a new id (`tides-2`) and offer both for a while. If two plugins offer the same id, the last one is used, and the person can choose in Settings.
 - Take and give plain data. What a function changes in notes is done by the plugin that has the function, and told under its name.
+- Two tools that use each other must have an end: if each asks the other for its answer, they go on for ever, and Minna stands still.
 - **There is no wall between plugins.** Whoever uses your function does it with your powers. The person is told that when they turn a plugin on, and Settings says which plugins yours has asked for tools. So offer what is narrow, such as `next(place)`, never something like `fetch(url)` or `run(program)`, and look at what you are given.
 
 ## Show something of Minna's inside your own

@@ -6,7 +6,7 @@ import { powers } from "./powers.ts";
 import * as registry from "./registry.svelte.ts";
 import * as settings from "./settings.svelte.ts";
 import Slot from "./Slot.svelte";
-import { app, atEnd, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
+import { app, atEnd, atLeave, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
 import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
 import { held, isPicture } from "./ui.ts";
 import { as } from "./who.ts";
@@ -29,6 +29,15 @@ class Plugins {
 }
 export const plugins = new Plugins();
 const stops = new Map<string, () => void>();
+/** What each does before it stops, or the window closes. */
+const leaves = new Map<string, Set<() => unknown>>();
+/** Whoever has not saved what is being written within two seconds holds up nobody. */
+const leave = (id: string) =>
+  Promise.race([
+    Promise.all([...(leaves.get(id) ?? [])].map(async (run) => run()).map((one) => one.catch((e) => note(id, shown(e, id))))),
+    new Promise((ok) => setTimeout(ok, 2000)),
+  ]);
+atLeave(() => Promise.all(plugins.running.map(leave)));
 
 // ------------------------------------------------------------------ what whoever makes a plugin can read, in `.minna/errors.txt`
 
@@ -256,6 +265,7 @@ async function start(some: PluginInfo[], patience?: number) {
     waiting++;
     const [result] = await Promise.allSettled([load(p)]);
     if (late || !patience) await rested();
+    if (stops.has(p.id)) await leave(p.id);
     if (late) together(() => begin(p, result!));
     else got[i] = result!;
     waiting--;
@@ -368,6 +378,8 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
     return f;
   };
   let bye: (() => void) | void;
+  const mine = new Set<() => unknown>();
+  leaves.set(id, mine);
   const minna = guarded<Minna>({
     api: 1,
     id,
@@ -447,6 +459,10 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
       registry.run(command, arg);
     },
     watch: (read, then) => own(registry.watch(read, then)),
+    leaving(run) {
+      mine.add(run);
+      return own(() => void mine.delete(run));
+    },
     get state() {
       untrack(() => compare(id));
       return app;
@@ -575,6 +591,7 @@ export async function allow(id: string, offer: string, person = false) {
 }
 export async function deny(id: string) {
   wrong.delete(id);
+  await leave(id);
   stop(id);
   await core.pluginDeny(id);
   await refresh();

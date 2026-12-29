@@ -243,6 +243,9 @@ export interface Minna extends Powers {
   run(command: string, arg?: unknown): void;
   /** Runs again whenever any state read inside `read` changes. The app's state, that is: signals of a plugin's own are not followed. */
   watch<T>(read: () => T, run: (value: T) => void): () => void;
+  /** `run` is called before the plugin stops: when the window closes, when another folder is opened, when it is turned off or gets new files.
+   *  What it does or promises is waited for, at most two seconds, and until then everything here works. */
+  leaving(run: () => unknown): () => void;
   readonly state: State;
   /** The text somebody writes in, or did last if it is still open for writing. Ask when it is needed: `watch` does not follow it. */
   readonly writing: Hand | null;
