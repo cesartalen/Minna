@@ -147,11 +147,15 @@ impl Assets<Wry> for Files {
 }
 
 /// One running app for each place where data is kept. None: another one has it, and has been brought to the front.
+/// A page may be busy with something long. What was typed last is saved only if it is waited for.
+const CLOSING: Duration = Duration::from_secs(10);
+
 fn first(data: &Path) -> Option<fs::File> {
     fs::create_dir_all(data).ok()?;
     let lock = fs::File::create(data.join("app.lock")).ok()?;
     // Without a window to be seen it is on its way in, or out: whoever closes Minna and opens it again gets it again.
-    for _ in 0..100 {
+    // Longer than `CLOSING`.
+    for _ in 0..150 {
         if lock.try_lock().is_ok() {
             return Some(lock);
         }
@@ -360,7 +364,7 @@ fn main() {
                     window.state::<Arc<App>>().closing();
                     let _ = window.eval("dispatchEvent(new Event('closing'))");
                     thread::spawn(move || {
-                        thread::sleep(Duration::from_secs(5));
+                        thread::sleep(CLOSING);
                         let _ = window.destroy();
                     });
                 }

@@ -239,10 +239,14 @@ impl App {
         let number = self.powers.new_page();
         // First the number, then the notes: what happens in between is told again, which does no harm.
         let seq = self.events.listen(page);
+        let safe = |on: bool| match (self.safe, on) {
+            ("failed", false) => "", // then it was no plugin's fault
+            (safe, _) => safe,
+        };
         let empty = Start {
             seq,
             page: number,
-            safe: self.safe.into(),
+            safe: safe(false).into(),
             ..Start::default()
         };
         let folder = match self.folder() {
@@ -289,6 +293,7 @@ impl App {
             parts,
             unsaved: underway::unsaved(&reader.db)?,
             repaired,
+            safe: safe(on).into(),
             ..empty
         })
     }

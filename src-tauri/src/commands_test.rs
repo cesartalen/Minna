@@ -358,6 +358,26 @@ fn a_start_that_never_finished_is_followed_by_a_safe_one() {
     page.app.closing();
     assert_eq!(App::new(bench.data(), false).safe, "failed");
     drop(page);
+    // Without a plugin that is on it was something else, and there is nothing to say.
+    bench.write(
+        ".minna/plugins/lamp/plugin.json",
+        r#"{"name":"Lamp","api":1}"#,
+    );
+    bench.write(".minna/plugins/lamp/main.js", "");
+    let begin = || {
+        let app = App::new(bench.data(), false);
+        app.open(&bench.root()).unwrap();
+        app.keep(|k| k.starting = true).unwrap();
+        app.stop();
+        Page::new(App::new(bench.data(), false))
+    };
+    let (page, start) = begin();
+    assert_eq!(start.safe, "");
+    Person(Default::default())
+        .allow(&page, "lamp", false)
+        .unwrap();
+    drop(page);
+    assert_eq!(begin().1.safe, "failed");
     // Half a file is no settings, and no reason not to start.
     fs::write(bench.data().join("app.json"), "{\"folder\":").unwrap();
     assert!(App::new(bench.data(), false).kept().folder.is_none());
