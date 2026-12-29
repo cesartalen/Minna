@@ -59,6 +59,8 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 [hidden] { display: none !important; }
+/* Else a pull past the end moves the whole page, and shows what is behind it. */
+html { overscroll-behavior: none; }
 body { background: var(--col); color: var(--ink); font: 15px/22px Mona, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
 #app { height: 100dvh; overflow: hidden; }
 /* A line at the foot. The shell ends above it, whatever it is, and nothing in it can scroll the line away. */
