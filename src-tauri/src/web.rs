@@ -754,7 +754,11 @@ fn listen(of: &Of, view: &WebView, pressed: Rc<RefCell<VecDeque<bool>>>) -> Done
         add_GotFocus,
         FocusChangedEventHandler,
         |_, _, of| {
-            of.focus(true);
+            match with(of.key, |view| Ok(view.is_seen())) {
+                Ok(true) => of.focus(true),
+                // A new one gets it from the browser. What somebody types is not to go where they do not see it.
+                _ => leave(&of.app),
+            }
             Ok(())
         }
     );
