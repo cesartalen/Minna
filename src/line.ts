@@ -6,13 +6,14 @@ const lines = new Map<string, { under: number; wait: ((go: void) => void)[]; at:
 export async function inLine<T>(most: number, run: () => Promise<T>, too = false): Promise<T> {
   const by = who();
   if (!by && !too) return run();
+  const off = by?.signal?.aborted; // what has stopped can still read
   const key = `${by?.id ?? ""} ${most}`;
   const line = lines.get(key) ?? { under: 0, wait: [], at: 0 };
   lines.set(key, line);
   if (line.under < most) line.under++;
   else await new Promise<void>((go) => line.wait.push(go));
   try {
-    by?.signal?.throwIfAborted(); // turned off while this one waited
+    if (!off) by?.signal?.throwIfAborted(); // turned off while this one waited
     return await run();
   } finally {
     const next = line.wait[line.at++];

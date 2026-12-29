@@ -36,6 +36,10 @@ test("a flood of one plugin's waits, in its order, and holds up nobody else", as
   assert.equal(await late, "AbortError");
   assert.deepEqual(await Promise.all(flood), [0, 1, 2, "odd", 4, 5, 6, 7, 8, 9]);
   assert.equal(under, 0);
+  // What it asks for after that is let in: it can still read.
+  const read = as(by("a"), () => inLine(4, call("read")));
+  await end(1);
+  assert.equal(await read, "read");
   const again = as({ id: "a", listed: false }, () => inLine(4, call("again")));
   await end(1);
   assert.equal(await again, "again", "the line is empty again");
