@@ -19,7 +19,13 @@
   let asking = $state.raw<{ id: string; offer: string; again?: boolean } | null>(null);
   let busy = $state("");
   /** What each power lets a plugin do, after "It can" and "It asks to". */
-  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer" };
+  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer", disk: "read and write any file on this computer", desktop: "read what you copy and show windows over other programs", secrets: "keep passwords and keys on this computer" };
+  /** What a person may not think of. */
+  const MEANS: [power: string, text: string][] = [
+    ["programs", "A program that a plugin starts can do anything you can do on this computer: read, change and delete any file, and install things."],
+    ["disk", "A plugin that can use any file can read all that you have saved and change it, and there is no undo for that. A file in the right place is also a program that starts by itself."],
+    ["desktop", "What you copy can be passwords. And a window that a plugin shows can look like another program's."],
+  ];
   const can = (powers: string[]) => and(powers.map((x) => CAN[x] ?? x));
   /** The other plugins that are on and can do what `p` does not ask for itself. They all share one page, so it can do that through them. */
   const through = (p: PluginInfo) => plugins.list.filter((o) => o.id !== p.id && o.had.some((x) => !p.powers.includes(x)));
@@ -90,10 +96,12 @@
       {const uses = $derived(plugins.running.includes(p.id) ? (plugins.uses[p.id] ?? []) : [])}
       {const fields = $derived(get("settings", p.id)?.fields)}
       {const wrong = $derived((Object.hasOwn(plugins.errors, p.id) && plugins.errors[p.id]) || p.error)}
+      {const said = $derived(wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? `${p.waits ? "Off until you say what it may do" : "Comes with Minna"}${p.powers.length ? `. It can ${can(p.powers)}.` : ""}` : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On, with its files as they were ${new Date(p.since!).toLocaleString("sv").slice(0, 16)}. It can ${can(p.had)}.` : "On")}
+      {const more = $derived(`${on && p.shows.length ? ` It shows ${and(p.shows)} files.` : ""}${uses.length ? ` It uses ${and(uses.map(who))}.` : ""}`)}
       <li id="plugin-{p.id}">
         <div>
           <b>{p.name}</b>
-          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? "Comes with Minna" : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On, with its files as they were ${new Date(p.since!).toLocaleString("sv").slice(0, 16)}. It can ${can(p.had)}.` : on && (p.shows.length || uses.length) ? "On." : "On"}{on && p.shows.length ? ` It shows ${and(p.shows)} files.` : ""}{uses.length ? ` It uses ${and(uses.map(who))}.` : ""}</span>
+          <span>{said}{more && !/\.$/.test(said) ? "." : ""}{more}</span>
           {#if p.state === "changed"}<button class="btn alt" disabled={!!busy} onclick={() => (asking = p)}>Use the new one</button>{/if}
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken" && asking?.id !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, p.offer) : (asking = p))}>Turn on</button>{/if}
@@ -116,7 +124,7 @@
             {const others = $derived(through(p))}
             {const theirs = $derived(Object.keys(CAN).filter((x) => !p.powers.includes(x) && others.some((o) => o.had.includes(x))))}
             {#if others.length}<p>There is no wall between plugins, so it will also be able to <b>{can(theirs)}</b> by way of {and(others.map((o) => o.name))}.</p>{/if}
-            {#if p.powers.includes("programs") || theirs.includes("programs")}<p>A program that a plugin starts can do anything you can do on this computer: read, change and delete any file, and install things.</p>{/if}
+            {#each MEANS.filter(([x]) => p.powers.includes(x) || theirs.includes(x)) as [power, text] (power)}<p>{text}</p>{/each}
             <button class="btn" disabled={!!busy} onclick={(e) => yes(e, p)}>I trust it, turn it on</button>
             <button class="btn alt" onclick={() => { asking = null; void back(p.id); }} {@attach (el) => el.focus()}>Not now</button>
           </div>

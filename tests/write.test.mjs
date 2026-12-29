@@ -835,6 +835,28 @@ test("after [[ and behind Link the notes it may be are shown, for the arrow keys
   await folderHas(boiler, "[gasket](https://minna.se)");
 });
 
+test("a link leads where Markdown means, and mail and what hides something is told of when it is pressed", async () => {
+  const words = {
+    amp: ["https://minna.test/?a=1&amp;b=2&copy=3", "https://minna.test/?a=1&b=2&copy=3"],
+    esc: ["https://minna.test/a\\_b\\&amp;", "https://minna.test/a_b&amp;"],
+    angle: ["<https://minna.test/c>", "https://minna.test/c"],
+    title: ['https://minna.test/d "D"', "https://minna.test/d"],
+    mail: ["mailto:a@b.test", "address for mail"],
+    hides: ["https://bank.test@minna.test/", "hides where it leads"],
+    long: [`https://minna.test/${"a".repeat(2000)}`, "too long"],
+  };
+  await elsewhere(boiler, "A: 1.5 bar", `A: 1.5 bar ${Object.entries(words).map(([w, [as]]) => `[${w}](${as})`).join(" ")}`);
+  await show(boiler);
+  for (const [word, [, to]] of Object.entries(words)) {
+    const link = page.locator("section.beside .ed").getByText(word, { exact: true });
+    if (to.startsWith("https")) assert.equal(await link.getAttribute("href"), to);
+    await link.click();
+    if (!to.startsWith("https")) await say(to);
+  }
+  assert.equal(context.pages().length, 1);
+  await folderHas(boiler, "?a=1&amp;b=2");
+});
+
 test("the first note of one's own part is written below its name, and is none without more words", async () => {
   const write = () => page.evaluate(async () => {
     const [part] = minna.notes.parts;
@@ -1287,4 +1309,67 @@ test("reasons, old names and what could not be done are seen without opening any
   await top.getByRole("button", { name: "N 29" }).click();
   assert.ok(await page.locator('[data-change="939"] h2 button').evaluate((b) => b === document.activeElement && b.getBoundingClientRect().top < innerHeight));
   await say("The same paragraph has been written in since");
+});
+
+test("one press opens the one link it went down on, however the browser passes it on", async () => {
+  // In the app this runs in a world that plugins cannot reach. Here it is the page's own, to see what it takes for a press.
+  await page.addInitScript(() => (window.minnaPressed = (told) => (window.opened ??= []).push(told.split(" ")[1])));
+  await page.addInitScript({ path: "src-tauri/src/pressed.js" });
+  await page.reload();
+  await page.waitForFunction(() => window.minna?.notes.all.length);
+  await page.evaluate(() => {
+    customElements.define("x-box", class extends HTMLElement { static formAssociated = true; constructor() { super(); this.attachInternals(); } });
+    const box = Object.assign(document.createElement("div"), { id: "box" });
+    for (const [k, v] of Object.entries({ position: "fixed", inset: "0", zIndex: 1e9, background: "#fff" })) box.style[k] = v;
+    // Each link has a box that a label names, and a label that names the box in the next one.
+    let chain = "";
+    for (let i = 0; i < 50; i++) chain += `<a href="https://a.test/c${i}"><label for="x${i + 1}"><x-box id="x${i}">.</x-box></label></a> `;
+    box.innerHTML = `<label for="x0" id="words">plain words</label><p><a id="one" href="https://a.test/one"><label for="x0">one</label></a></p><p><a id="two" href="https://a.test/two">two</a></p><p id="none">none</p>${chain}<x-box id="x50"></x-box>`;
+    document.body.append(box);
+    addEventListener("click", (e) => e.preventDefault());
+  });
+  const spot = async (id) => { const b = await page.locator(id).boundingBox(); return [b.x + 5, b.y + b.height / 2]; };
+  const opened = () => page.evaluate(() => (window.opened ?? []).splice(0).map((x) => x.replace("https://a.test/", "")).join());
+  const drag = async (from, to) => { await page.mouse.move(...(await spot(from))); await page.mouse.down(); await page.mouse.move(...(await spot(to))); await page.mouse.up(); };
+  await page.mouse.click(...(await spot("#words")));
+  assert.equal(await opened(), "", "a press on words, passed on through 50 links");
+  await page.mouse.click(...(await spot("#one")));
+  assert.equal(await opened(), "one", "and one that began in a link");
+  await page.mouse.click(...(await spot("#two")), { button: "middle" });
+  assert.equal(await opened(), "two");
+  await page.mouse.click(...(await spot("#two")), { button: "right" });
+  await page.evaluate(() => (two.draggable = one.draggable = false));
+  await drag("#two", "#none");
+  await drag("#none", "#two");
+  await drag("#one", "#two");
+  assert.equal(await opened(), "", "down on one thing and up on another");
+  // A script moves the links, or where they lead, under the pointer.
+  await page.evaluate(() => two.addEventListener("pointerdown", () => (two.href = "https://a.test/else"), { once: true }));
+  await page.mouse.click(...(await spot("#two")));
+  assert.equal(await opened(), "two", "where it led when it was pressed");
+  await page.evaluate(() => two.addEventListener("pointerdown", (e) => { const link = e.currentTarget; link.replaceWith(link.cloneNode(true)); }, { once: true }));
+  await page.mouse.click(...(await spot("#two")));
+  assert.equal(await opened(), "", "another link is in its place");
+  // The keyboard: once, and also here not passed on.
+  await page.locator("#one").focus();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  assert.equal(await opened(), "one");
+  await page.keyboard.press("a");
+  await page.evaluate(() => { for (let i = 0; i < 9; i++) (one.click(), words.click()); });
+  assert.equal(await opened(), "");
+  // A finger, and two.
+  const cdp = await context.newCDPSession(page);
+  const touch = async (type, ...at) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })) });
+  const [one, none] = [await spot("#one"), await spot("#words")];
+  await touch("touchStart", one);
+  await touch("touchEnd");
+  await page.waitForFunction(() => window.opened?.length);
+  assert.equal(await opened(), "one");
+  await touch("touchStart", one);
+  await touch("touchStart", one, none);
+  await touch("touchEnd");
+  await page.waitForTimeout(400);
+  assert.equal(await opened(), "");
 });

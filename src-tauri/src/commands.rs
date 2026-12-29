@@ -1,10 +1,14 @@
 //! What the page can call, one command for each call in `src/core.ts`, and the events it hears.
 
 use crate::{
-    capture, changes, edit, files, folder, format, names, others, pictures, plugins,
-    powers::{self, Answer, Ask, Powers},
+    ask, changes,
+    desktop::{self, How, Small},
+    edit,
+    elsewhere::{Closed, Listed},
+    files, folder, format, names, others, pictures, plugins,
+    powers::{self, Answer, Ask, News, Powers, Thing},
     programs::{Program, What},
-    search, shot,
+    search, secrets, shot,
     store::{self, Core},
     types::*,
     underway, wait,
@@ -24,10 +28,11 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    State, WebviewWindow,
+    Manager, State, WebviewWindow,
     http::HeaderMap,
     ipc::{Channel, InvokeBody, Request, Response},
 };
+use tokio::sync::Semaphore;
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "event", content = "value", rename_all = "lowercase")]
@@ -101,6 +106,8 @@ pub struct App {
     pub powers: Powers,
     /// Held while a person is asked. How many times in a row they have said no.
     asked: tokio::sync::Mutex<u8>,
+    /// Held while they choose a file or folder for a plugin.
+    choosing: tokio::sync::Mutex<()>,
     /// A thread is waiting for the folder to come back.
     waiting: AtomicBool,
 }
@@ -124,6 +131,7 @@ impl App {
             events: Arc::default(),
             powers: Powers::default(),
             asked: Default::default(),
+            choosing: Default::default(),
             waiting: AtomicBool::new(false),
         }
     }
@@ -465,7 +473,8 @@ impl App {
 
     /// A person says yes to an offer. The page's word is enough for most of them, but not for a new power: any plugin can call this
     /// or press what the page shows. Then `ask` asks them outside the page. It cannot be used to bother somebody.
-    async fn allow<Answer: Future<Output = bool>>(
+    /// None: they gave no answer.
+    async fn allow<Answer: Future<Output = Option<bool>>>(
         self: &Arc<App>,
         id: String,
         offer: String,
@@ -503,8 +512,21 @@ impl App {
         .await
     }
 
+    /// One that was on and waited for a yes has got a no, which is kept.
+    async fn keep_off(self: &Arc<App>, id: String) -> R<()> {
+        let app = self.clone();
+        let off = move |c: &mut Core| {
+            if plugins::waits(&c.db, &id)? {
+                plugins::deny(&c.db, &c.root, &id)?;
+                c.delta.stale.plugins = true; // it is not told of any more
+            }
+            Ok(((), By::App))
+        };
+        powers::off(move || app.change(off)).await.map(|_| ())
+    }
+
     /// One question at a time, and after three noes in a row none at all.
-    async fn asks(&self, id: &str, answer: impl Future<Output = bool>) -> R<()> {
+    async fn asks(self: &Arc<App>, id: &str, answer: impl Future<Output = Option<bool>>) -> R<()> {
         let not = |why: &str| fail(Code::Power, why).about(id);
         let mut refused = self
             .asked
@@ -515,16 +537,23 @@ impl App {
                 "You have said no three times. Minna asks again after it has been restarted.",
             ));
         }
-        if !answer.await {
+        let said = answer.await;
+        if said != Some(true) {
             *refused += 1;
-            return Err(not("You said no, so nothing was changed."));
+            if said.is_some() {
+                self.keep_off(id.into()).await?;
+            }
+            return Err(not(match said {
+                Some(_) => "You said no, so nothing was changed.",
+                None => "The question went away without an answer, so nothing was changed.",
+            }));
         }
         *refused = 0;
         Ok(())
     }
 
     /// Whether what is saved in a plugin's folder runs at once. Only a person can say yes, outside the page, and no needs no question.
-    async fn make<Answer: Future<Output = bool>>(
+    async fn make<Answer: Future<Output = Option<bool>>>(
         self: &Arc<App>,
         id: String,
         on: bool,
@@ -539,8 +568,17 @@ impl App {
             self.asks(&id, ask(question)).await?;
         }
         let app = self.clone();
-        let make = move |c: &mut Core| Ok((plugins::make(&c.db, &c.root, &id, on)?, By::App));
+        let make = move |c: &mut Core| {
+            let made = plugins::make(&c.db, &c.root, &id, on)?;
+            c.delta.stale.plugins = true; // the page shows a line with Stop, whoever asked
+            Ok((made, By::App))
+        };
         powers::off(move || app.change(make).map(|m| m.0)).await
+    }
+
+    /// What a plugin cannot reach as files.
+    pub(crate) fn closed(&self) -> R<Closed> {
+        Ok(Closed::new(&[&self.chosen()?.root, &self.data]))
     }
 
     /// Not `ask`: without a folder nobody has said yes to anything.
@@ -642,7 +680,6 @@ pub fn open_folder(app: Now, path: PathBuf, events: Channel<Event>) -> R<Start> 
 /// Tests say where with `MINNA_DOCUMENTS`, and those that only say where the data is get no folder.
 #[tauri::command(async)]
 pub fn make_folder(app: Now, window: WebviewWindow) -> R<Made> {
-    use tauri::Manager;
     let documents = match std::env::var_os("MINNA_DOCUMENTS") {
         Some(there) => there.into(),
         None if is_test() => return Err(fail(Code::Folder, "a test makes no folder")),
@@ -671,8 +708,8 @@ pub fn show_folder(app: Now, which: Which) -> R<()> {
     }
 }
 
-fn is_test() -> bool {
-    std::env::var_os("MINNA_DATA").is_some()
+pub fn is_test() -> bool {
+    cfg!(test) || std::env::var_os("MINNA_DATA").is_some()
 }
 
 #[tauri::command(async)]
@@ -906,8 +943,10 @@ pub async fn plugin_allow(
     id: String,
     offer: String,
 ) -> R<PluginInfo> {
-    app.allow(id, offer, |question| said_yes(window, question))
-        .await
+    app.allow(id, offer, async |question| {
+        ask::ask(&window, question).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -917,7 +956,7 @@ pub async fn plugin_make(
     id: String,
     on: bool,
 ) -> R<PluginInfo> {
-    app.make(id, on, |question| said_yes(window, question))
+    app.make(id, on, async |question| ask::ask(&window, question).await)
         .await
 }
 
@@ -925,31 +964,6 @@ pub async fn plugin_make(
 #[tauri::command(async)]
 pub fn plugin_shot(app: Now, window: WebviewWindow, id: String) -> R<()> {
     app.picture(&id, || shot::take(&window))
-}
-
-/// A question that no plugin can answer, since it is the system's own and not in the page.
-async fn said_yes(window: WebviewWindow, question: String) -> bool {
-    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
-    const YES: &str = "Yes, let it";
-    const NO: &str = "No";
-    // The first button is the one that Enter presses. Theirs have no letter that presses them either, as "Yes" and "No" of the system's
-    // have, or it could be answered by somebody who is writing. Where another system gives them in its own words, no is no.
-    let buttons = MessageButtons::OkCancelCustom(NO.into(), YES.into());
-    loop {
-        let start = Instant::now();
-        let dialog = AsyncMessageDialog::new()
-            .set_title("Minna")
-            .set_description(&question)
-            .set_level(MessageLevel::Warning)
-            .set_buttons(buttons.clone())
-            .set_parent(&window);
-        let answer = dialog.show().await;
-        let yes = answer == MessageDialogResult::Custom(YES.into());
-        // Nobody has read it so soon: it was a press that was meant for what lay there before. So it is asked again.
-        if !yes || start.elapsed() > Duration::from_millis(700) {
-            return yes;
-        }
-    }
 }
 
 #[tauri::command(async)]
@@ -964,19 +978,6 @@ pub fn plugin_deny(app: Now, id: String) -> R<PluginInfo> {
 pub fn plugin_report(app: Now, text: String, which: Option<String>) -> R<()> {
     let pages = which.is_some_and(|w| w == "pages");
     app.ask(|f, _| plugins::report(&f.root, &text, pages))
-}
-
-/// `how`: "on", "off" or "hide".
-#[tauri::command(async)]
-pub fn capture(app: Now, window: WebviewWindow, how: String) -> R<()> {
-    use tauri::Manager;
-    let program = window.app_handle();
-    match &*how {
-        "on" => return capture::on(program, &app.data),
-        "off" => capture::off(program),
-        _ => capture::hide(program),
-    }
-    Ok(())
 }
 
 /// The body is what is sent, and the header `ask` the rest, as JSON.
@@ -1001,6 +1002,193 @@ pub async fn program(app: Now<'_>, page: u64, plugin: String, id: String, what: 
     let may = || app.may(&plugin, "programs");
     let start = move || Program::start(&what, &notes);
     app.powers.program((page, &plugin, &id), may, start).await
+}
+
+// Files outside the notes. A slow or lost network drive holds a thread, so there is an end to how many.
+static FILES: Semaphore = Semaphore::const_new(32);
+async fn elsewhere<T: Send + 'static>(
+    app: Now<'_>,
+    plugin: &str,
+    work: impl FnOnce(Closed) -> R<T> + Send + 'static,
+) -> R<T> {
+    app.may(plugin, "disk")?;
+    let app = app.inner().clone();
+    let turn = FILES.acquire().await;
+    let turn = turn.map_err(|e| fail(Code::Inside, e.to_string()))?;
+    powers::off(move || {
+        let _turn = turn;
+        work(app.closed()?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn file_read(app: Now<'_>, plugin: String, path: String) -> R<Response> {
+    let bytes = elsewhere(app, &plugin, move |c| c.read(&path)).await?;
+    Ok(Response::new(bytes))
+}
+
+/// The body is what is written, with the headers `plugin` and `path`.
+#[tauri::command]
+pub async fn file_write(app: Now<'_>, request: Request<'_>) -> R<()> {
+    let (plugin, path) = (
+        told(request.headers(), "plugin")?,
+        told(request.headers(), "path")?,
+    );
+    let bytes = body(&request)?.into_owned();
+    elsewhere(app, &plugin, move |c| c.write(&path, &bytes)).await
+}
+
+#[tauri::command]
+pub async fn file_list(app: Now<'_>, plugin: String, path: String) -> R<Vec<Listed>> {
+    elsewhere(app, &plugin, move |c| c.list(&path)).await
+}
+
+#[tauri::command]
+pub async fn file_bin(app: Now<'_>, plugin: String, path: String) -> R<()> {
+    elsewhere(app, &plugin, move |c| c.bin(&path)).await
+}
+
+#[tauri::command]
+pub async fn file_watch(
+    app: Now<'_>,
+    page: u64,
+    plugin: String,
+    id: String,
+    path: String,
+    deep: bool,
+) -> R<()> {
+    let may = || app.may(&plugin, "disk");
+    let closed = app.closed()?;
+    let make = move || {
+        let news = Arc::new(News::settled());
+        let watching = closed.watch(&path, deep, news.clone())?;
+        Ok(Thing::Teller(news, watching))
+    };
+    app.powers.begin((page, &plugin, &id), may, make).await
+}
+
+/// `what`: "file", "folder" or "save", which only gives a path. None: the person chose nothing.
+#[tauri::command]
+pub async fn file_choose(
+    app: Now<'_>,
+    window: WebviewWindow,
+    plugin: String,
+    what: String,
+    name: String,
+) -> R<Option<String>> {
+    app.may(&plugin, "disk")?;
+    let _one = app
+        .choosing
+        .try_lock()
+        .map_err(|_| fail(Code::Busy, "another choice waits for the person"))?;
+    powers::off(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let ask = window.dialog().file().set_parent(&window);
+        let path = match &*what {
+            "folder" => ask.blocking_pick_folder(),
+            "save" => ask.set_file_name(name).blocking_save_file(),
+            _ => ask.blocking_pick_file(),
+        };
+        let path = path.and_then(|p| p.into_path().ok());
+        Ok(path.map(|p| folder::shown(&p)))
+    })
+    .await
+}
+
+/// `file` is a page of the plugin's own. `powerWrite` then shows and hides it.
+#[tauri::command]
+pub async fn desktop_window(
+    app: Now<'_>,
+    window: WebviewWindow,
+    page: u64,
+    plugin: String,
+    id: String,
+    file: String,
+    how: How,
+) -> R<()> {
+    let may = || app.may(&plugin, "desktop");
+    let (app2, by) = (app.inner().clone(), plugin.clone());
+    let make = move || {
+        let path = app2.ask(|_, r| plugins::page(&r.db, &by, &file))?;
+        let small = Small::new(window.app_handle(), &app2.data, &path, how)?;
+        Ok(Thing::Window(Box::new(small)))
+    };
+    app.powers.begin((page, &plugin, &id), may, make).await
+}
+
+/// `powerRead` tells "pressed" each time.
+#[tauri::command]
+pub async fn desktop_key(
+    app: Now<'_>,
+    page: u64,
+    plugin: String,
+    id: String,
+    key: String,
+) -> R<()> {
+    let may = || app.may(&plugin, "desktop");
+    let make = move || {
+        let news = Arc::new(News::default());
+        let waiting = desktop::take(&key, news.clone())?;
+        Ok(Thing::Teller(news, Box::new(waiting)))
+    };
+    app.powers.begin((page, &plugin, &id), may, make).await
+}
+
+/// `powerRead` tells "pressed", which brings Minna forward too, or "gone".
+#[tauri::command]
+pub async fn desktop_notify(
+    app: Now<'_>,
+    window: WebviewWindow,
+    page: u64,
+    plugin: String,
+    id: String,
+    title: String,
+    text: String,
+) -> R<()> {
+    let may = || app.may(&plugin, "desktop");
+    let make = move || {
+        let news = Arc::new(News::default());
+        let pressed = move || crate::show(&window);
+        let waiting = desktop::notify(&title, &text, news.clone(), pressed)?;
+        Ok(Thing::Teller(news, Box::new(waiting)))
+    };
+    app.powers.begin((page, &plugin, &id), may, make).await
+}
+
+#[tauri::command]
+pub async fn desktop_copy(app: Now<'_>, plugin: String, text: String) -> R<()> {
+    app.may(&plugin, "desktop")?;
+    powers::off(move || desktop::copy(&text)).await
+}
+
+#[tauri::command]
+pub async fn desktop_copied(app: Now<'_>, plugin: String) -> R<String> {
+    app.may(&plugin, "desktop")?;
+    powers::off(desktop::copied).await
+}
+
+#[tauri::command]
+pub async fn desktop_open(app: Now<'_>, plugin: String, what: String) -> R<()> {
+    app.may(&plugin, "desktop")?;
+    powers::off(move || desktop::open(&what)).await
+}
+
+#[tauri::command]
+pub async fn secret_get(app: Now<'_>, plugin: String, name: String) -> R<Option<String>> {
+    app.may(&plugin, "secrets")?;
+    powers::off(move || secrets::get(&plugin, &name)).await
+}
+
+#[tauri::command]
+pub async fn secret_set(
+    app: Now<'_>,
+    plugin: String,
+    name: String,
+    value: Option<String>,
+) -> R<()> {
+    app.may(&plugin, "secrets")?;
+    powers::off(move || secrets::set(&plugin, &name, value.as_deref())).await
 }
 
 // These need no question: they only reach what was begun with a yes, under an id that nobody else knows.

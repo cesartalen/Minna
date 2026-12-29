@@ -45,10 +45,23 @@ const COMMANDS: &[&str] = &[
     "plugin_make",
     "plugin_shot",
     "plugin_report",
-    "capture",
     "http",
     "socket",
     "program",
+    "file_read",
+    "file_write",
+    "file_list",
+    "file_bin",
+    "file_watch",
+    "file_choose",
+    "desktop_window",
+    "desktop_key",
+    "desktop_notify",
+    "desktop_copy",
+    "desktop_copied",
+    "desktop_open",
+    "secret_get",
+    "secret_set",
     "power_read",
     "power_write",
     "power_wait",
@@ -62,7 +75,7 @@ fn main() {
         .expect("tauri build");
 }
 
-/// The plugins whose code is part of the page, `src/plugins/<id>/plugin.json`, as (id, name, on from the start), flashcards first.
+/// The plugins whose code is part of the page, `src/plugins/<id>/plugin.json`, as (id, name, on from the start, powers), flashcards first.
 fn bundled() {
     let dir = Path::new("../src/plugins");
     println!(
@@ -73,7 +86,7 @@ fn bundled() {
             "../src"
         }
     );
-    let mut all: Vec<(String, String, bool)> = vec![];
+    let mut all: Vec<(String, String, bool, String)> = vec![];
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(text) = fs::read_to_string(entry.path().join("plugin.json")) else {
             continue;
@@ -82,7 +95,9 @@ fn bundled() {
             serde_json::from_str(&text).expect("src/plugins: plugin.json");
         let id = entry.file_name().to_string_lossy().into_owned();
         let name = about["name"].as_str().unwrap_or(&id).to_string();
-        all.push((id, name, about["on"] != false));
+        let powers = about["powers"].as_array().into_iter().flatten();
+        let powers: Vec<_> = powers.filter_map(|p| p.as_str()).collect();
+        all.push((id, name, about["on"] != false, powers.join(" ")));
     }
     all.sort_by_key(|p| (p.0 != "flashcards", p.0.clone()));
     let out = Path::new(&env::var("OUT_DIR").expect("cargo sets it")).join("bundled.rs");

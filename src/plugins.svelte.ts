@@ -209,6 +209,13 @@ async function load(p: PluginInfo) {
   }
 }
 
+/** When the yes was given to each that has been started here, also if that failed. */
+const tried = new Map<string, number | null>();
+/** Those that `allow` is about to start. */
+const turning = new Set<string>();
+/** Those with a yes that have not been started here. */
+const due = () => plugins.list.filter((p) => allowed(p) && (p.bundled || !plugins.safe) && tried.get(p.id) !== p.since && !turning.has(p.id)).sort((a, b) => (a.since ?? 0) - (b.since ?? 0));
+
 let pressed = -Infinity;
 /** Where a word is put together of several keys, as in Japanese. It is no word yet. */
 let composing: EventTarget | null = null;
@@ -234,6 +241,7 @@ export function trial() {
 /** Fetches all at once, then starts them one at a time in the order they were turned on, so the order decides who wins. Those that are
  *  not here within `patience` start when they come: none holds up another, or the window. */
 async function start(some: PluginInfo[], patience?: number) {
+  for (const p of some) tried.set(p.id, p.since);
   const got: PromiseSettledResult<Awaited<ReturnType<typeof load>>>[] = [];
   let late = false;
   const begin = (p: PluginInfo, result: (typeof got)[number]) => {
@@ -279,15 +287,17 @@ async function start(some: PluginInfo[], patience?: number) {
 
 /** What only reads. */
 const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read", "others", "readOther"]);
+/** Outside Minna nothing is read either. */
+const POWERS = new Set<unknown>(["internet", "programs", "disk", "desktop", "secrets"]);
 /** The one place that decides what a plugin can still do when it has stopped: read. All other functions fail, also those that are added later. */
-function guarded<T extends object>(what: T, id: string, signal: AbortSignal, deep = true): T {
+function guarded<T extends object>(what: T, id: string, signal: AbortSignal, deep = true, reads = READS): T {
   return new Proxy(what, {
     get(from, key) {
       const value: unknown = Reflect.get(from, key);
-      if (deep && value && typeof value === "object" && value !== app && value !== signal) return guarded(value, id, signal, false);
+      if (deep && value && typeof value === "object" && value !== app && value !== signal) return guarded(value, id, signal, false, POWERS.has(key) ? new Set() : READS);
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => {
-        if (!signal.aborted || READS.has(key)) {
+        if (!signal.aborted || reads.has(key)) {
           const answer: unknown = as({ id, listed: registry.has("hook", id) }, () => value.apply(from, args));
           // Given on with its error, so that the page still hears of one that the plugin does not catch.
           return answer instanceof Promise ? answer.catch((e) => {
@@ -563,8 +573,14 @@ export async function open(safe: boolean) {
   plugins.safe = safe;
   await refresh();
   if (!safe) begin();
-  const some = plugins.list.filter((p) => allowed(p) && (p.bundled || !safe));
-  await start(some.sort((a, b) => (a.since ?? 0) - (b.since ?? 0)), 1000);
+  opened = true;
+  await start(due(), 1000);
+}
+let opened = false;
+/** Something about them is new. One that the person said yes to while the page was being loaded again begins now. */
+export async function news() {
+  await refresh();
+  if (opened) await start(due());
 }
 /** Somebody has said yes to exactly this offer. `person`: by pressing here, and not a plugin or the page by itself. */
 export async function allow(id: string, offer: string, person = false) {
@@ -576,6 +592,7 @@ export async function allow(id: string, offer: string, person = false) {
   waiting++; // from here it can hang the next start
   clearTimeout(fine);
   if (person) pressing.add(id);
+  turning.add(id);
   try {
     const p = await core.pluginAllow(id, offer);
     url = p.url;
@@ -584,6 +601,7 @@ export async function allow(id: string, offer: string, person = false) {
     if (pressing.delete(id)) compared(url, its()!); // a plugin was quicker with others
     await start([p]);
   } finally {
+    turning.delete(id);
     if (pressing.delete(id)) compared(url, its()!);
     waiting--;
     trial();

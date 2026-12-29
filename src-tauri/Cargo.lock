@@ -1837,6 +1837,7 @@ dependencies = [
  "reqwest",
  "rfd",
  "rusqlite",
+ "same-file",
  "serde",
  "serde_json",
  "tauri",
@@ -1846,6 +1847,7 @@ dependencies = [
  "tokio-tungstenite",
  "trash",
  "webview2-com",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

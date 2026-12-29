@@ -147,12 +147,10 @@ pub fn check(id: &str) -> R<()> {
         if part.encode_utf16().count() > 120 {
             return bad("too long");
         }
-        let odd =
-            |c: char| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '\\' | '|' | '?' | '*');
         if part.contains(odd) {
             return bad("a letter that names cannot have");
         }
-        // Windows takes the last ones away without a word, and folders beginning with a dot are not read.
+        // Folders beginning with a dot are not read.
         if part.starts_with('.') || part.ends_with(['.', ' ']) {
             return bad("begins with a dot, or ends with a dot or a space");
         }
@@ -161,6 +159,15 @@ pub fn check(id: &str) -> R<()> {
         }
     }
     Ok(())
+}
+
+fn odd(c: char) -> bool {
+    c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+}
+
+/// Can a file have this name, exactly as it is? Windows takes a last dot or space away without a word.
+pub fn plain(name: &str) -> bool {
+    !name.is_empty() && !name.contains(odd) && !name.ends_with(['.', ' ']) && !device(name)
 }
 
 /// CON, NUL.md, COM1, LPT¹: devices, not files, whatever the ending and folder.

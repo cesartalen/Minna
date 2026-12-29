@@ -46,14 +46,6 @@
     return () => void tick().then(() => document.activeElement === document.body && (from.isConnected ? from : document.querySelector<HTMLElement>(".place"))?.focus({ preventScroll: true }));
   }
 
-  /** Never away from the app, whoever drew the link: the browser opens what is on the web, and other addresses lead nowhere. */
-  function onclick(e: MouseEvent) {
-    const link = (e.composedPath()[0] as Element).closest?.("a");
-    if (!link || e.defaultPrevented || link.hasAttribute("download")) return;
-    e.preventDefault();
-    const to = link.getAttribute("href") ?? link.getAttribute("xlink:href") ?? "";
-    if (/^(https?|mailto):/i.test(to)) window.open(to, "_blank", "noopener");
-  }
   /** One press is one press: a held Enter would go on to press whatever has focus next. In a text it is new lines. */
   function onkeydowncapture(e: KeyboardEvent) {
     if (!e.repeat || e.key !== "Enter" || !(e.target as Element).closest("button, a, input")) return;
@@ -78,7 +70,7 @@
   }
 </script>
 
-<svelte:window {onclick} {onkeydown} {onkeydowncapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
+<svelte:window {onkeydown} {onkeydowncapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
 
 <Slot kind="piece" id="shell" />
 

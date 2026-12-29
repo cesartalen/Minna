@@ -1,5 +1,6 @@
 // The frame around the pages, with real mouse, keyboard and touch.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, afterEach, test } from "node:test";
 import { open } from "./browser.mjs";
 
@@ -354,7 +355,7 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   });
   const box = page.getByRole("group", { name: "Turn on Outside?" });
   await button("Turn on Outside").click();
-  assert.match(await box.innerText(), /asks to start programs on this computer and use the internet\. There is no wall[^]*A program that a plugin starts can do anything you can do/);
+  assert.match(await box.innerText(), /asks to start programs on this computer, use the internet, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer\. There is no wall[^]*A program that a plugin starts can do anything you can do[^]*A plugin that can use any file can read all[^]*What you copy can be passwords/);
   assert.equal(await page.evaluate(() => typeof window.outside), "undefined");
   await button("I trust it, turn it on").click();
   await until(() => window.outside);
@@ -370,15 +371,15 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   assert.deepEqual(codes, Array(12).fill("outside"));
   // One that asks for nothing can do the same by way of this one, and that is told.
   await button("Turn on Another list").click();
-  assert.match(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /no wall[^]*also be able to use the internet and start programs on this computer by way of Outside\.[^]*can do anything you can do/);
+  assert.match(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /no wall[^]*also be able to use the internet, start programs on this computer, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer by way of Outside\.[^]*can do anything you can do/);
   await button("Not now").click();
   const row = page.locator("#plugin-outside");
-  assert.match(await row.innerText(), /On, with its files as they were \d{4}-\d\d-\d\d \d\d:\d\d\. It can start programs on this computer and use the internet\./);
+  assert.match(await row.innerText(), /On, with its files as they were \d{4}-\d\d-\d\d \d\d:\d\d\. It can start programs on this computer, use the internet, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer\./);
 
   // Its files ask for more than what runs has.
   await page.evaluate(async () => { window.other = { state: "changed", offer: "2", had: ["internet"] }; await minna.refresh(); });
   await button("Use the new one").click();
-  assert.match(await row.innerText(), /New since you last said yes: start programs on this computer\./);
+  assert.match(await row.innerText(), /New since you last said yes: start programs on this computer, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer\./);
   await button("Not now").click();
   await button("Turn off Outside").click();
   assert.equal(await page.evaluate(() => window.program.exit), null, "what it had going has stopped");
@@ -395,6 +396,66 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   await button("I trust it, turn it on").click();
   await page.getByText("You said no, so nothing was changed.").waitFor();
   assert.equal(await page.getByRole("group", { name: "Turn on Outside?" }).count(), 0);
+});
+
+test("a plugin that got its yes while the page was loaded again begins by itself, and only once", async () => {
+  await start();
+  await page.evaluate(() => minna.run("settings"));
+  // The page before asked for it, and only the core knows.
+  await page.evaluate(() => minna.core.pluginAllow("outside", "1"));
+  await until(() => window.outside);
+  await button("Turn off Outside").waitFor();
+  const first = await page.evaluateHandle(() => window.outside);
+  await page.evaluate(() => minna.core.pluginAllow("clash", "1"));
+  await button("Turn off Another list").waitFor();
+  assert.ok(await first.evaluate((x) => x === window.outside), "the others go on as they were");
+  // Turned on here, it is started once, although the core tells of it too.
+  await button("Turn off Outside").click();
+  await button("Turn on Outside").click();
+  await page.evaluate(() => { window.times = 0; Object.defineProperty(window, "outside", { configurable: true, set: () => window.times++ }); });
+  await button("I trust it, turn it on").click();
+  await button("Turn off Outside").waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.times), 1);
+});
+
+test("a picture and a font from the internet are shown, and neither a page nor a note can fetch any itself", async () => {
+  await start();
+  const asked = [];
+  await page.route("https://**", (route) => (asked.push(route.request().url()), route.abort()));
+  await page.evaluate(() => minna.core.pluginAllow("outside", "1"));
+  await until(() => window.outside);
+  const face = readFileSync("public/fonts/head.woff2").toString("base64");
+  const got = await page.evaluate(async (face) => {
+    const shown = async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode().catch(() => {});
+      return img.naturalWidth;
+    };
+    const { http } = minna.core;
+    window.calls = 0;
+    minna.core.http = (...ask) => (window.calls++, http(...ask));
+    const picture = await outside.internet.picture("https://a.test/dot.png");
+    const codes = await Promise.all(["x", "missing", "huge.png", "cut"].map((p) => outside.internet.picture(`https://a.test/${p}`).catch((e) => e.code)));
+    const font = new FontFace("Tide", Uint8Array.from(atob(face), (c) => c.charCodeAt(0)).buffer);
+    await font.load();
+    document.fonts.add(font);
+    const calls = window.calls;
+    return { start: picture.slice(0, 22), wide: await shown(picture), codes, font: font.status, calls, straight: await shown("https://a.test/dot.png") };
+  }, face);
+  assert.deepEqual(got, { start: "data:image/png;base64,", wide: 1, codes: ["outside", "outside", "big", "outside"], font: "loaded", calls: 5, straight: 0 });
+
+  assert.ok(errors.length && errors.every((e) => /policy/i.test(e)), errors.join());
+  errors.length = 0;
+
+  // What an agent has written in a note is only text, whatever it looks like.
+  const evil = ["![a](https://a.test/dot.png)", '<img src="https://a.test/dot.png">', "![[https://a.test/dot.png]]", '<iframe src="https://a.test"></iframe>', "<style>@import url(https://a.test/x.css);</style>", "![a](//a.test/dot.png)"].join("\n\n");
+  const id = await page.evaluate(async (text) => (await minna.notes.create(text)).id, `Odd pictures\n\n${evil}\n`);
+  await page.evaluate((id) => minna.run("open", id), id);
+  await page.getByText("Odd pictures").first().waitFor();
+  await page.waitForTimeout(500);
+  assert.deepEqual([asked, await page.evaluate(() => window.calls)], [[], 5]);
 });
 
 test("starting over can be undone", async () => {
@@ -762,10 +823,15 @@ test("quick capture is off until somebody wants it, and then a line from its sma
   await start();
   const inbox = () => page.evaluate(() => minna.notes.all.filter((n) => n.folder === "inbox").map((n) => n.title));
   const before = await inbox();
-  assert.equal(await page.evaluate(() => window.capture), undefined);
+  assert.deepEqual(await page.evaluate(() => Object.keys(computer.windows)), []);
   await page.evaluate(() => minna.run("settings"));
   await button("Turn on Quick capture (Alt Shift N)").click();
-  await until(() => window.capture === "on");
+  await until(() => computer.windows["capture.html"] === "hide");
+  // The key shows it and takes it away again. "Another program" may have it.
+  for (const how of ["show", "hide", "show"]) {
+    await page.evaluate(() => computer.press("Alt Shift N"));
+    await until((how) => computer.windows["capture.html"] === how, how);
+  }
   const small = await context.newPage();
   small.on("pageerror", (e) => errors.push(e.message));
   await small.setViewportSize({ width: 620, height: 96 });
@@ -783,7 +849,7 @@ test("quick capture is off until somebody wants it, and then a line from its sma
   await page.evaluate(() => void (minna.core.create = window.create));
   await field.press("Enter");
   await small.waitForFunction(() => document.querySelector("input").value === "");
-  await until(() => window.capture === "hide");
+  await until(() => computer.windows["capture.html"] === "hide");
   assert.deepEqual(await inbox(), ["Ask Noor about Porto", ...before]);
 
   await field.fill("Half a thou");
@@ -791,11 +857,55 @@ test("quick capture is off until somebody wants it, and then a line from its sma
   await small.waitForTimeout(100);
   assert.equal(await field.inputValue(), "Half a thou");
   await button("Turn off Quick capture (Alt Shift N)").click();
-  await until(() => window.capture === "off");
+  await until(() => !Object.keys(computer.windows).length);
   assert.equal((await inbox()).length, before.length + 1);
   await page.keyboard.press("Escape");
   await page.evaluate(() => minna.undo());
   await until((n) => minna.notes.all.filter((x) => x.folder === "inbox").length === n, before.length);
+});
+
+test("a plugin that waits for a yes is told of in a quiet line, until it is answered or put away", async () => {
+  await start();
+  const line = page.locator(".waits");
+  const told = () => line.getByText("is off until you say what it may do.").waitFor();
+  const gone = () => line.waitFor({ state: "detached" });
+  const upgraded = () => page.evaluate(() => computer.upgraded("quick-capture"));
+  assert.equal(await line.count(), 0);
+  // It comes while one writes in the search, and takes neither the keyboard nor a letter.
+  await page.keyboard.press("Control+f");
+  await page.keyboard.type("boil");
+  await upgraded();
+  await told();
+  await page.keyboard.type("er ");
+  assert.equal(await page.evaluate(() => document.activeElement.value), "boiler ");
+  assert.equal(await page.locator("dialog").count(), 0);
+  await page.evaluate(() => minna.run("settings"));
+  await page.locator("#plugin-quick-capture").getByText("Off until you say what it may do. It can read what you copy").waitFor();
+  await page.keyboard.press("Escape");
+  // A question that went away without an answer leaves it.
+  await page.evaluate(() => { window.real = minna.core.pluginAllow; minna.core.pluginAllow = async () => { throw { code: "power", message: "The question went away." }; }; });
+  await button("See what it asks").click();
+  await page.getByText("The question went away.").waitFor();
+  await told();
+  // Put away, also after a new start, and in the settings all the time.
+  await line.getByRole("button", { name: "Not now" }).click();
+  await gone();
+  await page.waitForTimeout(600);
+  await page.reload();
+  await page.waitForFunction(() => window.minna?.notes.all.length);
+  await page.evaluate(() => computer.upgraded("quick-capture"));
+  await page.evaluate(() => minna.run("settings"));
+  await page.locator("#plugin-quick-capture").getByText("Off until you say what it may do").waitFor();
+  assert.equal(await line.count(), 0);
+  await button("Turn on Quick capture (Alt Shift N)").click();
+  await page.locator("#plugin-quick-capture").getByText("Comes with Minna. It can").waitFor();
+  await until(() => computer.windows["capture.html"] === "hide");
+  // A yes from the line itself.
+  await start();
+  await upgraded();
+  await button("See what it asks").click();
+  await gone();
+  await until(() => computer.windows["capture.html"] === "hide");
 });
 
 test("a dialog closes when one presses outside it, not inside it or while marking words", async () => {

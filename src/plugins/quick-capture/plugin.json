@@ -1,1 +1,1 @@
-{ "id": "quick-capture", "name": "Quick capture (Alt Shift N)", "api": 1, "on": false }
+{ "id": "quick-capture", "name": "Quick capture (Alt Shift N)", "api": 1, "on": false, "powers": ["desktop"] }

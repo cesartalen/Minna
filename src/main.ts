@@ -43,7 +43,7 @@ const areas = Object.values(import.meta.glob<{ default: Entry[]; start?(): void 
 for (const area of areas) for (const [kind, entry] of area.default) add(kind, entry);
 
 const start = await folder
-  .open(() => void plugins.refresh().catch(state.trouble))
+  .open(() => void plugins.news().catch(state.trouble))
   .then(async (start) => {
     if (start.status.phase === "away") throw { code: "folder", message: "" };
     if (start.folder) await state.open(start.parts.list);

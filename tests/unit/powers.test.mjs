@@ -26,9 +26,9 @@ test("an answer is as the browser's own, with its cookies", async () => {
 });
 
 test("without the power there is a clear error, and nothing happens", async () => {
-  const { internet, programs } = begin("hello");
-  for (const work of [() => internet.fetch("https://a.test"), () => internet.socket("wss://a.test"), () => programs.start("echo"), () => programs.run("echo")])
-    await assert.rejects(work, (e) => e.code === "power" && /"hello" may not use "(internet|programs)"/.test(e.message));
+  const { internet, programs, disk, desktop, secrets } = begin("hello");
+  for (const work of [() => internet.fetch("https://a.test"), () => internet.socket("wss://a.test"), () => programs.start("echo"), () => programs.run("echo"), () => disk.read("C:/a"), () => disk.text("C:/a"), () => disk.write("C:/a", ""), () => disk.list("C:/"), () => disk.bin("C:/a"), () => disk.watch("C:/", () => {}), () => disk.choose(), () => desktop.copy("a"), () => desktop.copied(), () => desktop.notify("a"), () => desktop.key("Alt Shift N", () => {}), () => desktop.window("a.html"), () => desktop.open("C:/"), () => secrets.get("a"), () => secrets.set("a", "b")])
+    await assert.rejects(work, (e) => e.code === "power" && /"hello" may not use "(internet|programs|disk|desktop|secrets)"/.test(e.message));
 });
 
 test("a request is stopped before it begins, while it waits and in the middle", async () => {
@@ -191,4 +191,83 @@ test("one pipe that is left does not end the program while the other is read", a
   await p.end();
   assert.match(await text(p.out), /still here$/);
   assert.equal(await p.exit, 0);
+});
+
+test("files outside the notes are read, written, listed and watched", async () => {
+  const { disk, stop } = begin();
+  assert.equal(await disk.text("C:/Lists/shopping.txt"), "milk");
+  const heard = [];
+  const end = await disk.watch("C:/Lists", (paths) => {
+    heard.push(...paths);
+    if (heard.length === 1) throw new Error("the plugin's own mistake");
+  });
+  const wrong = [];
+  globalThis.reportError = (e) => wrong.push(e.message);
+  await disk.write("C:/Lists/a.txt", "\u00e5");
+  await disk.write("C:/Lists/b.txt", new Uint8Array([1, 2]));
+  await new Promise((go) => setTimeout(go, 20));
+  assert.deepEqual([await disk.read("C:/Lists/a.txt"), await disk.read("C:/Lists/b.txt")], [new Uint8Array([0xc3, 0xa5]), new Uint8Array([1, 2])]);
+  assert.deepEqual((await disk.list("C:/Lists")).map((f) => f.name), ["shopping.txt", "a.txt", "b.txt"]);
+  await disk.bin("C:/Lists/a.txt");
+  await assert.rejects(disk.read("C:/Lists/a.txt"), { code: "missing" });
+  await assert.rejects(disk.write("C:/Notes/x.md", ""), { code: "name" });
+  await new Promise((go) => setTimeout(go, 20));
+  assert.deepEqual([heard, wrong], [["C:/Lists/a.txt", "C:/Lists/b.txt", "C:/Lists/a.txt"], ["the plugin's own mistake"]]);
+  end();
+  await disk.write("C:/Lists/c.txt", "");
+  await disk.watch("C:/Lists", (paths) => heard.push(...paths));
+  stop();
+  await disk.write("C:/Lists/d.txt", "");
+  await new Promise((go) => setTimeout(go, 20));
+  assert.equal(heard.length, 3, "nothing after the end");
+  assert.deepEqual([await disk.choose(), await disk.choose({ folder: true }), await disk.choose({ save: "x.txt" })], ["C:/Lists/shopping.txt", "C:/Lists", "C:/Lists/x.txt"]);
+});
+
+test("a key, a small window, a message and the clipboard, until the plugin stops", async () => {
+  const { desktop, stop } = begin();
+  const { computer } = globalThis;
+  const pause = () => new Promise((go) => setTimeout(go, 20));
+  let times = 0;
+  const free = await desktop.key("Alt Shift N", () => times++);
+  await assert.rejects(desktop.key("Alt Shift N", () => {}), { code: "taken" });
+  computer.press("Alt Shift N");
+  await pause();
+  computer.press("Alt Shift N");
+  await pause();
+  assert.equal(times, 2);
+  free();
+  computer.press("Alt Shift N");
+  const small = await desktop.window("window.html", { width: 300 });
+  const other = await desktop.window("other.html");
+  assert.deepEqual(computer.windows, { "window.html": "hide", "other.html": "hide" });
+  await small.show();
+  await other.toggle();
+  await small.toggle();
+  assert.deepEqual(computer.windows, { "window.html": "hide", "other.html": "show" });
+  other.close();
+  await pause();
+  assert.equal(times, 2);
+  assert.deepEqual(computer.windows, { "window.html": "hide" });
+  await assert.rejects(other.show(), { code: "missing" });
+  assert.deepEqual([await desktop.notify("Tide", "High at nine"), await desktop.notify("Never seen")], [true, false]);
+  assert.deepEqual(computer.said, ["Tide: High at nine", "Never seen: "]);
+  await desktop.copy("a line");
+  assert.equal(await desktop.copied(), "a line");
+  await desktop.open("https://minna.test");
+  assert.deepEqual(computer.opened, ["https://minna.test"]);
+  await desktop.key("Alt Shift N", () => times++);
+  stop();
+  await pause();
+  computer.press("Alt Shift N");
+  await pause();
+  assert.deepEqual([computer.windows, times], [{}, 2]);
+});
+
+test("a secret is kept until it is taken away", async () => {
+  const { secrets } = begin();
+  assert.equal(await secrets.get("key"), null);
+  await secrets.set("key", "made up");
+  assert.equal(await secrets.get("key"), "made up");
+  await secrets.set("key", null);
+  assert.equal(await secrets.get("key"), null);
 });

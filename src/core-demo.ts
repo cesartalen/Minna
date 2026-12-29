@@ -29,6 +29,8 @@ interface World extends Demo {
   settings: Record<string, Record<string, Json>>;
   log: Record<string, LogEntry[]>;
   allowed: Record<string, number>;
+  /** One that was on before it had to be asked about. */
+  waits?: string;
   folder: string | null;
 }
 
@@ -318,7 +320,7 @@ const plugins = (): PluginInfo[] =>
     const bundled = path.startsWith("./");
     const since = world.allowed[p.id] ?? (bundled && p.on !== false ? 0 : -1); // -1: off
     const on = since >= 0;
-    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null, powers: p.powers ?? [], had: (on && p.powers) || [], files: p.files ?? [], shows: (on && p.files) || [], making: on && made.has(p.id), shot: null };
+    return { id: p.id, name: p.name, api: p.api, bundled, state: on ? "on" : p.id in world.allowed ? "off" : "new", error: "", offer: on || bundled ? "" : "1", url: on ? `/plugins/${p.id}/1/` : null, css: !bundled, since: on ? since : null, powers: p.powers ?? [], had: (on && p.powers) || [], files: p.files ?? [], shows: (on && p.files) || [], waits: world.waits === p.id && !(p.id in world.allowed), making: on && made.has(p.id), shot: null };
   });
 function allow(id: string, since: number) {
   world.allowed[id] = since;
@@ -330,7 +332,7 @@ function allow(id: string, since: number) {
 
 const may = (id: string, power: string) => plugins().find((p) => p.id === id)?.had.includes(power) || fail("power", `the plugin "${id}" may not use "${power}"`);
 /** What is going on: the pieces that wait to be read, null for the end, and who waits for one. */
-interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined; url?: string; leaves?: boolean }
+interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined; url?: string; watch?: string; small?: string; key?: string; leaves?: boolean }
 const going = new Map<string, Going>();
 const hold = (id: string, pieces: Going["pieces"] = {}) => (going.set(id, { pieces, wake: new Set(), code: undefined }), going.get(id)!);
 const gone = () => fail("missing", "it has been stopped");
@@ -351,6 +353,31 @@ async function next<T>(id: string, look: (g: Going) => T | undefined, timeout = 
       g.wake.add(() => (clearTimeout(timer), go()));
     });
   }
+}
+const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+/** What tests look at and press, in place of the computer's own: nothing here touches the real clipboard, keys or windows. */
+const outside = {
+  /** As after an upgrade. */
+  upgraded(id: string) {
+    world.waits = id;
+    emit({}, { changes: false, plugins: true });
+  },
+  windows: {} as Record<string, string>,
+  copied: "",
+  secrets: {} as Record<string, string>,
+  said: [] as string[],
+  opened: [] as string[],
+  press(key: string) {
+    for (const g of going.values()) if (g.key === key) (g.pieces[""]!.push(letters('["pressed"]')), woken(g));
+  },
+};
+Object.assign(globalThis, { computer: outside });
+/** One drive, "C:/". What is under "C:/Notes" cannot be reached. */
+const disk = new Map<string, Uint8Array>([["C:/Lists/shopping.txt", letters("milk")]]);
+const place = (plugin: string, path: string) => (may(plugin, "disk"), /^C:\/(?!Notes(\/|$))/.test(path) ? path : fail("name", `${path} cannot be reached`));
+/** Those who watch hear it. */
+function moved(path: string) {
+  for (const g of going.values()) if (g.watch && path.startsWith(g.watch)) (g.pieces[""]!.push(letters(JSON.stringify([path]))), woken(g));
 }
 
 // ------------------------------------------------------------------ the core
@@ -567,13 +594,16 @@ export const demo: Core = {
   },
   pluginShot: async () => {},
   pluginReport: async (text, which) => void Object.assign(globalThis, { [which ?? "report"]: text }),
-  capture: async (how) => void Object.assign(window, { capture: how }),
 
-  /** Answers with what it was asked, in two pieces. "/slow" never ends, "/never" never begins and "/cut" breaks after the first. */
+  /** Answers with what it was asked, in two pieces. "/dot.png" is a picture, and "/huge.png" one that never ends. "/slow" never ends, "/never" never begins and "/cut" breaks after the first. */
   async http({ plugin, id, url, method, headers, timeout }, body) {
     may(plugin, "internet");
     const g = hold(id);
     if (url.endsWith("/never")) await next(id, () => undefined, timeout);
+    if (url.endsWith(".png")) {
+      g.pieces[""] = url.endsWith("/huge.png") ? Array.from({ length: 200 }, () => new Uint8Array(1 << 16)) : [Uint8Array.from(atob(DOT), (c) => c.charCodeAt(0)), null];
+      return { status: 200, text: "", url, headers: [["content-type", "image/png"]] };
+    }
     const said = JSON.stringify({ method, headers, body: new TextDecoder().decode(body) });
     g.url = url;
     g.pieces[""] = [letters(said.slice(0, 9)), ...(url.endsWith("/cut") ? [] : [letters(said.slice(9)), ...(url.endsWith("/slow") ? [] : [null])])];
@@ -593,6 +623,44 @@ export const demo: Core = {
     hold(id, { out: [letters(`${JSON.stringify(args)} ${folder}\n`)], err: [] }).leaves = args.includes("leaves");
     return 1;
   },
+  fileRead: async (plugin, path) => (disk.get(place(plugin, path)) ?? fail("missing", path)) as Uint8Array<ArrayBuffer>,
+  async fileWrite(plugin, path, bytes) {
+    disk.set(place(plugin, path), bytes);
+    moved(path);
+  },
+  async fileList(plugin, path) {
+    const inside = [...disk].filter(([key]) => key.startsWith(`${place(plugin, path)}/`)).map(([key, bytes]) => ({ rest: key.slice(path.length + 1).split("/"), bytes }));
+    const names = new Map(inside.map(({ rest, bytes }) => [rest[0]!, { name: rest[0]!, path: `${path}/${rest[0]}`, folder: rest.length > 1, size: rest.length > 1 ? 0 : bytes.length, changed: 0 }]));
+    return [...names.values()];
+  },
+  async fileBin(plugin, path) {
+    if (!disk.delete(place(plugin, path))) fail("missing", path);
+    moved(path);
+  },
+  async fileWatch(plugin, id, path) {
+    hold(id, { "": [] }).watch = place(plugin, path);
+  },
+  fileChoose: async (plugin, what, name) => (may(plugin, "disk"), what === "folder" ? "C:/Lists" : `C:/Lists/${name || "shopping.txt"}`),
+  async desktopWindow(plugin, id, file) {
+    may(plugin, "desktop");
+    hold(id).small = file;
+    outside.windows[file] = "hide";
+  },
+  async desktopKey(plugin, id, key) {
+    may(plugin, "desktop");
+    if ([...going.values()].some((g) => g.key === key)) fail("taken", `another program uses ${key}`);
+    hold(id, { "": [] }).key = key;
+  },
+  async desktopNotify(plugin, id, title, text) {
+    may(plugin, "desktop");
+    hold(id, { "": [letters(JSON.stringify([title === "Never seen" ? "gone" : "pressed"]))] });
+    outside.said.push(`${title}: ${text}`);
+  },
+  desktopCopy: async (plugin, text) => (may(plugin, "desktop"), void (outside.copied = text)),
+  desktopCopied: async (plugin) => (may(plugin, "desktop"), outside.copied),
+  desktopOpen: async (plugin, what) => (may(plugin, "desktop"), void outside.opened.push(what)),
+  secretGet: async (plugin, name) => (may(plugin, "secrets"), outside.secrets[`${plugin}/${name}`] ?? null),
+  secretSet: async (plugin, name, value) => (may(plugin, "secrets"), void (value === null ? delete outside.secrets[`${plugin}/${name}`] : (outside.secrets[`${plugin}/${name}`] = value))),
   async powerRead(id, which, timeout) {
     const look = (g: Going) => g.pieces[which]!.shift() ?? (g.url?.endsWith("/cut") ? fail("outside", "the answer was cut off") : undefined);
     // Written so that null, the end, is not taken for nothing.
@@ -603,6 +671,7 @@ export const demo: Core = {
   },
   async powerWrite(id, how, bytes) {
     const g = going.get(id) ?? gone();
+    if (g.small) return void (outside.windows[g.small] = how === "toggle" ? (outside.windows[g.small] === "show" ? "hide" : "show") : how);
     const text = new TextDecoder().decode(bytes);
     if (g.pieces[""]) how === "end" && g.url?.endsWith("/deaf") || g.pieces[""].push(new Uint8Array([["end", "text", "bytes"].indexOf(how), ...bytes]));
     else if (g.code !== undefined) fail("outside", "the program does not listen any more");
@@ -617,6 +686,6 @@ export const demo: Core = {
   },
   powerWait: (id) => next(id, (g) => g.code).catch(() => null),
   async powerStop(id) {
-    for (const [key, g] of going) if (key === id || key.startsWith(`${id}/`)) (going.delete(key), woken(g));
+    for (const [key, g] of going) if (key === id || key.startsWith(`${id}/`)) (going.delete(key), woken(g), g.small && delete outside.windows[g.small]);
   },
 };

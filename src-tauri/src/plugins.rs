@@ -4,7 +4,7 @@
 use crate::{
     encoding, files,
     format::{cut, turns},
-    names, others,
+    names, others, secrets,
     store::clock,
     types::{Code, PluginInfo, R, fail},
     wait,
@@ -20,9 +20,9 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-/// Come with the app: id, name, and whether they are on until somebody turns them off. Their code is in the page, so they have no `url`.
+/// Come with the app: id, name, whether they are on until somebody turns them off, and their powers. Their code is in the page, so they have no `url`.
 /// `build.rs` lists what is in `src/plugins`.
-const BUNDLED: &[(&str, &str, bool)] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
+const BUNDLED: &[(&str, &str, bool, &str)] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 const API: i64 = 1;
 /// What a plugin may ask for in `plugin.json`, in the order it is told: the word, which is a name in `minna` too (see
 /// `src/powers.ts`), and for the question what it lets a plugin do and what that means.
@@ -37,6 +37,21 @@ const POWERS: &[(&str, &str, &str)] = &[
         "start programs on this computer",
         "A program it starts can do anything you can do on this computer: read, change and delete any file, and install things.",
     ),
+    (
+        "disk",
+        "read and write any file on this computer",
+        "It can read everything you have saved, and change it with no history to undo it from. A file that it puts in the right place is also a program that starts by itself.",
+    ),
+    (
+        "desktop",
+        "read what you copy and show windows over other programs",
+        "It can see everything you copy, also passwords, and a window that it shows can look like another program's.",
+    ),
+    (
+        "secrets",
+        "keep passwords and keys on this computer",
+        "Windows keeps the passwords and keys for you alone, but every program that you run can read them.",
+    ),
 ];
 /// Not a file, since it has no ending: the powers in `plugin.json`, kept with the files, so that they are part of what a person
 /// says yes to. A copy that was approved before there were powers has none, whatever its `plugin.json` says.
@@ -49,7 +64,10 @@ const MOST_FILES: usize = 1000;
 /// Only these are offered and served.
 fn wanted(name: &str) -> bool {
     let ending = name.rsplit_once('.').map_or("", |n| n.1);
-    ["js", "css", "json", "svg", "png", "jpg", "webp", "woff2"].contains(&ending)
+    [
+        "js", "css", "html", "json", "svg", "png", "jpg", "webp", "woff2",
+    ]
+    .contains(&ending)
 }
 
 /// By name, with "/" in subfolders.
@@ -234,9 +252,31 @@ fn approved(db: &Connection, id: &str, only: &str) -> R<Files> {
 }
 
 fn powers(files: &Files) -> Vec<String> {
-    let has = files.get(HAS).map(|b| String::from_utf8_lossy(b));
-    let has = has.iter().flat_map(|h| h.split(' '));
-    has.map(String::from).collect()
+    let has = files.get(HAS);
+    has.map_or(vec![], |b| words(&String::from_utf8_lossy(b)))
+}
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(String::from).collect()
+}
+
+/// Is it turned on, and has a person said yes to all that it can do, if it comes with Minna? One that was on before it could do so
+/// much waits for that yes, and is off until then.
+fn on(db: &Connection, id: &str) -> R<(bool, bool)> {
+    let own = BUNDLED.iter().find(|b| b.0 == id);
+    let on = known(db, id)?.map_or(own.is_some_and(|b| b.2), |k| k.on);
+    let has = match own {
+        Some(own) if on && !own.3.is_empty() => powers(&approved(db, id, HAS)?),
+        _ => return Ok((on, on)),
+    };
+    Ok((
+        on,
+        own.is_some_and(|b| words(b.3).iter().all(|p| has.contains(p))),
+    ))
+}
+
+/// It comes with Minna and was turned on, but waits for a yes to what it can do.
+pub fn waits(db: &Connection, id: &str) -> R<bool> {
+    Ok(on(db, id)? == (true, false))
 }
 
 /// The endings that its `plugin.json` tells of.
@@ -268,10 +308,11 @@ pub fn all_shown(db: &Connection) -> R<BTreeSet<String>> {
 /// Has a person said yes to this power for this plugin? Asked before each use, of the approved copy and never of the folder.
 pub fn may(db: &Connection, id: &str, power: &str) -> R<()> {
     let not = |why: String| Err(fail(Code::Power, why).about(id));
-    if !known(db, id)?.is_some_and(|k| k.on) {
+    if !on(db, id)?.1 {
         return not(format!("the plugin \"{id}\" is not turned on"));
     }
-    if !powers(&approved(db, id, HAS)?).iter().any(|p| p == power) {
+    let has = powers(&approved(db, id, HAS)?);
+    if !has.iter().any(|p| p == power) {
         return not(format!(
             "the plugin \"{id}\" may not use \"{power}\": write it in \"powers\" in plugin.json, and the person is asked"
         ));
@@ -295,16 +336,18 @@ pub fn forget_picture(root: &Path) {
 
 fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
     let known = known(db, id)?;
-    let on = known.as_ref().is_some_and(|k| k.on);
-    if let Some((_, name, first)) = BUNDLED.iter().find(|b| b.0 == id) {
-        let on = on || (*first && known.is_none());
+    let (_, on) = on(db, id)?;
+    if let Some((_, name, _, powers)) = BUNDLED.iter().find(|b| b.0 == id) {
         return Ok(PluginInfo {
             id: id.into(),
             name: name.to_string(),
             api: API,
             bundled: true,
             state: if on { "on" } else { "off" }.into(),
-            since: known.and_then(|k| k.since),
+            since: known.filter(|_| on).and_then(|k| k.since),
+            powers: words(powers),
+            had: if on { words(powers) } else { vec![] },
+            waits: waits(db, id)?,
             ..PluginInfo::default()
         });
     }
@@ -399,16 +442,22 @@ pub fn list(db: &Connection, root: &Path) -> R<Vec<PluginInfo>> {
 /// What has to be asked outside the page before `allow`, since the offer has a power that the approved copy lacks. Everything in the
 /// page can press what the page shows, also a plugin.
 pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option<String>> {
-    if BUNDLED.iter().any(|b| b.0 == id) {
-        return Ok(None);
-    }
-    let changed = || fail(Code::Changed, "not what was last shown").about(id);
-    let files = offered(root, id, offer).ok_or_else(changed)?;
-    let had = match known(db, id)?.is_some_and(|k| k.on) {
+    let own = BUNDLED.iter().find(|b| b.0 == id);
+    let (before, on) = on(db, id)?;
+    let (files, new) = match own {
+        Some(_) if on => return Ok(None),
+        Some(own) => (Files::new(), words(own.3)),
+        None => {
+            let changed = || fail(Code::Changed, "not what was last shown").about(id);
+            let files = offered(root, id, offer).ok_or_else(changed)?;
+            let new = powers(&files);
+            (files, new)
+        }
+    };
+    let had = match on {
         true => powers(&approved(db, id, HAS)?),
         false => vec![],
     };
-    let new = powers(&files);
     let new =
         |p: &&(&str, &str, &str)| new.iter().any(|q| q == p.0) && !had.iter().any(|q| q == p.0);
     let new: Vec<_> = POWERS.iter().filter(new).collect();
@@ -429,11 +478,31 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
         ),
     };
     let can: Vec<_> = new.iter().map(|p| p.1).collect();
-    let means: Vec<_> = new.iter().map(|p| p.2).collect();
+    let mut means: Vec<_> = new.iter().map(|p| p.2).collect();
+    if new.iter().any(|p| p.0 == "secrets") && secrets::any(id)? {
+        means.push("A plugin with this folder's name has kept passwords or keys here before, and this one can read them.");
+    }
+    let shown = shows(&files);
+    let shown = match shown.is_empty() {
+        true => String::new(),
+        false => format!(
+            "\nIt also shows files that end in {}, and can read and save all of those in your notes folder.",
+            and(&shown)
+        ),
+    };
+    let maker = match own {
+        Some(_) if before => {
+            "It comes with Minna, and you turned it on before Minna asked about this. Until you say yes it is off."
+        }
+        Some(_) => "Say yes only if you have just chosen this yourself. It comes with Minna.",
+        None => {
+            "Say yes only if you have just chosen this yourself. Say yes only if you trust whoever made it."
+        }
+    };
     Ok(Some(format!(
-        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.{made}\n\nSay yes only if you have just chosen this yourself, and trust whoever made it.",
-        can.join(" and "),
-        called(&files),
+        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.{shown}{made}\n\n{maker}",
+        and(&can),
+        own.map_or_else(|| called(&files), |b| b.1.into()),
         means.join("\n"),
     )))
 }
@@ -466,7 +535,12 @@ pub fn making_question(db: &Connection, root: &Path, id: &str) -> R<String> {
     let can: Vec<_> = POWERS.iter().filter(has).collect();
     let means = can.iter().map(|p| format!("\n{}", p.2));
     let means = means.collect::<String>();
-    let does = ["read all your notes", "change them", "send them to others"];
+    let does = [
+        "read all your notes",
+        "change them",
+        "send them to others",
+        "show and change other files in your notes folder",
+    ];
     let does = does.into_iter().chain(can.iter().map(|p| p.1));
     let does = and(&does.collect::<Vec<_>>());
     Ok(format!(
@@ -512,7 +586,11 @@ pub fn make(db: &Connection, root: &Path, id: &str, on: bool) -> R<PluginInfo> {
 /// A person has said yes to these bytes. Error `changed` if the folder has others now.
 pub fn allow(db: &Connection, root: &Path, id: &str, offer: &str) -> R<PluginInfo> {
     let mut files = Files::new();
-    if BUNDLED.iter().all(|b| b.0 != id) {
+    if let Some(own) = BUNDLED.iter().find(|b| b.0 == id) {
+        if !own.3.is_empty() {
+            files.insert(HAS.into(), own.3.into());
+        }
+    } else {
         let changed = |why: &str| fail(Code::Changed, why).about(id);
         files = offered(root, id, offer).ok_or_else(|| changed("not what was last shown"))?;
         let (_, now) = read(root, id).map_err(|why| changed(&why))?;
@@ -559,7 +637,9 @@ pub fn deny(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
 /// Is any plugin from the folder turned on? Then the next start is a safe one until `started` is called.
 pub fn any_on(db: &Connection) -> R<bool> {
     Ok(db
-        .prepare_cached("SELECT 1 FROM plugin_file JOIN plugin USING(id) WHERE state='on'")?
+        .prepare_cached(
+            "SELECT 1 FROM plugin_file JOIN plugin USING(id) WHERE state='on' AND name='main.js'",
+        )?
         .exists([])?)
 }
 
@@ -579,6 +659,19 @@ pub fn serve(db: &Connection, path: &str) -> R<Option<Vec<u8>>> {
         )?
         .query_row([id, name, rev], |r| r.get(0))
         .optional()?)
+}
+
+/// Where the page of a small window is: a file in the approved copy, or for quick capture its page in the app.
+pub fn page(db: &Connection, id: &str, name: &str) -> R<String> {
+    if (id, name) == ("quick-capture", "capture.html") {
+        return Ok(name.into());
+    }
+    let rev = known(db, id)?.map_or(0, |k| k.rev);
+    let path = format!("plugins/{id}/{rev}/{name}");
+    match name.ends_with(".html") && serve(db, &format!("/{path}"))?.is_some() {
+        true => Ok(path),
+        false => Err(fail(Code::Missing, format!("the plugin has no page {name}")).about(id)),
+    }
 }
 
 /// How they are doing, for the agent that makes them, or what became of the `pages` an agent has suggested. Not made when there is
@@ -775,6 +868,40 @@ mod tests {
     }
 
     #[test]
+    fn powers_and_the_files_it_shows_are_kept_and_asked_about_each_in_its_way() {
+        let bench = Bench::new("both");
+        let core = bench.open();
+        let (db, root) = (&core.db, &core.root);
+        let asks = |powers: &str, files: &str| {
+            lamp(&bench, "one");
+            let about = format!(r#"{{"name":"Lamp","api":1,"powers":{powers},"files":{files}}}"#);
+            bench.write(".minna/plugins/lamp/plugin.json", about);
+            let p = get(list(db, root), "lamp");
+            let asked = question(db, root, "lamp", &p.offer);
+            (p, asked.unwrap_or_default().unwrap_or_default())
+        };
+        let (p, asked) = asks(r#"["internet"]"#, r#"[".canvas", ".pdf"]"#);
+        assert!(asked.contains("Let a plugin use the internet?"));
+        assert!(asked.contains("files that end in .canvas and .pdf, and can read and save"));
+        allow(db, root, "lamp", &p.offer).unwrap();
+        make(db, root, "lamp", true).unwrap();
+        // Another ending is told of in the page, and is no power.
+        let (p, asked) = asks(r#"["internet"]"#, r#"[".canvas", ".env"]"#);
+        assert_eq!((&*p.state, &*asked), ("changed", ""));
+        assert_eq!(p.shows, [".canvas", ".pdf"]);
+        let p = allow(db, root, "lamp", &p.offer).unwrap();
+        assert_eq!((p.shows, p.had), (p.files, p.powers));
+        assert!(making(db, "lamp").unwrap());
+        // The whole disk is one, also for a plugin that shows files, and has a name of its own.
+        let (p, asked) = asks(r#"["internet", "disk"]"#, r#"[".canvas"]"#);
+        assert!(asked.contains("Let a plugin read and write any file on this computer?"));
+        assert_eq!(p.had, ["internet"]);
+        assert!(may(db, "lamp", "disk").is_err());
+        let (p, _) = asks(r#"["files"]"#, r#"[".canvas"]"#);
+        assert!(p.error.contains("files"), "{}", p.error);
+    }
+
+    #[test]
     fn a_power_is_had_only_by_the_copy_that_a_person_said_yes_to() {
         let bench = Bench::new("powers");
         let asks = |powers: &str| {
@@ -933,7 +1060,7 @@ mod tests {
             assert!(text.contains(part), "{text}");
         }
         assert!(!text.contains("start programs"));
-        assert!(text.contains("change them, send them to others and use the internet."));
+        assert!(text.contains("change them, send them to others, show and change other files in your notes folder and use the internet."));
         make(db, root, "lamp", true).unwrap();
         make(db, root, "lamp", true).unwrap();
         let p = now();
@@ -1068,6 +1195,58 @@ mod tests {
         // One that asks for more of the computer waits for its person.
         let capture = "quick-capture";
         assert_eq!(info(db, root, capture).unwrap().state, "off");
-        assert_eq!(allow(db, root, capture, "").unwrap().state, "on");
+        assert!(may(db, capture, "desktop").is_err());
+        let asks = question(db, root, capture, "").unwrap().unwrap();
+        assert!(
+            asks.contains("show windows over other programs?")
+                && asks.contains("Name: Quick capture")
+                && asks.contains("just chosen this yourself. It comes with Minna."),
+            "{asks}"
+        );
+        assert_eq!(question(db, root, id, "").unwrap(), None);
+        // Its own page, and no address.
+        assert_eq!(page(db, capture, "capture.html").unwrap(), "capture.html");
+        for other in ["index.html", "http://minna.test/capture.html", "/", ""] {
+            assert_eq!(
+                page(db, capture, other).unwrap_err().code,
+                Code::Missing,
+                "{other}"
+            );
+        }
+        let on = allow(db, root, capture, "").unwrap();
+        assert_eq!((&*on.state, &*on.had), ("on", &["desktop".into()][..]));
+        may(db, capture, "desktop").unwrap();
+        assert_eq!(question(db, root, capture, "").unwrap(), None);
+        assert!(!any_on(db).unwrap(), "no reason for a safe start");
+        // On since before it had to be asked about, or with less than it has now: closed until there is a yes.
+        assert!(!waits(db, capture).unwrap());
+        for old in [
+            "UPDATE plugin_file SET bytes=CAST('files' AS BLOB) WHERE id='quick-capture'",
+            "DELETE FROM plugin_file WHERE id='quick-capture'",
+        ] {
+            db.execute(old, []).unwrap();
+            assert!(waits(db, capture).unwrap());
+            assert!(may(db, capture, "desktop").is_err());
+            let p = info(db, root, capture).unwrap();
+            assert_eq!((&*p.state, p.had.len(), p.since), ("off", 0, None));
+            assert!(p.waits && !info(db, root, id).unwrap().waits);
+            let asks = question(db, root, capture, "").unwrap().unwrap();
+            assert!(asks.contains("turned it on before") && !asks.contains("just chosen"));
+        }
+        allow(db, root, capture, "").unwrap();
+        may(db, capture, "desktop").unwrap();
+        assert!(!waits(db, capture).unwrap());
+        assert!(may(db, capture, "internet").is_err(), "only what it names");
+        assert!(may(db, id, "desktop").is_err());
+        deny(db, root, capture).unwrap();
+        assert!(may(db, capture, "desktop").is_err());
+        // Nobody else can take its name.
+        bench.write(".minna/plugins/quick-capture/main.js", "");
+        bench.write(
+            ".minna/plugins/quick-capture/plugin.json",
+            r#"{"api":1,"powers":["disk"]}"#,
+        );
+        let now = info(db, root, capture).unwrap();
+        assert!(now.bundled && now.powers == ["desktop"]);
     }
 }

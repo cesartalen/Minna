@@ -319,7 +319,12 @@
         onleave: () => onleave?.(),
         onredo: () => app.undone.length && run("redo"),
         onlink(to) {
-          if ("url" in to) return void window.open(to.url, "_blank", "noopener");
+          if ("url" in to) {
+            const { protocol, username, password, href } = new URL(to.url);
+            if (protocol === "mailto:") return say("This is an address for mail. Minna only opens links to the web.");
+            if (username || password || href.length > 2000) return say("This link was not opened: it is too long, or hides where it leads.");
+            return; // the core sees the press itself, and opens the browser
+          }
           const id = leads(to.note);
           if (id) run("open", id);
           else say(`There is no note called “${to.note}” yet.${/\.[a-z]\w*$/i.test(to.note) ? " If it is a file, no plugin that is on shows it." : ""}`, { title: "Write it", run: () => run("write", to.note) });
