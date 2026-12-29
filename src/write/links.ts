@@ -68,9 +68,12 @@ export async function addPicture(note: NoteId, picture: File) {
   const kept = await keepPicture(note, picture);
   return kept && `![${kept.title}](${encodeURI(kept.picture)})`;
 }
-/** Without a note it is kept at the top of the folder. */
+/** Without a note it is kept at the top of the folder. One at a time, since each is in memory several times meanwhile. */
 export async function keepPicture(note: NoteId, picture: File) {
   try {
+    // Before any of it is read: it may be a film.
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(picture.type)) throw { code: "name" };
+    if (picture.size > 10 << 20) throw { code: "big" };
     const name = picture.name.replace(/\.\w+$/, "").replace(/[[\]\n]/g, " ");
     return { picture: await core.savePicture(note, new Uint8Array(await picture.arrayBuffer())), title: name === "image" ? "" : name };
   } catch (e) {

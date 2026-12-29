@@ -1022,3 +1022,170 @@ test("a hundred things move together within a frame's time", async () => {
   console.log("one of a hundred:", one, "all of them:", all);
   assert.ok(all.middle < 100, `${all.middle} ms`);
 });
+
+/** Reading a file takes this long, and how many were read, and at most at once. */
+const slowly = (ms) => page.evaluate((ms) => {
+  window.reads = { all: 0, now: 0, most: 0 };
+  const { arrayBuffer } = File.prototype;
+  File.prototype.arrayBuffer = async function () {
+    reads.all++;
+    reads.most = Math.max(reads.most, ++reads.now);
+    await new Promise((ok) => setTimeout(ok, ms));
+    reads.now--;
+    return arrayBuffer.call(this);
+  };
+}, ms);
+
+test("a film or a picture that is too large is never read", async () => {
+  await twelve();
+  await slowly(0);
+  for (const [name, type, size, says] of [["film.mp4", "video/mp4", 50, "Only png, jpg, gif and webp"], ["large.png", "image/png", 11, "too large. The most is 10 MB"]]) {
+    await page.evaluate(([name, type, size]) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(size << 20)], name, { type }));
+      document.querySelector(".stage").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true, clientX: 700, clientY: 400 }));
+    }, [name, type, size]);
+    await page.getByText(says).waitFor();
+  }
+  assert.equal(await page.evaluate(() => reads.all), 0);
+  assert.equal((await sheets()).length, 12);
+});
+
+test("many pictures come in a grid, one at a time, and are one step", async () => {
+  await twelve();
+  await slowly(60);
+  await give("paste", 0, { png: 40 });
+  await page.getByText(/of 40 pictures are here, and more are coming/).waitFor();
+  const some = (await made("picture")).length;
+  assert.ok(some > 0 && some < 40, `${some}`);
+  await page.getByText("40 of 40 pictures are here.").waitFor({ timeout: 30_000 });
+  const all = await made("picture");
+  assert.equal(all.length, 40);
+  assert.equal(await page.evaluate(() => reads.most), 1);
+  const { at } = await free();
+  assert.equal(new Set(all.map((s) => at[s.id].x)).size, 7);
+  assert.equal(new Set(all.map((s) => at[s.id].y)).size, 6);
+  for (const s of all) assert.deepEqual(await covers(s.id), []);
+  assert.deepEqual(await says(), ["Adding 40 things"]);
+  assert.equal((await chosen()).length, 40);
+  await undo();
+  assert.equal((await sheets()).length, 12);
+  // What could not be kept is told when the others are there.
+  await give("paste", 0, { png: 1, file: "bill.pdf" });
+  await page.getByText("1 of 2 pictures are here. Only png, jpg, gif and webp pictures can be kept.").waitFor();
+  await undo();
+  // Undone while they come, no more of them do. What the person does meanwhile is a step of its own, and undone alone.
+  await give("paste", 0, { png: 40 });
+  await page.getByText(/more are coming/).waitFor();
+  await page.evaluate(() => minna.changePage("Moving Thing 0", (p) => (p.data.free.at.t0.x -= 50)));
+  await until(async () => (await says()).length === 3);
+  assert.deepEqual(await says(), ["Adding 40 things", "Moving Thing 0", "Adding 40 things"]);
+  await undo();
+  await page.waitForTimeout(1500);
+  const left = (await made("picture")).length;
+  assert.ok(left > 0 && left < 40, `${left}`);
+  await undo();
+  await undo();
+  assert.equal((await sheets()).length, 12);
+});
+
+test("a note that is half written is a step before what is done to it, and goes along when it is cut", async () => {
+  await twelve();
+  const write = async (text) => {
+    await page.mouse.dblclick(...(await bare()));
+    await page.waitForFunction(() => document.activeElement.isContentEditable);
+    await page.keyboard.type(text);
+  };
+  // As on a slow disk.
+  await page.evaluate(() => {
+    const { create } = minna.core;
+    minna.core.create = async (...all) => (await new Promise((ok) => setTimeout(ok, 700)), create(...all));
+  });
+  await write("Half a thought");
+  await press("t11", "Shift");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await until(async () => !(await sheets()).length);
+  await rest();
+  assert.match((await says()).at(-1), /^Taking away 13 things/);
+  await undo();
+  assert.equal((await sheets()).length, 13);
+  const { note } = (await sheets()).find((s) => s.form === "note");
+  assert.match(note, /Half a thought/);
+  await page.keyboard.press("Escape");
+  await write("Another one");
+  await press("t11", "Shift");
+  await page.keyboard.press("Control+a");
+  const clip = await lift("cut");
+  assert.match(clip["text/plain"], /Another one/);
+  await until(async () => !(await sheets()).length);
+  await give("paste", 0, clip);
+  await until(async () => (await sheets()).length === 14);
+  assert.ok((await sheets()).some((s) => /Another one/.test(s.note)));
+});
+
+test("what the wall cannot take is told, and so is that a phone has none", async () => {
+  await twelve();
+  await give("paste", 0, { "text/plain": "some words" });
+  await page.getByText("Only pictures and addresses can be put here").waitFor();
+  await page.setViewportSize({ width: 390, height: 780 });
+  await until(async () => (await stage().count()) === 0);
+  await give("paste", 0, { "text/plain": "https://example.org" });
+  await page.getByText("Nothing can be pasted here in a narrow window").waitFor();
+  assert.equal((await sheets()).length, 12);
+});
+
+test("a sheet that goes and comes back at once is measured in peace", async () => {
+  await twelve();
+  for (let i = 0; i < 60; i++) {
+    await page.evaluate(async (i) => {
+      const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      minna.changePage("Sizing", (p) => Object.values(p.data.free.at).forEach((r) => (r.w += (i % 2 ? -1 : 1) * 60, r.h += (i % 3 ? 40 : -80))));
+      if (i % 2) await new Promise(requestAnimationFrame);
+      minna.changePage("Away", (p) => { p.root = null; if (i % 4 > 1) p.data.free.at = {}; });
+      await wait([0, 5, 20, 60, 150, 239, 241][i % 7]);
+      await minna.undo();
+    }, i);
+  }
+  await rest();
+  assert.equal((await sheets()).length, 12);
+});
+
+test("pictures are seen from afar too, and a hundred of them move as smoothly as other things", async () => {
+  await twelve();
+  // All of them are pulled by hand, one place a frame. Gives how long the frame in the middle took.
+  const pull = async (id) => {
+    const b = await box(id);
+    const middle = await page.evaluate(async ([x, y]) => {
+      const took = [];
+      let last;
+      let going = true;
+      requestAnimationFrame(function on(now) { if (last) took.push(now - last); last = now; if (going) requestAnimationFrame(on); });
+      const fire = (type, i) => (type === "pointerdown" ? document.elementFromPoint(x, y) : window).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, clientX: x + Math.sin(i / 8) * 60, clientY: y + i }));
+      fire("pointerdown", 0);
+      for (let i = 1; i < 60; i++) { fire("pointermove", i); await new Promise(requestAnimationFrame); }
+      fire("pointerup", 60);
+      going = false;
+      return took.sort((a, b) => a - b)[took.length >> 1];
+    }, [b.x + b.w / 2, b.y + b.h / 2]);
+    await rest();
+    assert.match((await says()).at(-1), /^Moving 100 things/);
+    return Math.round(middle);
+  };
+  await give("paste", 0, { "text/plain": Array.from({ length: 100 }, (_, i) => `https://example.net/${i}`).join("\n") });
+  await page.keyboard.press("9");
+  await rest();
+  const plain = await pull((await sheets()).at(-20).id);
+  await undo();
+  await undo();
+  await give("paste", 0, { png: 100 });
+  await page.getByText("100 of 100 pictures are here.").waitFor({ timeout: 60_000 });
+  await page.keyboard.press("9");
+  await rest();
+  const ids = (await made("picture")).map((s) => s.id);
+  await until(async () => (await page.locator(".whole img:not([hidden])").count()) === 100);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  const middle = await pull(ids[44]);
+  console.log("a hundred pictures:", middle, "ms, cards:", plain, "ms");
+  assert.ok(middle < plain * 1.5 + 10, `${middle} ms, ${plain} ms`);
+});

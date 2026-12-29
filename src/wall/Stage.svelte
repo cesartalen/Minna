@@ -14,7 +14,8 @@
   import { nameOf as link } from "../write/links.ts";
   import { notes } from "../notes.svelte.ts";
   import { again, asOne, brought, keepCopy, type Load, MARK } from "./bring.ts";
-  import { begin, WRITING } from "./here.ts";
+  import { begin, here, ready, WRITING } from "./here.ts";
+  import Picture from "./Picture.svelte";
   import * as wall from "./wall.ts";
   import { Looking, STEPS } from "./view.svelte.ts";
   import type { Area, Free, Guide, Sides } from "./wall.ts";
@@ -202,8 +203,8 @@
 
   /** Too small to use: all of it is a handle, and a click comes closer. */
   const tiny = (id: string) => {
-    const { w, h } = rects[id]!;
-    return !shut.has(id) && (afar || w < 110 || h < head() + 34);
+    const r = rects[id];
+    return !!r && !shut.has(id) && (afar || r.w < 110 || r.h < head() + 34);
   };
   /** So far outside the window that it can wait. */
   const away = (id: string) => !!free.at[id] && wall.apart(free.at[id]!, look.window, 160 / view.zoom);
@@ -392,7 +393,9 @@
     if (now.size || picked.size) picked = now;
   }
   const chooseAll = () => choose([...Object.keys(base.at), ...base.areas.map((a) => a.id)]);
-  function removeAll() {
+  async function removeAll() {
+    await ready();
+    if (!box || !chosen.size) return;
     const [ids, what] = [chosen, said()];
     changePage(`Taking away ${what}`, (p) => {
       for (const l of leaves(p.root)) if (ids.has(l.id)) p.root = without(p.root, l.id);
@@ -406,27 +409,43 @@
     const some = all.filter((l) => chosen.has(l.id) && base.at[l.id] && shown(l).form !== "here").sort((a, b) => base.at[a.id]!.z - base.at[b.id]!.z);
     return { leaves: some, free: { at: base.at, areas: base.areas.filter((a) => chosen.has(a.id)) } };
   }
-  /** Puts them on the wall in one step and chooses them: at that point and in the area there if nothing is in the way, else in free room. */
-  function bring(load: Load, does: string, at?: { x: number; y: number }) {
-    const all = wall.extent(load.free)!;
+  /** Puts them on the wall in one step and chooses them: at that point and in the area there if nothing is in the way, else in free room.
+   *  `more`: they come after others, that lie so far from where they said, and belong to the same step if it is still the last. Gives that. */
+  function bring(load: Load, does: string, at?: { x: number; y: number }, more?: { x: number; y: number; step?: (typeof app.steps)[number]; first: string }) {
+    const own = wall.extent(load.free)!;
+    const all = (!more && load.room) || own;
     const into = at && !load.free.areas.length ? wall.areaAt(base.areas, { ...at, w: 0, h: 0 }) : undefined;
     const others = into ? { ...base, areas: base.areas.filter((a) => a !== into) } : base;
-    let r: Rect = at ? { ...all, x: at.x - 20, y: at.y - 20 } : look.window;
-    if (!at || [...Object.values(others.at), ...others.areas.map(wall.whole)].some((o) => !wall.apart(o, r, 0))) r = wall.spot(others, [all.w, all.h], r);
+    let r: Rect = more ? { ...own, x: own.x + more.x, y: own.y + more.y } : at ? { ...all, x: at.x - 20, y: at.y - 20 } : look.window;
+    const cells = more ? Object.values(load.free.at).map((c) => ({ ...c, x: c.x + more.x, y: c.y + more.y })) : [r];
+    if ((!at && !more) || [...Object.values(others.at), ...others.areas.map(wall.whole)].some((o) => cells.some((c) => !wall.apart(o, c, 0)))) r = wall.spot(others, [all.w, all.h], r);
     const by = <T extends Rect>(o: T): T => ({ ...o, x: Math.round(o.x + r.x - all.x), y: Math.round(o.y + r.y - all.y) });
     let next = wall.put(base, Object.fromEntries(load.leaves.map((l) => [l.id, by(load.free.at[l.id]!)])), into?.id);
     if (into) next = wall.parted(next, into.id, into);
     next = { ...next, areas: [...next.areas, ...load.free.areas.map(by)] };
-    const what = load.leaves.length === 1 ? nameOf(shown(load.leaves[0]!)) : `${load.leaves.length + load.free.areas.length} things`;
-    changePage(`${does} ${what}`, (p) => {
+    const many = load.many ?? load.leaves.length + load.free.areas.length;
+    const what = many === 1 ? (load.leaves[0] ? nameOf(shown(load.leaves[0])) : load.free.areas[0]!.name || "a place") : `${many} things`;
+    changePage(more && more.step === app.steps.at(-1) ? "" : `${does} ${what}`, (p) => {
       if (load.leaves.length) p.root = bestSpot(p.root, asOne(load), [W, H], undefined, least);
       (p.data ??= {}).free = next as unknown as Json;
     });
-    choose([...load.leaves, ...load.free.areas].map((x) => x.id));
-    look.show({ ...all, x: r.x, y: r.y });
+    const ids = [...load.leaves, ...load.free.areas].map((x) => x.id);
+    const step = app.steps.at(-1);
+    const from = { x: r.x - all.x, y: r.y - all.y, step, first: more?.first ?? ids[0]! };
+    if (more) {
+      // Whoever has gone on to something else is left in peace.
+      if (chosen.has(more.first)) choose([...chosen, ...ids]);
+      return from;
+    }
+    choose(ids);
+    look.show({ ...own, x: own.x + from.x, y: own.y + from.y });
     box.focus({ preventScroll: true });
+    return from;
   }
-  const copies = () => bring(again(taken()), "Copying");
+  async function copies() {
+    await ready();
+    if (box && chosen.size) bring(again(taken()), "Copying");
+  }
 
   // ---------------------------------------------------------------- from other programs, and the clipboard
 
@@ -436,22 +455,28 @@
   function oncopy(e: ClipboardEvent) {
     if (e.defaultPrevented || !chosen.size || String(getSelection()) || !ours(e.target)) return;
     e.preventDefault();
-    const load = taken();
-    const lines = load.leaves.map((l) => {
-      const { note, data } = shown(l);
+    const lines = all.filter((l) => chosen.has(l.id)).map((l) => {
+      const { id, note, data } = shown(l);
       const its = note && notes.get(note);
-      return its ? `[[${link(its)}]]` : ((data as { address?: string } | undefined)?.address ?? name(l.id));
+      return its ? `[[${link(its)}]]` : ((data as { address?: string } | undefined)?.address ?? here.get(id)?.text ?? name(l.id));
     });
     e.clipboardData!.setData("text/plain", lines.join("\n"));
+    // A note that is still being written goes along when it is saved.
+    const load = ready().then(taken);
     e.clipboardData!.setData(MARK, keepCopy(load));
-    if (e.type === "cut") removeAll();
+    if (e.type === "cut") void load.then(({ leaves, free }) => (choose([...leaves, ...free.areas].map((x) => x.id)), removeAll()));
   }
   async function take(data: DataTransfer, at?: { x: number; y: number }) {
     const some = brought(data);
-    if (!some) return at && say("Only pictures and addresses can be put here from other programs.");
-    const load = await some;
-    if (load && !box) return say("This page was left before the picture was here. Put it on the wall again.");
-    if (load) bring(load, "Adding", at);
+    if (!some) return say("Only pictures and addresses can be put here from other programs.");
+    await ready();
+    let last: ReturnType<typeof bring> | undefined;
+    for await (const load of some) {
+      if (!box) return say("The page was left before all of it was here. Put the rest here again.");
+      // Undone, so no more of them are wanted.
+      if (last && !app.steps.includes(last.step!)) return;
+      last = bring(load, "Adding", at, last);
+    }
   }
   function onpaste(e: ClipboardEvent) {
     if (e.defaultPrevented || !ours(e.target)) return;
@@ -807,7 +832,7 @@
           {#if tiny(l.id)}
             {const n = $derived(fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h, 24))}
             <span class="whole" title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
-              {#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={n.lines}>{name(l.id)}</b>{/if}<i></i>
+              {#if shown(l).form === "picture"}<Picture sheet={shown(l)} />{:else}{#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={n.lines}>{name(l.id)}</b>{/if}<i></i>{/if}
             </span>
           {/if}
         </Sheet>
