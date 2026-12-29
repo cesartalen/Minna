@@ -406,7 +406,7 @@ export const demo: Core = {
     pasted[link] = `data:image/${kind};base64,${btoa(text)}`;
     return link;
   },
-  showEndings: async (now) => void (endings = now),
+  showEndings: async (now) => void (endings = now.filter((e) => plugins().some((p) => p.shows.includes(`.${e}`)))),
   others: async () => [...others].filter(([id]) => endings.includes(id.split(".").pop()!)).map(([id, { mark, bytes }]) => ({ id, mark, size: bytes.length })).sort((a, b) => a.id.localeCompare(b.id)),
   async readOther(id) {
     const { mark, bytes } = others.get(id) ?? fail("missing", id);

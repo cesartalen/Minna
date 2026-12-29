@@ -12,7 +12,13 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::Path, sync::Mutex, time::UNIX_EPOCH};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    sync::Mutex,
+    time::UNIX_EPOCH,
+};
 
 /// Come with the app: id, name, and whether they are on until somebody turns them off. Their code is in the page, so they have no `url`.
 /// `build.rs` lists what is in `src/plugins`.
@@ -238,6 +244,25 @@ fn shows(files: &Files) -> Vec<String> {
     let about = files.get("plugin.json");
     let about = about.and_then(|a| serde_json::from_slice::<About>(a).ok());
     about.map_or(vec![], |a| a.files)
+}
+
+/// The endings, without their dot, of all that are on: what a person has been told that they show. Of the approved copies too.
+pub fn all_shown(db: &Connection) -> R<BTreeSet<String>> {
+    let mut query = db.prepare_cached("SELECT id FROM plugin WHERE state='on'")?;
+    let ids: Vec<String> = query
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut all = BTreeSet::new();
+    for id in ids {
+        let named = shows(&approved(db, &id, "plugin.json")?);
+        all.extend(
+            named
+                .iter()
+                .filter_map(|e| e.strip_prefix('.'))
+                .map(String::from),
+        );
+    }
+    Ok(all)
 }
 
 /// Has a person said yes to this power for this plugin? Asked before each use, of the approved copy and never of the folder.
@@ -575,6 +600,17 @@ pub fn report(root: &Path, text: &str, pages: bool) -> R<()> {
         fs::write(path, text)?;
     }
     Ok(())
+}
+
+/// As if a person had said yes to a plugin with these endings.
+#[cfg(test)]
+pub fn on_with(db: &Connection, endings: &[&str]) {
+    let files: Vec<_> = endings.iter().map(|e| format!(".{e}")).collect();
+    let about = serde_json::json!({"name": "Shows", "api": 1, "files": files}).to_string();
+    db.execute("INSERT OR REPLACE INTO plugin VALUES('shows','on',1,0)", [])
+        .unwrap();
+    let put = "INSERT OR REPLACE INTO plugin_file VALUES('shows','plugin.json',?)";
+    db.execute(put, [about.as_bytes()]).unwrap();
 }
 
 #[cfg(test)]

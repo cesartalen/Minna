@@ -393,7 +393,8 @@ export interface Core {
   /** Keeps a png, jpg, gif or webp of at most 10 MB in `pictures/` beside the note. Gives the link to write in the text. Errors: big, name (another kind), missing. */
   savePicture(note: NoteId, bytes: Uint8Array): Promise<string>;
   /** Which other files to care for: ["canvas", "pdf"]. From then on they are in `others`, and what is done to them is told and can be
-   *  undone, as with pictures. Those that are there already are met in a moment. Error `name`: "md" and pictures are Minna's own. */
+   *  undone, as with pictures. Those that are there already are met in a moment. Error `name`: "md" and pictures are Minna's own.
+   *  Those that no plugin that is on names in its `plugin.json`, so that the person has not been told of them, are left out. */
   showEndings(endings: string[]): Promise<void>;
   /** All that have been met, by name. */
   others(): Promise<File[]>;

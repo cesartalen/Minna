@@ -6,6 +6,7 @@ use crate::{
     files::{self, PICTURE_LIMIT},
     names::{self, key},
     pictures::{self, Seen, Side},
+    plugins,
     store::Core,
     types::{Code, CoreError, File, R, Wrote, fail},
     wait,
@@ -94,8 +95,9 @@ pub fn may_show(ending: &str) -> bool {
 }
 
 impl Core {
-    /// What the plugins that are on show now. The next look meets their files.
-    pub fn show_endings(&mut self, endings: Vec<String>) -> R<()> {
+    /// What the plugins that are on show now. The next look meets their files. What none of them has told the person of is left out:
+    /// everything in the page can call this, also a plugin.
+    pub fn show_endings(&mut self, mut endings: Vec<String>) -> R<()> {
         for one in &endings {
             if !may_show(one) {
                 return Err(fail(
@@ -104,6 +106,8 @@ impl Core {
                 ));
             }
         }
+        let told = plugins::all_shown(&self.db)?;
+        endings.retain(|e| told.contains(e));
         self.pictures.endings = BTreeSet::from_iter(endings);
         // When they are asked for again, what has come meanwhile is nobody's change of that moment.
         let asked = self.pictures.endings.clone();
