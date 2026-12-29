@@ -3,6 +3,8 @@
 mod ask;
 mod changes;
 mod commands;
+#[cfg(windows)]
+mod console;
 mod desktop;
 mod edit;
 mod elsewhere;

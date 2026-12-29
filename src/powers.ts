@@ -102,6 +102,9 @@ export interface How {
   env?: Record<string, string | null>;
   /** Stops it. */
   signal?: AbortSignal | null;
+  /** In a terminal of so many columns and rows, for a program that wants one: colours, a whole screen, a password. All it shows comes as
+   *  `out`, with escape codes, and `write` is what is typed: "\r" is Enter. `file` must be an .exe. Only on Windows yet. */
+  size?: [columns: number, rows: number];
 }
 export interface Program {
   readonly pid: number;
@@ -115,6 +118,8 @@ export interface Program {
   readonly exit: Promise<number | null>;
   /** At once, and all that it has started too. */
   stop(): void;
+  /** For one that was started with a `size`. */
+  resize(columns: number, rows: number): Promise<void>;
 }
 
 const utf8 = new TextEncoder();
@@ -306,8 +311,8 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
   }
 
   /** `after`: how long its silence may be when it has ended, before that is the end of what it says. 0: until all that it started has ended. */
-  async function launch(after: number, file: string, args: string[] = [], { folder = "", env = {}, signal: stop }: How = {}): Promise<Program> {
-    const begun = await begin(stop, (id) => core.program(plugin, id, { file, args, folder, env }));
+  async function launch(after: number, file: string, args: string[] = [], { folder = "", env = {}, signal: stop, size }: How = {}): Promise<Program> {
+    const begun = await begin(stop, (id) => core.program(plugin, id, { file, args, folder, env, size }));
     const { id, end } = begun;
     // It has ended when all three have: what it started may still write.
     const left = new Set(["out", "err", "exit"]);
@@ -322,7 +327,7 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
       });
     const exit = core.powerWait(id).finally(() => over("exit"));
     const write = inOrder(id);
-    return { pid: begun.got, out: pipe("out"), err: pipe("err"), exit, stop: end, write: (text) => write("bytes", bytesOf(text)), end: () => write("end", new Uint8Array(1)) };
+    return { pid: begun.got, out: pipe("out"), err: pipe("err"), exit, stop: end, write: (text) => write("bytes", bytesOf(text)), end: () => write("end", new Uint8Array(1)), resize: (...to) => write("size", bytesOf(JSON.stringify(to))) };
   }
 
   return {

@@ -476,8 +476,8 @@ export interface Core {
   http(ask: Outside & { method: string; follow: boolean }, body: Uint8Array): Promise<{ status: number; text: string; url: string; headers: [string, string][] }>;
   /** Gives the protocol that was chosen, or "". */
   socket(ask: Outside): Promise<string>;
-  /** `folder`: whole, or from the notes folder, and "" is an empty one outside it. Gives its number in the system. Errors: missing (the program or the folder), outside. */
-  program(plugin: string, id: string, what: { file: string; args: string[]; folder: string; env: Record<string, string | null> }): Promise<number>;
+  /** `size`: columns and rows, in a terminal. Then `powerWrite(id, "size", "[80,24]")` changes it. `folder`: whole, or from the notes folder, and "" is an empty one outside it. Gives its number in the system. Errors: missing (the program or the folder), outside. */
+  program(plugin: string, id: string, what: { file: string; args: string[]; folder: string; env: Record<string, string | null>; size?: [number, number] }): Promise<number>;
   // Files outside the notes, for plugins with the power "disk". A path is whole: "C:/Users/me/list.txt". What is in the notes folder or in Minna's own
   // data is refused with "name".
   /** At most 100 MB. */
