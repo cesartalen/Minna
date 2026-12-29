@@ -1,6 +1,6 @@
 import { core, type Json } from "./core.ts";
 import { notes } from "./notes.svelte.ts";
-import { where } from "./state.svelte.ts";
+import { atLeave, where } from "./state.svelte.ts";
 import type { Field } from "./types.ts";
 import { and } from "./ui.ts";
 import { as, who } from "./who.ts";
@@ -25,9 +25,26 @@ const TYPES: Record<Field["type"], [is: (v: any, f: any) => boolean, says: (f: a
 export const optionsOf = (f: Field) => (f.options ?? []).map((o) => [o].flat());
 export const fits = (f: Field, value: unknown) => TYPES[f.type][0](value, f);
 export const takes = (f: Field) => TYPES[f.type][1](f);
-/** What is wrong with a field, or nothing. */
-export const odd = (f: Field) =>
-  !f?.id ? "a field has no id" : !Object.hasOwn(TYPES, f.type) ? `"${f.id}" has the type "${f.type}", but there is only ${Object.keys(TYPES).join(", ")}` : !fits(f, f.value) ? `"${f.id}" takes ${takes(f)}, but not its own standard value` : "";
+const text = (v: unknown) => v === undefined || isText(v);
+/** A field as data of its own, read once. Whatever is wrong with it is thrown here, where its plugin is told, and not where Minna draws it. */
+export function plain(field: Field): Field {
+  if (!field?.id || !isText(field.id)) throw new Error("a field has no id");
+  const { id, title, more, type, value, options, min, max, step } = field;
+  const not = (what: string) => {
+    throw new Error(`"${id}" ${what}`);
+  };
+  if (!isText(type) || !Object.hasOwn(TYPES, type)) not(`has the type "${String(type)}", but there is only ${Object.keys(TYPES).join(", ")}`);
+  if (!text(title) || !text(more)) not("has a title that is not a text");
+  if ([min, max, step].some((n) => n !== undefined && !Number.isFinite(n))) not("has a limit that is not a number");
+  const f: Field = { id, title, more, type, value: Array.isArray(value) ? [...value] : value, min, max, step };
+  if (type === "choice") {
+    if (!Array.isArray(options) || !options.length || !options.every((o) => [o].flat().length && [o].flat().every(isText))) not('has options that are not like ["small", "large"] or [["s", "Small"], ["l", "Large"]]');
+    f.options = options!.map((o) => (isText(o) ? o : [...o])) as Field["options"];
+    if (new Set(optionsOf(f).map(([one]) => one)).size < options!.length) not("has the same option twice");
+  }
+  if (!fits(f, f.value)) not(`takes ${takes(f)}, but not its own standard value`);
+  return f;
+}
 
 function parse(text = ""): Record<string, Json> {
   const all = text.trim() ? JSON.parse(text) : {};
@@ -42,7 +59,8 @@ function kept(plugin: string) {
   }
 }
 export function read(plugin: string, f: Field) {
-  const value = kept(plugin)[f.id];
+  const all = kept(plugin);
+  const value = Object.hasOwn(all, f.id) ? all[f.id] : undefined;
   return value !== undefined && fits(f, value) ? value : f.value;
 }
 /** What is wrong in the file, for whoever wrote it. */
@@ -51,7 +69,7 @@ export function faults(plugin: string, fields: Field[]) {
   const says = (what: string) => `${fileOf(plugin)}: ${what}`;
   try {
     const all = parse(text);
-    return fields.filter((f) => all[f.id] !== undefined && !fits(f, all[f.id])).map((f) => says(`"${f.id}" takes ${takes(f)}, so it has its standard value`));
+    return fields.filter((f) => Object.hasOwn(all, f.id) && !fits(f, all[f.id])).map((f) => says(`"${f.id}" takes ${takes(f)}, so it has its standard value`));
   } catch (e) {
     return [says(`it cannot be read, so all have their standard values: ${(e as Error).message}`)];
   }
@@ -61,6 +79,9 @@ export const ready = (plugin: string) =>
   Promise.race([core.read([fileOf(plugin)]).then(([now]) => notes.met(fileOf(plugin), now)), new Promise((ok) => setTimeout(ok, 2000))]).catch(() => {});
 
 let turn: Promise<unknown> = Promise.resolve();
+/** The field in Settings that somebody types in. It is kept when they leave it, and also when the window closes. */
+export const typing: { at?: Element; keep?(): void } = {};
+atLeave(() => (typing.keep?.(), turn));
 /** One step to undo. undefined: the standard value again. */
 export function write(plugin: string, f: Field, value: Json | undefined) {
   const [by, at] = [who(), where()];

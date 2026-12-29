@@ -146,6 +146,15 @@ export function fell(kind: Kind, view: { id: string }, e: unknown, by?: string) 
   failed(owner, e);
 }
 
+/** What a view says about itself when Minna draws around it. If it throws it is taken out, and nothing else goes with it. */
+export function answered<T>(kind: Kind, view: { id: string }, ask: () => T): T | undefined {
+  try {
+    return ask();
+  } catch (e) {
+    queueMicrotask(() => fell(kind, view, e));
+  }
+}
+
 /** An edit in place of the arrangement is neither shown nor kept. Seen by its text, since freezing it would stop Minna too.
  *  Only within one task, and when only one plugin has read it there: nobody is named when it is not certain who it was. */
 const readers = new Set<string>();
@@ -288,6 +297,17 @@ const KINDS: Kind[] = ["form", "command", "look", "piece", "layout", "extra", "m
 const PLACES: Partial<Record<Kind, string[]>> = { command: ["bar", "page", "sheet", "note", "words", "line"], extra: ["note", "bar"] };
 /** As App.svelte puts together what is pressed. */
 const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
+/** What Minna draws of an entry, and what it finds it by. Said to whoever made it, instead of where it would be drawn. */
+function odd(kind: Kind, entry: any): string | undefined {
+  if (!entry || typeof entry !== "object") return "there is nothing to add";
+  if (typeof entry.id !== "string" || !entry.id) return '"id" must be a text';
+  const wrong = ["title", "key"].find((x) => entry[x] !== undefined && typeof entry[x] !== "string");
+  if (wrong) return `"${entry.id}": "${wrong}" must be a text`;
+  const numbers = (all: unknown, from: number) => Array.isArray(all) && all.length === from + 2 && all.slice(from).every(Number.isFinite);
+  if (kind === "form" && entry.least && !numbers(entry.least, 0)) return `"${entry.id}": "least" must be like [260, 200]`;
+  if (kind === "form" && entry.sizes && !(Array.isArray(entry.sizes) && entry.sizes.every((s: unknown) => numbers(s, 1) && typeof (s as unknown[])[0] === "string"))) return `"${entry.id}": "sizes" must be like [["Small", 0, 0], ["Large", 480, 458]]`;
+  if (kind === "look" && [entry.vars, entry.dark].some((all) => all && Object.values(all).some((v) => typeof v !== "string"))) return `"${entry.id}": every variable must be a text`;
+}
 function checkKey(id: string, { id: command, key }: Entries["command"]) {
   for (const own of key?.split(" or ") ?? []) {
     const one = own.toLowerCase();
@@ -355,6 +375,11 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
     url: (file) => url + file,
     add(kind, entry) {
       if (!KINDS.includes(kind)) nothing(`add("${kind}"): there is no such kind, only ${KINDS.join(", ")}`);
+      const not = odd(kind, entry);
+      if (not) {
+        nothing(`add("${kind}"): ${not}`);
+        return () => {};
+      }
       const { at } = entry as { at?: string | string[] };
       for (const place of [at ?? (kind === "extra" ? "nowhere" : [])].flat())
         if (PLACES[kind] && !PLACES[kind].includes(place)) nothing(`add("${kind}"): "${entry.id}" is at "${place}", but there is only ${PLACES[kind].join(", ")}`);
@@ -368,11 +393,16 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
       }
       if (kind === "settings") {
         const { fields } = entry as Entries["settings"];
-        const good = fields.filter((f, i) => {
-          const what = settings.odd(f) || (fields.findIndex((x) => x?.id === f.id) < i && `"${f.id}" is there twice`);
-          if (what) nothing(`add("settings"): ${what}`);
-          return !what;
-        });
+        const good: Entries["settings"]["fields"] = [];
+        if (!Array.isArray(fields)) nothing('add("settings"): "fields" must be a list, such as [{ id: "place", type: "text", value: "" }]');
+        else for (const field of fields)
+          try {
+            const f = settings.plain(field);
+            if (good.some((x) => x.id === f.id)) throw new Error(`"${f.id}" is there twice`);
+            good.push(f);
+          } catch (e) {
+            nothing(`add("settings"): ${(e as Error)?.message ?? e}`);
+          }
         entry = { id, fields: good } as unknown as typeof entry;
         own(registry.watch(() => settings.faults(id, good), (all) => all.forEach((what) => note(id, what))));
       }

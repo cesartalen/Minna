@@ -103,8 +103,12 @@ export const keep = () => (writing = writing.then(write));
 /** What has to be done before the window closes or another folder is opened. */
 const last = new Set<() => Promise<unknown>>();
 export const atEnd = (run: () => Promise<unknown>) => void last.add(run);
+/** What is done before that, by what may write notes and more. */
+const before = new Set<() => Promise<unknown>>();
+export const atLeave = (run: () => Promise<unknown>) => void before.add(run);
 export const settled = () => Promise.allSettled([...last].map((run) => run()));
 export async function end() {
+  await Promise.allSettled([...before].map((run) => run()));
   await settled();
   await hops;
   await keep();

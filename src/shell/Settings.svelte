@@ -5,7 +5,7 @@
   import { making } from "../making.svelte.ts";
   import { notes } from "../notes.svelte.ts";
   import { undoing } from "../page/open.svelte.ts";
-  import { allow, allowed, deny, plugins, refresh } from "../plugins.svelte.ts";
+  import { allow, allowed, deny, failed, plugins, refresh } from "../plugins.svelte.ts";
   import { get, rivals, run, titleOf } from "../registry.svelte.ts";
   import { app, change, first, go, say, trouble } from "../state.svelte.ts";
   import type { PluginInfo } from "../types.ts";
@@ -89,7 +89,7 @@
       {const on = $derived(allowed(p))}
       {const uses = $derived(plugins.running.includes(p.id) ? (plugins.uses[p.id] ?? []) : [])}
       {const fields = $derived(get("settings", p.id)?.fields)}
-      {const wrong = $derived(plugins.errors[p.id] ?? p.error)}
+      {const wrong = $derived((Object.hasOwn(plugins.errors, p.id) && plugins.errors[p.id]) || p.error)}
       <li id="plugin-{p.id}">
         <div>
           <b>{p.name}</b>
@@ -98,7 +98,8 @@
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken" && asking?.id !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, p.offer) : (asking = p))}>Turn on</button>{/if}
         </div>
-        {#if fields?.length}<Fields plugin={p.id} {fields} />{/if}
+        <!-- Whatever is wrong with what one plugin says, the others can be turned off, and so can it. -->
+        {#if fields?.length}<svelte:boundary onerror={(e) => queueMicrotask(() => failed(p.id, e))}><Fields plugin={p.id} name={p.name} {fields} />{#snippet failed()}{/snippet}</svelte:boundary>{/if}
         {#if on && !p.bundled}
           <p class="own">{p.making ? `It is being made: what is saved in its folder runs at once${plugins.safe ? " when plugins are on again" : ""}.` : "Making it yourself, or with an agent?"}
             <button class="link" disabled={!!busy} onclick={async () => { busy = p.id; await making.set(p.id, !p.making); busy = ""; }}>{p.making ? "Stop that" : "Run each save at once"}</button></p>

@@ -1,19 +1,22 @@
 <script lang="ts">
   import { notes } from "../notes.svelte.ts";
-  import { fits, optionsOf, read, takes, write } from "../settings.svelte.ts";
+  import { fits, optionsOf, read, takes, typing, write } from "../settings.svelte.ts";
   import { say, trouble } from "../state.svelte.ts";
   import type { Field, Json } from "../types.ts";
 
   /** The settings of a plugin. It says what there is, and Minna draws it, so that they all look and work the same. */
-  let { plugin, fields }: { plugin: string; fields: Field[] } = $props();
+  let { plugin, name, fields }: { plugin: string; name: string; fields: Field[] } = $props();
   let words = $state("");
   type El = HTMLInputElement & HTMLTextAreaElement & HTMLSelectElement;
 
   /** What it leads to, for a note or a folder. */
   const places = (f: Field) => (f.type === "note" ? notes.all.map((n) => [n.id, n.title]) : [...new Set(notes.all.map((n) => n.folder))].map((x) => [x])) as [string, string?][];
   const leads = (f: Field) => f.type === "note" || f.type === "folder";
-  function onchange(e: Event, f: Field) {
-    const el = e.currentTarget as El;
+  /** What is typed is not kept yet, but would be if the window closed now. */
+  const type = (el: El, f: Field) => Object.assign(typing, { at: el, keep: () => keep(el, f) });
+  const typed = (el: El) => typing.at === el && Object.assign(typing, { at: undefined, keep: undefined });
+  function keep(el: El, f: Field) {
+    typed(el);
     const text = el.value.trim();
     let value: Json | undefined = text;
     if (f.type === "switch") value = el.checked;
@@ -26,8 +29,9 @@
     put(f)(el);
   }
   const kept = (f: Field) => JSON.stringify(read(plugin, f));
-  /** Shows what is kept. As a text, so that nothing happens in a field somebody writes in when only another one has changed. */
+  /** Shows what is kept, but not in place of what somebody is typing. As a text, so that nothing happens when only another one has changed. */
   const put = (f: Field, now = kept(f)) => (el: Element) => {
+    if (typing.at === el) return;
     const value: unknown = JSON.parse(now);
     if (f.type === "switch") (el as El).checked = value as boolean;
     else (el as El).value = [value].flat().join("\n");
@@ -35,16 +39,16 @@
 </script>
 
 <details>
-  <summary>Settings</summary>
+  <summary aria-label="Settings for {name}">Settings</summary>
   {#each fields as f (f.id)}
     {const id = $derived(`set-${plugin}-${f.id}`)}
     {const now = $derived(kept(f))}
     <div>
       <span><label for={id}>{f.title ?? f.id}</label><small id="{id}-more">{f.more}</small></span>
-      {#if f.type === "choice"}<select {id} aria-describedby="{id}-more" onchange={(e) => onchange(e, f)} {@attach put(f, now)}>{#each optionsOf(f) as [value, title = value] (value)}<option {value}>{title}</option>{/each}</select>
-      {:else if f.type === "list"}<textarea {id} aria-describedby="{id}-more" rows="3" placeholder="One on each line" onchange={(e) => onchange(e, f)} {@attach put(f, now)}></textarea>
+      {#if f.type === "choice"}<select {id} aria-describedby="{id}-more" onchange={(e) => keep(e.currentTarget as El, f)} {@attach put(f, now)}>{#each optionsOf(f) as [value, title = value] (value)}<option {value}>{title}</option>{/each}</select>
+      {:else if f.type === "list"}<textarea {id} aria-describedby="{id}-more" rows="3" placeholder="One on each line" oninput={(e) => type(e.currentTarget as El, f)} onchange={(e) => keep(e.currentTarget as El, f)} onblur={(e) => typed(e.currentTarget as El) && put(f)(e.currentTarget)} {@attach put(f, now)}></textarea>
       {:else}<input {id} aria-describedby="{id}-more" type={f.type === "switch" ? "checkbox" : f.type} role={f.type === "switch" ? "switch" : null} min={f.min} max={f.max} step={f.step ?? "any"} list="{id}-all"
-          onfocus={() => (words = "")} oninput={(e) => (words = e.currentTarget.value.toLowerCase())} onchange={(e) => onchange(e, f)} {@attach put(f, now)} />
+          onfocus={() => (words = "")} oninput={(e) => { words = e.currentTarget.value.toLowerCase(); type(e.currentTarget as El, f); }} onchange={(e) => keep(e.currentTarget as El, f)} onblur={(e) => typed(e.currentTarget as El) && put(f)(e.currentTarget)} {@attach put(f, now)} />
         {#if leads(f)}<datalist id="{id}-all">{#each places(f).filter((p) => p.join(" ").toLowerCase().includes(words)).slice(0, 30) as [value, title] (value)}<option {value}>{title}</option>{/each}</datalist>{/if}
       {/if}
     </div>
@@ -54,13 +58,15 @@
 <style>
   summary { width: max-content; padding: 6px 0; font-weight: 550; color: var(--blue); cursor: pointer; }
   div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 7px 0; }
-  span { flex: 1 1 160px; }
+  span { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
   small { display: block; font-size: 14px; line-height: 20px; color: var(--sub); }
   input, select, textarea { width: 240px; font: inherit; min-height: 36px; padding: 5px 10px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-  [role] { width: 20px; min-height: 20px; accent-color: var(--blue); }
+  [role] { appearance: none; position: relative; width: 40px; min-height: 24px; padding: 0; border: 1.5px solid var(--sub); border-radius: 12px; cursor: pointer; }
+  [role]::before { content: ""; position: absolute; left: 3px; top: 3px; width: 15px; height: 15px; border-radius: 50%; background: var(--sub); transition: translate .15s; }
+  [role]:checked { background: var(--blue); border-color: var(--blue); }
+  [role]:checked::before { background: var(--bg); translate: 16px; }
   @media (max-width: 760px) {
     summary { padding: 11px 0; }
     input:not([role]), select, textarea { width: 100%; min-height: 44px; }
-    [role] { width: 26px; height: 26px; }
   }
 </style>

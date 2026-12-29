@@ -1,4 +1,5 @@
 import { notes } from "../notes.svelte.ts";
+import { answered } from "../plugins.svelte.ts";
 import { get } from "../registry.svelte.ts";
 import { app, openPage } from "../state.svelte.ts";
 import type { Entries, Leaf, Page, Pick, Sheet } from "../types.ts";
@@ -15,7 +16,7 @@ export function openPart() {
 }
 
 /** Whether a form has enough of a part to be worth showing. */
-export const fits = (form: Form, part: string) => form.fits?.(notes.of(part)) ?? true;
+export const fits = (form: Form, part: string) => answered("form", form, () => form.fits?.(notes.of(part)) ?? true) ?? false;
 /** The form a sheet is shown in: its own, else its part's, else a list. One that is gone or has too little to show is passed over. */
 export const formOf = (sheet: Sheet): Form | undefined =>
   [formNamed(sheet.form), formNamed(partOf(sheet)?.form)].find((form) => form && (!sheet.part || fits(form, sheet.part))) ?? formNamed("list");
