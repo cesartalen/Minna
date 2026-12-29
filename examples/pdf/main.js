@@ -1,6 +1,6 @@
 // A PDF, page by page, with notes in its margin. What stands there is an ordinary note: see margin.js.
 // The PDF itself is drawn by pdf.js (Apache 2.0), which lies in this folder and is read first when a file is opened: see LICENSES.txt.
-import { begin, chosen, fold, folded, place, put, read, seek } from "./margin.js";
+import { begin, chosen, decode, encode, fold, folded, moved, place, put, read, seek, tidy, write as written } from "./margin.js";
 
 const make = (tag, name, text = "", more = {}) => Object.assign(document.createElement(tag), { className: name, textContent: text }, more);
 const STEPS = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3, 4, 6];
@@ -13,6 +13,21 @@ async function pdfjs() {
   return import("./pdf.js");
 }
 
+/** The files that are being read or drawn just now, by their marks. One that is still here at the next start is one that Minna never came
+ *  to the end of. Kept by the browser itself, since `minna.remember` would wait for the very thing that hangs. */
+const BUSY = "pdf/busy";
+const halted = new Set(Object.values(JSON.parse(localStorage[BUSY] ?? "{}")));
+const busy = {};
+function occupy(who, mark) {
+  if (mark) busy[who] = mark;
+  else delete busy[who];
+  // Those that were never opened again are still asked about.
+  const all = { ...[...halted].slice(-50), ...busy };
+  if (Object.keys(all).length) localStorage[BUSY] = JSON.stringify(all);
+  else localStorage.removeItem(BUSY);
+}
+let sheets = 0;
+
 /** Draws when nobody presses anything in `box`: what is drawn anew under a press is not pressed. `stop` ends it. */
 function calmly(box, draw) {
   let press, asked = false;
@@ -22,7 +37,7 @@ function calmly(box, draw) {
   const run = () => { asked = !!press; if (!press) draw(); };
   box.addEventListener("pointerdown", down, true);
   for (const what of ["pointerup", "pointercancel"]) addEventListener(what, up);
-  return Object.assign(run, { stop() { press = {}; for (const what of ["pointerup", "pointercancel"]) removeEventListener(what, up); } });
+  return Object.assign(run, { pressed: () => !!press, stop() { press = {}; for (const what of ["pointerup", "pointercancel"]) removeEventListener(what, up); } });
 }
 
 /** Marked words on the pages, of all sheets together, since a name for them belongs to the whole window. */
@@ -32,8 +47,17 @@ for (const [i, name] of ["quote", "found", "now"].entries()) CSS.highlights?.set
 function mount(el, props, minna, open) {
   const { file } = props;
   const title = file.split("/").pop().replace(/\.pdf$/i, "");
-  const isIt = (link) => minna.files.get(link)?.id === file;
-  const name = () => { const last = file.split("/").pop(); return isIt(last) ? last : file; };
+  // With a folder in it a link means that file and no other of the same name.
+  const isIt = (link) => link === file || (!link.includes("/") && minna.files.get(link)?.id === file);
+  const me = `sheet ${++sheets}`;
+  let over = false; // the window closes, and what is drawn then is not waited for
+  let since = 0;
+  const holds = (key) => {
+    // What has gone on for seconds when the window closes is what the person closes it for.
+    if (over && since && Date.now() - since > 3000) return;
+    since = key ? Date.now() : 0;
+    occupy(me, over ? undefined : key);
+  };
 
   const box = el.appendChild(make("div", "pdf"));
   const bar = box.appendChild(make("div", "pdf-bar", "", { role: "toolbar", ariaLabel: title }));
@@ -48,36 +72,53 @@ function mount(el, props, minna, open) {
   before.hidden = after.hidden = true;
   const view = box.appendChild(make("div", "pdf-pages", "", { tabIndex: 0, role: "document", ariaLabel: title }));
   const bad = box.appendChild(make("form", "pdf-bad", "", { role: "alert", hidden: true }));
+  const lost = box.insertBefore(make("div", "pdf-lost", "", { hidden: true, role: "status" }), view);
   const pill = box.appendChild(make("div", "pdf-pill", "", { hidden: true, role: "group", ariaLabel: "The chosen words" }));
 
   const kept = minna.state.remembered["pdf/at"]?.[file];
-  let gone = false, doc, lib, task, mark, pages = [], scale = 1, zoom = kept?.zoom ?? "fit";
+  let gone = false, late = false, doc, lib, task, mark, pages = [], scale = 1, zoom = kept?.zoom ?? "fit";
   let notes = [], writing; // the note that somebody writes: { page, was, field, done }
   const near = new Set(); // pages in sight, or almost
 
   // ------------------------------------------------------------------ the file
 
   const trouble = (text) => ((bad.hidden = false), bad.replaceChildren(make("p", "", text)));
+  /** While somebody writes in the margin the pages stay. */
+  const stays = () => !!writing && ((late = true), (mark = undefined), true);
   async function load() {
+    if (stays()) return;
     const now = await minna.files.read(file);
     if (gone || now.mark === mark) return;
+    const key = `${file} ${now.mark}`;
+    if (halted.has(key)) {
+      if (pages.length) return;
+      mark = now.mark;
+      trouble("Minna came to a halt over this PDF the last time, so it may be too heavy for her.");
+      bad.append(make("button", "btn", "Open it all the same"));
+      bad.onsubmit = (e) => (e.preventDefault(), halted.delete(key), (bad.hidden = true), (mark = undefined), void load().catch(failed));
+      return;
+    }
     mark = now.mark;
     lib ??= await pdfjs();
     if (gone) return;
+    holds(key);
     const mine = lib.getDocument({
       data: now.bytes, verbosity: 0, useWasm: false, wasmUrl: minna.url(""), disableWorkerRendering: true, isOffscreenCanvasSupported: false,
     });
     mine.onPassword = (answer, why) => {
       if (gone) return;
-      const field = make("input", "", "", { type: "password", ariaLabel: "Password", autocomplete: "off" });
-      trouble(why === lib.PasswordResponses.INCORRECT_PASSWORD ? "That was not the password. Try again." : "This PDF has a password.");
+      holds();
+      const wrong = why === lib.PasswordResponses.INCORRECT_PASSWORD, had = box.contains(document.activeElement);
+      const field = make("input", "", "", { type: "password", ariaLabel: "Password", autocomplete: "off", value: (!wrong && bad.querySelector("input")?.value) || "" });
+      trouble(wrong ? "That was not the password. Try again." : "This PDF has a password.");
       bad.append(field, make("button", "btn", "Open"));
-      bad.onsubmit = (e) => (e.preventDefault(), (bad.hidden = true), answer(field.value));
-      if (box.contains(document.activeElement) || props.opened) field.focus();
+      bad.onsubmit = (e) => (e.preventDefault(), (bad.hidden = true), holds(key), answer(field.value));
+      if (had || props.opened) field.focus();
     };
-    const next = await mine.promise.catch((e) => (void mine.destroy(), Promise.reject(e)));
+    const next = await mine.promise.catch((e) => (void mine.destroy(), Promise.reject(e))).finally(() => holds());
     const first = await next.getPage(1);
-    if (gone || now.mark !== mark) return void mine.destroy();
+    if (gone || now.mark !== mark || stays()) return void mine.destroy();
+    const focus = view.contains(document.activeElement);
     const at = pages.length ? where() : kept;
     void end();
     [doc, task] = [next, mine];
@@ -90,6 +131,7 @@ function mount(el, props, minna, open) {
       return { n: i + 1, row, paper, margin, w, h, ranges: [] };
     });
     view.replaceChildren(...pages.map((p) => p.row));
+    if (focus) view.focus({ preventScroll: true });
     of.textContent = `of ${pages.length}`;
     for (const p of pages) sight.observe(p.row);
     size();
@@ -179,24 +221,25 @@ function mount(el, props, minna, open) {
     if (writing?.page !== p.n) p.margin.replaceChildren();
     p.page?.cleanup();
   }
-  let busy = false;
+  let drawing = false;
   /** One page at a time, the one in the middle first. */
   async function work() {
-    if (busy) return;
-    busy = true;
+    if (drawing) return;
+    drawing = true;
     try {
       for (;;) {
         const dots = devicePixelRatio * (box.currentCSSZoom ?? 1), middle = view.scrollTop + view.clientHeight / 2;
         const far = (p) => Math.abs(p.row.offsetTop + p.row.offsetHeight / 2 - middle);
         const next = [...near].filter((p) => p.drawn !== `${scale} ${dots}` && !p.broken).sort((a, b) => far(a) - far(b))[0];
         if (!next || gone) return;
-        await draw(next, `${scale} ${dots}`, dots).catch((e) => {
+        holds(`${file} ${mark}`);
+        await draw(next, `${scale} ${dots}`, dots).finally(() => holds()).catch((e) => {
           if (e?.name !== "RenderingCancelledException" && near.has(next)) (next.broken = true), next.paper.replaceChildren(make("p", "pdf-broken", "This page could not be drawn.")), failed(e);
         });
         await new Promise((go) => setTimeout(go));
       }
     } finally {
-      busy = false;
+      drawing = false;
     }
   }
   async function draw(p, key, dots) {
@@ -291,7 +334,8 @@ function mount(el, props, minna, open) {
     const from = where()?.page ?? 1;
     for (const { n } of pages) {
       if (!found.seen.has(n)) {
-        const page = await doc.getPage(n), { items } = await page.getTextContent();
+        occupy(`${me} search`, over ? undefined : `${file} ${mark}`);
+        const page = await doc.getPage(n), { items } = await page.getTextContent().finally(() => occupy(`${me} search`));
         if (gone || found !== mine) return;
         mine.seen.set(n, fold(items.filter((it) => it.str !== undefined)).text);
         await new Promise((go) => setTimeout(go));
@@ -328,15 +372,46 @@ function mount(el, props, minna, open) {
 
   // ------------------------------------------------------------------ the margin
 
-  const note = () => minna.notes.all.find((n) => { const m = /^(?:\[\[)?([^\]|#]+)/.exec([n.meta.pdf ?? ""].flat()[0]); return m && isIt(m[1].trim()); });
+  const note = () => minna.notes.all.find((n) => { const m = linkOf(n); return m && isIt(m); });
+  const linkOf = (n) => { const m = /^(?:\[\[)?([^\]|#]+)/.exec([n.meta.pdf ?? ""].flat()[0]); return m && decode(m[1].trim()); };
+  /** Another name outside Minna, or another folder: what was written about it may be waiting for a file that is not there. */
+  function orphan() {
+    if (!minna.files.get(file) || note()) return;
+    const last = (path) => path.split("/").pop().toLowerCase(), folder = (path) => path.slice(0, path.lastIndexOf("/") + 1);
+    const not = minna.state.remembered["pdf/not"] ?? [];
+    return minna.notes.all.find((n) => {
+      const link = linkOf(n);
+      return link && !minna.files.all.some((f) => f.id === link || (!link.includes("/") && last(f.id) === last(link))) && (last(link) === last(file) || folder(link.includes("/") ? link : n.id) === folder(file)) && !not.includes(`${n.id} ${file}`);
+    });
+  }
+  function ask() {
+    const it = orphan();
+    if (lost.dataset.note === (it?.id ?? "")) return;
+    lost.dataset.note = it?.id ?? "";
+    lost.hidden = !it;
+    if (!it) return;
+    const old = linkOf(it);
+    lost.replaceChildren(make("span", "", `“${it.title}” is about ${old.split("/").pop()}, which is not there any more. Is it this file?`),
+      make("button", "link", "Yes, show the notes here", { onclick: () => void minna.notes.change(it.id, (text) => moved(text, old, file), "Notes on a PDF with another name").catch((e) => minna.say(e.message)) }),
+      make("button", "link", "No", { onclick: () => (minna.remember("pdf/not", [...(minna.state.remembered["pdf/not"] ?? []), `${it.id} ${file}`].slice(-200)), view.focus({ preventScroll: true })) }));
+  }
   /** Writes one of them: `was` as `next`. A note is made for the first. Two at once make one. */
   function save(was, next, say) {
     const mine = (saving.get(file) ?? Promise.resolve()).then(async () => {
       const id = made.get(file) && minna.notes.get(made.get(file)) ? made.get(file) : note()?.id;
-      if (id) return minna.notes.change(id, (text) => put(text, was, next, name(), isIt), say);
+      if (id) {
+        let theirs = false;
+        await minna.notes.change(id, (text) => {
+          const all = read(text, isIt);
+          theirs = !!was && !all.some((n) => n.raw === was.raw) && all.some((n) => n.page === was.page && n.quote === was.quote && `${n.at}` === `${was.at}`);
+          return put(text, was, next, file, isIt);
+        }, say);
+        if (theirs) hear(true), minna.say(next ? "Somebody else changed that note too, so both are kept." : "Somebody else has changed that note, so it stays.");
+        return;
+      }
       if (!next) return;
       const folder = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
-      const saved = await minna.notes.create(put(begin(name(), title), null, next, name(), isIt), folder);
+      const saved = await minna.notes.create(put(begin(file, title), null, next, file, isIt), folder);
       made.set(file, saved.id);
       minna.say(`The margin is kept in a note of its own, “Notes on ${title}”.`, { title: "Open it", run: () => minna.run("open", saved.id) });
     });
@@ -381,6 +456,7 @@ function mount(el, props, minna, open) {
       if (writing?.field !== field) return;
       writing = undefined;
       const same = next && next.text === n.text && n.raw;
+      if (next) next.raw = same ? n.raw : written(next, file, n.raw); // or a second change of it would be taken for a new one
       if (!same && (next ? next.text || next.quote : n.raw)) {
         const at = notes.indexOf(n);
         notes = next ? (at < 0 ? [...notes, next] : notes.with(at, next)) : notes.toSpliced(at, 1); // seen at once
@@ -391,21 +467,22 @@ function mount(el, props, minna, open) {
         });
       }
       if (gone) return;
+      if (late) (late = false), void load().catch(failed);
       form.remove();
       fresh();
       margin(p);
       paint(p);
       if (stay) view.focus({ preventScroll: true });
     };
-    writing = { page: p.n, field, done: (stay) => end({ page: n.page, at: n.at, quote: n.quote, text: field.value.trim() }, stay) };
+    writing = { page: p.n, field, done: (stay) => end({ page: n.page, at: n.at?.map(Math.round), quote: n.quote, text: tidy(field.value) }, stay) };
     field.onblur = () => calm.after(() => !form.contains(document.activeElement) && document.hasFocus() && writing?.field === field && done());
     field.oninput = () => stand(p);
     field.onkeydown = (e) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        field.value = n.text;
-        if (!n.raw) n.quote = "";
+        // The words are kept, as everywhere, and can be undone. Without any there is no new note.
+        if (!n.raw && !field.value.trim()) n.quote = "";
         done(true);
       } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.preventDefault(), done(true);
     };
@@ -445,7 +522,7 @@ function mount(el, props, minna, open) {
     pill.hidden = !words;
     if (!words) return;
     const hand = minna.writing, id = hand?.note, into = id && id !== note()?.id && minna.notes.get(id);
-    const link = (n) => `[[${name()}#page=${n.page}&at=${n.at.map(Math.round)}|${title.replace(/[[\]|]/g, " ")}, page ${n.page}]]`;
+    const link = (n) => `[[${encode(file)}#page=${n.page}&at=${n.at.map(Math.round)}|${title.replace(/[[\]|]/g, " ")}, page ${n.page}]]`;
     const quoted = (n) => `> ${n.quote}\n\n${link(n)}`;
     const act = (text, run) => {
       const it = make("button", "tool", text, { onclick: () => { const now = words; if (now) run(now); getSelection().removeAllRanges(); } });
@@ -527,7 +604,7 @@ function mount(el, props, minna, open) {
 
   const calm = Object.assign(calmly(box, () => hear()), {
     /** After what is being pressed, since a field that goes away moves what is below it. */
-    after: (run) => setTimeout(() => (held || box.matches(":active") ? calm.after(run) : run()), 30),
+    after: (run) => setTimeout(() => (!gone && calm.pressed() ? calm.after(run) : run()), 30),
   });
   const small = () => box.classList.toggle("small", box.clientWidth < 300 || box.clientHeight < 240);
   const sized = new ResizeObserver(() => (small(), size()));
@@ -535,8 +612,9 @@ function mount(el, props, minna, open) {
   const stops = [
     calm.stop,
     minna.watch(() => minna.files.get(file)?.mark, (now) => now && now !== mark && load().catch(failed)),
+    minna.watch(() => [minna.files.all, minna.notes.all, minna.state.remembered["pdf/not"]], ask),
     minna.watch(() => { const it = note(); return [it?.id, it && minna.notes.text(it.id)]; }, calm),
-    minna.leaving(() => (done(), saving.get(file))),
+    minna.leaving(() => (done(), (over = true), holds(), saving.get(file))),
   ];
   if (props.opened) view.focus({ preventScroll: true });
   return {
@@ -547,7 +625,8 @@ function mount(el, props, minna, open) {
     },
     stop() {
       done();
-      gone = true;
+      if (!over) holds();
+      gone = over = true;
       if (pages.length) kept_();
       stops.forEach((stop) => stop());
       for (const it of [later, settle, typed]) clearTimeout(it);

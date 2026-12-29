@@ -20,11 +20,12 @@ export const files = {
   get ready() {
     return !!met.get("");
   },
-  /** By its path, or its name alone, also with a place in it: "Manual.pdf#page=3". */
+  /** By its path, or its name alone, also with a place in it: "Manual.pdf#page=3". Signs that end a link are written as "%5D" in one. */
   get(link: string): File | undefined {
     const id = link.toLowerCase();
     const found = files.all.find((f) => f.id.toLowerCase() === id) ?? files.all.find((f) => last(f.id) === last(id));
-    return found || !place(id) ? found : files.get(link.slice(0, link.lastIndexOf("#")));
+    const other = place(id) ? link.slice(0, link.lastIndexOf("#")) : link.replace(/%(?:25|23|7c|5b|5d)/gi, decodeURIComponent);
+    return found || other === link ? found : files.get(other);
   },
   async read(id: NoteId) {
     const all = await core.readOther(id);

@@ -41,7 +41,8 @@ button.pdf-note:hover { background: var(--hover); }
 :not(.wide) > .pdf-page > .pdf-margin:empty { display: none; }
 
 .pdf-pill { position: absolute; z-index: 3; display: flex; flex-wrap: wrap; max-width: calc(100% - 8px); padding: 3px; border-radius: 9px; background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 6px 20px rgb(0 0 0 / 0.18); }
-.pdf-pill[hidden], .pdf-bad[hidden] { display: none; }
+.pdf-lost { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px var(--p); background: var(--soft); zoom: var(--tz); font-size: 14px; line-height: 20px; }
+.pdf-lost[hidden], .pdf-pill[hidden], .pdf-bad[hidden] { display: none; }
 .pdf-bad { position: absolute; inset: 44px 0 0; padding: 20px var(--p); background: var(--bg); color: var(--sub); zoom: var(--tz); font-size: 15px; line-height: 22px; }
 .pdf-bad input { height: 32px; margin-right: 8px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--ink); font: inherit; }
 .pdf.small .pdf-bar, .pdf.small .pdf-margin { display: none; }
