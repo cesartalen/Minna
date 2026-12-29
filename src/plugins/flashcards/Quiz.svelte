@@ -183,7 +183,7 @@
       box.style.overflow = low < least + 1 && el.offsetHeight > box.clientHeight ? "auto" : ""; // only a text too long for any size scrolls
     };
     measure();
-    if (document.fonts.status !== "loaded") void document.fonts.ready.then(measure);
+    if (document.fonts.status !== "loaded") void document.fonts.ready.then(() => el.isConnected && measure());
   };
 </script>
 
