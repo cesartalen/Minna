@@ -285,6 +285,11 @@ async function start(some: PluginInfo[], patience?: number) {
   together(() => some.forEach((p, i) => got[i] && begin(p, got[i])));
 }
 
+/** Letters that each plugin may put among what Minna keeps of the window. All of that is a few settings, so what cannot be kept there
+ *  would take Minna's own with it. */
+const ROOM = 100_000;
+const weigh = (x: unknown) => JSON.stringify(x)?.length ?? 0;
+
 /** What only reads. */
 const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read", "others", "readOther"]);
 /** Outside Minna nothing is read either. */
@@ -406,6 +411,13 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
     if (!f) nothing(`settings: there is no "${key}" in the fields it has added`);
     return f;
   };
+  let held = 0;
+  /** Refused here, by name, and not when it is to be kept. */
+  const room = (size: number) => {
+    if (size > ROOM) throw new Error(`the plugin ${id} wants Minna to remember too much. ${ROOM / 1000} kB is the most: put it in a file or in minna.log`);
+    return size;
+  };
+  const fits = (now: unknown, was: unknown) => (held = room(held + weigh(now) - weigh(was)));
   const outside = powers(id, abort.signal);
   let bye: (() => void) | void;
   const mine = new Set<() => unknown>();
@@ -507,17 +519,21 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
       return app;
     },
     get writing() { return (!hand.hooks?.some((h) => h.id === id) && hand.now?.()) || null; },
-    change: (what, edit) => change(`${what || ""}`, edit),
+    change: (what, edit) => change(`${what || ""}`, (draft) => (edit(draft), fits(draft, app.arrangement), undefined)),
     undo,
     redo,
     go(page, data) {
       if (page?.startsWith("form:")) needs("form", page.slice(5), "go");
       // A shell of a plugin's may have names of its own.
       else if (page && page !== "today" && !page.includes(":") && !app.arrangement.pages.some((p) => p.id === page) && registry.ownerOf(registry.get("piece", "shell")) === "minna") nothing( `go: there is no page "${page}". That of a form is "form:${page}"`);
+      room(weigh(data));
       go(page, data);
     },
     choose,
-    remember,
+    remember(key, value) {
+      fits(value, app.remembered[key]);
+      remember(key, value);
+    },
     say: (text, ...actions) => say(`${text}`, ...actions.map(({ title, run }) => ({ title: `${title}`, run }))),
     notes,
     files,
