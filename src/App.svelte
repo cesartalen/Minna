@@ -95,7 +95,7 @@
   <!-- Each has its own: the last one tells that it is closed when the next may be open already. -->
   {#key app.dialog}
   {const id = app.dialog}
-  <dialog closedby="any" aria-label={(get("piece", id) as { title?: string } | undefined)?.title} {@attach modal} onclose={() => app.dialog === id && (app.dialog = null)}>
+  <dialog class={{ wide: id === "settings" }} closedby="any" aria-label={(get("piece", id) as { title?: string } | undefined)?.title} {@attach modal} onclose={() => app.dialog === id && (app.dialog = null)}>
     <button class="tool sq" aria-label="Close" onclick={() => (app.dialog = null)}><Icon of="close" /></button>
     <Slot kind="piece" {id} />
     {@render message()}
@@ -117,7 +117,8 @@
 
 <style>
   /* `--ui`: a message or menu in here is as large as this already. */
-  dialog { --ui: 1; zoom: var(--tz); margin: auto; width: min(560px, calc((100vw - 32px) / var(--tz))); max-height: calc((100dvh - 32px) / var(--tz)); overflow: auto; padding: 28px 32px; border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 24px 80px #0006; }
+  dialog { --ui: 1; zoom: var(--tz); margin: auto; width: min(var(--across, 560px), calc((100vw - 32px) / var(--tz))); max-height: calc((100dvh - 32px) / var(--tz)); overflow: auto; padding: 28px 32px; border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 24px 80px #0006; }
+  .wide { --across: 680px; }
   dialog:focus-visible { outline: 0; }
   .sq { float: right; position: sticky; z-index: 1; top: -12px; margin: -12px -16px 0 8px; background: var(--bg); }
   dialog::backdrop { background: #0a142870; }
