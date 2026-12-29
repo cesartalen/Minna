@@ -113,11 +113,11 @@ function walled(some: Leaf[], places: Record<string, NonNullable<Thing["at"]>>, 
     const [x, y, w, h] = places[l.id]!;
     free = put(free, { [l.id]: { x, y, w: Math.max(LEAST[0], w), h: Math.max(LEAST[1], h) } });
   }
-  frames.forEach(({ what, at }, i) => {
+  frames.forEach(({ what, form, at }, i) => {
     const [x, y, w, h] = at!;
     const id = `frame-${i}`;
     free = frame(free, id, { x, y, w: Math.max(200, w), h: Math.max(140, h) });
-    free.areas.at(-1)!.name = plain(what.slice(5), 60);
+    free.areas.at(-1)!.name = plain(what.slice(5) + (form ? ` as ${form}` : ""), 60); // "Same as before" is a name
   });
   for (const l of some) if (!free.at[l.id]) free = put(free, { [l.id]: spot(free, roomy(l), { x: 0, y: 0, w: 1200, h: 800 }) });
   // Begun in its upper left corner, where one looks first.

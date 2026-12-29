@@ -203,3 +203,19 @@ test("a new sheet stays in sight if it can", () => {
   const at = wall.spot(f, [400, 320], { x: 0, y: 0, w: 1205, h: 788 });
   assert.deepEqual([at.x, at.y], [372 + 460 + GAP, 134]);
 });
+
+test("several move together: what is in a place that goes along stays in it, the others join or leave", () => {
+  const was = free({ a: place(0, 0), b: place(24, 624, 300, 200, 2), c: place(2000, 0, 300, 200, 3) }, [area("in", 0, 600, 400, 300, ["b"]), area("far", 1000, 600, 500, 400)]);
+  const now = wall.moveAll(was, new Set(["a", "in", "b"]), 1050, 700);
+  assert.deepEqual([rect(now.at.a), rect(now.at.b), rect(now.at.c)], [rect(place(1050, 700)), rect(place(1074, 1324)), rect(place(2000, 0))]);
+  assert.deepEqual(now.areas.map((x) => x.has), [["b"], ["a"]]);
+  assert.deepEqual([now.areas[0].x, now.areas[0].y], [1050, 1300]);
+  assert.deepEqual(wall.moveAll(now, new Set(["a"]), -1050, -700).areas[1].has, []);
+});
+
+test("a frame chooses the sheets it touches, and a place only when it is all around it", () => {
+  const all = free({ a: place(0, 0), b: place(400, 0) }, [area("p", -24, -24, 760, 260, ["a", "b"])]);
+  assert.deepEqual(wall.caught(all, { x: 250, y: 50, w: 100, h: 10 }), ["a"]);
+  assert.deepEqual(wall.caught(all, { x: 300, y: 0, w: 100, h: 200 }), []);
+  assert.deepEqual(wall.caught(all, { x: -30, y: -30, w: 800, h: 300 }), ["a", "b", "p"]);
+});
