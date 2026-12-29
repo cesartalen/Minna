@@ -1,6 +1,6 @@
 import { layouts, type Rect } from "../page/tree.ts";
 import { plain } from "../page/offers.ts";
-import { head } from "../page/sheets.ts";
+import { head, least } from "../page/sheets.ts";
 import { app, say, uid } from "../state.svelte.ts";
 import type { Leaf, Sheet } from "../types.ts";
 import { web } from "../write/html.ts";
@@ -36,9 +36,10 @@ export function brought(data: DataTransfer): AsyncIterable<Load> | Promise<Load>
   if (!links.length || links.length > 100 || !links.every(Boolean)) return;
   // Read as a page of its own, which loads nothing.
   const said = new DOMParser().parseFromString(data.getData("text/html"), "text/html").querySelectorAll("a");
+  const [w, h] = least({ t: "leaf", id: "", on: 0, tabs: [{ id: "", form: "web" }] }).map(Math.round) as [number, number]; // a plugin's form may need more
   const all = links.map((address): Thing => {
     const title = plain([...said].find((a) => web(a.href) === address)?.textContent ?? "", 200);
-    return [{ form: "web", data: { address, ...(title && !web(title) && { title }) } }, 300, 150];
+    return [{ form: "web", data: { address, ...(title && !web(title) && { title }) } }, Math.max(300, w), Math.max(150, h)];
   });
   return [Promise.resolve(laid(all, 0, all.length))];
 }

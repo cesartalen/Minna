@@ -8,8 +8,9 @@ export type * from "./powers.ts";
 /** A page is a tree of rows and columns. Every leaf holds one or more sheets, `on` is the one that shows. */
 export type Node = { t: "leaf"; id: string; on: number; tabs: Sheet[] } | { t: "row" | "col"; size: number[]; kids: Node[] };
 export type Leaf = Extract<Node, { t: "leaf" }>;
-/** Without a `form` a sheet takes the form of its part. A `title` in its `data` is its name. */
-export interface Sheet { id: string; form?: string; part?: string; note?: NoteId; query?: string; hue?: number | null; data?: Json }
+/** Without a `form` a sheet takes the form of its part. A `title` in its `data` is its name. `from`: the sheet it came from, by its id. On a wall
+ *  it gets free room beside that one, is as large, and there is a thin line between them. */
+export interface Sheet { id: string; from?: string; form?: string; part?: string; note?: NoteId; query?: string; hue?: number | null; data?: Json }
 /** `data` belongs to the layouts, by their id. */
 export interface Page { id: string; name: string; layout: string; root: Node | null; data?: Record<string, Json> }
 export interface LookValues {
@@ -102,6 +103,8 @@ export interface Entries {
     sizes?: [title: string, w: number, h: number][];
     /** Whether it will have `data-panel`, asked before it is drawn, so that the sheet has its colour from the first frame. */
     panel?(sheet: Sheet, w: number, h: number): boolean;
+    /** The address of a picture of it, `data:` or a file of the plugin's, for a wall so far away that the form is not drawn. Else its name is there. */
+    afar?(sheet: Sheet): string | undefined;
     /** For any form where something waits for the person: how much, told beside its name in the column. It is asked often, so it must be cheap. */
     waits?(): number;
   };

@@ -234,6 +234,8 @@ struct View {
     shown: Cell<bool>,
     focused: Cell<bool>,
     noes: Cell<u8>,
+    /// Where a pressed link opens: "beside", "here", or as it is when nothing has been said.
+    links: Cell<&'static str>,
     find: RefCell<Option<(String, ICoreWebView2Find)>>,
 }
 thread_local! {
@@ -447,6 +449,7 @@ fn make(mut of: Of, builder: WebViewBuilder) -> R<(Web, ICoreWebView2)> {
         shown: Cell::default(),
         focused: Cell::default(),
         noes: Cell::default(),
+        links: Cell::default(),
         find: RefCell::default(),
     };
     VIEWS.with_borrow_mut(|all| all.insert(web.key, Rc::new(view)));
@@ -567,6 +570,17 @@ fn listen(of: &Of, view: &WebView, pressed: Rc<RefCell<VecDeque<bool>>>) -> Done
                 unsafe { args.IsSuccess(&mut good)? };
             }
             of.tell("loading", json!({ "on": false, "ok": good.as_bool() }));
+            let _ = with(of.key, View::tell_links);
+            Ok(())
+        }
+    );
+    let page2: ICoreWebView2_2 = page.cast()?;
+    hear!(
+        page2,
+        add_DOMContentLoaded,
+        DOMContentLoadedEventHandler,
+        |_, _, of| {
+            let _ = with(of.key, View::tell_links);
             Ok(())
         }
     );
@@ -1008,6 +1022,15 @@ fn frame(at: Edges, cut: Option<Edges>) -> (Edges, Edges) {
 }
 
 impl View {
+    /// Tells the page's small script, which begins anew with each page.
+    fn tell_links(&self) -> R<()> {
+        // SAFETY: this is the thread of the view, and the text lives through the call.
+        unsafe {
+            let page = self.web.webview();
+            page.PostWebMessageAsString(&HSTRING::from(self.links.get()))
+        }
+        .map_err(inside)
+    }
     fn is_seen(&self) -> bool {
         self.shown.get() && !COVERED.load(Ordering::SeqCst)
     }
@@ -1184,6 +1207,20 @@ impl Web {
                 on_main(app, move || {
                     leave(&of);
                     Ok(())
+                })
+                .await?;
+            }
+            "links" => {
+                let way = match arg.as_str() {
+                    "beside" => "beside",
+                    "here" => "here",
+                    _ => "",
+                };
+                on_main(app, move || {
+                    with(key, |view| {
+                        view.links.set(way);
+                        view.tell_links()
+                    })
                 })
                 .await?;
             }

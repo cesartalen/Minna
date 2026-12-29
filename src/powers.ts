@@ -107,6 +107,9 @@ export interface View {
   /** The keyboard to the page, or back to Minna. */
   focus(): Promise<void>;
   leave(): Promise<void>;
+  /** Where a link opens that somebody presses. "beside": told as `new`, and Ctrl does the other. "here": the same the other way round, also for
+   *  those that the site would open in a new window. Forms, and what a site does with a script, are not touched. Until it is called the browser decides. */
+  links(way: "beside" | "here"): Promise<void>;
   /** Logins, cookies and all else that sites have kept, for all of this plugin's views. */
   forget(): Promise<void>;
   /** For good. */
@@ -378,7 +381,7 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
   function viewOf(id: string, on: (what: string, more: any, view: View) => void): View {
     const act = (what: string) => (arg = "") => core.webAct(id, what, `${arg}`);
     const view = { id, find: (words: string, back?: boolean) => act(back ? "find back" : "find")(words), close: () => void core.powerStop(id).catch(console.error) } as Record<string, unknown> as unknown as View;
-    for (const what of ["show", "hide", "rest", "picture", "go", "back", "forward", "reload", "stop", "focus", "leave", "forget"]) Object.assign(view, { [what]: act(what) });
+    for (const what of ["show", "hide", "rest", "picture", "go", "back", "forward", "reload", "stop", "focus", "leave", "links", "forget"]) Object.assign(view, { [what]: act(what) });
     hear<[string, any][]>(id, (all) => {
       for (const [what, more] of all)
         try {
