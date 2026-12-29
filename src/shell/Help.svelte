@@ -1,8 +1,6 @@
 <script lang="ts">
-  import { list, run } from "../registry.svelte.ts";
+  import { keys as shown, list, run } from "../registry.svelte.ts";
   import { shell } from "./shell.svelte.ts";
-  const NAMES: Record<string, string> = { arrowleft: "←", arrowright: "→", arrowup: "↑", arrowdown: "↓", escape: "Esc" };
-  const shown = (key: string) => key.split(" ").map((k) => NAMES[k.toLowerCase()] ?? (k.length === 1 ? k.toUpperCase() : k)).join(" ");
   const keys = $derived(list("command").filter((c) => c.key));
 </script>
 

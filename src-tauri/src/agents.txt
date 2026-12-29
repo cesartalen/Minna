@@ -9,7 +9,7 @@ This folder is somebody's notes, shown by an app called Minna. You may add, move
 - Never delete a note to tidy up. When you merge two, everything in both must be in the one that stays.
 - Save as UTF-8. One file is one note, in Markdown, ending with `.md`.
 - Write in the language of the note.
-- Leave `.minna/id`, `.minna/tmp/` and `.minna/plugins/` alone. Only when you are asked to change how Minna looks or works, or to make a plugin: read `.minna/PLUGINS.md` first.
+- Leave `.minna/id`, `.minna/tmp/`, `.minna/data/` and `.minna/plugins/` alone. Only when you are asked to change how Minna looks or works, or to make a plugin or set something in one: read `.minna/PLUGINS.md` first.
 
 ## A note
 
@@ -110,11 +110,10 @@ lay: one large
 ```
 
 - The name comes after `##`. `why` is one sentence to the person.
-- Each `-` is one thing on the page: a note, a part by its `id` or name, in another form if you write `as`, or `form:` and one of `night` (what changed), `index`, `quiz` and `write`.
-- `lay` is `one large` (the first one is the large one), `large on top`, `side by side`, `even grid` or `wall`. On a wall things lie anywhere, and each can have a place in pixels, from the left, from the top, wide and high: `- part:diary at 0 0 480 420`. Those without one are put where there is room.
-- Three to five things are enough, and one or two pages at a time.
-- A moment later `.minna/pages.txt` says what became of it: shown, kept or not wanted, and which lines were not understood. Read it, and mend those.
-- A page that is kept belongs to the person, and the file no longer changes it. What they said no to is not shown again, whatever `why` says, unless there are other things on it, in another order or with another `lay`. Something that was missing then and exists now is such a thing. So suggest something else. Take away what is answered when you write in the file the next time.
+- Each `-` is one thing on the page: a note, a part by its `id` or name, in another form if you write `as`, or `form:` and one of `night` (what changed), `index`, `quiz` and `write`. Three to five are enough.
+- `lay` is `one large` (the first one is the large one), `large on top`, `side by side`, `even grid` or `wall`. On a wall each can have a place in pixels, from the left, from the top, wide and high: `- part:diary at 0 0 480 420`. The others are put where there is room.
+- A moment later `.minna/pages.txt` says what became of it: shown, kept or not wanted, and which lines were not understood. Mend those.
+- A page that is kept belongs to the person, and the file no longer changes it. What they said no to is not shown again unless other things are on it, or they lie in another way. Take away what is answered when you write in the file the next time.
 
 ## Say why
 
@@ -128,9 +127,9 @@ The person sees this beside the change. Speak to them, in one sentence, and say 
 
 ## In a terminal
 
-If `minna` is a command on this computer, it can answer from the person's folder. Otherwise do without; the files are enough.
+If `minna` is a command on this computer, it answers from the person's folder. Otherwise the files are enough.
 
 - `minna search boiler` finds notes, also by what the index leads to.
 - `minna changes` shows what was last done, with a number for each change. `minna undo 47` takes one back, if it was made outside Minna. Undo only what you did yourself, or what the person asks you to.
-- In cmd, but not in PowerShell or bash, a file such as `minna.bat` in the folder you stand in runs instead. There, write `"%LOCALAPPDATA%\Minna\minna.com"` in place of `minna`, or where it is if the person has installed Minna elsewhere.
-- `minna --help` has the rest. The answer is 0 when it was done, 1 when it was not, and 3 when Minna is not open or has another folder.
+- `minna --help` has the rest. The answer is 0 when it was done, 1 when it was not, 2 when the command is wrong, and 3 when Minna is not open or has another folder.
+- In cmd, a `minna.bat` in the folder you stand in would run instead. There, write `"%LOCALAPPDATA%\Minna\minna.com"`, or where Minna is installed.

@@ -74,31 +74,17 @@
     set = -9;
     hold(box);
   }
-  let ahead = 0;
-  /** Its first step may be seen a frame before the first event tells of it, and one may leave right then. So every frame is looked at until the event comes. */
-  function even(box: HTMLElement) {
-    if (!evenTop(box)) return;
-    const next = () => {
-      if (!box.clientHeight) return; // it has gone
-      look(box);
-      ahead = requestAnimationFrame(next);
-    };
-    cancelAnimationFrame(ahead);
-    ahead = requestAnimationFrame(next);
-  }
   function onscroll(e: Event) {
     const box = e.currentTarget as HTMLElement;
     if (!box.clientHeight) return; // it has gone, and this comes late and says 0
     unclip(box);
-    cancelAnimationFrame(ahead);
-    // In a smooth scroll this event tells where it was a frame ago. On a slow computer that is far from what is seen.
-    requestAnimationFrame(() => look(box));
+    look(box); // where there are no scroll timelines
     onmove?.(box);
     clearTimeout(rest);
     rest = setTimeout(() => {
       rest = undefined;
       whole(box);
-      if (moved) even(box);
+      if (moved) evenTop(box);
       save();
     }, 100);
   }
@@ -114,12 +100,16 @@
       text.style.paddingBottom = "";
       keep(box);
       clearTimeout(still);
-      still = setTimeout(() => rest || !moved || even(box), 150);
+      still = setTimeout(() => rest || !moved || evenTop(box), 150);
     });
     observer.observe(text);
+    // The scroll event tells where it was a frame ago. On a slow computer that is far from what is seen, and one may leave right then.
+    const steps = new ResizeObserver(() => look(box));
+    steps.observe(box.lastElementChild!);
     return () => {
       clearTimeout(still);
       observer.disconnect();
+      steps.disconnect();
     };
   }
   /** Home and End lead to the first and the last of all. The arrow keys' list knows only what is drawn. */
@@ -166,11 +156,15 @@
 <Form {ready}>
   <div class="scroll" role="none" tabindex="-1" {onscroll} {onkeydown} {@attach back}>
     <div class="text" {@attach steady} {@attach fill(now(w, h, ready, drawn, ...of), scales)}>{@render children()}</div>
+    <i></i>
   </div>
 </Form>
 
 <style>
-  .scroll { height: 100%; overflow: hidden auto; overflow-anchor: none; }
+  .scroll { height: 100%; overflow: hidden auto; overflow-anchor: none; scroll-timeline: --at; }
+  /* As wide as it has scrolled far, so that it is known in the same frame. */
+  i { position: absolute; right: 100%; contain: strict; animation: at linear !important; animation-timeline: --at !important; }
+  @keyframes at { from { width: 0; } to { width: 99999px; } }
   .scroll:focus-visible { outline: 0; }
   .text { padding: 0 var(--p); display: flow-root; zoom: var(--fill, 1); }
 </style>

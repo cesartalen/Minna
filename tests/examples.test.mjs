@@ -26,8 +26,66 @@ const allow = (id) => page.evaluate((id) => minna.allow(id, "1"), id);
 const go = (to) => page.evaluate((to) => minna.go(to), to);
 const until = (what, arg) => page.waitForFunction(what, arg);
 
-test("the plugin in the guide works as it is written there", async () => {
-  const [code, css] = ["js", "css"].map((kind) => new RegExp("```" + kind + "\\r?\\n([^]*?)```").exec(readFileSync("src-tauri/src/plugins.txt", "utf8"))[1]);
+const guide = ["plugins", "plugins-more"].map((name) => readFileSync(`src-tauri/src/${name}.txt`, "utf8")).join("\n");
+const written = (kind) => [...guide.matchAll(new RegExp("```" + kind + "\\r?\\n([^]*?)```", "g"))].map((m) => m[1]);
+const serve = (id, body) => page.route(`**/plugins/${id}/*/main.js`, (route) => route.fulfill({ contentType: "text/javascript", body }));
+
+test("every other piece of code in the guide runs, and every name in it is there", async () => {
+  const [whole, pieces] = [true, false].map((is) => written("js").filter((code) => code.startsWith("export") === is));
+  assert.deepEqual([whole.length, pieces.length], [2, 11]);
+  const run = (some) => `export function start(minna) {\n${some.map((code) => `(window.ran ??= []).push((async () => {\n${code}\n})());`).join("\n")}\nwindow.its = minna;\n}`;
+  const file = (code) => code.includes('add("file"');
+  await serve("bytes", run(pieces.filter(file)));
+  await serve("outside", run(pieces.filter((code) => !file(code))).replace(/"(git|node)"/g, '"echo"')); // the one program there is here
+  await serve("hello", whole[0]);
+  for (const id of ["bytes", "outside", "hello"]) await allow(id);
+  await page.evaluate(() => Promise.all(window.ran));
+  await page.keyboard.press("Control+Alt+m");
+  await page.getByText(/^You have \d+ notes$/).waitFor();
+  await until(() => /Hello \(hello\): runs/.test(window.report));
+  assert.deepEqual((await page.evaluate(() => window.report)).split("\n").slice(2).filter((line) => line && !/: (runs|waits for the person to turn it on)\.$/.test(line)), []);
+  const names = [...new Set(guide.match(/\bminna(\.[a-z]\w*)+/gi))].filter((name) => !/minna\.exe/.test(name));
+  const missing = await page.evaluate((names) => names.filter((name) => {
+    let at = window.its;
+    for (const key of name.split(".").slice(1)) {
+      if (Array.isArray(at) || typeof at === "string" || at === null || at === window.its.state.remembered) return false; // what is in it is another matter
+      if (at === undefined || !(key in at)) return true;
+      at = at[key];
+    }
+  }), names);
+  assert.ok(names.length > 50);
+  assert.deepEqual(missing, []);
+});
+
+test("notes that a plugin makes, saves, moves and removes are one step each to undo", async () => {
+  await allow("outside");
+  const ran = await page.evaluate(async () => {
+    const { notes, core, undo, state } = window.outside;
+    const settle = () => new Promise((ok) => setTimeout(ok, 300));
+    const all = [];
+    const does = async (what, there) => {
+      const steps = state.steps.length;
+      const done = await what();
+      all.push([state.steps.length - steps, !!there()]);
+      undo();
+      await settle();
+      all.push([state.steps.length - steps, !!there()]);
+      return done;
+    };
+    await does(() => notes.create("# A walk\n\nIt snowed.", "Diary"), () => notes.all.some((n) => n.id === "Diary/A walk"));
+    const { id } = await notes.create("# Kept\n\nIt snowed.", "Diary");
+    const [now] = await core.read([id]);
+    await does(() => notes.save(id, now.text + "More.", now.head), () => notes.get(id).start.includes("More"));
+    const late = await notes.save(id, "# Mine", 1e6);
+    await does(() => notes.rename(id, "The house/Kept"), () => notes.all.some((n) => n.id === "The house/Kept"));
+    await does(() => notes.remove(id), () => !notes.all.some((n) => n.id === id));
+    return [id, late.ok, "text" in late && "head" in late, all];
+  });
+  assert.deepEqual(ran, ["Diary/Kept", false, true, Array.from({ length: 4 }, () => [[1, true], [0, false]]).flat()]);
+});
+
+test("the form in the guide works as it is written there", async () => {
+  const [code, css] = [written("js").find((code) => code.includes("titles")), written("css")[0]];
   await page.route("**/plugins/hello/*/main.*", (route) => {
     const js = route.request().url().endsWith("js");
     return route.fulfill({ contentType: js ? "text/javascript" : "text/css", body: js ? code : css });
@@ -152,4 +210,406 @@ test("with all of them on, sheets can still be moved, resized and brought back",
   }
   await page.evaluate(() => { minna.undo(); minna.undo(); });
   await until((first) => JSON.stringify(minna.app.arrangement.pages.find((p) => p.id === "today").root) === first, first);
+});
+
+test("ask my agent: nothing runs before a program is chosen, the note goes in by its input, and the answer into the note only when asked", async () => {
+  await allow("ask-agent");
+  await page.evaluate(() => {
+    window.runs = [];
+    const { program, powerWrite } = minna.core;
+    minna.core.program = (plugin, id, how) => (runs.push([how.file, how.args]), program(plugin, id, how));
+    minna.core.powerWrite = (id, how, bytes) => (how === "end" && window.endless ? Promise.resolve() : powerWrite(id, how, bytes));
+  });
+  const id = "The house/Boiler service";
+  await page.evaluate((id) => minna.run("open", id), id);
+  const box = page.locator(".ask-agent"), press = (name) => box.getByRole("button", { name, exact: true }).click();
+  const before = await page.evaluate((id) => minna.core.read([id]).then(([n]) => n.text), id);
+  assert.equal(await box.isVisible(), false);
+  await page.locator("section.beside").getByRole("button", { name: "Ask my agent" }).click();
+  assert.equal(await box.getByRole("button", { name: "Ask", exact: true }).isVisible(), false);
+  await page.keyboard.type("echo");
+  await box.getByLabel("What it is started with").fill("-p\n\ntwo words\n");
+  await press("Use this program");
+  assert.match(await box.locator("code").textContent(), /^echo -p "two words"$/);
+  assert.deepEqual(await page.evaluate(() => runs), []);
+  // Enter asks. The question holds signs for a terminal, which the stand-in says back.
+  await page.keyboard.insertText("Make it \x1b[31mshort\x1b[0m & \"calm\" | %PATH%");
+  await page.keyboard.press("Enter");
+  await box.getByText("Done.").waitFor();
+  assert.deepEqual(await page.evaluate(() => runs), [["echo", ["-p", "two words"]]]);
+  const said = await box.locator(".ask-agent-text").textContent();
+  assert.ok(said.includes('["-p","two words"]') && said.includes('Make it short & "calm" | %PATH%\n\nThe note:\n\n') && said.includes(before.trim()), said);
+  assert.ok((await box.locator(".ask-agent-side").textContent()).includes("MAKE IT"));
+  const text = () => page.evaluate((id) => minna.core.read([id]).then(([n]) => n.text), id);
+  assert.equal(await text(), before);
+  await press("Put at the end of the note");
+  await until(([id, before]) => minna.core.read([id]).then(([n]) => n.text.startsWith(before.trimEnd()) && n.text.includes("Make it short")), [id, before]);
+  await page.locator("section.beside h1").first().click();
+  await page.keyboard.press("Control+z");
+  await until(([id, before]) => minna.core.read([id]).then(([n]) => n.text === before), [id, before]);
+
+  // Also while one writes in the note: what was just typed stays, and Ctrl Z takes the answer first.
+  await page.evaluate((id) => minna.run("edit", id), id);
+  await page.locator("section.beside .ed[contenteditable=true] p").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Typed now.");
+  await press("Put it there again");
+  await until((id) => minna.core.read([id]).then(([n]) => n.text.includes("Typed now.") && n.text.includes("Make it short")), id);
+  await page.locator("section.beside .ed[contenteditable=true] p", { hasText: "Typed now." }).first().click();
+  await page.keyboard.press("Control+z");
+  await until((id) => minna.core.read([id]).then(([n]) => n.text.includes("Typed now.") && !n.text.includes("Make it short")), id);
+  await page.keyboard.press("Escape");
+
+  // One that never ends: it can be stopped, also when its note has been closed and opened again.
+  await page.evaluate(() => (window.endless = true));
+  await press("Ask");
+  await box.getByText("It answers.").waitFor();
+  assert.ok(await box.getByRole("button", { name: "Ask", exact: true }).isDisabled());
+  await page.evaluate(() => minna.run("close-note"));
+  await box.waitFor({ state: "detached" });
+  await page.evaluate((id) => minna.run("open", id), id);
+  await press("Stop");
+  await box.getByText("Stopped.").waitFor();
+  assert.ok(await box.locator("textarea").last().evaluate((e) => e === document.activeElement));
+  // One that is not there.
+  await press("Change");
+  await box.getByLabel("Program", { exact: true }).fill("C:/no/such one.exe");
+  await press("Use this program");
+  await press("Ask");
+  await box.getByText(/There is no program called "C:\/no\/such one.exe"/).waitFor();
+  await press("Close Ask my agent");
+  await box.waitFor({ state: "hidden" });
+});
+
+test("ask my agent: what was asked follows its note to another name, and goes away with it", async () => {
+  await allow("ask-agent");
+  await page.evaluate(async () => {
+    minna.remember("ask-agent/how", { file: "echo", args: ["a\u202eb"] });
+    for (const name of ["One", "Two"]) await minna.core.create("Trips", `# ${name}\n\nMine.\n`);
+    window.endless = true;
+    window.stopped = [];
+    const { powerWrite, powerStop } = minna.core;
+    minna.core.powerStop = (id) => (stopped.push(id), powerStop(id));
+    minna.core.powerWrite = (id, how, bytes) => (how === "end" && window.endless ? Promise.resolve() : powerWrite(id, how, bytes));
+  });
+  const box = page.locator(".ask-agent"), open = (id) => page.evaluate((id) => minna.run("open", id), id), button = (name) => box.getByRole("button", { name, exact: true });
+  await until(() => minna.notes.get("Trips/Two"));
+  await open("Trips/One");
+  await page.evaluate(() => minna.run("ask-agent", "Trips/One"));
+  assert.equal(await box.locator("code").textContent(), "echo a\\u{202e}b");
+  await button("Ask").click();
+  await box.getByText("It answers.").waitFor();
+  await box.locator("textarea").last().fill("half a question");
+  await page.evaluate(() => minna.core.rename("Trips/One", "Trips/Uno"));
+  await until(() => minna.notes.get("Trips/One")?.id === "Trips/Uno");
+  await page.waitForTimeout(300);
+  assert.ok(await button("Stop").isVisible());
+  assert.equal(await box.locator("textarea").last().inputValue(), "half a question");
+  // Also when another one is open.
+  await open("Trips/Two");
+  await box.waitFor({ state: "hidden" });
+  await page.evaluate(() => minna.core.rename("Trips/Uno", "Trips/Eins"));
+  await until(() => minna.notes.get("Trips/One")?.id === "Trips/Eins");
+  await open("Trips/Eins");
+  await button("Stop").click();
+  await button("Put at the end of the note").click();
+  await button("Put it there again").waitFor();
+  assert.equal(await page.evaluate(() => minna.core.read(["Trips/Eins"]).then(([n]) => n.text.split('["a').length)), 2);
+  // Of a line that cannot be broken only the end is shown, and all of it is put in the note.
+  await box.locator("textarea").last().fill("x".repeat(9000));
+  await button("Ask").click();
+  await box.getByText("letters are not shown").first().waitFor();
+  await button("Stop").click();
+  await button("Put at the end of the note").click();
+  await button("Put it there again").waitFor();
+  assert.ok(await page.evaluate(() => minna.core.read(["Trips/Eins"]).then(([n]) => n.text.includes("x".repeat(9000)))));
+  assert.ok((await box.locator(".ask-agent-text").textContent()).length < 5000);
+  // Removed while it works: it is stopped, and a new one with the name begins from nothing.
+  await button("Ask").click();
+  await button("Stop").waitFor();
+  await page.evaluate(() => (stopped.length = 0));
+  await page.evaluate(() => minna.notes.remove("Trips/Eins"));
+  await until(() => stopped.length);
+  await page.evaluate(() => minna.core.create("Trips", "# Eins\n"));
+  await until(() => minna.notes.get("Trips/Eins"));
+  await open("Trips/Eins");
+  await page.waitForTimeout(300);
+  assert.equal(await box.isVisible(), false);
+});
+
+test("map: nothing is fetched before a server is chosen, places are found by hand and by key, and a note is given one", async () => {
+  await page.evaluate(async () => {
+    window.asked = [];
+    const { http } = minna.core;
+    minna.core.http = (ask, body) => (asked.push(ask), window.offline ? Promise.reject(Object.assign(new Error("no"), { code: "outside" })) : http(ask, body));
+    for (const [title, place] of [["Harbour", "57.6352, 18.2801"], ["Bakery", "57.6409, 18.2960"], ["Lisbon stop", "38.7139, -9.1334"]]) await minna.core.create("Trips", `---\nlocation: ${place}\n---\n# ${title}\n`);
+  });
+  await allow("places");
+  await go("form:places");
+  const fill = (label, value) => page.getByLabel(label).fill(value), button = (name) => page.getByRole("button", { name, exact: true });
+  await page.locator(".places-form").waitFor();
+  assert.equal(await page.evaluate(() => asked.length), 0);
+  await fill("Address of the pictures", "https://a.test/{z}/{x}.png");
+  await fill("Who made the map", "Invented map");
+  await button("Use this map").click();
+  assert.ok(await page.locator(".places-form").isVisible(), "there is no {y}");
+  await page.locator(".places-form input").first().fill("https://a.test/{z}/{x}/{y}.png");
+  await button("Use this map").click();
+  await page.locator(".places-ground img").first().waitFor();
+  assert.equal(await page.locator(".places-credit").textContent(), "Invented map");
+  const names = () => page.locator(".places-pins button").evaluateAll((all) => all.map((b) => b.title).sort().join());
+  await until(() => document.querySelectorAll(".places-pins button").length === 2);
+  assert.equal(await names(), "2 places,Lisbon stop");
+  // Counted in pictures drawn, since a busy computer draws few of them.
+  const still = () => page.evaluate(async () => { const pins = document.querySelector(".places-pins"); for (let was, same = 0; same < 15; same = was === pins.innerHTML ? same + 1 : 0) { was = pins.innerHTML; await new Promise(requestAnimationFrame); } });
+  // By key: into the two, and to a note.
+  await page.locator(".places-many").focus();
+  await page.keyboard.press("Enter");
+  await until(() => document.querySelectorAll(".places-pin").length === 2);
+  await still();
+  await page.getByRole("button", { name: "Harbour" }).focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.evaluate(() => document.activeElement.title), "Bakery");
+  await page.keyboard.press("Enter");
+  await page.locator("section.beside", { hasText: "Bakery" }).waitFor();
+  await page.evaluate(() => minna.run("close-note"));
+  // Two fingers.
+  await page.locator(".places-map").focus();
+  await page.keyboard.press("Home");
+  await still();
+  const wide = () => page.locator(".places-pin, .places-many").evaluateAll((all) => { const xs = all.map((b) => new DOMMatrix(b.style.transform).e); return Math.max(...xs) - Math.min(...xs); });
+  const before = await wide(), box = await page.locator(".places-map").boundingBox(), cdp = await context.newCDPSession(page);
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2], fingers = (type, by) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: by ? [{ x: x - by, y, id: 0 }, { x: x + by, y, id: 1 }] : [] });
+  await fingers("touchStart", 200);
+  for (let by = 190; by >= 100; by -= 10) await fingers("touchMove", by);
+  await fingers("touchEnd");
+  await still();
+  const after = await wide();
+  assert.ok(Math.abs(after / before - 0.5) < 0.05, `half as wide: ${before} ${after}`);
+  // Without internet: said, few tries, and the places are there.
+  await page.evaluate(() => { window.offline = true; asked.length = 0; });
+  await page.locator(".places-map").focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowUp");
+  await page.getByText("The map cannot be reached. Is there internet?").waitFor();
+  assert.ok((await page.evaluate(() => asked.length)) <= 2);
+  await page.keyboard.press("Home");
+  await until(() => document.querySelectorAll(".places-pins button").length === 2);
+  await page.evaluate(() => (window.offline = false));
+  await button("Try again").click();
+  await page.locator(".places-line").waitFor({ state: "hidden" });
+  // A note is put on it, and it is one step to undo.
+  const id = "The house/Boiler service";
+  await page.evaluate((id) => minna.run("open", id), id);
+  await page.locator("section.beside").getByRole("button", { name: "Put on the map" }).click();
+  await button("Put it here").click();
+  const place = () => page.evaluate((id) => minna.core.read([id]).then(([n]) => /^location: .*$/m.exec(n.text)?.[0]), id);
+  await until((id) => minna.core.read([id]).then(([n]) => /^location: -?\d+\.\d{5}, /m.test(n.text)), id);
+  await page.evaluate(() => minna.undo());
+  await until((id) => minna.core.read([id]).then(([n]) => !/^location:/m.test(n.text)), id);
+  assert.equal(await place(), undefined);
+  // One that is there in words is told of, and the note may get another name meanwhile.
+  await page.evaluate(async (id) => { const [now] = await minna.core.read([id]); await minna.core.write(id, now.head, "---\nLocation: Grandma's house\n---\n# Boiler service\n", ""); minna.run("open", id); }, id);
+  await page.locator("section.beside").getByRole("button", { name: "Put on the map" }).last().click();
+  await page.getByText("This takes the place of what is written there now: “Grandma's house”.").waitFor();
+  await page.evaluate((id) => minna.core.rename(id, "The house/Boiler"), id);
+  await until((id) => minna.notes.get(id)?.id === "The house/Boiler", id);
+  await button("Put it here").click();
+  await until(() => minna.core.read(["The house/Boiler"]).then(([n]) => /^---\nlocation: -?\d+\.\d{5}, .*\n---\n#/.test(n.text)));
+  // A server that says a little at a time for ever.
+  await page.evaluate(() => { const { timeout } = AbortSignal; AbortSignal.timeout = () => timeout(300); const { http } = minna.core; minna.core.http = (ask, body) => http({ ...ask, url: "https://a.test/never" }, body); });
+  await page.locator(".places-map").focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press("+");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowUp");
+  await page.getByText("The map's server is too slow to answer.").waitFor();
+});
+
+test("map: five thousand places are drawn as a few, and it moves", async () => {
+  await page.evaluate(() => { minna.change("A map", (d) => { d.plugins.places = { url: "https://a.test/{z}/{x}/{y}.png", credit: "Invented", link: "", name: "notes-map/1", most: 18 }; }); });
+  await page.evaluate(() => {
+    // Not saved one by one: the list is what a map reads.
+    const { all } = minna.notes;
+    const many = Array.from({ length: 5000 }, (_, i) => ({ ...all[0], id: `Far/${i}`, title: `Place ${i}`, meta: { location: `${((i * 7919) % 14000) / 100 - 70}, ${((i * 104729) % 35000) / 100 - 175}` } }));
+    Object.defineProperty(minna.notes, "all", { get: () => many, configurable: true });
+  });
+  await allow("places");
+  await go("form:places");
+  await page.locator(".places-many").first().waitFor();
+  const count = () => page.locator(".places-pins button").count();
+  assert.ok((await count()) < 400, `${await count()}`);
+  await page.locator(".places-map").focus();
+  const slow = await page.evaluate(async () => {
+    const times = [];
+    let was = performance.now();
+    for (let i = 0; i < 60; i++) {
+      if (i % 12 === 0) document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: i % 24 ? "-" : "+", bubbles: true, cancelable: true }));
+      await new Promise(requestAnimationFrame);
+      times.push(performance.now() - was);
+      was = performance.now();
+    }
+    return times.sort((a, b) => a - b)[30];
+  });
+  assert.ok(slow < 50, `median ${slow} ms`);
+  assert.ok((await count()) < 400);
+});
+
+test("agenda: events beside the notes of their days, by hand and by key, and one becomes a note", async () => {
+  await page.clock.setFixedTime(new Date("2026-12-22T09:00:00"));
+  // With a clock that stands still `waitForFunction` waits for ever.
+  const until = async (what, arg) => { for (let i = 0; !(await page.evaluate(what, arg)); i++) { assert.ok(i < 100, String(what)); await new Promise((go) => setTimeout(go, 50)); } };
+  const event = (...lines) => ["BEGIN:VEVENT", ...lines, "END:VEVENT"].join("\r\n");
+  const calendar = (name, ...events) => ["BEGIN:VCALENDAR", `X-WR-CALNAME:${name}`, ...events, "END:VCALENDAR", ""].join("\r\n");
+  const work = calendar("Work",
+    event("UID:1", "SUMMARY:Stand-up", "DTSTART:20261201T091500", "DURATION:PT15M", "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "EXDATE:20261224T091500", "EXDATE:20261225T091500"),
+    event("UID:2", "SUMMARY:Closed for the holidays", "DTSTART;VALUE=DATE:20261224", "DTEND;VALUE=DATE:20261227"),
+    event("UID:3", "SUMMARY:<img src=x onerror=alert(1)>", "DTSTART:20261222T130000", "DTEND:20261222T140000", "LOCATION:Room 4", "DESCRIPTION:<p>First</p><p>Second &amp\\; <img src=x onerror=alert(1)> last</p>", "URL:https://a.test/room"),
+    event("UID:6", "SUMMARY:Call", "DTSTART:20261226T100000Z"),
+    event("UID:4", "SUMMARY:Too often", "DTSTART:20261223T160000", "RRULE:FREQ=HOURLY"), event("UID:5", "SUMMARY:Broken", "DTSTART:soon"));
+  await page.evaluate((work) => {
+    window.asked = [];
+    window.answers = { "https://a.test/work.ics?key=private-1": { body: work, headers: { etag: '"1"' } }, "https://a.test/page": { body: "<html>Log in</html>" } };
+    computer.site = (url, headers) => { asked.push([url, headers]); return answers[url]; };
+  }, work);
+  await allow("agenda");
+  await go("form:agenda");
+  await page.getByText("Write the address of a calendar in Settings").waitFor();
+  assert.deepEqual(await page.evaluate(() => asked), []);
+  const set = (list) => page.evaluate(async (list) => { const id = ".minna/data/agenda/settings.json", [now] = await minna.core.read([id]); await minna.core.write(id, now?.head ?? 0, JSON.stringify({ addresses: list }), ""); }, list);
+  await page.getByRole("button", { name: "Open Settings" }).click();
+  await page.locator("details", { has: page.getByLabel("Look for news every") }).locator("summary").click();
+  for (const address of ["webcal://a.test/work.ics?key=private-1", "https://a.test/page", "nothing"]) {
+    const field = page.getByLabel("Address of a calendar", { exact: true });
+    await field.fill(address);
+    await page.keyboard.press("Tab");
+    await until(() => [...document.querySelectorAll("dialog label, [role=dialog] label")].some((l) => l.textContent === "Address of a calendar") && !document.querySelector("[type=password]").value);
+    await page.waitForTimeout(150);
+  }
+  await page.getByLabel("Calendar 1, Work", { exact: true }).waitFor();
+  assert.deepEqual(await page.locator("[type=password]").evaluateAll((all) => all.map((e) => [e.value, e.placeholder])), [["", "Kept, and not shown"], ["", "Kept, and not shown"], ["", "Kept, and not shown"], ["", "Nothing is kept"]]);
+  assert.equal(await page.evaluate(() => computer.secrets["agenda/address-1"]), "webcal://a.test/work.ics?key=private-1");
+  assert.deepEqual(await page.evaluate(() => minna.core.read([".minna/data/agenda/settings.json"])), [null]);
+  await page.keyboard.press("Escape");
+  const box = page.locator("main .agenda"), row = (name) => box.locator(".agenda-event", { hasText: name });
+  await row("Stand-up").first().waitFor();
+  assert.equal(await box.locator(".agenda-title").textContent(), "21 Dec – 27 Dec 2026");
+  assert.equal(await row("Stand-up").count(), 3);
+  assert.deepEqual(await row("Closed").locator("small").allTextContents(), ["day 1 of 3", "day 2 of 3", "day 3 of 3"]);
+  assert.ok((await box.locator(".agenda-note").count()) > 0, "with the notes of those days");
+  const lines = await box.locator(".agenda-lines").innerText();
+  for (const said of [/Work: 1 event could not be read, and is not shown/, /Work: 1 event has something that is not followed here/, /Calendar 2: what its address leads to is no calendar/, /Calendar 3: its address does not begin with https/]) assert.match(lines, said);
+  // The computer is taken to another time zone. What has a zone of its own moves on the wall.
+  await page.evaluate(() => { answers["https://a.test/work.ics?key=private-1"].status = 304; });
+  const abroad = await page.context().newCDPSession(page), home = await page.evaluate(() => new Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const visit = async (timezoneId) => { await abroad.send("Emulation.setTimezoneOverride", { timezoneId }); await page.evaluate(() => dispatchEvent(new Event("focus"))); };
+  const call = () => row("Call").first().locator("time").textContent();
+  const [there, far] = [await call(), home === "Asia/Tokyo" ? "America/New_York" : "Asia/Tokyo"];
+  await visit(far);
+  await until((was) => [...document.querySelectorAll(".agenda-event")].some((e) => /Call/.test(e.textContent) && !e.textContent.startsWith(was)), there);
+  assert.equal(await call(), far === "Asia/Tokyo" ? "19:00" : "05:00");
+  await visit(home);
+  await until((was) => [...document.querySelectorAll(".agenda-event")].some((e) => /Call/.test(e.textContent) && e.textContent.startsWith(was)), there);
+  // By key: to the next day, down to its first event, and into it.
+  await box.locator(".agenda-day[data-day='2026-12-22'] .agenda-date").focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.at), "2026-12-23/");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  const more = box.locator(".agenda-more");
+  assert.deepEqual([await more.locator("h3").textContent(), await more.locator(".agenda-when").textContent(), await more.locator(".agenda-text").textContent()], ["<img src=x onerror=alert(1)>", "22 December, 13:00–14:00", "First\nSecond &  last"]);
+  assert.equal(await box.locator("img").count(), 0);
+  await page.keyboard.press("Escape");
+  assert.match(await page.evaluate(() => document.activeElement.dataset.at), /^2026-12-22\/1 /);
+  // A note of it, once, and one step to undo.
+  await row("Stand-up").first().click();
+  await more.getByRole("button", { name: "Make a note of this" }).click();
+  await until(() => minna.notes.all.some((n) => n.title === "Stand-up" && n.date === "2026-12-21"));
+  await page.evaluate(() => minna.run("close-note"));
+  await box.locator(".agenda-note", { hasText: "Stand-up" }).waitFor();
+  await row("Stand-up").first().click();
+  await more.getByRole("button", { name: "Make a note of this" }).click();
+  assert.equal(await page.evaluate(() => minna.notes.all.filter((n) => n.title === "Stand-up").length), 1);
+  await page.evaluate(() => { minna.run("close-note"); minna.undo(); });
+  await until(() => !minna.notes.all.some((n) => n.title === "Stand-up"));
+  // Day and month.
+  await box.getByRole("button", { name: "Month" }).click();
+  assert.equal(await box.locator(".agenda-title").textContent(), "December 2026");
+  assert.equal(await box.locator(".agenda-day").count(), 35);
+  await box.locator(".agenda-day[data-day='2026-12-23'] .agenda-date").click();
+  await row("Too often").click();
+  await more.getByText("only the first time is shown").waitFor();
+  await more.getByRole("button", { name: "Close" }).click();
+  await page.keyboard.press("PageDown");
+  assert.equal(await box.locator(".agenda-title").textContent(), "Thursday, 24 December 2026");
+  // Asked again only about what has changed, and when nobody answers the last is still there, with its age.
+  await page.evaluate(() => { asked.length = 0; answers["https://a.test/work.ics?key=private-1"] = { status: 304 }; });
+  await page.addInitScript((kept) => (window.kept = kept), await page.evaluate(() => computer.secrets));
+  await page.reload();
+  await until(() => window.minna?.notes.all.length);
+  assert.ok((await page.evaluate(async () => (await (await caches.open("agenda")).keys()).map((r) => r.url).join())).startsWith("https://agenda.invalid/"));
+  await page.evaluate(() => { computer.site = () => { throw { code: "outside", message: "secret" }; }; });
+  await go("form:agenda");
+  await row("Closed").first().waitFor();
+  const told = await page.evaluate(() => `${window.report ?? ""} ${document.querySelector(".agenda-lines").innerText}`);
+  assert.ok(!/private-1|a\.test/.test(told), told);
+  // One that is taken away takes what was kept of it along.
+  await page.evaluate(() => minna.run("settings"));
+  await page.locator("details", { has: page.getByLabel("Look for news every") }).locator("summary").click();
+  for (let left = 3; left; left--) {
+    await page.getByRole("button", { name: /^Take away Calendar/ }).first().click();
+    await until((n) => document.querySelectorAll("[type=password]").length === n, left);
+  }
+  await page.keyboard.press("Escape");
+  await page.getByText("Write the address of a calendar in Settings").waitFor();
+  assert.equal(await row("Closed").count(), 0);
+  assert.equal(await page.evaluate(() => JSON.stringify(computer.secrets)), "{}");
+  await until(async () => !(await (await caches.open("agenda")).keys()).length);
+});
+
+test("agenda: addresses that lie in the notes folder are used, told of, and moved when the person says so", async () => {
+  await page.evaluate(async () => {
+    computer.site = () => ({ body: ["BEGIN:VCALENDAR", "X-WR-CALNAME:Work", "END:VCALENDAR", ""].join("\r\n") });
+    await minna.core.write(".minna/data/agenda/settings.json", 0, JSON.stringify({ addresses: ["https://a.test/one", "https://a.test/two"], every: 30 }), "");
+  });
+  await allow("agenda");
+  await go("form:agenda");
+  const line = page.locator(".agenda-lines");
+  await line.getByText("2 addresses lie as plain text in a file in your notes folder").waitFor();
+  assert.deepEqual(await page.evaluate(() => computer.secrets), {});
+  await line.getByRole("button", { name: "Let Windows keep them" }).click();
+  await page.getByText("Windows keeps the addresses now.").waitFor();
+  assert.deepEqual(await page.evaluate(() => computer.secrets), { "agenda/address-1": "https://a.test/one", "agenda/address-2": "https://a.test/two" });
+  assert.deepEqual(JSON.parse(await page.evaluate(() => minna.core.read([".minna/data/agenda/settings.json"]).then(([n]) => n.text))), { every: 30 });
+  assert.equal(await line.innerText(), "");
+  // Undone, they are in the file again, and that is said. One that is written there later is used too.
+  await page.evaluate(() => minna.undo());
+  await line.getByText("2 addresses lie as plain text").waitFor();
+  const file = (addresses) => page.evaluate(async (addresses) => { const id = ".minna/data/agenda/settings.json", [now] = await minna.core.read([id]); await minna.core.write(id, now.head, JSON.stringify({ addresses, every: 30 }), ""); }, addresses);
+  const inFile = () => page.evaluate(() => minna.core.read([".minna/data/agenda/settings.json"]).then(([n]) => JSON.parse(n.text).addresses));
+  await file(["https://a.test/one", "https://a.test/three"]);
+  await until(() => document.querySelector(".agenda-lines").textContent.includes("2 addresses"));
+  const long = `https://a.test/${"x".repeat(2600)}`;
+  // Whenever one is written while the others are moved it is still there, and so is one that is too long, which stops no other.
+  for (const wait of [0, 20, 60, 200, 400]) {
+    await page.evaluate(() => { for (const key of Object.keys(computer.secrets)) delete computer.secrets[key]; });
+    await page.reload();
+    await until(() => window.minna?.notes.all.length);
+    await page.evaluate(() => {
+      computer.site = () => ({ body: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n" });
+      const { secretSet } = minna.core;
+      minna.core.secretSet = async (...all) => (await new Promise((go) => setTimeout(go, 50)), secretSet(...all));
+    });
+    await file([long, "https://a.test/one", "https://a.test/two"]);
+    await go("form:agenda");
+    await line.getByText("3 addresses lie").waitFor();
+    await line.getByRole("button", { name: "Let Windows keep them" }).click();
+    await page.waitForTimeout(wait);
+    await file([long, "https://a.test/one", "https://a.test/two", "https://a.test/late"]);
+    await page.getByText(/still in the file/).waitFor();
+    await until(() => document.querySelector(".agenda-lines").textContent.includes("lie as plain text"));
+    const [left, kept] = [await inFile(), await page.evaluate(() => Object.values(computer.secrets).sort())];
+    for (const one of [long, "https://a.test/one", "https://a.test/two", "https://a.test/late"]) assert.ok(left.includes(one) || kept.includes(one), `${wait}: ${one.slice(0, 30)}`);
+    assert.deepEqual(kept, ["https://a.test/one", "https://a.test/two"]);
+  }
+  assert.doesNotMatch(await page.evaluate(() => window.report ?? ""), /a\.test|Did nothing/);
 });

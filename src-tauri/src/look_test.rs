@@ -15,12 +15,12 @@ fn the_first_reading_is_found_and_then_others_are_outside() {
         let sql = "SELECT count(*) FROM version WHERE author=?";
         core.db.query_row(sql, [author], |r| r.get(0)).unwrap()
     };
-    // Three of them are the files for agents that every folder gets.
-    assert_eq!((count(&core, "found"), count(&core, "outside")), (16, 0));
+    // Four of them are the files for agents that every folder gets.
+    assert_eq!((count(&core, "found"), count(&core, "outside")), (17, 0));
     bench.write("a/new.md", "new");
     bench.write("a/1.md", "changed");
     core.look_now().unwrap();
-    assert_eq!((count(&core, "found"), count(&core, "outside")), (16, 2));
+    assert_eq!((count(&core, "found"), count(&core, "outside")), (17, 2));
     core.check_all();
     // Closed, and changed meanwhile: still somebody else.
     drop(core);
@@ -33,7 +33,7 @@ fn the_first_reading_is_found_and_then_others_are_outside() {
     drop(core);
     bench.write("a/3.md", "after the repair");
     let mut core = bench.ready();
-    assert_eq!(count(&core, "found"), 17);
+    assert_eq!(count(&core, "found"), 18);
     core.check_all();
 }
 
@@ -46,14 +46,14 @@ fn a_first_reading_that_was_interrupted_goes_on_as_found() {
     let mut core = bench.open();
     let plan = core.plan(&HashSet::new(), BATCH).unwrap();
     assert!(plan.more);
-    assert_eq!(core.files.len(), 453, "all names are there before any text");
+    assert_eq!(core.files.len(), 454, "all names are there before any text");
     let got = plan.read();
     core.take_in(plan, got, true).unwrap();
     assert!(!core.indexed);
     drop(core);
     let core = bench.ready();
     let sql = "SELECT count(*) FROM version WHERE author='found'";
-    assert_eq!(core.count(sql), 453);
+    assert_eq!(core.count(sql), 454);
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn a_folder_that_is_away_removes_nothing() {
     assert!(core.look_now().unwrap_err().is_away());
     let saved = core.write("a", core.head_of("a"), "typed meanwhile");
     assert!(saved.unwrap_err().is_away());
-    assert_eq!(core.files.len(), 5);
+    assert_eq!(core.files.len(), 6);
     // Kept, and saved when it can be.
     assert_eq!(
         crate::underway::unsaved(&core.db).unwrap()[0].text,

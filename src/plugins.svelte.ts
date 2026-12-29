@@ -2,6 +2,7 @@ import { flushSync, untrack } from "svelte";
 import { core, type CoreError, type PluginInfo } from "./core.ts";
 import { files } from "./files/files.svelte.ts";
 import { changes, notes, questions } from "./notes.svelte.ts";
+import { into } from "./page/drag.svelte.ts";
 import { powers } from "./powers.ts";
 import * as registry from "./registry.svelte.ts";
 import * as settings from "./settings.svelte.ts";
@@ -333,7 +334,8 @@ function plain(entry: any) {
   if (typeof one.title === "string") one.title = one.title.slice(0, 100);
   for (const x of DOES) {
     const run = entry[x];
-    if (typeof run === "function") one[x] = (...args: unknown[]) => run.apply(entry, args);
+    // The search offers no command that waits for an argument, so its number is kept.
+    if (typeof run === "function") one[x] = Object.defineProperty((...args: unknown[]) => run.apply(entry, args), "length", { value: run.length });
   }
   return one;
 }
@@ -359,7 +361,7 @@ function checkKey(id: string, { id: command, key }: Entries["command"]) {
 /** Ends when a tool is taken away. */
 const cuts = new WeakMap<object, AbortSignal>();
 
-function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
+function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
   stop(id);
   // What the last version said, also when it stopped.
   wrong.delete(id);
@@ -406,6 +408,7 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
     if (!f) nothing(`settings: there is no "${key}" in the fields it has added`);
     return f;
   };
+  const outside = powers(id, abort.signal);
   let bye: (() => void) | void;
   const mine = new Set<() => unknown>();
   leaves.set(id, mine);
@@ -445,6 +448,10 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
           try {
             const f = settings.plain(field);
             if (good.some((x) => x.id === f.id)) throw new Error(`"${f.id}" is there twice`);
+            if (f.type === "secret") {
+              if (!can.includes("secrets")) throw new Error(`"${f.id}" is a secret, but "secrets" is not among "powers" in plugin.json`);
+              settings.look(id, f.id).catch((e) => note(id, e.message));
+            }
             good.push(f);
           } catch (e) {
             nothing(`add("settings"): ${(e as Error)?.message ?? e}`);
@@ -513,6 +520,7 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
     },
     choose,
     remember,
+    drop: (el, over) => own(into(el, over, (e) => failed(id, e))),
     say: (text, ...actions) => say(`${text}`, ...actions.map(({ title, run }) => ({ title: `${title}`, run }))),
     notes,
     files,
@@ -535,7 +543,8 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
       },
     },
     core,
-    ...powers(id, abort.signal),
+    ...outside,
+    secrets: { ...outside.secrets, set: (key, text) => settings.hide(id, key, text) },
   }, id, abort.signal);
   // Newest first. The page changes over to what was under its entries before the plugin's own clean-up runs.
   const clear = () => [...ends].reverse().forEach((end) => end());

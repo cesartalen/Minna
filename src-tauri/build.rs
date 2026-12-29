@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "remove",
     "set_parts",
     "forget",
+    "draft",
     "changes",
     "picture_sides",
     "undo",

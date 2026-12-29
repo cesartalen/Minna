@@ -27,7 +27,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     error::Error,
     io,
-    net::ToSocketAddrs,
+    net::{IpAddr, ToSocketAddrs},
     pin::{Pin, pin},
     sync::{Arc, Mutex, OnceLock},
     task::{Context, Poll},
@@ -192,19 +192,51 @@ fn outside(what: &str, e: &dyn Error) -> crate::types::CoreError {
     fail(Code::Outside, format!("{what}: {inner}"))
 }
 
-/// The one that all share, with its open connections.
-fn client() -> R<&'static Client> {
-    static CLIENT: OnceLock<Client> = OnceLock::new();
-    if let Some(made) = CLIENT.get() {
+/// This computer, or the network it is in.
+fn is_inside(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => {
+            ip.is_private()
+                || ip.is_link_local()
+                || ip.is_broadcast()
+                || matches!(ip.octets(), [0 | 127, ..] | [100, 64..=127, ..])
+        }
+        // NAT64: the last part is an address of the old kind, or the whole is for one's own network.
+        IpAddr::V6(ip) if ip.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] => {
+            let [.., a, b, c, d] = ip.octets();
+            is_inside(IpAddr::from([a, b, c, d]))
+        }
+        IpAddr::V6(ip) => {
+            ip.segments()[..3] == [0x64, 0xff9b, 1]
+                || ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+        }
+    }
+}
+/// The same of an address with a number in place of a name, which nobody looks up.
+fn is_inside_by_number(url: &str) -> bool {
+    let url = Url::parse(url).ok();
+    let host = url.as_ref().and_then(Url::host_str).unwrap_or("");
+    host.trim_matches(['[', ']']).parse().is_ok_and(is_inside)
+}
+const INSIDE: &str = "a site on the internet sends us on to this computer or its own network";
+
+/// The one that all share, with its open connections. `outside`: it goes to nothing that `is_inside`.
+fn client(outside: bool) -> R<&'static Client> {
+    static CLIENTS: [OnceLock<Client>; 2] = [const { OnceLock::new() }; 2];
+    let client = &CLIENTS[usize::from(outside)];
+    if let Some(made) = client.get() {
         return Ok(made);
     }
-    let made = new_client()?;
-    Ok(CLIENT.get_or_init(|| made))
+    let made = new_client(outside)?;
+    Ok(client.get_or_init(|| made))
 }
-fn new_client() -> R<Client> {
+fn new_client(outside_only: bool) -> R<Client> {
     Client::builder()
         .user_agent(concat!("Minna/", env!("CARGO_PKG_VERSION")))
-        .dns_resolver(Names)
+        .dns_resolver(Names { outside_only })
         .redirect(Policy::none()) // see `Ask::go_on`
         .build()
         .map_err(|e| outside("the internet cannot be used", &e))
@@ -214,11 +246,11 @@ fn new_client() -> R<Client> {
 /// never reads does not do. So this has a thread and a connection of its own, which are gone in the moment this is dropped.
 pub struct Alone(Client, Option<Runtime>);
 impl Alone {
-    fn new() -> R<Alone> {
+    fn new(outside: bool) -> R<Alone> {
         let mut threads = tokio::runtime::Builder::new_multi_thread();
         let threads = threads.worker_threads(1).enable_all().build();
         let threads = threads.map_err(|e| fail(Code::Inside, e.to_string()))?;
-        Ok(Alone(new_client()?, Some(threads)))
+        Ok(Alone(new_client(outside)?, Some(threads)))
     }
 }
 impl Drop for Alone {
@@ -229,11 +261,20 @@ impl Drop for Alone {
     }
 }
 
-struct Names;
+struct Names {
+    outside_only: bool,
+}
 impl Resolve for Names {
     fn resolve(&self, name: Name) -> Resolving {
+        let outside_only = self.outside_only;
         Box::pin(async move {
             let found = look_up(move || (name.as_str(), 0).to_socket_addrs()).await?;
+            let mut found = found
+                .filter(move |at| !outside_only || !is_inside(at.ip()))
+                .peekable();
+            if outside_only && found.peek().is_none() {
+                return Err(INSIDE.into());
+            }
             Ok(Box::new(found) as Addrs)
         })
     }
@@ -451,18 +492,23 @@ impl Powers {
         let (id, timeout, mut body) = (ask.id.clone(), ask.timeout, Bytes::from(body));
         let work = async {
             let mut alone = None;
+            // Has a site on the internet answered? Then it is not to send us on to a router or anything else that listens only here.
+            let mut outside_only = false;
             for _ in 0..10 {
                 if body.len() <= PIECE {
                     alone = None;
                 } else if alone.is_none() {
-                    alone = Some(Alone::new()?);
+                    alone = Some(Alone::new(outside_only)?);
                 }
                 let sent = match &alone {
                     Some(Alone(client, Some(threads))) => {
                         let sent = threads.spawn(ask.request(client, body.clone())?.send());
                         sent.await.map_err(|e| fail(Code::Inside, e.to_string()))?
                     }
-                    _ => ask.request(client()?, body.clone())?.send().await,
+                    _ => {
+                        let client = client(outside_only)?;
+                        ask.request(client, body.clone())?.send().await
+                    }
                 };
                 let answer = sent.map_err(|e| outside("no answer", &e.without_url()))?;
                 if answer.status() == StatusCode::SWITCHING_PROTOCOLS {
@@ -471,6 +517,13 @@ impl Powers {
                 }
                 if !ask.go_on(&answer, &mut body) {
                     return Ok((answer, alone));
+                }
+                let from = answer.remote_addr();
+                if !outside_only && from.is_some_and(|at| !is_inside(at.ip())) {
+                    (outside_only, alone) = (true, None);
+                }
+                if outside_only && is_inside_by_number(&ask.url) {
+                    return Err(fail(Code::Outside, INSIDE));
                 }
             }
             Err(fail(Code::Outside, "it only sends us on and on"))
@@ -496,7 +549,7 @@ impl Powers {
         }
         let work = async {
             let key = generate_key();
-            let ask = ask.request(client()?, Bytes::new())?;
+            let ask = ask.request(client(false)?, Bytes::new())?;
             let ask = ask.header(header::CONNECTION, "Upgrade");
             let ask = ask.header(header::UPGRADE, "websocket");
             let ask = ask.header(header::SEC_WEBSOCKET_VERSION, "13");

@@ -181,6 +181,12 @@ export interface Start {
   unsaved: Unsaved[];
   /** Start without plugins from the folder. failed: `started` was never called last time. asked: --safe or the key. */
   safe: "" | "failed" | "asked";
+  /** The page before this one went down. */
+  fell: boolean;
+  /** Somebody was typing just then, so the last letters may be missing. */
+  typing: boolean;
+  /** What `draft` had been told, if the browser had perhaps not written it down. */
+  drafts: Record<string, string>;
   /** backup: the database was damaged, and yesterday's copy is in use. empty: history and logs begin again, because it was damaged
    *  or because the last history from this path has too little in common with the folder. What was there is kept. */
   repaired: "" | "backup" | "empty";
@@ -433,6 +439,8 @@ export interface Core {
   setParts(base: number, list: Part[]): Promise<Saved>; // its `change` can be undone, though `changes` lists only notes
   /** The person does not want this unsaved text. */
   forget(key: string): Promise<void>;
+  /** What is typed and not saved yet, which the core only remembers: `start` gives it back if the whole browser goes down. null: it is saved. */
+  draft(key: string, text: string | null): Promise<void>;
 
   /** Newest first, about 500, but a run from outside is always whole when `by` is "outside"; `more` if there are older ones. */
   changes(since: Time, by?: "app" | "outside"): Promise<Changes>;
@@ -476,7 +484,7 @@ export interface Core {
   http(ask: Outside & { method: string; follow: boolean }, body: Uint8Array): Promise<{ status: number; text: string; url: string; headers: [string, string][] }>;
   /** Gives the protocol that was chosen, or "". */
   socket(ask: Outside): Promise<string>;
-  /** Gives its number in the system. Errors: missing (the program or the folder), outside. */
+  /** `folder`: whole, or from the notes folder, and "" is an empty one outside it. Gives its number in the system. Errors: missing (the program or the folder), outside. */
   program(plugin: string, id: string, what: { file: string; args: string[]; folder: string; env: Record<string, string | null> }): Promise<number>;
   // Files outside the notes, for plugins with the power "disk". A path is whole: "C:/Users/me/list.txt". What is in the notes folder or in Minna's own
   // data is refused with "name".
@@ -636,6 +644,7 @@ const tauri: Core = {
   remove: (id, base) => change("remove", { id, base, by: by() }),
   setParts: (base, list) => change("set_parts", { base, list }),
   forget: (key) => change("forget", { key }),
+  draft: (key, text) => call("draft", { key, text }),
   changes: (since, by) => call("changes", { since, by }),
   pictureSides: (change) => call("picture_sides", { change }),
   undo: (changes) => change("undo", { changes }),

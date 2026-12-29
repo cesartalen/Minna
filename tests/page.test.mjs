@@ -529,7 +529,10 @@ test("the number is how many belong to the part, at any size, and what is not dr
     await sheet("diary").getByRole("button", { name: "October", exact: true }).click();
     await rest(700);
     await sheet("news").locator(".more button").click();
-    await until(() => sheet("news").evaluate((e) => [...e.querySelectorAll("[data-lit]")].some((x) => { const r = x.getBoundingClientRect(); return r.height && r.top >= 0 && r.top < innerHeight - 40; })));
+    const seen = () => sheet("news").evaluate((e) => [...e.querySelectorAll("[data-lit]")].some((x) => { const r = x.getBoundingClientRect(); return r.height && r.top >= 0 && r.top < innerHeight - 40; }));
+    await until(seen);
+    await rest(2500);
+    assert.ok(await seen(), "and it stays there when the lines at the top have been made whole");
     await page.evaluate(() => minna.run("fill"));
     await rest();
   }

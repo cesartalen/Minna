@@ -16,7 +16,9 @@ use std::{
 
 /// The app's own texts, in `.minna` and at the top.
 fn for_agents(path: &str) -> bool {
-    path.ends_with("AGENTS.md") || path.ends_with("PLUGINS.md")
+    ["AGENTS.md", "PLUGINS.md", "PLUGINS-MORE.md"]
+        .iter()
+        .any(|own| path.ends_with(own))
 }
 
 const NAMES: [&str; 12] = [

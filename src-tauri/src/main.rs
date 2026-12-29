@@ -7,6 +7,7 @@ mod desktop;
 mod edit;
 mod elsewhere;
 mod encoding;
+mod fallen;
 mod files;
 mod folder;
 mod format;
@@ -157,6 +158,8 @@ fn own_window<'a, M: Manager<Wry>>(
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .visible(false)
         .data_directory(data.into())
+        // Else the browser keeps what is typed in fields in a file of its own, also a private address in Settings.
+        .general_autofill_enabled(false)
         .on_navigation(move |to| is_page(to, &own, developing.as_ref()))
         // Only pages have the policy from Tauri. Without one a script that is started as a worker would have none.
         .on_web_resource_request(|_, answer| {
@@ -210,11 +213,12 @@ const CLOSING: Duration = Duration::from_secs(10);
 /// One running app for each place where data is kept. None: another one has it, and has been brought to the front.
 fn first(data: &Path) -> Option<fs::File> {
     fs::create_dir_all(data).ok()?;
-    let lock = fs::File::create(data.join("app.lock")).ok()?;
     // Without a window to be seen it is on its way in, or out: whoever closes Minna and opens it again gets it again.
     // Longer than `CLOSING`.
     for _ in 0..150 {
-        if lock.try_lock().is_ok() {
+        // Something else may hold the file for a moment, too.
+        let lock = fs::File::create(data.join("app.lock")).ok();
+        if let Some(lock) = lock.filter(|lock| lock.try_lock().is_ok()) {
             return Some(lock);
         }
         let window = fs::read_to_string(data.join("window")).ok();
@@ -257,6 +261,46 @@ fn bring_forward(_: isize) -> bool {
     true
 }
 
+/// How many times Minna has started itself because it got no window.
+const TRIES: &str = "MINNA_TRIES";
+
+/// The browser that shows the window may not begin, such as when the one before it has just gone down and not let go of
+/// everything. Nothing would be seen of that, so Minna starts itself again a few times, and then says it.
+fn once_more(why: &str) -> ! {
+    let tries = std::env::var(TRIES).ok().and_then(|n| n.parse().ok());
+    let tries: u32 = tries.unwrap_or(0);
+    eprintln!("no window, try {tries}: {why}");
+    thread::sleep(Duration::from_millis(400 * u64::from(tries + 1)));
+    let again = || {
+        let mut me = std::process::Command::new(std::env::current_exe()?);
+        me.args(std::env::args_os().skip(1));
+        me.env(TRIES, (tries + 1).to_string()).spawn()
+    };
+    if tries >= 5 || again().is_err() {
+        tell(&format!(
+            "Minna could not open its window. Your notes are in their folder as before. It may help to start the computer again, or to install Microsoft Edge WebView2.\n\n{why}"
+        ));
+    }
+    std::process::exit(1)
+}
+
+/// In a window of the system's own, since Minna has none.
+#[cfg(windows)]
+fn tell(words: &str) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(owner: isize, text: *const u16, title: *const u16, how: u32) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
+    // SAFETY: both texts end with a zero and live through the call.
+    unsafe { MessageBoxW(0, wide(words).as_ptr(), wide("Minna").as_ptr(), 0x10) };
+}
+
+#[cfg(not(windows))]
+fn tell(words: &str) {
+    eprintln!("{words}");
+}
+
 /// `%LOCALAPPDATA%\app.minna.desktop`, or `MINNA_DATA`: tests keep their data apart from the user's.
 fn data_folder(identifier: &str) -> Option<PathBuf> {
     if let Some(data) = std::env::var_os("MINNA_DATA") {
@@ -286,6 +330,8 @@ fn main() {
     let Some(only) = first(&data) else {
         return;
     };
+    let own = PathBuf::from(folder::shown(&data));
+    thread::spawn(move || programs::clear(&own));
     let app = Arc::new(App::new(
         data.clone(),
         std::env::args().any(|a| a == "--safe"),
@@ -338,6 +384,7 @@ fn main() {
             commands::remove,
             commands::set_parts,
             commands::forget,
+            commands::draft,
             commands::changes,
             commands::picture_sides,
             commands::undo,
@@ -380,9 +427,11 @@ fn main() {
                 .title("Minna")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(360.0, 480.0)
-                .build()?;
+                .build()
+                .unwrap_or_else(|e| once_more(&e.to_string()));
             paint_as_kept(&window, &kept, window.theme()?);
             desktop::links(&window);
+            fallen::watch(&window);
             #[cfg(windows)]
             fs::write(data.join("window"), (window.hwnd()?.0 as isize).to_string())?;
             let (seen, told) = (window.clone(), window.clone());
@@ -448,7 +497,10 @@ fn main() {
         .run(move |_, event| {
             if let tauri::RunEvent::Exit = event {
                 app.end();
-                let _ = only.unlock();
+                // One that is to take over waits until this has ended, which lets go of it too.
+                if !fallen::AGAIN.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = only.unlock();
+                }
             }
         });
 }

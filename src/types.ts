@@ -1,4 +1,4 @@
-import type { Change, Core, File, Found, Json, LogEntry, Note, NoteId, Part, Question, Saved, Term, Undone } from "./core.ts";
+import type { Change, Core, File, Found, Json, LogEntry, Note, NoteId, Part, Question, Renamed, Saved, Term, Undone } from "./core.ts";
 export type * from "./core.ts";
 import type { Powers } from "./powers.ts";
 export type * from "./powers.ts";
@@ -139,9 +139,9 @@ export interface Field {
   /** A sentence below the title. */
   more?: string;
   /** `switch` is true or false, `list` some texts, `note` the id of a note, and `folder` one such as "The house/Papers". The last two may be "". */
-  type: "text" | "number" | "switch" | "choice" | "list" | "note" | "folder";
-  /** The standard value: until a person has chosen, and when what is kept does not fit. */
-  value: string | number | boolean | string[];
+  type: "text" | "number" | "switch" | "choice" | "list" | "note" | "folder" | "secret";
+  /** The standard value: until a person has chosen, and when what is kept does not fit. A `secret` has none. */
+  value?: string | number | boolean | string[];
   /** For a choice: ["small", "large"], or with what a person sees [["s", "Small"], ["l", "Large"]]. */
   options?: (string | [value: string, title: string])[];
   /** For a number. */
@@ -226,10 +226,13 @@ export interface Minna extends Powers {
   readonly id: string;
   /** The fields that it has added with the kind `settings`. */
   readonly settings: {
-    /** Always a value of the right type. `watch` follows it. */
+    /** Always a value of the right type. `watch` follows it.
+     *  For a `secret` never what it is, only a mark that is another each time it is changed: "" when there is none, undefined until that is
+     *  known. `await minna.secrets.get(id)` gives what it is. */
     get(id: string): any;
-    /** One undo step. undefined: the standard value again. */
-    set(id: string, value: Json | undefined): Promise<void>;
+    /** One undo step. undefined: the standard value again. A function gets what is there just when it is written, which
+     *  another may have changed since you read it. Not for a `secret`: `minna.secrets.set(id, text)`, which has no undo. */
+    set(id: string, value: Json | undefined | ((now: any) => Json | undefined)): Promise<void>;
   };
   /** Aborted when the plugin has stopped. From then on it can still read, and everything else below does nothing and gives a promise that fails. */
   readonly signal: AbortSignal;
@@ -264,6 +267,9 @@ export interface Minna extends Powers {
   remember(key: string, value: Json): void;
   /** A message at the foot of the window. */
   say(text: string, ...actions: Message["actions"]): void;
+  /** What is dragged can be let go of on `el`. `over` is asked in each frame what that would do: `what` is "note:<id>", "part:<id>" and so on.
+   *  It shows `says` after the name, and a frame around `at` (or `el`). Nothing: it is the page's. */
+  drop(el: HTMLElement, over: (what: string, x: number, y: number) => { says: string; at?: Element; drop(): void } | null | undefined): () => void;
   readonly notes: {
     /** Newest first. */
     readonly all: Note[];
@@ -282,8 +288,14 @@ export interface Minna extends Powers {
     links(id: NoteId): Note[];
     readonly index: Term[];
     search(query: string): Promise<Found>;
-    save(id: NoteId, text: string): Promise<Saved>;
-    create(text: string): Promise<Saved>;
+    /** `head` is that of the text it was made from: without it, the one `text` gave last. */
+    save(id: NoteId, text: string, head?: number): Promise<Saved>;
+    /** One thing in the front matter, such as "read", and nothing else: `null` takes it away. For a note that somebody writes in too. */
+    set(id: NoteId, key: string, value: string | number | boolean | string[] | null): Promise<Saved>;
+    /** Without a folder it goes to the inbox. */
+    create(text: string, folder?: string): Promise<Saved>;
+    /** To another name or folder. What leads to it follows. */
+    rename(id: NoteId, to: NoteId): Promise<Renamed>;
     remove(id: NoteId): Promise<void>;
   };
   /** Files with the endings that plugins show. */

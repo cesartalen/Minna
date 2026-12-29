@@ -745,6 +745,8 @@ test("text of any size: the frame follows, and nothing is cut or outside the win
     await page.setViewportSize({ width, height });
     const within = async (what) => {
       await page.waitForTimeout(300);
+      // On a busy computer a menu may still be on its way in.
+      await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime < Infinity).map((a) => a.finished.catch(() => {}))));
       const out = await page.evaluate(() => [...document.querySelectorAll("main > .slot > .bar button, main > .slot > .bar input, .menu, .menu .mi, dialog, dialog button, .message")].filter((e) => e.checkVisibility()).flatMap((e) => {
         const r = e.getBoundingClientRect();
         return r.left < -1 || r.right > innerWidth + 1 || (e.matches(".menu, dialog, .message") && (r.top < -1 || r.bottom > innerHeight + 1)) ? [e.ariaLabel ?? e.innerText ?? e.className] : [];
@@ -1337,4 +1339,72 @@ test("without notes no key does anything", async () => {
   for (const key of ["/", "n", "?", "Control+,"]) await page.keyboard.press(key);
   await page.waitForTimeout(200);
   assert.deepEqual(await page.evaluate(() => [minna.app.dialog, minna.app.page]), [null, "today"]);
+});
+
+test("a key pressed just after a window was closed is heard, before the browser has told that it is", async () => {
+  await start();
+  await page.evaluate(() => minna.run("settings"));
+  await page.locator("dialog").waitFor();
+  await page.evaluate(() => {
+    document.querySelector("dialog").close();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true, cancelable: true }));
+  });
+  await page.locator("main [contenteditable]").first().waitFor();
+  assert.equal(await page.locator("dialog").count(), 0);
+});
+
+test("the search finds commands, those of plugins too, without coming in the way of notes", async () => {
+  await start();
+  await page.evaluate(() => {
+    window.ran = [];
+    minna.add("command", { id: "hello", title: "Zing hello", key: "Alt Shift ArrowUp", run() { ran.push([this.id, arguments.length, document.activeElement.id]); } });
+    minna.add("command", { id: "hello-note", title: "Zing hello to a note", run: (note) => ran.push(note) });
+  });
+  const can = page.getByRole("group", { name: "What can be done" });
+  await say("hello");
+  await can.waitFor();
+  assert.deepEqual(await can.getByRole("button").allTextContents(), ["Zing helloAlt Shift ↑"], "one that waits for a note is not there");
+  await page.waitForTimeout(400);
+  assert.equal(await page.getByText("Nothing for").count(), 0);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent.startsWith("Zing hello")), true);
+  await page.keyboard.press("Enter");
+  await until(() => window.ran.length === 1);
+  await say("zing hel");
+  await page.keyboard.press("Enter");
+  await until(() => window.ran.length === 2);
+  assert.deepEqual(await page.evaluate(() => ran), [["hello", 0, ""], ["hello", 0, ""]]);
+  assert.equal(await page.locator("#found").count(), 0);
+  // Minna's own, and a wish that is the same is said once.
+  await say("same size");
+  await can.getByRole("button", { name: "Make all sheets the same size" }).waitFor();
+  await page.locator("#find").fill("undo");
+  await page.locator("#found .wish").waitFor();
+  assert.equal(await can.count(), 0);
+  // The notes come first, for Enter and the arrows alike.
+  await page.evaluate(() => minna.add("command", { id: "boil", title: "Boiler on", run: () => ran.push("no") }));
+  await page.locator("#find").fill("boiler");
+  await can.waitFor();
+  await page.locator("#found .row").first().waitFor();
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await page.evaluate(() => document.activeElement.matches(".row")));
+  await page.locator("#find").focus();
+  await page.keyboard.press("Enter");
+  await page.locator("section.beside").waitFor();
+  assert.equal(await page.evaluate(() => ran.length), 2);
+});
+
+test("a command is found on a phone too, and fits", async () => {
+  await start(PHONE);
+  await page.evaluate(() => minna.add("command", { id: "hello", title: `Say hello ${"to everybody ".repeat(9)}`, key: "Alt h", run: () => (window.ran = true) }));
+  await page.evaluate(() => minna.run("find"));
+  await page.locator("#find").fill("hello");
+  const own = page.getByRole("group", { name: "What can be done" }).getByRole("button");
+  await own.waitFor();
+  assert.ok(!(await own.innerText()).includes("Alt"));
+  const { x, width, height } = await own.boundingBox();
+  assert.ok(x >= 0 && x + width <= 390 && height >= 40, `${x} ${width} ${height}`);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/commands.png` });
+  await own.tap();
+  await until(() => window.ran);
 });

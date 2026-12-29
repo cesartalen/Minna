@@ -7,9 +7,10 @@ use crate::{
 };
 use serde::Deserialize;
 use std::{
-    collections::BTreeMap,
-    io::{ErrorKind, Read, Write},
-    path::Path,
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{self, ErrorKind, Read, Write},
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Mutex,
@@ -23,7 +24,7 @@ use tokio::sync::watch;
 pub struct What {
     pub file: String,
     pub args: Vec<String>,
-    /// From the notes folder, if it is not a whole path.
+    /// From the notes folder, if it is not a whole path. "": an empty one, outside the notes.
     #[serde(default)]
     pub folder: String,
     /// Added to Minna's own. None takes one away.
@@ -54,6 +55,8 @@ pub struct Program {
     /// None while it runs, then its number, which one that was ended by the system may lack.
     pub ended: watch::Receiver<Option<Option<i32>>>,
     all: tree::Tree,
+    /// The folder it works in, when that is one of ours.
+    _own: Option<Own>,
 }
 
 impl Drop for Program {
@@ -62,10 +65,104 @@ impl Drop for Program {
     }
 }
 
+/// Those that a program works in, or that are being cleared.
+static USED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// An empty folder of our own. Windows and many programs look for other programs where they work before they look anywhere else, and
+/// agents read files with instructions there. Notes may come from other people, so nothing works among them unless a plugin says so.
+/// It is one program's as long as this lives, and one in which something was left is not used again.
+struct Own(PathBuf);
+impl Drop for Own {
+    fn drop(&mut self) {
+        lock(&USED).remove(&self.0);
+    }
+}
+impl Own {
+    fn reserve(folder: PathBuf) -> Option<Own> {
+        let new = lock(&USED).insert(folder.clone());
+        new.then_some(Own(folder))
+    }
+
+    fn new(data: &Path) -> R<Own> {
+        let all = data.join("programs");
+        let wrong = |e: io::Error| {
+            let what = format!("no folder for it could be made in {}: {e}", all.display());
+            fail(Code::Outside, what)
+        };
+        fs::create_dir_all(&all).map_err(wrong)?;
+        let mut faults = 0;
+        for n in 1.. {
+            let Some(own) = Own::reserve(all.join(n.to_string())) else {
+                continue;
+            };
+            match fs::create_dir(&own.0) {
+                Ok(()) => return Ok(own),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    let mut inside = fs::read_dir(&own.0).into_iter().flatten();
+                    if is_folder(&own.0) && inside.next().is_none() {
+                        return Ok(own);
+                    }
+                }
+                Err(e) if faults == 20 => return Err(wrong(e)),
+                Err(_) => faults += 1,
+            }
+        }
+        unreachable!("the numbers do not end")
+    }
+}
+
+/// And no link to one.
+fn is_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|it| it.file_type().is_dir())
+}
+
+/// Takes away the folders of programs that have ended, with what they left there. Only what we have made ourselves: numbers, and
+/// nothing through a link. Only the one Minna that runs may do it.
+pub fn clear(data: &Path) {
+    let all = data.join("programs");
+    let inside = is_folder(&all).then(|| fs::read_dir(&all).ok()).flatten();
+    for one in inside.into_iter().flatten().flatten() {
+        let name = one.file_name();
+        let ours = name
+            .to_str()
+            .is_some_and(|name| name.parse::<u64>().is_ok_and(|n| n.to_string() == name));
+        if ours
+            && is_folder(&one.path())
+            && let Some(own) = Own::reserve(one.path())
+        {
+            let _ = fs::remove_dir_all(&own.0); // what cannot go now goes another time. Links in it go, and not what they lead to
+        }
+    }
+}
+
+/// An empty part at the front means the folder one works in. With the second belt cmd then finds nothing at all.
+#[cfg(windows)]
+fn whole_path(run: &mut Command) {
+    let own = run
+        .get_envs()
+        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
+    let path = match own {
+        Some((_, value)) => value.map(Into::into),
+        None => std::env::var_os("PATH"),
+    };
+    if let Some(path) = path.as_ref().and_then(|path| path.to_str())
+        && path.starts_with(';')
+    {
+        run.env("PATH", path.trim_start_matches(';'));
+    }
+}
+
 impl Program {
-    /// Never through a shell: each of `args` reaches the program as it is.
-    pub fn start(what: &What, notes: &Path) -> R<Program> {
-        let folder = notes.join(&what.folder);
+    /// Never through a shell: each of `args` reaches the program as it is. `data`: Minna's own.
+    pub fn start(what: &What, notes: &Path, data: &Path) -> R<Program> {
+        let own = match &*what.folder {
+            "" => Some(Own::new(data)?),
+            _ => None,
+        };
+        let folder = match &own {
+            Some(own) => own.0.clone(),
+            None => notes.join(&what.folder),
+        };
         if !folder.is_dir() {
             let missing = format!("there is no folder {}", folder.display());
             return Err(fail(Code::Missing, missing));
@@ -77,12 +174,16 @@ impl Program {
         };
         let mut run = Command::new(file);
         run.args(&what.args).current_dir(folder);
+        // The second belt: cmd, and what asks Windows as it should, then look only in PATH.
+        run.env("NoDefaultCurrentDirectoryInExePath", "1");
         for (name, value) in &what.env {
             match value {
                 Some(value) => run.env(name, value),
                 None => run.env_remove(name),
             };
         }
+        #[cfg(windows)]
+        whole_path(&mut run);
         run.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -103,6 +204,7 @@ impl Program {
             input: Mutex::new(child.stdin.take()),
             ended,
             all,
+            _own: own,
         };
         thread::spawn(move || {
             let code = child.wait().ok().and_then(|status| status.code());

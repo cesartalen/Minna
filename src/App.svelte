@@ -52,6 +52,9 @@
     e.preventDefault();
     e.stopPropagation();
   }
+  /** The field that somebody has just emptied. In any other empty one there is nothing of its own to undo. */
+  let emptied: EventTarget | null = null;
+  const oninputcapture = (e: Event) => void (emptied = (e.target as HTMLInputElement).value === "" ? e.target : null);
   function onkeydown(e: KeyboardEvent) {
     // Before there are notes there is nothing to command.
     if (e.defaultPrevented || e.isComposing || app.halted || !notes.folder) return;
@@ -61,7 +64,8 @@
     const field = (e.target as Element).closest("input, textarea, select, [contenteditable]");
     const typed = !ctrl && !e.altKey && !/^F\d+$/.test(e.key);
     if (ctrl && e.altKey && e.key.length === 1 && !/[a-z0-9]/i.test(e.key)) return; // AltGr is told as both, and this is the sign it wrote
-    if (field && (typed || (/^ctrl [zy]$/.test(key) && !field.matches("[type=range], [type=checkbox], [type=radio]")))) return;
+    if (field && (typed || (/^ctrl [zy]$/.test(key) && !field.matches("[type=range], [type=checkbox], [type=radio]") && ((field as HTMLInputElement).value !== "" || field === emptied)))) return;
+    if (app.dialog && !document.querySelector("dialog:modal")) app.dialog = null; // the browser tells of it only later
     if (app.dialog && !ctrl) return;
     const command = list("command").find((c) => c.key?.toLowerCase().split(" or ").includes(key) && (!field || ctrl || ownerOf(c) !== "minna")); // Alt and an arrow is the text's own, unless a plugin wants it
     if (!command) return;
@@ -70,7 +74,7 @@
   }
 </script>
 
-<svelte:window {onkeydown} {onkeydowncapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
+<svelte:window {onkeydown} {onkeydowncapture} {oninputcapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
 
 <Slot kind="piece" id="shell" />
 

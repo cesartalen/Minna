@@ -121,11 +121,10 @@ impl Small {
             .resizable(how.frame)
             .always_on_top(how.top)
             .skip_taskbar(!how.frame)
-            .build();
-        Ok(Small(
-            made.map_err(|e| fail(Code::Inside, e.to_string()))?,
-            room,
-        ))
+            .build()
+            .map_err(|e| fail(Code::Inside, e.to_string()))?;
+        crate::fallen::watch(&made);
+        Ok(Small(made, room))
     }
 
     /// `how`: "show", "hide" or "toggle".

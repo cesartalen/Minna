@@ -186,10 +186,13 @@ test("a wrong press is corrected with a new entry", async () => {
   await guess().waitFor();
   const first = await heading();
   await page.keyboard.press("Enter");
+  // Twice in one go, however busy the computer is: the page's clock stands still in between.
+  await page.evaluate(() => { const at = performance.now(); performance.now = () => at; });
   await page.keyboard.press("1");
   await page.getByText("Question 2 of 5").waitFor();
-  await page.keyboard.press("1"); // twice in one go
+  await page.keyboard.press("1");
   assert.equal(await guess().inputValue(), "");
+  await page.evaluate(() => void delete performance.now);
   await page.getByRole("button", { name: "Change the last answer" }).click();
   assert.equal(await heading(), first);
   await page.waitForTimeout(260);

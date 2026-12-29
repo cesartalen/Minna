@@ -1,3 +1,4 @@
+import { SvelteMap } from "svelte/reactivity";
 import { core, type Json } from "./core.ts";
 import { notes } from "./notes.svelte.ts";
 import { atLeave, where } from "./state.svelte.ts";
@@ -12,7 +13,7 @@ import { as, who } from "./who.ts";
 export const fileOf = (plugin: string) => `.minna/data/${plugin}/settings.json`;
 
 const isText = (v: unknown) => typeof v === "string";
-/** What each type takes, and that in words. "secret" will come here with the power for it, and is kept somewhere else. */
+/** What each type takes, and that in words. A secret is in Windows' store, and nothing in the file is one. */
 const TYPES: Record<Field["type"], [is: (v: any, f: any) => boolean, says: (f: any) => string]> = {
   text: [isText, () => "a text"],
   number: [(v, { min = -Infinity, max = Infinity }) => Number.isFinite(v) && v >= min && v <= max, ({ min, max }) => `a number${min === undefined ? "" : ` from ${min}`}${max === undefined ? "" : ` to ${max}`}`],
@@ -21,6 +22,7 @@ const TYPES: Record<Field["type"], [is: (v: any, f: any) => boolean, says: (f: a
   list: [(v) => Array.isArray(v) && v.every(isText), () => "a list of texts"],
   note: [isText, () => "a note that exists"],
   folder: [isText, () => "a folder that exists"],
+  secret: [(v) => v === "", () => "nothing here, since it is a secret and is written in Settings"],
 };
 export const optionsOf = (f: Field) => (f.options ?? []).map((o) => [o].flat());
 export const fits = (f: Field, value: unknown) => TYPES[f.type][0](value, f);
@@ -29,7 +31,8 @@ const text = (v: unknown) => v === undefined || isText(v);
 /** A field as data of its own, read once. Whatever is wrong with it is thrown here, where its plugin is told, and not where Minna draws it. */
 export function plain(field: Field): Field {
   if (!field?.id || !isText(field.id)) throw new Error("a field has no id");
-  const { id, title, more, type, value, options, min, max, step } = field;
+  const { id, title, more, type, options, min, max, step } = field;
+  const value = type === "secret" ? "" : field.value;
   const not = (what: string) => {
     throw new Error(`"${id}" ${what}`);
   };
@@ -58,7 +61,19 @@ function kept(plugin: string) {
     return {};
   }
 }
+/** For each secret "" or a mark, another each time. The secret itself is never here. */
+const marks = new SvelteMap<string, string>();
+let count = 0;
+const mark = (plugin: string, id: string, there: boolean) => void marks.set(`${plugin}/${id}`, there ? `kept ${++count}` : "");
+export const look = (plugin: string, id: string) => core.secretGet(plugin, id).then((it) => !!marks.get(`${plugin}/${id}`) === (it !== null) && marks.has(`${plugin}/${id}`) || mark(plugin, id, it !== null));
+export function hide(plugin: string, id: string, it: string | null) {
+  const mine = turn.then(() => core.secretSet(plugin, id, it)).then(() => mark(plugin, id, it !== null));
+  turn = mine.catch(() => {}); // so that the window waits for it
+  return mine;
+}
+
 export function read(plugin: string, f: Field) {
+  if (f.type === "secret") return marks.get(`${plugin}/${f.id}`);
   const all = kept(plugin);
   const value = Object.hasOwn(all, f.id) ? all[f.id] : undefined;
   return value !== undefined && fits(f, value) ? value : f.value;
@@ -71,7 +86,8 @@ export function faults(plugin: string, fields: Field[]) {
     const all = parse(text);
     return fields.filter((f) => Object.hasOwn(all, f.id) && !fits(f, all[f.id])).map((f) => says(`"${f.id}" takes ${takes(f)}, so it has its standard value`));
   } catch (e) {
-    return [says(`it cannot be read, so all have their standard values: ${(e as Error).message}`)];
+    // The browser quotes a piece of the file, which may be somebody's private address.
+    return [says(`it cannot be read, so all have their standard values: ${(e as Error).message.replace(/, (\.\.\.)?"[^]*/, "")}`)];
   }
 }
 /** Until what was chosen is here, so that no plugin begins with something else. It does not wait for long. */
@@ -82,23 +98,22 @@ let turn: Promise<unknown> = Promise.resolve();
 /** The field in Settings that somebody types in. It is kept when they leave it, and also when the window closes. */
 export const typing: { at?: Element; keep?(): void } = {};
 atLeave(() => (typing.keep?.(), turn));
-/** One step to undo. undefined: the standard value again. */
-export function write(plugin: string, f: Field, value: Json | undefined) {
+/** One step to undo. undefined: the standard value again. A function is given what is there just when it is written. */
+export function write(plugin: string, f: Field, to: Json | undefined | ((now: any) => Json | undefined)) {
+  if (f.type === "secret") return Promise.reject(new Error(`"${f.id}" is a secret: use minna.secrets.set`));
   const [by, at] = [who(), where()];
   const run = async () => {
-    if (value !== undefined && !fits(f, value)) throw new Error(`"${f.id}" takes ${takes(f)}`);
-    const id = fileOf(plugin);
-    for (let tries = 3; tries--; ) {
-      const [now] = await core.read([id]); // others may have written since
+    const edit = (text: string) => {
       let all: Record<string, Json> = {};
       try {
-        all = parse(now?.text);
+        all = parse(text);
       } catch { /* it was no use to anybody, and the core keeps the old text */ }
-      const { [f.id]: _, ...others } = all;
-      const saved = await as(by, () => notes.save(id, `${JSON.stringify(value === undefined ? others : { ...all, [f.id]: value }, null, 2)}\n`, now?.head ?? 0, "", at, `${f.title ?? f.id}`));
-      if (saved.ok) return;
-    }
-    throw new Error("The settings are being changed by somebody else. Try again.");
+      const { [f.id]: had, ...others } = all;
+      const value = typeof to === "function" ? to(had !== undefined && fits(f, had) ? had : f.value) : to;
+      if (value !== undefined && !fits(f, value)) throw new Error(`"${f.id}" takes ${takes(f)}`);
+      return `${JSON.stringify(value === undefined ? others : { ...all, [f.id]: value }, null, 2)}\n`;
+    };
+    await as(by, () => notes.change(fileOf(plugin), edit, `${f.title ?? f.id}`, at));
   };
   const mine = turn.then(run);
   turn = mine.catch(() => {});
