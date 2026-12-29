@@ -254,6 +254,161 @@ test("an agent and a person draw at once, and what is not finished is not lost",
   await page.locator(".draw-bad").waitFor({ state: "hidden" });
 });
 
+const others = () => page.evaluate(async () => (await minna.core.others()).map((f) => f.id).filter((id) => id.endsWith(".ink")));
+const words = (id) => page.evaluate(async (id) => new TextDecoder().decode(await minna.core.readOther(id)).replace(/^.*\n/, ""), id);
+
+test("half a file from an agent takes nothing away that is under way, and what is drawn meanwhile is saved when it is whole", async () => {
+  await draw();
+  await look(230, 115);
+  await tool("Draw");
+  await page.mouse.move(...middle(200, 150));
+  await page.mouse.down();
+  await page.mouse.move(...middle(260, 180), { steps: 4 });
+  await agent(JSON.stringify(PLAN).slice(0, 90));
+  await page.getByRole("alert").filter({ hasText: "cannot be read just now" }).waitFor();
+  await page.mouse.move(...middle(300, 150), { steps: 4 });
+  await page.mouse.up();
+  await pull(middle(200, 100), middle(260, 100));
+  await page.waitForTimeout(1200);
+  assert.equal(await text(), JSON.stringify(PLAN).slice(0, 90));
+  await agent({ ...PLAN, things: [...PLAN.things, { id: "new", type: "text", x: 0, y: 120, text: "Mine" }] });
+  await becomes((all) => all.map((t) => t.type), [...PLAN.things.map((t) => t.type), "text", "pen", "pen"]);
+  await page.getByRole("alert").waitFor({ state: "hidden" });
+  // It is never whole again, and the page is left: all that was there and what is new is in a file of its own.
+  await agent("{ half");
+  await page.getByRole("alert").waitFor();
+  await pull(middle(200, 120), middle(260, 120));
+  await run("back");
+  await until(() => minna.core.others().then((all) => all.some((f) => / kept /.test(f.id))));
+  assert.equal(await text(), "{ half");
+  assert.equal(JSON.parse(await words((await others()).find((id) => / kept /.test(id)))).things.length, 9);
+});
+
+test("a drawing never gets so large that it cannot be opened or saved, and one that is too large is still seen", async () => {
+  const boxes = (n) => ({ drawing: 1, things: Array.from({ length: n }, (_, i) => ({ id: `b${i}`, type: "box", x: (i % 100) * 20, y: Math.floor(i / 100) * 20, w: 10, h: 10 })) });
+  const say = (words) => page.getByText(words).first().waitFor();
+  await draw(boxes(11_000));
+  await stage().focus();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+d");
+  await say("This drawing is full");
+  await page.waitForTimeout(300);
+  assert.equal((await things()).length, 11_000);
+  await agent(boxes(20_001));
+  await page.waitForFunction(() => document.querySelector(".draw-stage").ariaLabel.includes("20001 things"));
+  const r = await stage().boundingBox();
+  await tool("Draw");
+  await pull([r.x + 50, r.y + 50], [r.x + 90, r.y + 90]);
+  await page.waitForTimeout(1000);
+  assert.equal((await things()).length, 20_001);
+  await stage().focus();
+  await page.keyboard.press("PageDown");
+  await page.keyboard.press("Delete");
+  await becomes((all) => all.length, 20_000);
+});
+
+test("more than fits in one file while a line is drawn: the line is kept in a file of its own", async () => {
+  await draw();
+  await look(230, 115);
+  await tool("Draw");
+  await page.mouse.move(...middle(200, 150));
+  await page.mouse.down();
+  await page.mouse.move(...middle(260, 180), { steps: 4 });
+  await page.evaluate((id) => {
+    const { writeOther } = minna.core;
+    minna.core.writeOther = (to, mark, bytes) => (mark !== "outside" && bytes.length > 10 << 20 ? Promise.reject(Object.assign(new Error("over 10 MB"), { code: "big" })) : writeOther(to, mark, bytes));
+    return minna.core.writeOther(id, "outside", new TextEncoder().encode(JSON.stringify({ drawing: 1, more: "x".repeat(10 << 20), things: [{ id: "a", type: "box", x: 0, y: 0, w: 9, h: 9 }] })));
+  }, FILE);
+  await page.waitForTimeout(500);
+  await page.mouse.up();
+  await run("back");
+  await until(() => minna.core.others().then((all) => all.some((f) => / kept /.test(f.id))));
+  const kept = JSON.parse(await words((await others()).find((id) => / kept /.test(id))));
+  assert.equal(kept.things.at(-1).type, "pen");
+});
+
+test("a hand that rests on the paper, before the pen or while it writes, takes nothing from its line", async () => {
+  await draw({ drawing: 1, things: [] });
+  const r = await stage().boundingBox();
+  const send = (type, pointerType, pointerId, dx, dy) => stage().evaluate((el, [type, more]) => { el.setPointerCapture = () => {}; el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, button: type === "pointermove" ? -1 : 0, buttons: 1, ...more })); }, [type, { pointerType, pointerId, clientX: r.x + 200 + dx, clientY: r.y + 200 + dy, pressure: 0.5 }]);
+  await tool("Draw");
+  await send("pointerdown", "touch", 5, 150, 150);
+  await send("pointerdown", "touch", 6, 170, 150);
+  await send("pointerdown", "pen", 9, 0, 0);
+  for (let i = 1; i <= 5; i++) await send("pointermove", "pen", 9, i * 10, i % 2 ? 8 : 0);
+  await send("pointermove", "touch", 5, 155, 155);
+  await send("pointerdown", "touch", 7, 140, 160);
+  await send("pointerup", "touch", 7, 140, 160);
+  await send("pointerup", "touch", 5, 155, 155);
+  for (let i = 6; i <= 10; i++) await send("pointermove", "pen", 9, i * 10, i % 2 ? 8 : 0);
+  await send("pointerup", "pen", 9, 100, 0);
+  await becomes((all) => all.length, 1);
+  const [{ points }] = await things();
+  assert.ok(Math.abs(points.at(-1)[0] - points[0][0] - 100) < 2 && points.length > 8, JSON.stringify(points));
+});
+
+test("quick lines are saved together and taken back one by one, also when an agent has written since", async () => {
+  await draw();
+  await look(230, 115);
+  const saves = () => page.evaluate(() => window.saves);
+  await page.evaluate(() => { window.saves = 0; const { writeOther } = minna.core; minna.core.writeOther = (id, mark, ...more) => (mark !== "outside" && window.saves++, writeOther(id, mark, ...more)); });
+  await tool("Draw");
+  for (const y of [100, 120, 140, 160]) await pull(middle(200, y), middle(260, y), 3);
+  await becomes((all) => all.length, 9);
+  assert.equal(await saves(), 1);
+  const all = await things();
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await becomes((now) => now, all.slice(0, 7));
+  await page.keyboard.press("Control+y");
+  await becomes((now) => now, all.slice(0, 8));
+  const more = { id: "new", type: "text", x: 0, y: 120, text: "Mine" };
+  await agent({ ...PLAN, things: [...all.slice(0, 8), more] });
+  await page.waitForFunction(() => document.querySelector(".draw-stage").ariaLabel.includes("Mine"));
+  await page.keyboard.press("Control+z");
+  await becomes((now) => now, [...all.slice(0, 7), more]);
+  // One line alone is a step of Minna's, as before.
+  await pull(middle(200, 160), middle(260, 160), 3);
+  await becomes((now) => now.length, 9);
+  await page.keyboard.press("Control+z");
+  await becomes((now) => now, [...all.slice(0, 7), more]);
+  // Closed at once: nothing waits.
+  await pull(middle(200, 160), middle(260, 160), 3);
+  await run("back");
+  await becomes((now) => now.length, 9);
+});
+
+test("a name that changes under way, and an arrow key that is held when it closes", async () => {
+  await draw();
+  await look(230, 115);
+  await tool("Draw");
+  await page.mouse.move(...middle(200, 150));
+  await page.mouse.down();
+  await page.mouse.move(...middle(260, 180), { steps: 4 });
+  await page.evaluate(async (id) => {
+    // Another program gives the file another name. Its mark is of its bytes, and goes with it, which this core does not know.
+    const { others, readOther, writeOther } = minna.core, bytes = await readOther(id), old = new TextDecoder().decode(bytes).split("\n")[0];
+    let first;
+    minna.core.others = async () => (await others()).filter((f) => f.id !== id).map((f) => (f.mark === (first ??= f.mark) ? { ...f, mark: old } : f));
+    minna.core.readOther = (it) => (it === id ? Promise.reject(Object.assign(new Error("it is not there"), { code: "missing" })) : readOther(it));
+    minna.core.writeOther = async (it, mark, more) => (it === id ? { ok: false, mark: "", change: "" } : writeOther(it, mark === old ? first : mark, more));
+    await writeOther("The house/Kitchen.ink", "outside", bytes.slice(bytes.indexOf(10) + 1));
+  }, FILE);
+  await until(() => minna.core.others().then((all) => all.some((f) => f.id.endsWith("Kitchen.ink"))));
+  await page.mouse.up();
+  await until(() => minna.core.readOther("The house/Kitchen.ink").then((b) => JSON.parse(new TextDecoder().decode(b).replace(/^.*\n/, "")).things.length === 6));
+  assert.deepEqual(await others(), ["The house/Kitchen.ink"]);
+  await run("open", "The house/Kitchen.ink");
+  await stage().waitFor();
+  await page.waitForTimeout(400);
+  await stage().focus();
+  await page.keyboard.press("PageDown");
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => minna.run("back"));
+  await until(() => minna.core.readOther("The house/Kitchen.ink").then((b) => JSON.parse(new TextDecoder().decode(b).replace(/^.*\n/, "")).things[0].x === 10));
+  await page.keyboard.up("ArrowRight");
+});
+
 test("a drawing in a note is shown, follows the file, and is made from the line where one writes", async () => {
   await agent(PLAN);
   await known();

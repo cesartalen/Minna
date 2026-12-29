@@ -1,7 +1,7 @@
 // The drawing example: the file, where things are, and changes that touch only what they are about.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { add, copy, endsOf, fit, hit, isGood, move, parse, remove, set, tell, thin, write } from "../../examples/draw/shapes.js";
+import { add, again, bytesOf, copy, differs, endsOf, fit, hit, isGood, move, parse, remove, set, tell, thin, unseen, write } from "../../examples/draw/shapes.js";
 
 const measure = (text, size) => [text.length * size * 0.5, size * 1.3];
 const box = (id, x, y, more) => ({ id, type: "box", x, y, w: 100, h: 50, ...more });
@@ -59,6 +59,27 @@ test("sizes, copies and other changes", () => {
   assert.equal("color" in get(set(set(ALL, ids("a"), { color: "red" }), ids("a"), { color: undefined }), "a"), false);
   assert.equal(add(ALL, box("z", 0, 0)).things.at(-1).id, "z");
   assert.equal(tell(ALL), "B, a box to B, Hi, 1 line by hand");
+});
+
+test("a step is taken back and made again, and what somebody else has changed since is left", () => {
+  const next = remove(ALL, ids("a"), measure), step = differs(ALL, next);
+  assert.deepEqual(again(next, step, true), ALL);
+  assert.deepEqual(again(ALL, step, false), next);
+  const two = add(ALL, box("y", 0, 0), box("z", 0, 0)), more = differs(ALL, two);
+  assert.deepEqual(again(two, more, true), ALL);
+  assert.deepEqual(again(ALL, more, false), two);
+  const theirs = set(two, ids("z"), { color: "red" });
+  assert.deepEqual(again(theirs, more, true).things.map((t) => t.id).filter((id) => id === "y" || id === "z"), ["z"]);
+  assert.equal(again(ALL, more, true), ALL);
+  const none = { ...ALL, things: [] };
+  assert.deepEqual(again(none, differs(ALL, none), true).things.map((t) => t?.id).sort(), ALL.things.filter(isGood).map((t) => t.id).sort());
+});
+
+test("numbers that are too large are left as they are, and what cannot be shown is counted", () => {
+  const odd = parse(JSON.stringify({ things: [{ id: "a", type: "box", x: 1e308, y: 0, w: 5, h: 5 }, { id: "b", type: "arrow", from: "c", to: "gone" }, { id: "c", type: "arrow", from: "b", to: [0, 0] }, { id: "d", type: "pen", points: [[0, 0], [2e9, 0]] }, box("e", 0, 0)] }));
+  assert.equal(unseen(odd), 4);
+  assert.deepEqual(move(odd, ids("a", "d"), 1e308, 0).things.slice(0, 4), odd.things.slice(0, 4));
+  assert.ok(Math.abs(bytesOf(odd) - write(odd).length) < 40);
 });
 
 test("a drawn line loses points that nobody sees, and no more", () => {

@@ -1,5 +1,5 @@
 // Drawing by hand, in files that end with ".ink". What is in such a file: see shapes.js. How it is drawn: see paint.js.
-import { add, around, boxOf, COLORS, copy, endsOf, fit, hit, isGood, move, nameOf, parse, remove, set, sizeOf, tell, thin, wordsOf, write } from "./shapes.js";
+import { add, again, around, boxOf, bytesOf, COLORS, copy, differs, endsOf, ENOUGH, fit, hit, isGood, MOST, move, nameOf, parse, remove, set, sizeOf, tell, thin, unseen, wordsOf, write } from "./shapes.js";
 import { colorOf, measure, paint, sized, useFace } from "./paint.js";
 
 const words = new TextDecoder();
@@ -29,12 +29,16 @@ function mount(el, { file }, minna) {
   const [still, live] = [stage.appendChild(make("canvas", "")), stage.appendChild(make("canvas", ""))]; // what is there, and what is being done
   const said = box.appendChild(make("p", "draw-said", "", { ariaLive: "polite" }));
   const bad = stage.appendChild(make("p", "draw-bad", "", { hidden: true, role: "alert" }));
+  const less = stage.appendChild(make("p", "draw-less"));
   const say = (text) => (said.textContent = text);
 
   let base, mark, all; // as it is in the file, and with what is not saved yet
   let byId = new Map();
-  const pending = [];
+  let broken; // why the file cannot be read now. What was read last is still here, and what is drawn waits
+  const pending = []; // { edit, quick, step }
   let turn = Promise.resolve();
+  const steps = []; // what the person has done here: { all, from, to, alone, old, back }
+  let done = 0; // how many of them that are not undone
   let view = { x: 0, y: 0, scale: 1 };
   let moved = false; // the person has chosen what to look at. Until then all of it is in sight
   let [width, height] = [0, 0];
@@ -51,27 +55,90 @@ function mount(el, { file }, minna) {
   // ------------------------------------------------------------------ the file
 
   const known = (next) => ((all = next), (byId = mapOf(next)), (picks = new Set([...picks].filter((one) => byId.has(one)))));
+  const replay = (from) => pending.reduce((a, { edit }) => edit(a), from);
   async function read() {
-    const now = await minna.files.read(file);
-    base = parse(words.decode(now.bytes));
-    mark = now.mark;
-    known(pending.reduce((a, edit) => edit(a), base));
+    try {
+      follow();
+      const now = await minna.files.read(file);
+      const next = parse(words.decode(now.bytes));
+      if (now.mark !== mark) others(now.mark);
+      [base, mark, broken] = [next, now.mark, undefined];
+      known(replay(base));
+      bad.hidden = true;
+    } catch (e) {
+      broken = e;
+      if (gone) throw e;
+      bad.hidden = false;
+      bad.classList.toggle("over", !!all);
+      bad.textContent = all ? `The file cannot be read just now. What you draw is saved as soon as it can: ${e.message}` : `This drawing cannot be read, and is left as it is: ${e.message}`;
+      throw e;
+    }
   }
-  /** One change and one step to undo. It is seen at once, and is made again in what is there if somebody else was first. */
-  function change(edit) {
-    if (!all) return;
-    known(edit(all));
-    pending.push(edit);
-    turn = turn.then(save).catch((e) => void minna.say(`The drawing is not saved yet: ${e.message}`));
+  /** To the file's new name, if it has got one. */
+  function follow() {
+    if (mark && !minna.files.all.some((f) => f.id === file)) file = minna.files.all.find((f) => f.mark === mark && /\.ink$/i.test(f.id))?.id ?? file;
+  }
+  /** Somebody else has changed the file: Minna's own undo of a step here, or anybody. */
+  function others(now) {
+    const [i, k] = [steps.findIndex((s) => s.from === now), steps.findLastIndex((s) => s.to === now)];
+    if (!pending.length && i >= 0 && i < done) done = i;
+    else if (!pending.length && k >= 0) done = k + 1;
+    else for (const s of steps) s.old = true;
+  }
+  /** Too much is there already, so one can look and take away. The room that is left is for what is under way. */
+  const tooLarge = (a) => a.things.length > ENOUGH || bytesOf(a) > MOST - 1000;
+  const full = () => all.things.length >= ENOUGH || bytesOf(all) > MOST * 0.95;
+  const tooMuch = () => minna.say(`This drawing is full: ${ENOUGH.toLocaleString("en")} things, or 10 MB, are the most. Take something away, or begin another.`);
+  /** One change and one step to undo. It is seen at once, and is made again in what is there if somebody else was first.
+   *  `quick`: more of the same may come at once, and they are saved together. False if there is no room for it. */
+  function change(edit, quick, step) {
+    if (!all) return false;
+    const next = edit(all);
+    if (next === all) return true;
+    // If somebody else has made it so large while a line was drawn, the line is kept all the same: see `leave`.
+    if (tooLarge(next) && !tooLarge(all)) return draw(), tooMuch(), false;
+    if (!step) {
+      steps.splice(done, Infinity, (step = { all: differs(all, next) }));
+      if (steps.length > 200) steps.shift();
+      done = steps.length;
+    } else step = undefined;
+    known(next);
+    pending.push({ edit, quick, step });
+    clearTimeout(rest);
+    since ??= Date.now();
+    if (quick && Date.now() - since < 3000) rest = setTimeout(flush, 800);
+    else void flush();
     draw();
+    return true;
+  }
+  let rest, since;
+  function flush() {
+    clearTimeout(rest);
+    since = undefined;
+    return (turn = turn.then(save).catch((e) => void (broken || minna.say(`The drawing is not saved yet: ${e.message}`))));
+  }
+  /** Minna undoes whole files. Here one line at a time, also of several that were saved together, and when an agent has written since. */
+  function undo(back) {
+    const step = steps[back ? done - 1 : done];
+    if (!step || (back ? step.alone && !step.old && !pending.length && step.to === mark : !step.back)) return false; // Minna's own
+    done += back ? -1 : 1;
+    step.back = back;
+    for (const s of steps) s.old = true;
+    const was = all;
+    change((a) => again(a, step.all, back), false, step);
+    say(all === was ? "Somebody else has changed it since, so it is left" : back ? "Undone" : "Done again");
+    return true;
   }
   async function save() {
-    for (let tries = 0; pending.length; ) {
-      const next = pending[0](base);
-      const saved = await minna.files.save(file, write(next), mark);
+    for (let tries = 0; pending.length && !broken; ) {
+      follow();
+      const some = pending.slice(0, pending[0].quick ? (pending.findIndex((p) => !p.quick) + 1 || pending.length + 1) - 1 : 1);
+      const next = some.reduce((a, { edit }) => edit(a), base);
+      const saved = next === base ? { ok: true, mark } : await minna.files.save(file, write(next), mark);
       if (saved.ok) {
+        for (const { step } of some) if (step) Object.assign(step, { from: mark, to: saved.mark, alone: some.length === 1 });
         [base, mark, tries] = [next, saved.mark, 0];
-        pending.shift();
+        pending.splice(0, some.length);
       } else if (++tries > 5) throw new Error("somebody else changes it all the time");
       else {
         await read();
@@ -82,13 +149,16 @@ function mount(el, { file }, minna) {
   /** When there will be no more tries: what could not be saved goes to a file of its own. */
   async function leave() {
     act?.up();
+    letGo();
     field?.save();
-    await turn;
+    await flush();
     if (!pending.length) return;
     try {
+      if (broken) await read();
       await save();
     } catch {
-      const kept = write(all);
+      // All of it, or only what is new if that is too much for one file.
+      const kept = write(bytesOf(all) < MOST - 1000 ? all : replay({ drawing: 1, things: [] }));
       const name = file.replace(/(\.ink)?$/i, ` kept ${Date.now().toString(36)}.ink`);
       if ((await minna.files.save(name, kept)).ok) pending.length = 0;
       minna.say(`What was drawn could not be saved in ${file.split("/").pop()}, so it is in ${name.split("/").pop()}.`);
@@ -203,7 +273,9 @@ function mount(el, { file }, minna) {
     }
     if (!bar.querySelector('button[tabindex="0"]:not(:disabled)')) bar.querySelector("button").tabIndex = 0;
     stage.dataset.tool = tool;
-    if (told !== all) stage.ariaLabel = `Drawing: ${tell((told = all)).slice(0, 500)}. Page Down goes from thing to thing, arrows move, Enter writes, Delete removes.`;
+    const some = told !== all && unseen(all);
+    if (told !== all) less.textContent = some ? `${some} ${some === 1 ? "thing" : "things"} in the file cannot be shown.` : "";
+    if (told !== all) stage.ariaLabel = `Drawing: ${tell((told = all)).slice(0, 500)}. ${less.textContent} Page Down goes from thing to thing, arrows move, Enter writes, Delete removes.`;
   }
   let told; // the drawing that is in the label
   // In a moment, since a text is also ended by the page being taken away, and nothing may be remembered in the midst of that.
@@ -284,7 +356,7 @@ function mount(el, { file }, minna) {
       see();
       return {
         move(_, now) { for (const each of now.getCoalescedEvents?.().length ? now.getCoalescedEvents() : [now]) put(each); see(); },
-        up() { over(); const done = { ...one, points: thin(one.points, 0.35 / Math.min(2, Math.max(0.5, view.scale))) }; change((a) => add(a, done)); },
+        up() { over(); const done = { ...one, points: thin(one.points, 0.35 / Math.min(2, Math.max(0.5, view.scale))) }; change((a) => add(a, done), true); },
         few: () => one.points.length < 6,
       };
     },
@@ -401,7 +473,7 @@ function mount(el, { file }, minna) {
   }
   /** A new shape, which is picked, so that one can move it or write in it. */
   function born(t) {
-    change((a) => add(a, t));
+    if (!change((a) => add(a, t))) return;
     picks = new Set([t.id]);
     tool = "pick";
     keep();
@@ -413,8 +485,18 @@ function mount(el, { file }, minna) {
   let pinch;
   stage.onpointerdown = (e) => {
     if (!all || e.target.closest("textarea")) return;
+    // A hand rests on the paper while the pen writes.
+    if (e.pointerType === "touch" && [...down.values()].some((x) => x.pointerType === "pen")) return void e.preventDefault();
     if (field) field.save();
-    if (e.pointerType === "pen") hasPen = true;
+    if (e.pointerType === "pen") {
+      hasPen = true;
+      if (down.size) {
+        if (act?.few?.()) over();
+        else act?.up();
+        down.clear();
+        pinch = undefined;
+      }
+    }
     if (e.button > 1 && e.button !== 5) return;
     e.preventDefault(); // or Minna would pull something
     stage.focus({ preventScroll: true });
@@ -430,7 +512,7 @@ function mount(el, { file }, minna) {
     }
     if (down.size > 1) return;
     const p = at(e);
-    const kind = e.button === 1 || space || tool === "pan" || (e.pointerType === "touch" && hasPen) ? "pan" : e.button === 5 ? "rub" : tool === "box" || tool === "oval" ? "shape" : tool === "arrow" || tool === "line" ? "ends" : tool;
+    const kind = e.button === 1 || space || tool === "pan" || (e.pointerType === "touch" && hasPen) || (full() && tool !== "pick" && tool !== "rub" && (tooMuch(), true)) ? "pan" : e.button === 5 ? "rub" : tool === "box" || tool === "oval" ? "shape" : tool === "arrow" || tool === "line" ? "ends" : tool;
     if (kind === "text") return void (act = { move() {}, up() { over(); begin(p); } });
     act = ACTS[kind](p, e);
     draw(true);
@@ -475,6 +557,7 @@ function mount(el, { file }, minna) {
   /** Words in a thing, or new ones at a point. */
   function begin(p, t) {
     if (field) return;
+    if (full()) return tooMuch();
     const old = t ? wordsOf(t) : "";
     const letters = t ? sizeOf(t) : SIZES[size][2];
     const mine = make("textarea", "draw-field", "", { value: old, ariaLabel: t ? `The words of: ${nameOf(t)}` : "New text", spellcheck: false });
@@ -547,15 +630,18 @@ function mount(el, { file }, minna) {
       say(`${picks.size} things picked`);
       draw();
     } else if (ctrl && !e.altKey && key === "d" && !e.shiftKey) {
-      if (picks.size) {
+      if (picks.size && full()) tooMuch();
+      else if (picks.size) {
         const ids = new Set(picks);
         const names = [];
         let made;
-        change((a) => { let n = 0; const [next, some] = copy(a, ids, () => (names[n++] ??= id())); made ??= some; return next; });
+        if (!change((a) => { let n = 0; const [next, some] = copy(a, ids, () => (names[n++] ??= id())); made ??= some; return next; })) return e.preventDefault();
         picks = made;
         say(`${made.size === 1 ? "A copy" : `${made.size} copies`} made`);
         draw();
       }
+    } else if (ctrl && !e.altKey && ((key === "z" && !e.shiftKey) || key === "y" || key === "z")) {
+      if (!undo(key === "z" && !e.shiftKey)) return;
     } else if (ctrl) return; // Minna's own
     else if (step && picks.size) {
       nudge ??= { ids: new Set(picks), dx: 0, dy: 0 };
@@ -586,7 +672,8 @@ function mount(el, { file }, minna) {
       const [w, h] = [stage.clientWidth / view.scale, stage.clientHeight / view.scale];
       if (b && (b[0] < view.x || b[1] < view.y || b[2] > view.x + w || b[3] > view.y + h)) view = { ...view, x: (b[0] + b[2]) / 2 - w / 2, y: (b[1] + b[3]) / 2 - h / 2 };
       draw();
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && full()) tooMuch();
+    else if (e.key === "Enter") {
       const [x, y] = middle().map(Math.round);
       if (tool === "arrow" || tool === "line" || (tool === "pick" && picks.size === 2)) {
         const two = picks.size === 2 && [...picks].filter((p) => !isEnds(byId.get(p)));
@@ -641,18 +728,13 @@ function mount(el, { file }, minna) {
     turn = turn.then(async () => {
       if (all && minna.files.get(file)?.mark === mark) return;
       await read();
-      bad.hidden = true;
       resize();
-    }).catch((e) => {
-      if (gone) return;
-      all = undefined;
-      bad.hidden = false;
-      bad.textContent = `This drawing cannot be read, and is left as it is: ${e.message}`;
-      painted = undefined;
-      paint(still, [], byId, look());
-      paint(live, [], byId, look());
-    });
+      if (pending.length) void flush();
+    }).catch(() => {}); // it is told of
   });
+  // Nothing waits when one goes somewhere else.
+  addEventListener("blur", flush);
+  document.addEventListener("visibilitychange", flush);
   const dark = minna.watch(() => minna.state.dark, () => draw());
   const staying = minna.leaving(leave);
   return {
@@ -660,6 +742,8 @@ function mount(el, { file }, minna) {
       gone = true; // nothing more is drawn or remembered, and what is not finished is saved
       letGo();
       void leave();
+      removeEventListener("blur", flush);
+      document.removeEventListener("visibilitychange", flush);
       cancelAnimationFrame(frame);
       for (const end of [stop, dark, staying]) end();
       watcher.disconnect();

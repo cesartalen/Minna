@@ -13,16 +13,20 @@
 // it, or a point. The third number of a point in a pen line is how hard it was pressed, 0 to 1, and may be left out.
 // `color`: ink, gray, red, orange, green or blue, which have a light and a dark form of their own, or "#rrggbb", which is always the same.
 // `width` is that of the line, 4 if it is left out, and `size` that of the letters, 20. `fill` is for boxes and ovals.
-// Every `id` is used once. What is not understood is not shown, and is kept as it is.
+// Every `id` is used once. What is not understood is not shown, and is kept as it is: so is an arrow to another arrow, to a line or to
+// nothing. No number may be over 1,000,000,000. In a drawing with more than 20,000 things, or over 10 MB, one can only look and remove.
 
 export const COLORS = {
   ink: ["#17191d", "#eceff4"], gray: ["#767b85", "#9aa1ad"], red: ["#c22f2f", "#ff8a80"],
   orange: ["#b85c00", "#ffb35c"], green: ["#1c7c43", "#6fd896"], blue: ["#1d4fb8", "#8db8ff"],
 };
 export const ENOUGH = 20_000; // things in one drawing
+export const MOST = 10 << 20; // bytes that Minna saves in one file
+const FAR = 1e9;
+const isNear = (n) => Number.isFinite(n) && Math.abs(n) <= FAR;
 const ends = (t) => t.type === "arrow" || t.type === "line";
 const round = (n, by = 10) => Math.round(n * by) / by;
-const isPoint = (p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+const isPoint = (p) => Array.isArray(p) && isNear(p[0]) && isNear(p[1]);
 export const widthOf = (t) => (t.width > 0 && t.width <= 200 ? t.width : 4);
 export const sizeOf = (t) => (t.size > 0 && t.size <= 1000 ? t.size : 20);
 export const wordsOf = (t) => (typeof t.text === "string" ? t.text : "");
@@ -32,7 +36,7 @@ function good(t) {
   if (t.type === "pen") return Array.isArray(t.points) && t.points.length > 0 && t.points.every(isPoint);
   if (ends(t)) return [t.from, t.to].every((e) => typeof e === "string" || isPoint(e));
   if (t.type === "text") return isPoint([t.x, t.y]) && typeof t.text === "string";
-  return (t.type === "box" || t.type === "oval") && [t.x, t.y, t.w, t.h].every(Number.isFinite) && t.w > 0 && t.h > 0;
+  return (t.type === "box" || t.type === "oval") && [t.x, t.y, t.w, t.h].every(isNear) && t.w > 0 && t.h > 0;
 }
 const fine = new WeakMap(); // things are never changed, only replaced
 export const isGood = (t) => { if (!t || typeof t !== "object") return false; if (!fine.has(t)) fine.set(t, good(t)); return fine.get(t); };
@@ -40,11 +44,25 @@ export const isGood = (t) => { if (!t || typeof t !== "object") return false; if
 export function parse(text) {
   const all = text.trim() ? JSON.parse(text) : {};
   if (!all || typeof all !== "object" || Array.isArray(all) || !Array.isArray(all.things ?? [])) throw new Error('it is not { "drawing": 1, "things": [ … ] }');
-  if ((all.things ?? []).length > ENOUGH) throw new Error(`it has more than ${ENOUGH.toLocaleString("en")} things`);
   return { drawing: 1, ...all, things: all.things ?? [] };
 }
 const lines = new WeakMap();
 const line = (t) => { if (!t || typeof t !== "object") return JSON.stringify(t); if (!lines.has(t)) lines.set(t, JSON.stringify(t)); return lines.get(t); };
+const sizes = new WeakMap();
+const letters = new TextEncoder();
+let top = { of: [], size: 0 }; // of the last one: what else is in the file hardly ever changes
+/** How large it is as a file, nearly. */
+export function bytesOf({ things, ...others }) {
+  const of = Object.entries(others).flat();
+  if (of.length !== top.of.length || of.some((v, i) => v !== top.of[i])) top = { of, size: letters.encode(write({ ...others, things: [] })).length };
+  let sum = top.size;
+  for (const t of things) {
+    if (!t || typeof t !== "object") continue;
+    if (!sizes.has(t)) sizes.set(t, letters.encode(line(t)).length + 6);
+    sum += sizes.get(t);
+  }
+  return sum;
+}
 /** One thing on each line. */
 export function write({ things, ...others }) {
   const top = Object.entries(others).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)},\n`).join("");
@@ -161,6 +179,43 @@ export function copy(all, ids, id, by = 20) {
   return [move(add(all, ...some), new Set(names.values()), by, by), new Set(some.map((t) => t.id))];
 }
 
+/** What makes `b` of `a`: [id, was, now, the id it comes after]. */
+export function differs(a, b) {
+  const [was, now] = [a, b].map(({ things }) => {
+    const all = new Map();
+    let before;
+    for (const t of things) if (isGood(t)) all.set(t.id, [t, before]), (before = t.id);
+    return all;
+  });
+  const all = [];
+  for (const [id, [t, before]] of was) if (now.get(id)?.[0] !== t) all.push([id, t, now.get(id)?.[0], before]);
+  for (const [id, [t, before]] of now) if (!was.has(id)) all.push([id, undefined, t, before]);
+  return all;
+}
+/** Takes such a step back, or makes it again, and leaves what somebody else has changed since. */
+export function again(all, step, back) {
+  const there = new Map(all.things.filter(isGood).map((t) => [t.id, t]));
+  const next = new Map(), after = new Map();
+  for (const [id, was, now, before] of step) {
+    const [from, to] = back ? [now, was] : [was, now];
+    if (from ? !there.has(id) || line(there.get(id)) !== line(from) : there.has(id)) continue;
+    if (from) next.set(id, to);
+    else after.set(before, [...(after.get(before) ?? []), to]);
+  }
+  if (!next.size && !after.size) return all;
+  const things = [];
+  const put = (before) => { const some = after.get(before) ?? []; after.delete(before); for (const t of some) things.push(t), put(t.id); };
+  put(undefined);
+  for (const t of all.things) {
+    const id = isGood(t) ? t.id : undefined;
+    if (!next.has(id)) things.push(t);
+    else if (next.get(id)) things.push(next.get(id));
+    if (id !== undefined) put(id);
+  }
+  for (const before of [...after.keys()]) put(before); // what they came after is gone
+  return { ...all, things };
+}
+
 /** A line as it was drawn, without the points that make no difference that is seen. */
 export function thin(points, much = 0.35) {
   const keep = new Uint8Array(points.length).fill(0);
@@ -178,6 +233,13 @@ export function thin(points, much = 0.35) {
     if (far > much) (keep[at] = 1), parts.push([a, at], [at, b]);
   }
   return points.filter((_, i) => keep[i]).map(([x, y, p]) => (p === undefined ? [round(x), round(y)] : [round(x), round(y), round(p, 100)]));
+}
+
+/** How many things are in the file and not on the paper. */
+export function unseen(all) {
+  const byId = new Map(all.things.filter(isGood).map((t) => [t.id, t]));
+  const joined = (e) => typeof e !== "string" || (byId.has(e) && !ends(byId.get(e)));
+  return all.things.filter((t) => !isGood(t) || (ends(t) && !(joined(t.from) && joined(t.to)))).length;
 }
 
 /** What a drawing is, in words. */

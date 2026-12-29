@@ -28,3 +28,5 @@
   .draw-bar { gap: 2px 8px; padding-inline: 6px; }
   .draw-tool { min-width: 38px; height: 40px; }
 }
+.draw-bad.over { inset: 8px 8px auto; padding: 6px 10px; border-radius: 6px; background: var(--bg); box-shadow: 0 0 0 1px var(--line); pointer-events: none; }
+.draw-less { position: absolute; left: 10px; bottom: 6px; margin: 0; color: var(--sub); pointer-events: none; }
