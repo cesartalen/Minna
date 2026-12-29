@@ -7,9 +7,15 @@ fn ask(page: &Page, place: &Path, words: &str) -> Answer {
     let nothing = || panic!("no picture of the window, and it stays as it is");
     let place = place.into();
     let words = words.split(' ').map(String::from).collect();
-    answer(&page.app, &Question { words, place }, nothing, || {
-        nothing().map(|_| ())
-    })
+    answer(
+        &page.app,
+        &Question { words, place },
+        nothing,
+        |what| match what {
+            "pagehide" => Ok(()),
+            _ => nothing().map(|_| ()),
+        },
+    )
 }
 
 fn json_of(page: &Page, words: &str) -> Value {
@@ -18,13 +24,122 @@ fn json_of(page: &Page, words: &str) -> Value {
 
 #[test]
 fn a_command_is_told_from_how_the_window_is_opened() {
-    let meant = |words: &[&str]| is_meant(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
-    assert!(!meant(&[]) && !meant(&["--safe"]));
+    let is = |word: &str| crate::meant::is_meant(&[word.to_string()]);
+    assert!(!crate::meant::is_meant(&[]) && !is("--safe") && !is(""));
+    assert!(["changes", "what", "--help", "--json"].into_iter().all(is));
+    let there = [r"C:\notes\a.md", "a.md", "./a", "src", ".", "D:"];
+    assert!(!there.into_iter().any(is), "src is a folder here");
+}
+
+#[test]
+fn nothing_steers_the_terminal() {
+    let bench = Bench::new("terminal-signs");
+    let odd = "\u{1b}]0;x\u{7}\u{9b}2J\u{202e}\u{2066}\u{e0041}\r";
+    bench.write(
+        "a.md",
+        format!("# Boiler{odd}\n\nIt boils åäö 👩‍👩‍👧 {odd}again.\n"),
+    );
+    bench.write(".minna/errors.txt", format!("one{odd}\ntwo\tthree\n"));
+    drop(Page::open(&bench));
+    fs::write(
+        bench.data().join("app.json"),
+        json!({ "folder": bench.root() }).to_string(),
+    )
+    .unwrap();
+    let run = |words: &str| {
+        let words = words.split(' ').map(String::from).collect();
+        run(&bench.data(), words, bench.root()).text
+    };
+    assert!(run("errors").starts_with("one]0;x2J\ntwo\tthree\n"));
+    let found = run("search boils");
+    assert!(found.contains("åäö 👩‍👩‍👧"), "{found:?}");
+    let json = run("search boils --json");
+    for text in [&found, &json, &run("changes"), &run("changes --json")] {
+        let is_odd = |c: char| {
+            (c.is_control() && !"\n\t".contains(c)) || odd.contains(c) && !"]0;x2J".contains(c)
+        };
+        assert!(!text.contains(is_odd), "{text:?}");
+    }
+    // In JSON nothing is lost.
+    let json: Value = serde_json::from_str(&json).unwrap();
     assert!(
-        meant(&["changes"])
-            && meant(&["what"])
-            && meant(&["--help"])
-            && meant(&["--json", "changes"])
+        json["hits"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("\u{9b}2J\u{202e}\u{2066}\u{e0041}"),
+        "{json}"
+    );
+}
+
+#[test]
+fn what_the_person_has_done_again_stays_and_what_they_write_meanwhile_is_told() {
+    let bench = Bench::new("terminal-again");
+    let text = |one: &str, two: &str| format!("# A\n\n{one}\n\nbetween\n\n{two}\n");
+    bench.write("b.md", "# B\n\nold\n");
+    for note in ["a.md", "c.md"] {
+        bench.write(note, text("mine", "too"));
+    }
+    let page = Page::open(&bench);
+    let run = |words: &str| ask(&page, Path::new(""), words);
+    let by = |id: &str| page.app.undo(&[id.to_string()]).unwrap().done[0].by.clone();
+
+    // The whole, and a paragraph of another.
+    for (note, is_part) in [("a.md", false), ("c.md", true)] {
+        bench.write(note, text("the agent's", "also the agent's"));
+        run("changes");
+        let one = json_of(&page, "changes --json")["list"][0].clone();
+        let id = one["id"].as_str().unwrap();
+        let asked = match is_part {
+            true => one["pieces"][0]["id"].as_str().unwrap(),
+            false => id,
+        };
+        let undone = json_of(&page, &format!("undo {asked} --json"));
+        let from_here = undone["done"][0]["by"].as_str().unwrap();
+        by(from_here); // the person presses Redo
+        for again in [asked, id] {
+            let no = run(&format!("undo {again}"));
+            assert!(
+                no.code == 1 && no.text.contains("done it again in Minna"),
+                "{no:?}"
+            );
+        }
+        assert_eq!(
+            bench.read(note).unwrap(),
+            text("the agent's", "also the agent's")
+        );
+        assert_eq!(
+            run(&format!("undo {from_here}")).code,
+            0,
+            "that is as it says already"
+        );
+    }
+
+    bench.write("b.md", "# B\n\nold\n\nthe agent's\n");
+    let id = json_of(&page, "changes --json")["list"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let before = page.app.ask(|_, r| changes::last(&r.db)).unwrap();
+    let told = thread::scope(|s| {
+        s.spawn(|| {
+            let now = || page.app.ask(|_, r| changes::last(&r.db)).unwrap();
+            while now() == before {
+                thread::sleep(Duration::from_millis(5));
+            }
+            let write = |c: &mut store::Core| {
+                let head = c.head_of("b");
+                Ok((
+                    c.write("b", head, "# B\n\nold\n\nthe agent's, and the person's\n")?,
+                    By::App,
+                ))
+            };
+            page.app.change(write).unwrap();
+        });
+        run(&format!("undo {id}"))
+    });
+    assert!(
+        told.code == 1 && told.text.contains("the person was writing there"),
+        "{told:?}"
     );
 }
 
@@ -180,7 +295,8 @@ fn a_picture_and_a_new_start_only_while_the_person_allows_it() {
     let run = |word: &str| {
         let words = vec![word.into()];
         let place = PathBuf::new();
-        let again = || {
+        let again = |what: &str| {
+            assert_eq!(what, "again");
             began.set(began.get() + 1);
             Ok(())
         };
@@ -242,19 +358,13 @@ fn asked_from_another_program_and_without_a_minna() {
         &data,
         page.app.clone(),
         move || Err(no()),
-        move || Err(no()),
+        move |_| Err(no()),
     )
     .unwrap();
     let open = run("search boiler");
     assert_eq!((open.code, open.text.as_str()), (0, "a\n"));
     thread::scope(|s| {
-        let all: Vec<_> = (0..6)
-            .map(|_| {
-                // Each is a program of its own otherwise, and has its name from that.
-                thread::sleep(Duration::from_millis(3));
-                s.spawn(|| run("search boiler"))
-            })
-            .collect();
+        let all: Vec<_> = (0..6).map(|_| s.spawn(|| run("search boiler"))).collect();
         assert!(all.into_iter().all(|a| a.join().unwrap() == open));
     });
     assert_eq!(

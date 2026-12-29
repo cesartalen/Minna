@@ -89,6 +89,11 @@ impl<'a> Units<'a> {
     }
 }
 
+/// Signs that turn the direction of writing, so that a text looks like another one.
+pub fn turns(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 pub fn units(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }

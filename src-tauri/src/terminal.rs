@@ -5,7 +5,7 @@
 use crate::{
     changes,
     commands::App,
-    folder, names, plugins,
+    folder, format, names, plugins,
     search::{self, Words},
     store,
     types::*,
@@ -16,7 +16,11 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -60,25 +64,45 @@ impl From<CoreError> for Answer {
     }
 }
 
-/// Is it a command, or how the window is opened?
-pub fn is_meant(words: &[String]) -> bool {
-    words
-        .first()
-        .is_some_and(|w| !w.starts_with('-') || ["--help", "-h", "--json"].contains(&w.as_str()))
+/// All that a terminal is given goes through here.
+pub fn run(data: &Path, words: Vec<String>, place: PathBuf) -> Answer {
+    let (what, _, json) = read(&words);
+    let mut answer = match what {
+        "help" => say(0, HELP),
+        "changes" | "undo" | "search" | "errors" | "screenshot" | "reload" => {
+            let question = Question { words, place };
+            match is_open(data) {
+                true => send(data, &question),
+                false => alone(data, &question),
+            }
+        }
+        _ => say(WRONG, HELP),
+    };
+    answer.text = harmless(&answer.text, json);
+    answer
 }
 
-pub fn run(data: &Path, words: Vec<String>, place: PathBuf) -> Answer {
-    let (what, ..) = read(&words);
-    match what {
-        "help" => return say(0, HELP),
-        "changes" | "undo" | "search" | "errors" | "screenshot" | "reload" => {}
-        _ => return say(WRONG, HELP),
+/// A note may come from another computer, and must not steer the terminal, turn the text around or say what nobody sees. Such
+/// signs are taken away, or written as `\u009b` in JSON, which is then as it was.
+fn harmless(text: &str, json: bool) -> String {
+    let is_odd = |c: char| {
+        (c.is_control() && !"\n\t".contains(c))
+            || format::turns(c)
+            || matches!(c, '\u{2028}' | '\u{2029}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match (is_odd(c), json) {
+            (false, _) => out.push(c),
+            (true, false) => {}
+            (true, true) => {
+                for half in c.encode_utf16(&mut [0; 2]) {
+                    out += &format!("\\u{half:04x}");
+                }
+            }
+        }
     }
-    let question = Question { words, place };
-    match is_open(data) {
-        true => send(data, &question),
-        false => alone(data, &question),
-    }
+    out
 }
 
 /// The command, what comes after it, and whether the answer is to be JSON.
@@ -114,7 +138,9 @@ fn send(data: &Path, question: &Question) -> Answer {
             "Minna is open but does not answer. Try again in a moment, or ask the person to close it and open it again.\n",
         )
     };
-    let name = format!("{}-{}", std::process::id(), store::clock());
+    static NUMBER: AtomicU32 = AtomicU32::new(0); // several at once, in the tests
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let name = format!("{}-{}-{number}", std::process::id(), store::clock());
     let path = asked(data).join(name).with_extension("ask");
     let done = path.with_extension("done");
     if let Err(e) = fs::create_dir_all(asked(data))
@@ -153,7 +179,7 @@ pub fn listen(
     data: &Path,
     app: Arc<App>,
     take: impl Fn() -> R<Vec<u8>> + Send + 'static,
-    again: impl Fn() -> R<()> + Send + 'static,
+    page: impl Fn(&str) -> R<()> + Send + 'static,
 ) -> R<()> {
     let place = asked(data);
     fs::create_dir_all(&place)?;
@@ -183,10 +209,18 @@ pub fn listen(
                     continue;
                 }
                 let answer = match question.map(|q| serde_json::from_slice::<Question>(&q)) {
-                    Ok(Ok(q)) => answer(&app, &q, &take, &again),
+                    Ok(Ok(q)) => answer(&app, &q, &take, &page),
                     _ => say(WRONG, HELP),
                 };
-                let _ = put(&path.with_extension("done"), &answer);
+                // A virus scanner may hold it for a moment, and somebody waits for it.
+                let done = path.with_extension("done");
+                let _ = (0..20).any(|_| {
+                    let is_put = put(&done, &answer).is_ok();
+                    if !is_put {
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    is_put
+                });
             }
         }
     });
@@ -197,7 +231,7 @@ fn answer(
     app: &App,
     question: &Question,
     take: impl FnOnce() -> R<Vec<u8>>,
-    again: impl FnOnce() -> R<()>,
+    tell: impl Fn(&str) -> R<()>,
 ) -> Answer {
     let (what, rest, json) = read(&question.words);
     let run = || -> R<Answer> {
@@ -214,7 +248,7 @@ fn answer(
             })
         };
         match what {
-            "undo" => undo(app, &rest, json),
+            "undo" => undo(app, &rest, json, tell),
             "screenshot" => {
                 app.picture(&made()?, take)?;
                 let path = folder.root.join(".minna").join("shot.png");
@@ -222,7 +256,7 @@ fn answer(
             }
             "reload" => {
                 made()?;
-                again()?;
+                tell("again")?;
                 Ok(say(
                     0,
                     "The window is loaded again as soon as the person does not write. Then see: minna errors\n",
@@ -295,6 +329,7 @@ fn elsewhere(place: &Path, root: &Path) -> Option<Answer> {
     })
 }
 
+/// On one line, so that a name cannot look like an answer of its own.
 fn line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -340,7 +375,11 @@ fn known(
                     true => "undone, redo with",
                     false => "undone by the person, by",
                 };
-                for (label, more) in [("was", &c.from), (undone, &c.undone)] {
+                for (label, more) in [
+                    ("by the plugin", &c.plugin),
+                    ("was", &c.from),
+                    (undone, &c.undone),
+                ] {
                     if let Some(more) = more {
                         out += &format!("  ({label} {})", line(more));
                     }
@@ -389,17 +428,21 @@ fn known(
     })
 }
 
-fn undo(app: &App, rest: &[&str], json: bool) -> R<Answer> {
+fn undo(app: &App, rest: &[&str], json: bool, tell: impl Fn(&str) -> R<()>) -> R<Answer> {
     if rest.is_empty() {
         return Ok(say(WRONG, HELP));
     }
+    // What the person has just typed counts too, so the page saves it, as when it goes away.
+    let save = || tell("pagehide");
+    save()?;
+    thread::sleep(Duration::from_millis(200));
     let mut free = vec![];
     let mut own = vec![];
     let last = app.ask(|_, r| {
         for id in rest {
-            match changes::is_free(&r.db, id)? {
-                true => free.push(id.to_string()),
-                false => own.push(id.to_string()),
+            match changes::not_free(&r.db, id)? {
+                None => free.push(id.to_string()),
+                Some(why) => own.push((id.to_string(), why)),
             }
         }
         changes::last(&r.db)
@@ -415,20 +458,43 @@ fn undo(app: &App, rest: &[&str], json: bool) -> R<Answer> {
         }
         Ok(((), By::App))
     })?;
-    all.refused.extend(own.into_iter().map(|change| Refused {
-        change,
-        note: String::new(),
-        why: "person".into(),
-        before: None,
-        now: None,
-    }));
-    let code = i32::from(!all.refused.is_empty());
+    // Whoever goes on writing just there has it back at once, with the paragraph around it.
+    let mut written = vec![];
+    let end = Instant::now() + Duration::from_secs(1);
+    while all.done.iter().any(new) && written.is_empty() && Instant::now() < end {
+        save()?;
+        thread::sleep(Duration::from_millis(100));
+        written = app.ask(|_, r| {
+            let is_new = all.done.iter().filter(|d| new(d));
+            let some = is_new.filter_map(|d| match changes::is_written_since(&r.db, &d.by) {
+                Ok(false) => None,
+                is => Some(is.map(|_| d.change.clone())),
+            });
+            some.collect()
+        })?;
+    }
+    all.refused
+        .extend(own.into_iter().map(|(change, why)| Refused {
+            change,
+            note: String::new(),
+            why: why.into(),
+            before: None,
+            now: None,
+        }));
+    let code = i32::from(!all.refused.is_empty() || !written.is_empty());
     if json {
-        return Ok(say(code, serde_json::to_string(&all)? + "\n"));
+        let mut all = serde_json::to_value(&all)?;
+        all["written"] = written.into();
+        return Ok(say(code, format!("{all}\n")));
     }
     let mut out = String::new();
     for d in &all.done {
         out += &match new(d) {
+            true if written.contains(&d.change) => format!(
+                "{}: undone, but the person was writing there, and what they wrote stays. Read the note to see how it is now. {}\n",
+                d.change,
+                line(&d.note)
+            ),
             true => format!(
                 "{}: done. {}. To take that back: minna undo {}\n",
                 d.change,
@@ -439,13 +505,11 @@ fn undo(app: &App, rest: &[&str], json: bool) -> R<Answer> {
         };
     }
     for r in &all.refused {
-        out += &format!(
-            "{}: not done. {} {}\n",
-            r.change,
-            line(&r.note),
-            why(&r.why)
-        )
-        .replace("  ", " ");
+        let note = match line(&r.note) {
+            note if note.is_empty() => note,
+            note => format!("{note}. "),
+        };
+        out += &format!("{}: not done. {note}{}\n", r.change, why(&r.why));
     }
     Ok(say(code, out))
 }
@@ -454,6 +518,9 @@ fn undo(app: &App, rest: &[&str], json: bool) -> R<Answer> {
 fn why(why: &str) -> &'static str {
     match why {
         "person" => "The person did this in Minna, and only they can undo it.",
+        "redone" => {
+            "It was undone, and the person has done it again in Minna. Their choice stands."
+        }
         "touched" => "The same place has been changed since.",
         "words" => {
             "Some words would then be gone, or there twice. Undo or redo what they belong with first."

@@ -132,4 +132,5 @@ If `minna` is a command on this computer, it can answer from the person's folder
 
 - `minna search boiler` finds notes, also by what the index leads to.
 - `minna changes` shows what was last done, with a number for each change. `minna undo 47` takes one back, if it was made outside Minna. Undo only what you did yourself, or what the person asks you to.
+- In cmd, but not in PowerShell or bash, a file such as `minna.bat` in the folder you stand in runs instead. There, write `"%LOCALAPPDATA%\Minna\minna.com"` in place of `minna`, or where it is if the person has installed Minna elsewhere.
 - `minna --help` has the rest. The answer is 0 when it was done, 1 when it was not, and 3 when Minna is not open or has another folder.

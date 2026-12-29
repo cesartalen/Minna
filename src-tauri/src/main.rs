@@ -9,6 +9,7 @@ mod files;
 mod folder;
 mod format;
 mod look;
+mod meant;
 mod names;
 mod notes;
 mod others;
@@ -146,10 +147,10 @@ impl Assets<Wry> for Files {
     }
 }
 
-/// One running app for each place where data is kept. None: another one has it, and has been brought to the front.
 /// A page may be busy with something long. What was typed last is saved only if it is waited for.
 const CLOSING: Duration = Duration::from_secs(10);
 
+/// One running app for each place where data is kept. None: another one has it, and has been brought to the front.
 fn first(data: &Path) -> Option<fs::File> {
     fs::create_dir_all(data).ok()?;
     let lock = fs::File::create(data.join("app.lock")).ok()?;
@@ -219,7 +220,7 @@ fn main() {
         .skip(1)
         .map(|w| w.to_string_lossy().into())
         .collect();
-    if terminal::is_meant(&words) {
+    if meant::is_meant(&words) {
         use std::io::Write;
         let answer = terminal::run(&data, words, std::env::current_dir().unwrap_or_default());
         let _ = std::io::stdout().write_all(answer.text.as_bytes());
@@ -315,13 +316,13 @@ fn main() {
             paint_as_kept(&window, &kept, window.theme()?);
             #[cfg(windows)]
             fs::write(data.join("window"), (window.hwnd()?.0 as isize).to_string())?;
-            let (seen, again) = (window.clone(), window.clone());
+            let (seen, told) = (window.clone(), window.clone());
             let take = move || shot::take(&seen);
-            let again = move || {
-                let done = again.eval("dispatchEvent(new Event('again'))");
+            let tell = move |what: &str| {
+                let done = told.eval(format!("dispatchEvent(new Event('{what}'))"));
                 done.map_err(store::odd)
             };
-            if let Err(e) = terminal::listen(&data, kept.clone(), take, again) {
+            if let Err(e) = terminal::listen(&data, kept.clone(), take, tell) {
                 eprintln!("nothing can be asked from a terminal: {}", e.message);
             }
             // Never leave the user without a window if the page fails.
