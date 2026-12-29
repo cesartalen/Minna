@@ -38,10 +38,10 @@
       now: by.find((x) => x === app.arrangement.use[key]) ?? by.at(-1),
     })),
   );
-  async function turn(p: PluginInfo, offer?: string, person = false) {
+  async function turn(p: PluginInfo, offer?: string) {
     busy = p.id;
     try {
-      await (offer === undefined ? deny(p.id) : allow(p.id, offer, person)); // what comes with Minna has the offer ""
+      await (offer === undefined ? deny(p.id) : allow(p.id, offer)); // what comes with Minna has the offer ""
       asking = null;
       if (offer !== undefined && choices.some((c) => c.key === "piece:shell" && c.now === p.id)) say(`${p.name} has the whole window now. Ctrl and comma opens these settings.`);
     } catch (e) {
@@ -69,7 +69,7 @@
   function yes(e: MouseEvent, p: PluginInfo) {
     if (e.detail > 1 || !asking) return;
     if (p.offer !== asking.offer) askAgain(p.id);
-    else void turn(p, asking.offer, e.isTrusted); // a plugin can press it too
+    else void turn(p, asking.offer);
   }
   function over() {
     change("Starting over", (draft) => void Object.assign(draft, first(notes.parts), { plugins: draft.plugins, spaces: undefined, space: undefined }));

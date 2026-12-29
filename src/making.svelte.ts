@@ -37,7 +37,7 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 /** Runs what is new, and takes the picture that was asked for. Each by itself, so that one that hangs holds up no other. */
 async function follow(id: string) {
   const mine = () => list.find((p) => p.id === id);
-  const fresh = (p = mine()) => p?.state === "changed" && p.offer && p.offer !== tried.get(id) && p.powers.every((x) => p.had.includes(x)) && p.offer;
+  const fresh = (p = mine()) => p?.state === "changed" && p.offer && p.offer !== tried.get(id) && p.powers.every((x) => p.had.includes(x)) && p.files.every((x) => p.shows.includes(x)) && p.offer;
   if (fresh()) await rested();
   const offer = fresh();
   if (offer) {

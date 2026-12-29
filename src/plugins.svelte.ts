@@ -591,10 +591,6 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
 }
 export const stop = (id: string) => stops.get(id)?.();
 
-const pressing = new Set<string>();
-function compared(url: string | null, p: PluginInfo) {
-  if (p.had.length && !p.making && url && p.url && url !== p.url) say(`Other files are in use now in the plugin ${p.id}, with all that it may do outside Minna.`, { title: "Look", run: () => registry.run("settings") });
-}
 /** Asks the core again, for example when a plugin's files have changed. */
 let asks = 0;
 let newest = 0;
@@ -604,11 +600,7 @@ export async function refresh() {
   if (mine < newest) return; // what was asked for later is here already
   newest = mine;
   for (const p of list) {
-    const was = plugins.list.find((x) => x.id === p.id);
     if (p.state === "changed" && failing.delete(p.id)) wrong.delete(p.id);
-    // Any plugin can say yes to the files of another, or of its own, as long as they ask for no more. So a person is told, whoever did it.
-    // Not to somebody who has just pressed the button for it.
-    if (was && !pressing.has(p.id)) compared(was.url, p);
   }
   plugins.list = list;
 }
@@ -628,27 +620,21 @@ export async function news() {
   await refresh();
   if (opened) await start(due());
 }
-/** Somebody has said yes to exactly this offer. `person`: by pressing here, and not a plugin or the page by itself. */
-export async function allow(id: string, offer: string, person = false) {
+/** Turns on exactly this offer. The core asks the person, outside the page, whoever called this. */
+export async function allow(id: string, offer: string) {
   const { [id]: _, ...others } = plugins.errors;
   plugins.errors = others;
   begin();
-  const its = () => plugins.list.find((p) => p.id === id);
-  let url = its()?.url ?? null;
   waiting++; // from here it can hang the next start
   clearTimeout(fine);
-  if (person) pressing.add(id);
   turning.add(id);
   try {
     const p = await core.pluginAllow(id, offer);
-    url = p.url;
     wrong.delete(id);
     await refresh();
-    if (pressing.delete(id)) compared(url, its()!); // a plugin was quicker with others
     await start([p]);
   } finally {
     turning.delete(id);
-    if (pressing.delete(id)) compared(url, its()!);
     waiting--;
     trial();
   }

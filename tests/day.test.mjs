@@ -238,6 +238,7 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     assert.equal(await page.locator("#lamp").count(), 0);
     await until(() => has(".minna/errors.txt", "Lamp (lamp): waits for the person"));
     await button("I trust it, turn it on").click();
+    await app.yes();
     await until(async () => (await page.locator("#lamp").textContent()) === "lit");
     await until(() => has(".minna/errors.txt", "Lamp (lamp): runs."));
     plugin("brighter");
@@ -245,6 +246,7 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     await button("Use the new one").click();
     assert.equal(await page.locator("#lamp").textContent(), "lit");
     await button("I trust it, turn it on").click();
+    await app.yes();
     await until(async () => (await page.locator("#lamp").textContent()) === "brighter");
     await until(() => has(".minna/errors.txt", "Lamp (lamp): runs."));
     const written = readFileSync(file(".minna/errors.txt"), "utf8");
