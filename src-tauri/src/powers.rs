@@ -201,8 +201,14 @@ fn is_inside(ip: IpAddr) -> bool {
                 || ip.is_broadcast()
                 || matches!(ip.octets(), [0 | 127, ..] | [100, 64..=127, ..])
         }
+        // NAT64: the last part is an address of the old kind, or the whole is for one's own network.
+        IpAddr::V6(ip) if ip.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] => {
+            let [.., a, b, c, d] = ip.octets();
+            is_inside(IpAddr::from([a, b, c, d]))
+        }
         IpAddr::V6(ip) => {
-            ip.is_loopback()
+            ip.segments()[..3] == [0x64, 0xff9b, 1]
+                || ip.is_loopback()
                 || ip.is_unspecified()
                 || ip.is_unique_local()
                 || ip.is_unicast_link_local()

@@ -288,6 +288,8 @@ fn main() {
     let Some(only) = first(&data) else {
         return;
     };
+    let own = PathBuf::from(folder::shown(&data));
+    thread::spawn(move || programs::clear(&own));
     let app = Arc::new(App::new(
         data.clone(),
         std::env::args().any(|a| a == "--safe"),
