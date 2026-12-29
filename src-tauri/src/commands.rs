@@ -219,6 +219,13 @@ impl App {
         Ok(())
     }
 
+    /// The page says `started` when it hears that it is to close. If it hangs it cannot, and then the next start is a safe one.
+    pub(crate) fn closing(&self) {
+        if self.events.shown.load(Ordering::SeqCst) {
+            let _ = self.keep(|k| k.starting = true);
+        }
+    }
+
     /// What waited for the first frame can begin.
     pub(crate) fn painted(&self) {
         self.events.shown.store(true, Ordering::SeqCst);

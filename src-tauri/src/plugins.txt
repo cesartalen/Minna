@@ -13,7 +13,7 @@ A plugin can add to Minna or replace any part of it, up to the whole window. It 
 
 Other files may lie beside them: js, css, json, svg, png, jpg, webp, woff2, at most 5 MB in all. Get their address with `minna.url("moon.svg")`, and other modules with `import "./tides.js"`.
 
-You cannot turn a plugin on. When the files are ready, ask the person to open Settings (Ctrl and comma) and press "Turn on", then "I trust it, turn it on". After you change the files, the old version keeps running until they press "Use the new one" there, and "I trust it, turn it on" again. So change all you mean to before you ask, or ask them to let each save run at once, see below. If a plugin breaks the window, Minna started with `--safe` leaves all plugins off.
+You cannot turn a plugin on. When the files are ready, ask the person to open Settings (Ctrl and comma) and press "Turn on", then "I trust it, turn it on". After you change the files, the old version keeps running until they press "Use the new one" there, and "I trust it, turn it on" again. So change all you mean to before you ask, or ask them to let each save run at once, see below. If a plugin breaks the window, Minna started with `--safe` leaves all plugins off. If the window stops answering, the next start does so by itself.
 
 ## A whole plugin
 

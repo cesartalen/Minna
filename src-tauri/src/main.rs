@@ -355,3 +355,4 @@ fn main() {
             }
         });
 }
+                    window.state::<Arc<App>>().closing();
