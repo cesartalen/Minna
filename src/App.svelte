@@ -1,6 +1,5 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { MediaQuery } from "svelte/reactivity";
   import { core } from "./core.ts";
   import Icon from "./Icon.svelte";
   import { making } from "./making.svelte.ts";
@@ -11,7 +10,6 @@
   import { app, FIRST, trouble, zoom } from "./state.svelte.ts";
   import { and, hex } from "./ui.ts";
 
-  const night = new MediaQuery("prefers-color-scheme: dark");
   const serif = '"Text Serif", Georgia, serif';
 
   // A look is variables on the root, and everything else follows by itself. What is undefined is as in app.css.
@@ -19,7 +17,7 @@
   $effect.pre(() => {
     const v = app.look;
     const look = get("look", v.id) ?? get("look", "clear");
-    const dark = v.mode === "dark" || (v.mode === "auto" && night.current);
+    const { dark } = app;
     const vars: Record<string, string | undefined> = {
       "--h": `${v.hue}`,
       "--c": v.ink ? "0" : "1",
@@ -48,6 +46,14 @@
     return () => void tick().then(() => document.activeElement === document.body && (from.isConnected ? from : document.querySelector<HTMLElement>(".place"))?.focus({ preventScroll: true }));
   }
 
+  /** Never away from the app, whoever drew the link: the browser opens what is on the web, and other addresses lead nowhere. */
+  function onclick(e: MouseEvent) {
+    const link = (e.composedPath()[0] as Element).closest?.("a");
+    if (!link || e.defaultPrevented || link.hasAttribute("download")) return;
+    e.preventDefault();
+    const to = link.getAttribute("href") ?? link.getAttribute("xlink:href") ?? "";
+    if (/^(https?|mailto):/i.test(to)) window.open(to, "_blank", "noopener");
+  }
   /** One press is one press: a held Enter would go on to press whatever has focus next. In a text it is new lines. */
   function onkeydowncapture(e: KeyboardEvent) {
     if (!e.repeat || e.key !== "Enter" || !(e.target as Element).closest("button, a, input")) return;
@@ -72,7 +78,7 @@
   }
 </script>
 
-<svelte:window {onkeydown} {onkeydowncapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
+<svelte:window {onclick} {onkeydown} {onkeydowncapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
 
 <Slot kind="piece" id="shell" />
 

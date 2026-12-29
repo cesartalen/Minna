@@ -11,7 +11,7 @@ const layer: Plugin = {
 
 /** In the real app the core serves plugins. In a browser those in `examples` and `tests/plugins` stand in for them. */
 const serve: Connect.NextHandleFunction = async (req, res, next) => {
-  const [, id, file, kind = ""] = /^\/plugins\/([a-z0-9-]+)\/\d+\/([\w-]+\.(js|css|svg))$/.exec(req.url ?? "") ?? [];
+  const [, id, file, kind = ""] = /^\/plugins\/([a-z0-9-]+)\/\d+\/([\w.-]+\.(js|css|svg))$/.exec(req.url ?? "") ?? [];
   if (!id || !file) return next();
   try {
     const code = await readFile(`${existsSync(`examples/${id}`) ? "examples" : "tests/plugins"}/${id}/${file}`);

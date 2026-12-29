@@ -122,7 +122,7 @@
   }
   const extras = $derived(list("extra").filter((x) => x.at === "note"));
   /** The block with the caret, whose source is shown. It stays as it is while the pointer is down, so that nothing moves under it. */
-  let within: HTMLElement | undefined;
+  let within = $state.raw<HTMLElement>();
   let down = false;
   /** Words are being chosen with the pointer, which the drawings do not stand in the way of. */
   let picking = $state(false);
@@ -132,8 +132,9 @@
   };
   let folded: HTMLElement[] = [];
   function fold() {
-    if (!down) within = ed?.here();
-    const next = hung.flatMap((h) => (h.drawn && h.at !== within ? h.at : []));
+    const now = down ? untrack(() => within) : ed?.here();
+    within = now;
+    const next = hung.flatMap((h) => (h.drawn && h.at !== now ? h.at : []));
     if (next.length === folded.length && next.every((e, i) => e === folded[i] && "folded" in e.dataset)) return;
     for (const e of folded) delete e.dataset.folded;
     for (const e of next) e.dataset.folded = "";
@@ -434,7 +435,11 @@
     {#each hung as h, i (h.clash ?? h.piece ?? `${h.drawn!.id} ${i}`)}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions: the arrow keys go into its source -->
       <aside class={["hung", h.drawn ? "drawn" : "cap", { taken: h.drawn && taken.includes(h.at) }]} role={h.drawn && "figure"} aria-label={h.drawn && `Drawing: ${get("drawing", h.drawn.id)?.title || h.drawn.block.name || h.drawn.block.type}`} style:user-select={h.drawn && editing ? "none" : undefined} bind:this={caps[i]} {@attach sized} onclick={(e) => h.drawn && unfold(e, h.at)}>
-        {#if h.drawn}<Slot kind="drawing" id={h.drawn.id} props={h.drawn.block} />
+        {#if h.drawn}
+          {const open = $derived(h.at === within)}
+          {const its = $derived(h.drawn.block)} <!-- the same as long as nothing in it is new, so that only what has changed is told -->
+          {const block = $derived({ ...its, open })}
+          <Slot kind="drawing" id={h.drawn.id} props={block} />
         {:else if h.clash}
           {const [, theirs] = $derived(differing(said(h.clash.mine), said(h.clash.theirs)))}
           <div class="clash">

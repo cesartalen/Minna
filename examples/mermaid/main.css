@@ -1,0 +1,35 @@
+/* Mermaid takes its colours from these, so a drawing that is there already follows a new look by itself. */
+.mermaid-box {
+  --mermaid-background: var(--bg);
+  --mermaid-textColor: var(--ink); --mermaid-primaryTextColor: var(--ink); --mermaid-titleColor: var(--ink); --mermaid-nodeTextColor: var(--ink);
+  --mermaid-lineColor: var(--sub); --mermaid-gridColor: var(--line); --mermaid-commitLineColor: var(--line);
+  --mermaid-mainBkg: var(--soft); --mermaid-primaryColor: var(--soft); --mermaid-secondaryColor: var(--soft);
+  --mermaid-primaryBorderColor: var(--blue); --mermaid-nodeBorder: var(--blue);
+  --mermaid-activationBkgColor: var(--pen); --mermaid-activationBorderColor: var(--blue);
+  --mermaid-activeTaskBkgColor: var(--pen); --mermaid-activeTaskBorderColor: var(--blue);
+  --mermaid-pieStrokeColor: var(--bg); --mermaid-pieOuterStrokeColor: var(--bg);
+  /* Not only the hue differs, since a look may have none. */
+  --mermaid-pie1: color-mix(in oklab, var(--blue) 52%, var(--bg));
+  --mermaid-pie2: color-mix(in oklab, oklch(from var(--blue) l c calc(h + 130)) 34%, var(--bg));
+  --mermaid-pie3: color-mix(in oklab, oklch(from var(--blue) l c calc(h - 110)) 20%, var(--bg));
+  --mermaid-pie4: color-mix(in oklab, oklch(from var(--blue) l c calc(h + 60)) 44%, var(--bg));
+  --mermaid-pie5: color-mix(in oklab, oklch(from var(--blue) l c calc(h - 50)) 27%, var(--bg));
+  --mermaid-pie6: color-mix(in oklab, var(--blue) 13%, var(--bg));
+  --mermaid-clusterBkg: var(--hover); --mermaid-clusterBorder: var(--line);
+  --mermaid-compositeTitleBackground: var(--soft); --mermaid-altBackground: var(--hover); --mermaid-altSectionBkgColor: transparent;
+  --mermaid-noteBkgColor: var(--pen); --mermaid-noteBorderColor: var(--pen); --mermaid-noteTextColor: var(--ink);
+  --mermaid-critBkgColor: color-mix(in oklab, var(--del) 30%, var(--bg)); --mermaid-critBorderColor: var(--del);
+  --mermaid-doneTaskBkgColor: var(--line); --mermaid-doneTaskBorderColor: var(--sub);
+  --mermaid-strokeWidth: 1.5px; --mermaid-dropShadow: none;
+  padding: 4px 0; font-stretch: 100%;
+}
+.mermaid-box svg { height: auto; margin: 0 auto; fill: var(--ink); stroke: none; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; }
+/* These have colours of their own in the drawing, too pale to be seen. */
+.mermaid-box .mermaid-xychart [class^="bar-plot"] rect { fill: var(--blue); opacity: .55; }
+.mermaid-box .mermaid-xychart [class^="line-plot"] path { stroke: var(--ink); }
+.mermaid-box pre { padding: 12px 16px; background: var(--col); border-radius: 5px; font: 15px/24px ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mermaid-box p { min-height: 22px; margin-top: 6px; font-size: 14px; line-height: 22px; color: var(--sub); }
+.mermaid-box:is([data-is="drawn"], [data-is="open"]) pre, .mermaid-box[data-is="wrong"] div, .mermaid-box:is([data-is="drawn"], [data-is="waiting"]) p { display: none; }
+/* The text takes its room at once, and is only seen if the drawing is long in coming. */
+.mermaid-box[data-is="waiting"] pre { animation: mermaid-wait 0s .3s both; }
+@keyframes mermaid-wait { from { visibility: hidden; } }

@@ -114,8 +114,8 @@ export interface Entries {
   /** Letters in the text that look different, and nothing else: CSS says how, with `::highlight(<id>)`. Asked for each paragraph,
    *  item and cell when it has changed, and for all when any state it read has. `text` is as it is read, without the signs of Markdown. */
   mark: { id: string; find(text: string, type: TextType, note?: NoteId): Iterable<readonly [from: number, to: number]> };
-  /** Draws a block in the text in its own way. The block's text shows again while the caret is in it. */
-  drawing: View<Block> & { fits(block: Block): boolean };
+  /** Draws a block in the text in its own way. The block's text shows again while the caret is in it: then it is `open`. */
+  drawing: View<Block & { open: boolean }> & { fits(block: Block): boolean };
   /** Shows files that are no notes, such as ".canvas". `id` is the ending, in small letters. Of several with one ending the last wins, as with
    *  everything else, and the person can choose. ".md" and pictures are Minna's own. `update` comes when the size is another. */
   file: View<{ file: string; w: number; h: number }>;
@@ -216,6 +216,8 @@ export interface State {
   readonly remembered: Record<string, Json>;
   /** The open page's id. */
   readonly page: string;
+  /** Whether the window is dark now, also when it follows the computer. */
+  readonly dark: boolean;
   readonly pick: Pick | null;
 }
 
