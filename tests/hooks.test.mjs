@@ -136,6 +136,29 @@ test("Ctrl Z takes back what a hook did, then the person's own words, and the ho
   assert.match(await ed.textContent(), /words © \(c\)/);
 });
 
+test("an agent's words and the person's in one paragraph are asked about, also when a plugin saves right after the agent", async () => {
+  await hook("hook-a", `{ after: (_, minna) => { window.own = minna; } }`);
+  await write("\nMine and");
+  await has("Mine and");
+  await until(() => window.own);
+  await page.evaluate(async (id) => {
+    const { read } = minna.core;
+    const [{ head, text }] = await read([id]);
+    const theirs = text.replace("Mine and", "Theirs and");
+    window.both = () => {
+      void minna.core.write(id, head, theirs, "outside");
+      void own.core.write(id, head + 1, theirs.replace("The boiler showed", "Tidied: the boiler showed"));
+    };
+    // The page does not read the note before both have written.
+    minna.core.read = async (ids) => (await new Promise((ok) => setTimeout(ok, 1500)), read(ids));
+  }, boiler);
+  await page.evaluate(() => both());
+  await page.keyboard.type(" more");
+  await until(() => document.querySelector("section.beside .ed").textContent.includes("Tidied:"));
+  assert.match(await page.locator("section.beside .ed").textContent(), /Mine and more/);
+  await page.locator(".clash").getByText(/Theirs and/).waitFor();
+});
+
 test("a hook cannot empty a note, and it is told when much of one goes", async () => {
   expected = /gave back an empty text, so “Boiler service” was left as it was/;
   await hook("hook-a", `{ before: (d) => d.text && (d.text.includes("less") ? "# Boiler service\\n" : "") }`);
