@@ -4,7 +4,10 @@ use crate::{
     types::{Code, R, fail},
 };
 use serde_json::Value;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tauri::AppHandle;
 
 fn none<T>() -> R<T> {
@@ -41,3 +44,4 @@ pub async fn cover(_: &AppHandle, _: bool) -> R<()> {
     Ok(())
 }
 pub fn moved() {}
+pub fn end(_: &Path) {}

@@ -3,7 +3,7 @@
 //! All of them live on the main thread, in `VIEWS`, and whoever holds a `Web` has one. What a page says is never believed: its small
 //! script can say that somebody turned the wheel, and all else comes from the browser.
 use crate::{
-    App, ask, files,
+    App, ask, browser, files,
     powers::Thing,
     types::{Code, R, fail},
     watch::lock,
@@ -13,12 +13,13 @@ use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    thread,
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, Url, WebviewWindow};
@@ -35,6 +36,10 @@ use wry::{
 const MOST: (usize, usize) = (25, 50);
 /// As `wry` has it, but with SmartScreen on: these are sites that nobody knows.
 const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI";
+/// In Minna's data: what the browser keeps of the sites.
+pub const FOLDER: &str = "web";
+/// Longer than a browser takes to begin on a busy computer.
+const STILL: Duration = Duration::from_secs(10);
 /// What a page may make happen in a second.
 const MOST_TOLD: u32 = 1000;
 /// Between two windows that the same page opens. One press may otherwise open them all.
@@ -254,13 +259,20 @@ impl Drop for Web {
     }
 }
 
+/// When the browser of these pages stands still, so does the main thread as soon as it moves or hides one, and with it all of Minna. Then
+/// that browser is ended, and the plugin is told that its pages are gone.
 async fn on_main<T: Send + 'static>(
     app: &AppHandle,
     work: impl FnOnce() -> R<T> + Send + 'static,
 ) -> R<T> {
-    let (tell, hear) = oneshot::channel();
+    let (tell, mut hear) = oneshot::channel();
     let run = move || drop(tell.send(work()));
     app.run_on_main_thread(run).map_err(inside)?;
+    if let Ok(done) = tokio::time::timeout(STILL, &mut hear).await {
+        return done.map_err(inside)?;
+    }
+    let data = app.state::<Arc<App>>().data.join(FOLDER);
+    thread::spawn(move || browser::end(&data, Duration::ZERO));
     hear.await.map_err(inside)?
 }
 /// The browser may call us in the middle of `work`, so nothing is held but the view.
@@ -321,18 +333,34 @@ pub async fn open(
     };
     let web = on_main(app, move || {
         let known = BROWSERS.with_borrow(Clone::clone);
-        let mut context = WebContext::new(Some(data.join("web")));
+        let (data, new) = (data.join(FOLDER), known.is_none());
+        let mut context = WebContext::new(Some(data.clone()));
         let builder = match known {
             Some(browser) => WebViewBuilder::new().with_environment(browser),
             None => WebViewBuilder::new_with_web_context(&mut context),
         };
         let (web, page) = make(of, builder)?;
+        let mut pid = 0;
+        // SAFETY: called on the thread of the view, and the number lives through the call.
+        if new && unsafe { page.BrowserProcessId(&mut pid) }.is_ok() {
+            browser::note(&data, pid);
+        }
         // SAFETY: called on the thread of the view, and the text lives through the call.
         unsafe { page.Navigate(&HSTRING::from(url)) }.map_err(inside)?;
         Ok(web)
     })
     .await?;
     Ok(Thing::Web(web))
+}
+
+/// Minna ends, and no page lives on. Most browsers are gone in a second, and one that a page has choked is ended.
+pub fn end(data: &Path) {
+    let data = data.join(FOLDER);
+    // Beside, since to let go of a view may wait for its browser.
+    let gone = thread::spawn(move || browser::end(&data, Duration::from_secs(3)));
+    drop(VIEWS.take());
+    BROWSERS.set(None);
+    let _ = gone.join();
 }
 
 /// What sites may have without anybody being asked: nothing. Several downloads are let through, since each is asked about anyway, and a
