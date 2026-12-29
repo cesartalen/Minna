@@ -3,7 +3,14 @@
 import { rule, times } from "./rules.js";
 import { DAY, UTC, known, told, utcOf } from "./zones.js";
 
-const MOST = 3000; // times that one event may come between the two days
+// The most that is done for a file, so that none can hold Minna up. Days and times that are looked at, or dates that are listed: for one event
+// while reading, for all of them, and each time that something is shown.
+const EACH = 100_000, FILE = 5_000_000, SHOWN = 1_000_000;
+const DATES = 20_000, ALL_DATES = 200_000;
+const TIMES = 10_000, ALL_TIMES = 10_000; // that one event, and all of them, may come between the two days
+const LAST = Date.UTC(9999, 11, 31, 23, 59);
+/** Those that are the same everywhere. Others mean several zones, and the browser would only guess: BST is Bangladesh to it. */
+const SHORT = /^([CEMW]ET|EST|MST|HST|EST5EDT|CST6CDT|MST7MDT|PST8PDT)$/i;
 const LINE = /^([\w-]+)((?:;[\w-]+=(?:"[^"]*"|[^":;]*)(?:,?"[^"]*")*)*):([^]*)$/;
 /** Lets the window move on when the work has taken a while. */
 function rests() {
@@ -17,6 +24,8 @@ function rests() {
 
 export const dayText = (wall) => new Date(wall).toISOString().slice(0, 10);
 export const wallOf = (day) => Date.parse(day);
+/** As Markdown that says just this, and does nothing. */
+export const literal = (text) => text.replace(/[\\`*_[\]<>#~|^$=]/g, "\\$&").replace(/^(\s*)([-+])/gm, "$1\\$2").replace(/^(\s*\d+)([.)])/gm, "$1\\$2").replace(/^[ \t]+/gm, "");
 
 /** Long lines go on after a line break and a space, which may lie in the middle of a letter. So before it is made text. */
 function unfold(bytes) {
@@ -81,8 +90,12 @@ export async function read(bytes, here = known()) {
       const world = [id, parts.slice(-3).join("/"), parts.slice(-2).join("/")].filter((it, i) => it.includes("/") && (!i || id.startsWith("/")));
       let it = world.map(known).find(Boolean);
       try {
-        it ??= described.has(id) ? describe(described.get(id)) : known(id);
-      } catch { /* it is wrong, and counts as not known */ }
+        if (!it && described.has(id)) it = describe(described.get(id));
+      } catch { /* it is wrong, and counts as not described */ }
+      if (!it && (id.length > 3 || /^(UTC|GMT)$/i.test(id) || SHORT.test(id))) {
+        it = known(id);
+        if (it && !id.includes("/") && !/^(UTC|GMT)$/i.test(id)) it.guess = true;
+      }
       zones.set(id, it ?? null);
     }
     return zones.get(id);
@@ -96,27 +109,71 @@ export async function read(bytes, here = known()) {
     if (z) return { wall, date: false, zone: UTC };
     const own = params.TZID && zone(params.TZID);
     if (params.TZID && !own) unsure?.add(`Its time zone, “${params.TZID.slice(0, 60)}”, is not known here, so the hour may be wrong.`);
+    else if (own?.guess) unsure?.add(`Its time zone is only called “${params.TZID.slice(0, 60)}”, so the hour may be wrong.`);
     return { wall, date: false, zone: own || here, floats: !own };
   }
-  const list = (props = [], unsure) => props.flatMap(({ value, params }) => value.split(",").filter(Boolean).map((one) => time(one.split("/")[0], params, unsure)));
+  let dates = ALL_DATES;
+  /** Calls `then` with each of the times in a list, and with the end of those that have one of their own. */
+  async function each(props = [], unsure, then) {
+    let many = 0;
+    for (const { value, params } of props) {
+      for (let at = 0, end; at <= value.length; at = end + 1) {
+        end = value.indexOf(",", at);
+        if (end < 0) end = value.length;
+        const [one, until] = value.slice(at, Math.min(end, at + 100)).split("/");
+        if (!one) continue;
+        if (++many > DATES || --dates < 0) return void unsure.add("So many single dates are listed for it that not all of them are followed here.");
+        if (many % 100 === 0) await rest();
+        then(time(one, params, unsure), until, params);
+      }
+    }
+  }
+  /** How long something is: { wide, rest }, of which the first is told by the clock on the wall and the second is so much time. */
+  function length(start, end, params, unsure) {
+    const [, minus, w, d, h, m, s] = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(end.trim().toUpperCase()) ?? [];
+    let wide = (+(w ?? 0) * 7 + +(d ?? 0)) * DAY, rest = ((+(h ?? 0) * 60 + +(m ?? 0)) * 60 + +(s ?? 0)) * 1000;
+    if ((w ?? d ?? h ?? m ?? s) === undefined) {
+      const to = time(end, params, unsure);
+      if (start.date || to.date || to.zone === start.zone) [wide, rest] = [to.wall - start.wall, 0];
+      else [wide, rest] = [0, utcOf(to.zone, to.wall) - utcOf(start.zone, start.wall)];
+    } else if (minus === "-") [wide, rest] = [0, 0];
+    if (!(wide + rest < LAST)) throw new Error("too long");
+    if (start.date) return { wide: Math.max(1, Math.round(wide / DAY)) * DAY, rest: 0 };
+    return { wide: Math.max(0, wide), rest: Math.max(0, rest) };
+  }
+  /** Which one is meant, among those of an event: the day for whole days, however it is written, or else the moment. */
+  function key(t, whole) {
+    if (t.date) return `d${t.wall / DAY}`;
+    if (!whole) return utcOf(t.zone, t.wall);
+    const utc = utcOf(t.zone, t.wall);
+    return `d${Math.floor((t.wall % DAY && t.zone === UTC ? utc + here.off(utc) : t.wall) / DAY)}`;
+  }
 
   function describe(kids) {
     const offset = (text) => {
       const [, sign, h, m, s] = /^([+-])(\d\d)(\d\d)(\d\d)?$/.exec(text.trim());
+      if (+h > 23 || +m > 59) throw new Error("no offset");
       return (sign === "-" ? -1 : 1) * ((+h * 60 + +m) * 60 + +(s ?? 0)) * 1000;
     };
-    return told(kids.filter((it) => it.props.DTSTART).flatMap(({ props }) => {
+    const work = { left: Math.min(EACH, left.left) };
+    left.left -= work.left; // what is not used is given back below
+    const changes = kids.filter((it) => it.props.DTSTART).flatMap(({ props }) => {
       const [before, after] = [offset(props.TZOFFSETFROM[0].value), offset(props.TZOFFSETTO[0].value)];
-      const walls = [time(props.DTSTART[0].value).wall, ...list(props.RDATE).map((it) => it.wall)];
+      const walls = [time(props.DTSTART[0].value).wall, ...(props.RDATE ?? []).flatMap(({ value }) => value.slice(0, 20_000).split(",")).filter(Boolean).slice(0, 1000).map((one) => time(one.split("/")[0]).wall)];
       for (const { value } of props.RRULE ?? []) {
         const r = rule(value, time);
-        walls.push(...times(r, walls[0], walls[0], Date.UTC(2100, 0), (wall) => r.until && (r.until.zone === UTC && !r.until.date ? wall - before : wall) > r.until.wall + (r.until.date ? DAY - 1 : 0)));
+        walls.push(...times(r, walls[0], Math.max(walls[0], Date.UTC(1900, 0)), Date.UTC(2100, 0), (wall) => r.until && (r.until.zone === UTC && !r.until.date ? wall - before : wall) > r.until.wall + (r.until.date ? DAY - 1 : 0), work));
+        if (work.left <= 0) throw new Error("too much");
       }
       return [...new Set(walls)].map((wall) => [wall - before, before, after]);
-    }));
+    });
+    left.left += Math.max(0, work.left);
+    if (!changes.length) throw new Error("no changes");
+    return told(changes);
   }
 
-  function event(props) {
+  const left = { left: FILE };
+  async function event(props) {
     const unsure = new Set(), one = (name) => props[name]?.[0];
     if (!one("DTSTART")) throw new Error("no beginning");
     const start = time(one("DTSTART").value, one("DTSTART").params, unsure);
@@ -126,34 +183,43 @@ export async function read(bytes, here = known()) {
       link: /^https?:\/\/\S+$/i.test(one("URL")?.value.trim()) ? one("URL").value.trim() : "", cancelled: one("STATUS")?.value.trim().toUpperCase() === "CANCELLED",
       ...start, rules: [], more: [], unsure,
     };
-    // How long: whole days, or so much time. A time that is told by its end is just as long each time, also when the clocks are changed.
-    [it.days, it.rest] = [start.date ? 1 : 0, 0];
-    const end = one("DTEND"), [, minus, w, d, h, m, s] = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(one("DURATION")?.value.trim().toUpperCase()) ?? [];
-    if (end) {
-      const to = time(end.value, end.params, unsure);
-      if (start.date) it.days = Math.max(1, Math.round((to.wall - start.wall) / DAY));
-      else it.rest = Math.max(0, utcOf(to.date ? start.zone : to.zone, to.wall) - utcOf(start.zone, start.wall));
-    } else if ((w ?? d ?? h ?? m ?? s) !== undefined && minus !== "-") {
-      it.days = +(w ?? 0) * 7 + +(d ?? 0);
-      it.rest = ((+(h ?? 0) * 60 + +(m ?? 0)) * 60 + +(s ?? 0)) * 1000;
-      if (start.date) [it.days, it.rest] = [Math.max(1, it.days), 0];
-    }
-    const key = (t) => (t.date ? `d${t.wall / DAY}` : utcOf(t.zone, t.wall));
+    // How long. A night that ends at six does so each time, also when the clocks are changed in it, and eight hours are always eight.
+    const end = one("DTEND") ?? one("DURATION");
+    Object.assign(it, end ? length(start, end.value, end.params, unsure) : { wide: start.date ? DAY : 0, rest: 0 });
     const again = one("RECURRENCE-ID");
     if (again) {
-      it.instead = key(time(again.value, again.params, unsure));
+      it.instead = time(again.value, again.params, unsure);
       it.onwards = again.params.RANGE?.toUpperCase() === "THISANDFUTURE";
     } else {
       for (const { value } of props.RRULE ?? []) {
         try {
+          if (it.rules.length === 20) throw new Error("too many");
           it.rules.push(rule(value, (text) => time(text)));
         } catch {
           unsure.add("It comes again by a rule that is not followed here, so only the first time is shown.");
         }
       }
       if (props.EXRULE) unsure.add("Some of its times are taken away by a rule that is not followed here.");
-      it.more = list(props.RDATE, unsure);
-      it.without = new Set(list(props.EXDATE, unsure).map(key));
+      await each(props.RDATE, unsure, (at, until, params) => {
+        const wall = at.date || at.zone === it.zone ? at.wall : ((utc) => utc + it.zone.off(utc))(utcOf(at.zone, at.wall));
+        it.more.push({ wall, ...(until && length(at, until, params, unsure)) });
+      });
+      it.without = new Set();
+      await each(props.EXDATE, unsure, (at) => it.without.add(key(at, it.date)));
+      // One that comes a number of times is counted here, once, and from then on it is known when it ends.
+      for (const r of it.rules) {
+        if (!r.count) continue;
+        const work = { left: Math.min(EACH, left.left) }, before = work.left;
+        let n = 0, last = it.wall;
+        for (const wall of times(r, it.wall, it.wall, LAST, ending(it, r), work)) {
+          last = wall;
+          if (++n % 200 === 0) await rest();
+        }
+        left.left -= before - work.left;
+        if (work.left > 0) r.last = last;
+        else unsure.add("It comes so many times that they are not counted here, so it may be shown after its last.");
+        r.count = undefined;
+      }
     }
     if (props.odd) unsure.add("Some lines about it could not be read.");
     return it;
@@ -161,15 +227,16 @@ export async function read(bytes, here = known()) {
 
   const events = [], places = new Map();
   for (let i = 0; i < found.length; i++) {
-    if (i % 50 === 49) await rest();
+    await rest();
     try {
-      const it = event(found[i]);
+      const it = await event(found[i]);
       // The same one in an older version.
-      const same = it.uid && `${it.instead ?? ""} ${it.uid}`, had = places.get(same);
+      const same = it.uid && `${it.instead?.wall ?? ""} ${it.uid}`, had = places.get(same);
       if (had !== undefined) {
-        const old = events[had], newer = it.version - old.version || (it.stamp > old.stamp ? 1 : it.stamp < old.stamp ? -1 : 0);
-        if (newer > 0) events[had] = it;
-        if (newer || (it.wall === old.wall && it.title === old.title)) continue;
+        // Two that only share their name, as some write them, are both shown.
+        const old = events[had], alike = it.wall === old.wall && it.title === old.title;
+        if (it.version > old.version || (alike && it.version === old.version && it.stamp > old.stamp)) events[had] = it;
+        if (alike || it.version !== old.version) continue;
       } else if (same) places.set(same, events.length);
       events.push(it);
     } catch {
@@ -178,58 +245,79 @@ export async function read(bytes, here = known()) {
   }
   // What takes the place of one time is an event of its own, and that time of the first one goes away.
   const instead = new Map();
-  for (const it of events) if (it.instead !== undefined && it.uid) instead.set(it.uid, [...(instead.get(it.uid) ?? []), it]);
+  for (const it of events) if (it.instead && it.uid) instead.get(it.uid)?.push(it) ?? instead.set(it.uid, [it]);
   for (const it of events) {
-    const some = it.instead === undefined && instead.get(it.uid);
+    await rest();
+    const some = !it.instead && instead.get(it.uid);
     if (!some) continue;
-    it.taken = new Set(some.map((one) => one.instead));
-    const from = Math.min(...some.filter((one) => one.onwards).map((one) => (typeof one.instead === "number" ? one.instead : one.instead.slice(1) * DAY)));
-    if (Number.isFinite(from)) it.onwards = from;
+    it.taken = new Set();
+    for (const [i, one] of some.entries()) {
+      if (i % 200 === 199) await rest();
+      const which = key(one.instead, it.date);
+      it.taken.add(which);
+      if (one.onwards) it.changed = Math.min(it.changed ?? Infinity, typeof which === "number" ? which : which.slice(1) * DAY);
+    }
+    instead.delete(it.uid); // two may share it, and then it is the first that is meant
   }
-  return { name: name.slice(0, 100), events, broken, cut, unsure: events.filter((it) => it.unsure.size || it.onwards !== undefined && it.instead === undefined).length, here };
+  return { name: name.slice(0, 100), events, broken, cut, unsure: events.filter((it) => it.unsure.size || it.changed !== undefined).length, here };
 }
 
+/** Whether a rule has ended by a wall. */
+const ending = (it, { until, last = Infinity }) => (wall) => wall > last || (!!until && (until.date ? Math.floor(wall / DAY) * DAY : until.zone === UTC && !it.date ? utcOf(it.zone, wall) : wall) > until.wall);
+
 /** One time of an event, as whoever reads sees it: `from` and `to` are their walls, `first` and `last` its days. */
-function seen(it, wall, here) {
+function seen(it, wall, here, { wide, rest } = it) {
   const { title, place, text, link, cancelled, date } = it, unsure = [...it.unsure];
-  let [from, to] = [wall, wall + it.days * DAY];
+  let [from, to] = [wall, wall + wide];
   if (!date) {
-    const start = utcOf(it.zone, wall), end = (it.days ? utcOf(it.zone, to) : start) + it.rest;
-    if (it.onwards !== undefined && it.instead === undefined && start > it.onwards) unsure.push("It was changed from a certain time on, in a way that is not followed here. This is how it was before.");
+    const start = utcOf(it.zone, wall), told = wide ? utcOf(it.zone, to) : start, end = (told > start ? told : start + wide) + rest;
+    if (start > it.changed) unsure.push("It was changed from a certain time on, in a way that is not followed here. This is how it was before.");
     [from, to] = [start + here.off(start), end + here.off(end)];
     if (to < from) to = from; // the clocks were put back in the middle of it
-  } else if (it.onwards !== undefined && it.instead === undefined && wall > it.onwards) unsure.push("It was changed from a certain time on, in a way that is not followed here. This is how it was before.");
+  } else if (wall > it.changed) unsure.push("It was changed from a certain time on, in a way that is not followed here. This is how it was before.");
+  [from, to] = [Math.min(from, LAST), Math.min(to, LAST)];
   return { title, place, text, link, cancelled, whole: date, from, to, first: dayText(from), last: dayText(Math.max(from, to - 1)), unsure };
 }
 
-/** What there is from one day to another, both with it ("2026-12-29"), in order: whole days first. */
+/** What there is from one day to another, both with it ("2026-12-29"), in order: whole days first. `out.less`: it was too much to follow all.
+ *  `out.failed`: so many events could not be counted. */
 export function between({ events, here }, first, last) {
-  const out = [], [from, to] = [wallOf(first), wallOf(last) + DAY];
-  for (const it of events) {
-    const long = it.days * DAY + it.rest + 2 * DAY; // zones are at most a day apart
-    const again = it.rules.length || it.more.length;
-    if (it.wall > to + 2 * DAY && !it.more.length) continue;
-    if (!again && it.wall < from - long) continue;
-    const walls = new Set([it.wall]);
-    for (const { wall, zone, date } of it.more) walls.add(date || zone === it.zone ? wall : ((utc) => utc + it.zone.off(utc))(utcOf(zone, wall)));
+  const out = [], [from, to] = [wallOf(first), wallOf(last) + DAY], work = { left: SHOWN };
+  let all = 0;
+  out.failed = 0;
+  const add = (it) => {
+    const long = it.wide + it.rest + 2 * DAY; // zones are at most a day apart
+    if (it.wall > to + 2 * DAY && !it.more.length) return;
+    if (!it.rules.length && !it.more.length && it.wall < from - long) return;
+    const walls = new Map([[it.wall, undefined]]);
+    let many = 0;
+    for (const { wall, ...own } of it.more) if (wall <= to + 2 * DAY && wall >= from - Math.max(long, (own.wide ?? 0) + (own.rest ?? 0) + 2 * DAY)) walls.set(wall, own.wide === undefined ? undefined : own);
     for (const r of it.rules) {
-      const { until } = r;
-      const over = (wall) => until && (until.date ? Math.floor(wall / DAY) * DAY : until.zone === UTC && !it.date ? utcOf(it.zone, wall) : wall) > until.wall;
-      let many = 0;
-      for (const wall of times(r, it.wall, from - long, to + 2 * DAY, over)) {
+      for (const wall of times(r, it.wall, from - long, to + 2 * DAY, ending(it, r), work)) {
         if (wall < from - long) continue;
-        walls.add(wall);
-        if (++many > MOST) break;
+        if (++many > TIMES || all + walls.size >= ALL_TIMES) {
+          out.less = true;
+          break;
+        }
+        if (!walls.has(wall)) walls.set(wall);
       }
+      if (work.left <= 0) out.less = true;
     }
-    for (const wall of walls) {
-      if (wall < from - long || wall > to + 2 * DAY) continue;
-      if (it.without || it.taken) {
+    if (it.rules.length || it.more.length) all += walls.size;
+    for (const [wall, own] of walls) {
+      if (it.without?.size || it.taken) {
         const keys = [`d${Math.floor(wall / DAY)}`, ...(it.date ? [] : [utcOf(it.zone, wall)])];
         if (keys.some((key) => it.without?.has(key) || it.taken?.has(key))) continue;
       }
-      const one = seen(it, wall, here);
+      const one = seen(it, wall, here, own);
       if (one.last >= first && one.first <= last) out.push(one);
+    }
+  };
+  for (const it of events) {
+    try {
+      add(it);
+    } catch {
+      out.failed++;
     }
   }
   return out.sort((a, b) => b.whole - a.whole || a.from - b.from || a.to - b.to || (a.title < b.title ? -1 : 1));

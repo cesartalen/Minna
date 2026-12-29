@@ -1,9 +1,10 @@
 // The events of calendars on the internet, day by day, beside the notes of the same days. Nothing in a calendar is ever changed.
-import { between, dayText, wallOf } from "./ics.js";
+import { between, dayText, literal, wallOf } from "./ics.js";
 import { source, tidy } from "./sources.js";
 import { DAY } from "./zones.js";
 
 const MOST = 20; // calendars
+const FULL = 500; // events on one day
 
 const make = (tag, name, text = "", more = {}) => Object.assign(document.createElement(tag), { className: name, textContent: text }, more);
 const plus = (day, days) => dayText(wallOf(day) + days * DAY);
@@ -91,6 +92,10 @@ export function start(minna) {
   const stop = minna.watch(() => [Array.from({ length: MOST }, (_, i) => shown.includes(`"${nameOf(i + 1)}"`) && settings.get(nameOf(i + 1))).join(), old.length || !known ? settings.get("addresses") : []], () => void look());
   const fresh = () => all.forEach((it) => it.trouble && it.again());
   addEventListener("online", fresh, { signal: minna.signal });
+  // The computer may be taken to another time zone, and one looks at Minna again when it has been.
+  const zones = () => all.forEach((it) => void it.look());
+  addEventListener("focus", zones, { signal: minna.signal });
+  const often = setInterval(zones, 60_000);
 
   /** From the file to Windows' store, one at a time, and out of the file only when it is there. */
   async function move() {
@@ -165,15 +170,21 @@ export function start(minna) {
       const count = how === "day" ? 1 : how === "week" ? 7 : grid ? Math.ceil((wallOf(end) - wallOf(first)) / DAY / 7) * 7 : (wallOf(end) - wallOf(first)) / DAY;
       const last = plus(first, count - 1);
 
-      title.textContent = how === "month" ? say(on, { month: "long", year: "numeric" }) : how === "week" ? `${short(first)} – ${short(last)}` : say(on, { weekday: "long", day: "numeric", month: "long" });
+      title.textContent = how === "month" ? say(on, { month: "long", year: "numeric" }) : how === "week" ? `${short(first)}${first.slice(0, 4) === last.slice(0, 4) ? "" : ` ${first.slice(0, 4)}`} – ${short(last)} ${last.slice(0, 4)}` : say(on, { weekday: "long", day: "numeric", month: "long", ...(!small && { year: "numeric" }) });
       for (const [id, button] of Object.entries(chosen)) button.ariaPressed = String(id === way);
 
       const days = new Map(Array.from({ length: count }, (_, i) => [plus(first, i), []]));
       let i = 0;
       for (const it of all.values()) {
         const colour = i++ % 6;
-        if (it.calendar) for (const event of between(it.calendar, first, last)) {
-          for (let d = event.first < first ? first : event.first; d <= event.last && d <= last; d = plus(d, 1)) days.get(d).push({ ...event, colour, name: it.name });
+        const events = it.calendar ? between(it.calendar, first, last) : [];
+        [it.less, it.failed] = [events.less, events.failed];
+        for (const event of events) {
+          Object.assign(event, { colour, name: it.name });
+          for (let d = event.first < first ? first : event.first; d <= event.last && d <= last; d = plus(d, 1)) {
+            if (days.get(d).length < FULL * i) days.get(d).push(event);
+            else it.less = true;
+          }
         }
       }
       for (const some of days.values()) some.sort((a, b) => b.whole - a.whole || a.from - b.from || a.to - b.to);
@@ -249,7 +260,8 @@ export function start(minna) {
       if (!all.size && known) said.push(["Write the address of a calendar in Settings, and its events are shown here.", "Open Settings", () => minna.run("settings")]);
       for (const it of all.values()) {
         if (it.trouble) said.push([`${it.name}: ${it.trouble}. ${it.calendar ? `This is what was known ${ago(it.at)}.` : ""}`.trim(), "Try again", () => it.again()]);
-        const { broken = 0, unsure = 0, cut } = it.calendar ?? {};
+        const { unsure = 0, cut } = it.calendar ?? {}, broken = (it.calendar?.broken ?? 0) + (it.failed ?? 0);
+        if (it.less) said.push([`${it.name}: there is so much in these days that not all of it is shown.`]);
         if (cut) said.push([`${it.name}: it ends in the middle, so something is missing.`]);
         if (broken) said.push([`${it.name}: ${broken.toLocaleString("en")} ${broken > 1 ? "events" : "event"} could not be read, and ${broken > 1 ? "are" : "is"} not shown.`]);
         if (unsure) said.push([`${it.name}: ${unsure.toLocaleString("en")} ${unsure > 1 ? "events have" : "event has"} something that is not followed here. They are marked with a “?”.`]);
@@ -296,10 +308,11 @@ export function start(minna) {
       if (making) return;
       making = true;
       try {
-        const had = notes.all.find((note) => note.date === event.first && note.title === event.title);
+        const title = [...event.title].slice(0, 200).join("").trimEnd(); // as long as the title of a note can be
+        const had = notes.all.find((note) => note.date === event.first && note.title === title);
         if (had) return void minna.run("open", had.id);
-        const about = [`${when(event)}${event.place ? `, ${event.place.replace(/\s+/g, " ")}` : ""}`, text, event.link && `<${event.link}>`].filter(Boolean).join("\n\n");
-        const made = await notes.create(`---\ndate: ${event.first}\n---\n# ${event.title}\n\n${about}\n`, settings.get("folder"));
+        const about = [`${when(event)}${event.place ? `, ${literal(event.place.replace(/\s+/g, " "))}` : ""}`, literal(text), event.link && `<${event.link}>`].filter(Boolean).join("\n\n");
+        const made = await notes.create(`---\ndate: ${event.first}\n---\n# ${literal(event.title)}\n\n${about}\n`, settings.get("folder"));
         if (!made.ok) return minna.say("The note could not be made.");
         more.hidden = true;
         minna.run("open", made.id);
@@ -370,6 +383,7 @@ export function start(minna) {
   minna.add("command", { id: "agenda", title: "Agenda", key: "Alt c", run: () => minna.go("form:agenda") });
   return () => {
     stop();
+    clearInterval(often);
     all.forEach((it) => it.stop());
   };
 }

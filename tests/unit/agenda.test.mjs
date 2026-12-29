@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { between, read } from "../../examples/agenda/ics.js";
+import { between, literal, read } from "../../examples/agenda/ics.js";
 import { known, utcOf } from "../../examples/agenda/zones.js";
 
 const home = known("Europe/Stockholm");
@@ -44,9 +44,9 @@ test("when the clocks are changed: the hour on the wall stays where the event is
   assert.equal(hour("2026-03-29T03:00"), "01:00");
   assert.equal(hour("2026-10-25T02:30"), "00:30", "twice: the first");
   assert.equal(hour("2026-10-25T03:00"), "02:00");
-  // Told by its end it is as long each time, told in days it ends at the same hour.
-  assert.deepEqual(await shown("2026-03-28", "2026-03-30", event("SUMMARY:end", "DTSTART;TZID=Europe/Stockholm:20260327T220000", "DTEND;TZID=Europe/Stockholm:20260328T060000", "RRULE:FREQ=DAILY;COUNT=2"), event("SUMMARY:days", "DTSTART;TZID=Europe/Stockholm:20260328T120000", "DURATION:P1D")), [
-    "2026-03-27 22:00 - 2026-03-28 06:00 end", "2026-03-28 12:00 - 2026-03-29 12:00 days", "2026-03-28 22:00 - 2026-03-29 07:00 end",
+  // Told by its end it ends at the same hour each time, and so it does when it is told in days. Eight hours are eight.
+  assert.deepEqual(await shown("2026-03-28", "2026-03-30", event("SUMMARY:end", "DTSTART;TZID=Europe/Stockholm:20260327T220000", "DTEND;TZID=Europe/Stockholm:20260328T060000", "RRULE:FREQ=DAILY;COUNT=2"), event("SUMMARY:days", "DTSTART;TZID=Europe/Stockholm:20260328T120000", "DURATION:P1D"), event("SUMMARY:hours", "DTSTART;TZID=Europe/Stockholm:20260328T210000", "DURATION:PT8H")), [
+    "2026-03-27 22:00 - 2026-03-28 06:00 end", "2026-03-28 12:00 - 2026-03-29 12:00 days", "2026-03-28 21:00 - 2026-03-29 06:00 hours", "2026-03-28 22:00 - 2026-03-29 06:00 end",
   ]);
 });
 
@@ -137,4 +137,92 @@ test("ten thousand events, and as many that never end, are quick", async () => {
   const endless = Date.now() - t;
   console.log(`# read ${reading} ms, a month ${asking} ms, 2,000 without end ${endless} ms`);
   assert.ok(reading < 5000 && asking < 300 && endless < 3000);
+});
+
+/** How long the longest while was that nothing else could be done. */
+async function pauses(run) {
+  let last = performance.now(), most = 0, on = true;
+  (function turn() { const now = performance.now(); most = Math.max(most, now - last); last = now; if (on) setImmediate(turn); })();
+  const got = await run();
+  await new Promise((go) => setImmediate(go));
+  on = false;
+  return [got, most];
+}
+
+test("no file can hold it up, neither when it is read nor when it is shown", async () => {
+  const day = (i) => new Date(Date.UTC(1000, 0, 1) + i * 864e5).toISOString().slice(0, 10).replaceAll("-", "");
+  const files = {
+    "counted from the year 100": file(...Array.from({ length: 300 }, () => event("DTSTART:01000101T000000", "RRULE:FREQ=DAILY;COUNT=999999999"))),
+    "never right": file(...Array.from({ length: 300 }, () => event("DTSTART:01000101T000000", "RRULE:FREQ=YEARLY;BYYEARDAY=366;BYMONTH=1;COUNT=9"))),
+    "moved": file(event("UID:a", "DTSTART;VALUE=DATE:10000101", "RRULE:FREQ=DAILY"), ...Array.from({ length: 60_000 }, (_, i) => event("UID:a", `RECURRENCE-ID;VALUE=DATE:${day(i)}`, `DTSTART;VALUE=DATE:${day(i)}`))),
+    "taken away": file(event("DTSTART:20260101T000000", "RRULE:FREQ=DAILY", `EXDATE:${Array(1_000_000).fill("20260106T000000").join()}`)),
+    "added": file(...Array.from({ length: 50 }, () => event("DTSTART:20260101T000000", `RDATE;TZID=Asia/Tokyo:${Array.from({ length: 20_000 }, (_, i) => `${day(i)}T000000`).join()}`))),
+    "long and often": file(...Array.from({ length: 2000 }, () => event("DTSTART:01000101T000000", "DURATION:P900000D", `RRULE:FREQ=DAILY;BYHOUR=${[...Array(24).keys()]};BYMINUTE=0,10,20,30,40,50`))),
+    "zones": file(...Array.from({ length: 300 }, (_, i) => ["BEGIN:VTIMEZONE", `TZID:Z${i}`, "BEGIN:STANDARD", "DTSTART:01000101T000000", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0200", "RRULE:FREQ=DAILY", "END:STANDARD", "END:VTIMEZONE", ...event(`DTSTART;TZID=Z${i}:20260105T000000`)])),
+  };
+  for (const [name, text] of Object.entries(files)) {
+    let t = Date.now();
+    const [all, most] = await pauses(() => open(text));
+    const reading = Date.now() - t;
+    t = performance.now();
+    const got = between(all, "2026-01-01", "2026-02-11"), asking = performance.now() - t;
+    console.log(`# ${name}: read ${reading} ms, longest pause ${Math.round(most)} ms, shown ${Math.round(asking)} ms, ${got.length} times`);
+    assert.ok(most < 400 && asking < 500 && reading < 15_000, name);
+    if (!["moved", "never right"].includes(name)) assert.ok(got.less || got.some((e) => e.unsure.length), name);
+  }
+});
+
+test("one that is wrong does not take the others along", async () => {
+  const good = event("DTSTART:20260105T090000", "SUMMARY:good");
+  const empty = ["BEGIN:VTIMEZONE", "TZID:Empty", "END:VTIMEZONE"];
+  for (const [bad, count] of [[event("DTSTART:20260105T080000", "DURATION:P999999999999D"), 1], [[...empty, ...event("SUMMARY:bad", "DTSTART;TZID=Empty:20260105T080000")], 0]]) {
+    const all = await open(file(bad, good)), got = between(all, "2026-01-01", "2026-01-31");
+    assert.equal(all.broken, count);
+    assert.ok(got.some((e) => e.title === "good") && got.filter((e) => e.title === "bad").every((e) => e.unsure.length));
+  }
+  const all = await open(file(good, event("DTSTART:20260106T090000")));
+  all.events[1].zone = { off() { throw new Error("anything"); } };
+  const got = between(all, "2026-01-01", "2026-01-31");
+  assert.deepEqual([got.length, got.failed], [1, 1]);
+});
+
+test("short names of zones, the last year there is, and whole days that are taken away with an hour", async () => {
+  const at = "20260705T120000", of = async (zone, ...more) => (await open(file(...more, event(`DTSTART;TZID=${zone}:${at}`)))).events[0];
+  for (const [zone, unsure] of [["BST", 1], ["IST", 1], ["CET", 1], ["Japan", 1], ["UTC", 0], ["GMT", 0], ["Europe/London", 0]]) assert.equal((await of(zone)).unsure.size, unsure, zone);
+  assert.equal((await of("BST")).zone.off(Date.UTC(2026, 6)), 2 * 36e5, "not Bangladesh");
+  assert.equal((await of("BST", ["BEGIN:VTIMEZONE", "TZID:BST", "BEGIN:STANDARD", "DTSTART:20200101T000000", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0100", "END:STANDARD", "END:VTIMEZONE"])).unsure.size, 0);
+  assert.deepEqual((await shown("2026-01-05", "2026-01-05", event("DTSTART:20260101T000000Z", "DTEND:99991231T235959Z"))), ["2026-01-01 01:00 - 9999-12-31 23:59"]);
+  const whole = (...more) => event("UID:w", "SUMMARY:w", "DTSTART;VALUE=DATE:20260105", "RRULE:FREQ=DAILY;COUNT=3", ...more);
+  for (const how of ["EXDATE:20260106T000000", "EXDATE:20260106T000000Z", "EXDATE:20260105T230000Z", "EXDATE;TZID=America/New_York:20260106T000000", "EXDATE;VALUE=DATE:20260106"])
+    assert.deepEqual((await shown("2026-01-01", "2026-01-31", whole(how))).map((x) => x.slice(8, 10)), ["05", "07"], how);
+  assert.deepEqual(await shown("2026-01-01", "2026-01-31", whole(), event("UID:w", "SUMMARY:moved", "RECURRENCE-ID:20260106T000000", "DTSTART;VALUE=DATE:20260120")), ["2026-01-05 - 2026-01-05 w", "2026-01-07 - 2026-01-07 w", "2026-01-20 - 2026-01-20 moved"]);
+});
+
+test("often, added with a length of its own, and two that share a name", async () => {
+  const often = between(await open(file(event("DTSTART:20260101T000000", `RRULE:FREQ=DAILY;BYHOUR=${[...Array(20).keys()]};BYMINUTE=0,15,30,45`))), "2026-01-01", "2026-02-11");
+  assert.deepEqual([often.length, often.less], [80 * 42, undefined]);
+  assert.deepEqual(await shown("2026-01-01", "2026-01-31", event("DTSTART:20260105T090000", "DURATION:PT1H", "RDATE;VALUE=PERIOD:20260106T100000/PT3H,20260107T100000/20260107T103000", "RDATE:20260108T100000")), ["2026-01-05 09:00 - 10:00", "2026-01-06 10:00 - 13:00", "2026-01-07 10:00 - 10:30", "2026-01-08 10:00 - 11:00"]);
+  assert.deepEqual(await shown("2026-01-01", "2026-01-31", event("UID:x", "SUMMARY:a", "DTSTAMP:20250101T000000Z", "DTSTART:20260105T090000"), event("UID:x", "SUMMARY:b", "DTSTAMP:20250102T000000Z", "DTSTART:20260106T090000")), ["2026-01-05 09:00 - 09:00 a", "2026-01-06 09:00 - 09:00 b"]);
+});
+
+test("what an event says is only text in a note", () => {
+  assert.equal(literal("Stand-up at 9:30, room 4."), "Stand-up at 9:30, room 4.");
+  assert.equal(literal("```js\n    code\n- x\n1. y\n![a](http://b)\n<b>*c*"), "\\`\\`\\`js\ncode\n\\- x\n1\\. y\n!\\[a\\](http://b)\n\\<b\\>\\*c\\*");
+});
+
+test("a server that never gets to the end is given up, and what was known stays", async () => {
+  const [caches, timeout] = [globalThis.caches, AbortSignal.timeout], stop = new AbortController();
+  globalThis.caches = { open: async () => ({ match: async () => undefined, put: async () => {} }) };
+  AbortSignal.timeout = () => stop.signal;
+  const drips = async (_, { signal }) => new Response(new ReadableStream({ start(it) { it.enqueue(new TextEncoder().encode("BEGIN:VCALENDAR\r\n")); signal.addEventListener("abort", () => it.error(signal.reason)); } }));
+  let it;
+  try {
+    const { source } = await import("../../examples/agenda/sources.js");
+    await new Promise((told) => { it = source(drips, "https://a.test/x.ics", 1, () => 60, told); setTimeout(() => stop.abort(new DOMException("", "TimeoutError")), 100); });
+    assert.equal(it.trouble, "it did not answer in time");
+  } finally {
+    it?.stop();
+    Object.assign(globalThis, { caches });
+    AbortSignal.timeout = timeout;
+  }
 });

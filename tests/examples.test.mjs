@@ -404,6 +404,7 @@ test("agenda: events beside the notes of their days, by hand and by key, and one
     event("UID:1", "SUMMARY:Stand-up", "DTSTART:20261201T091500", "DURATION:PT15M", "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "EXDATE:20261224T091500", "EXDATE:20261225T091500"),
     event("UID:2", "SUMMARY:Closed for the holidays", "DTSTART;VALUE=DATE:20261224", "DTEND;VALUE=DATE:20261227"),
     event("UID:3", "SUMMARY:<img src=x onerror=alert(1)>", "DTSTART:20261222T130000", "DTEND:20261222T140000", "LOCATION:Room 4", "DESCRIPTION:<p>First</p><p>Second &amp\\; <img src=x onerror=alert(1)> last</p>", "URL:https://a.test/room"),
+    event("UID:6", "SUMMARY:Call", "DTSTART:20261226T100000Z"),
     event("UID:4", "SUMMARY:Too often", "DTSTART:20261223T160000", "RRULE:FREQ=HOURLY"), event("UID:5", "SUMMARY:Broken", "DTSTART:soon"));
   await page.evaluate((work) => {
     window.asked = [];
@@ -431,12 +432,23 @@ test("agenda: events beside the notes of their days, by hand and by key, and one
   await page.keyboard.press("Escape");
   const box = page.locator("main .agenda"), row = (name) => box.locator(".agenda-event", { hasText: name });
   await row("Stand-up").first().waitFor();
-  assert.equal(await box.locator(".agenda-title").textContent(), "21 Dec – 27 Dec");
+  assert.equal(await box.locator(".agenda-title").textContent(), "21 Dec – 27 Dec 2026");
   assert.equal(await row("Stand-up").count(), 3);
   assert.deepEqual(await row("Closed").locator("small").allTextContents(), ["day 1 of 3", "day 2 of 3", "day 3 of 3"]);
   assert.ok((await box.locator(".agenda-note").count()) > 0, "with the notes of those days");
   const lines = await box.locator(".agenda-lines").innerText();
   for (const said of [/Work: 1 event could not be read, and is not shown/, /Work: 1 event has something that is not followed here/, /Calendar 2: what its address leads to is no calendar/, /Calendar 3: its address does not begin with https/]) assert.match(lines, said);
+  // The computer is taken to another time zone. What has a zone of its own moves on the wall.
+  await page.evaluate(() => { answers["https://a.test/work.ics?key=private-1"].status = 304; });
+  const abroad = await page.context().newCDPSession(page), home = await page.evaluate(() => new Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const visit = async (timezoneId) => { await abroad.send("Emulation.setTimezoneOverride", { timezoneId }); await page.evaluate(() => dispatchEvent(new Event("focus"))); };
+  const call = () => row("Call").first().locator("time").textContent();
+  const [there, far] = [await call(), home === "Asia/Tokyo" ? "America/New_York" : "Asia/Tokyo"];
+  await visit(far);
+  await until((was) => [...document.querySelectorAll(".agenda-event")].some((e) => /Call/.test(e.textContent) && !e.textContent.startsWith(was)), there);
+  assert.equal(await call(), far === "Asia/Tokyo" ? "19:00" : "05:00");
+  await visit(home);
+  await until((was) => [...document.querySelectorAll(".agenda-event")].some((e) => /Call/.test(e.textContent) && e.textContent.startsWith(was)), there);
   // By key: to the next day, down to its first event, and into it.
   await box.locator(".agenda-day[data-day='2026-12-22'] .agenda-date").focus();
   await page.keyboard.press("ArrowRight");
@@ -470,7 +482,7 @@ test("agenda: events beside the notes of their days, by hand and by key, and one
   await more.getByText("only the first time is shown").waitFor();
   await more.getByRole("button", { name: "Close" }).click();
   await page.keyboard.press("PageDown");
-  assert.equal(await box.locator(".agenda-title").textContent(), "Thursday 24 December");
+  assert.equal(await box.locator(".agenda-title").textContent(), "Thursday, 24 December 2026");
   // Asked again only about what has changed, and when nobody answers the last is still there, with its age.
   await page.evaluate(() => { asked.length = 0; answers["https://a.test/work.ics?key=private-1"] = { status: 304 }; });
   await page.addInitScript((kept) => (window.kept = kept), await page.evaluate(() => computer.secrets));

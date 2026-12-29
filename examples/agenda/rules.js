@@ -28,6 +28,7 @@ export function rule(text, time) {
   for (const [name, [least, most]] of Object.entries(LIMITS)) {
     if (all[name] === undefined) continue;
     it[name] = all[name].split(",").map(Number);
+    it[name] = [...new Set(it[name])].sort((a, b) => a - b);
     if (!it[name].every((n) => Number.isInteger(n) && n >= least && n <= most && (n || !least))) throw new Error(name);
   }
   it.BYDAY = all.BYDAY?.split(",").map((one) => {
@@ -67,8 +68,9 @@ function fits(r, day) {
 /**
  * The walls at which it comes, in order, from about `from` until `to`. `start` is always the first, also when the rule does not say it.
  * `over(wall)`: whether it has ended by then. It always ends: it goes through each year, month, week or day only once, and none after `to`.
+ * `work.left` is how many days and times it may look at, and when that is used up it ends too.
  */
-export function* times(r, start, from, to, over = () => false) {
+export function* times(r, start, from, to, over = () => false, work = { left: Infinity }) {
   const begin = dayOf(start), at = new Date(start), clock = start - begin * DAY;
   const [year, month] = [at.getUTCFullYear(), at.getUTCMonth()];
   const own = { ...r };
@@ -96,18 +98,19 @@ export function* times(r, start, from, to, over = () => false) {
     left--;
     yield start;
   }
-  for (; left > 0; n += r.step) {
+  for (; left > 0 && work.left > 0; n += r.step) {
     const [first, end] = span(n);
     if (!(first * DAY <= to)) return;
     const days = [];
+    work.left -= r.freq === "YEARLY" && own.BYMONTH ? 31 * own.BYMONTH.length : end - first;
     if (r.freq === "YEARLY" && own.BYMONTH) {
-      for (const m of [...new Set(own.BYMONTH)].sort((a, b) => a - b)) for (let day = of(year + n, m - 1); day < of(year + n, m); day++) if (fits(own, day)) days.push(day);
+      for (const m of own.BYMONTH) for (let day = of(year + n, m - 1); day < of(year + n, m); day++) if (fits(own, day)) days.push(day);
     } else for (let day = first; day < end; day++) if (fits(own, day)) days.push(day);
     let all = days.flatMap((day) => set.map((clock) => day * DAY + clock));
     if (r.BYSETPOS) all = all.filter((_, i) => r.BYSETPOS.includes(i + 1) || r.BYSETPOS.includes(i - all.length));
     for (const wall of all) {
       if (wall <= start) continue;
-      if (wall > to || over(wall) || left-- <= 0) return;
+      if (wall > to || over(wall) || left-- <= 0 || --work.left < 0) return;
       yield wall;
     }
   }
