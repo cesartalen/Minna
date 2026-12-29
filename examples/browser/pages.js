@@ -107,9 +107,16 @@ export function start(minna, { told, there, keys }) {
     told(p, what, more);
     p.card?.draw();
   }
+  /** The keyboard to the page, and no frame around something in Minna that would have it otherwise. */
+  function enter(p) {
+    p.asks = false;
+    const at = document.activeElement;
+    if (p.card?.place.closest("[data-leaf]")?.contains(at)) at.blur();
+    void p.view.focus().catch(() => {});
+  }
   /** Another page has opened this one, and it is here already. */
   function adopt(p, view) {
-    Object.assign(p, { used: performance.now(), touched: true, on: true });
+    Object.assign(p, { used: performance.now(), touched: true, on: true, asks: true });
     own(p, view);
     void view.links(p.way?.() ?? "here").catch(() => {});
   }
@@ -163,7 +170,7 @@ export function start(minna, { told, there, keys }) {
           }
           await put(p, true);
           Object.assign(p, { place: "front", lies: spot });
-          if (p.asks) p.asks = false, void view.focus().catch(() => {});
+          if (p.asks) enter(p);
           setTimeout(() => p.place === "front" && !p.on && shoot(p), 200);
         } else {
           if (p.place === "front") {
@@ -261,7 +268,7 @@ export function start(minna, { told, there, keys }) {
     /** Somebody wants to be in it. */
     touch(p) {
       Object.assign(p, { used: performance.now(), touched: true, asks: true, broken: undefined });
-      if (p.place === "front") p.asks = false, void p.view.focus().catch(() => {});
+      if (p.place === "front") enter(p);
       soon();
     },
     go(p, address) {

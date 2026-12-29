@@ -32,5 +32,6 @@
 @keyframes browser-loads { from { translate: -100%; } to { translate: 300%; } }
 @media (prefers-reduced-motion: reduce) { .browser-loads .browser-place::before { width: 100%; animation: none; } }
 
+.browser-empty .browser-place { background: none; }
 .browser-small .browser-bar { display: none; }
 .browser-small .browser-place { margin-top: 0; cursor: pointer; }

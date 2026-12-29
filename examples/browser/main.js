@@ -114,7 +114,7 @@ export function start(minna) {
       const links = button("beside", "", () => { p.at.links = p.way() === "beside" ? "here" : "beside"; void p.view?.links(p.way()); save(p); draw(); });
       const out = make("a", "tool sq browser-out", { title: "Open in your usual browser", ariaLabel: "Open in your usual browser" }, icon("out"));
       const form = make("form", "browser-field", {}, mark, field, found);
-      const bar = make("div", "browser-bar", { role: "toolbar", ariaLabel: "The page" }, back, forward, again, form, links, out);
+      const bar = make("div", "browser-bar", { role: "toolbar", ariaLabel: "The page" }, back, forward, form, again, links, out);
       const picture = make("img", "", { alt: "", draggable: false });
       const said = make("p", "", { role: "status" });
       const place = make("div", "browser-place", { tabIndex: 0, role: "button" }, picture, said);
@@ -155,13 +155,14 @@ export function start(minna) {
           links.replaceChildren(icon(way));
           links.title = links.ariaLabel = way === "beside" ? "Links open beside. Press for: in the same card" : "Links open here. Press for: beside, in a card of their own";
         }
-        out.hidden = !address;
+        out.hidden = again.hidden = !address;
+        box.classList.toggle("browser-empty", !address);
         out.href = address;
         rests();
         box.classList.toggle("browser-small", small());
         box.classList.toggle("browser-loads", p.on);
         place.ariaLabel = !address ? "" : small() ? `${title || address}. Press to fill the page` : `${title || address}. Press to go into the page`;
-        said.textContent = !address ? "Search, or write an address above." : p.broken === "crashed" ? "The page went down. Press here to open it again." : p.broken === "closed" ? "The page closed itself. Press here to open it again." : p.broken ?? "";
+        said.textContent = p.broken === "crashed" ? "The page went down. Press here to open it again." : p.broken === "closed" ? "The page closed itself. Press here to open it again." : p.broken ?? "";
         said.hidden = !said.textContent && (!!p.picture || !p.on);
         if (p.picture && picture.src !== p.picture) {
           picture.src = p.picture;
@@ -215,6 +216,8 @@ export function start(minna) {
           else if (what === "wheel") {
             const r = place.getBoundingClientRect();
             place.dispatchEvent(new WheelEvent("wheel", { deltaY: more.by, ctrlKey: true, bubbles: true, cancelable: true, clientX: r.x + more.x * r.width, clientY: r.y + more.y * r.height }));
+          } else if (what === "tabbed") {
+            place.focus();
           } else if (what === "key") {
             if (more === "Ctrl r" || more === "F5") return void p.view.reload();
             if (more === "Alt ArrowLeft") return void p.view.back();
