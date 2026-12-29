@@ -330,8 +330,8 @@
         arriving: editor.arriving,
         editing: () => editing,
         resume: () => resume(editor),
-        outside(text: string) {
-          editor.outside(text);
+        outside(text: string, tool?: boolean) {
+          editor.outside(text, tool);
           changed();
         },
       };

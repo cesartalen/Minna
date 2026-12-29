@@ -110,6 +110,67 @@ test("a slow answer never takes the place of what was written since", async () =
   await has("FIRST"); // when the hand has rested, it was asked about all of it
 });
 
+test("Ctrl Z takes back what a hook did, then the person's own words, and the hook does not do it again", async () => {
+  await hook("hook-a", `{ before: (d) => d.text?.replaceAll("(c)", "©").replace("Zz", "zz") }`);
+  const was = await text();
+  await write("\nlong words (c)");
+  await has("long words ©");
+  const ed = page.locator("section.beside .ed");
+  await page.keyboard.press("Control+z");
+  await has("long words (c)");
+  await page.waitForTimeout(1500);
+  assert.match(await text(), /long words \(c\)/, "it was taken back, so it stays so");
+  for (let i = 0; i < 6 && (await ed.textContent()).includes("long"); i++) await page.keyboard.press("Control+z");
+  await page.waitForTimeout(1500);
+  assert.equal(await text(), was, "and the words before it go too");
+  for (let i = 0; i < 8; i++) await page.keyboard.press("Control+y");
+  await has("long words ©");
+  // In two paragraphs at once it is one step.
+  await page.keyboard.type(" (c)");
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type("Zz ");
+  await has("words © ©");
+  await until(() => document.querySelector("section.beside .ed").textContent.startsWith("zz "));
+  await page.keyboard.press("Control+z");
+  await until(() => document.querySelector("section.beside .ed").textContent.startsWith("Zz "));
+  assert.match(await ed.textContent(), /words © \(c\)/);
+  expected = undefined;
+});
+
+test("a hook cannot empty a note, and it is told when much of one goes", async () => {
+  expected = /gave back an empty text, so “Boiler service” was left as it was/;
+  await hook("hook-a", `{ before: (d) => d.text && (d.text.includes("less") ? "# Boiler service\\n" : "") }`);
+  await write("\nkept");
+  await has("kept");
+  await until(() => window.report?.includes("gave back an empty text"));
+  await page.waitForTimeout(500);
+  assert.match(await text(), /kept/);
+  await page.keyboard.type(` less ${"word ".repeat(80)}`);
+  await page.getByText("Hook A took away much of “Boiler service”.").waitFor();
+  await page.getByRole("button", { name: "See what" }).click();
+  await page.getByText("What the plugin Hook A did by itself").waitFor();
+});
+
+test("a hook that never answers does not keep its plugin from writing for good", async () => {
+  expected = /took too long/;
+  await hook("hook-a", `{ before: (d, minna) => { window.own = minna; return d.text && !window.free ? new Promise(() => {}) : undefined; } }`);
+  await write("\nwords");
+  await until(() => window.own);
+  assert.equal(await page.evaluate(() => own.writing), null);
+  await until(() => own.writing?.before?.endsWith("words"));
+  // Turned off and on in the middle of it.
+  await page.keyboard.type(" more");
+  await has("words more");
+  await page.evaluate(() => (window.own = undefined));
+  await page.keyboard.type(" again");
+  await until(() => window.own);
+  await deny("hook-a");
+  await page.evaluate(() => ((window.free = true), (window.own = undefined)));
+  await allow("hook-a");
+  await page.keyboard.type(" now");
+  await until(() => window.own?.writing);
+});
+
 test("what anybody does is heard afterwards, with who it was", async () => {
   await hook("hook-a", "{}");
   await outside("\nagent");

@@ -1,12 +1,12 @@
 import { core, type Changed, type Note, type NoteId } from "../core.ts";
 import { hooked, notes } from "../notes.svelte.ts";
-import { failed, fell } from "../plugins.svelte.ts";
+import { failed, fell, plugins } from "../plugins.svelte.ts";
 import { list, ownerOf, watch } from "../registry.svelte.ts";
-import { inTurn, say } from "../state.svelte.ts";
+import { go, inTurn, say } from "../state.svelte.ts";
 import type { Deed, Entry, Hook } from "../types.ts";
 import { as } from "../who.ts";
 import { asking, hand } from "../write/hand.ts";
-import { still } from "../write/writing.svelte.ts";
+import { isBlank, still } from "../write/writing.svelte.ts";
 
 /**
  * What plugins do before and after something happens to a note, and now and then. None of it is waited for by anybody who writes:
@@ -14,6 +14,7 @@ import { still } from "../write/writing.svelte.ts";
  */
 const WAIT = 1000; // ms for a text. What comes later is not used
 const HOLD = 300; // ms that a move or a removal waits
+const LONG = 30_000; // ms after which a hook that has not answered is no longer taken to be at work
 const LEAST = 10; // seconds between two times
 const TURNS = 20; // so many times in a minute may plugins take turns
 
@@ -35,7 +36,10 @@ async function work(hook: Hook, way: Way, deed?: Deed, ms = Infinity): Promise<s
   const id = ownerOf(hook);
   if (!id) return;
   const begun = Date.now();
-  (hand.hooks ??= []).push(id);
+  const at = { id };
+  (hand.hooks ??= []).push(at);
+  const over = () => (hand.hooks = hand.hooks?.filter((h) => h !== at));
+  const timer = setTimeout(over, Math.min(ms, LONG)); // it may never answer
   try {
     const answer = await as({ id, listed: true }, () => asking(() => hook[way]?.(deed!)));
     if (Date.now() - begun < ms) strikes.set(hook, { ...strikes.get(hook), [way]: 0 });
@@ -43,7 +47,8 @@ async function work(hook: Hook, way: Way, deed?: Deed, ms = Infinity): Promise<s
   } catch (e) {
     bad(hook, way, e);
   } finally {
-    hand.hooks.splice(hand.hooks.indexOf(id), 1);
+    clearTimeout(timer);
+    over();
   }
 }
 /** `late`: what is said when it has not answered in time. */
@@ -57,15 +62,32 @@ async function before(hook: Hook, deed: Deed, ms: number, late: string) {
 }
 const asked = (by?: string) => list("hook").filter((h) => h.before && ownerOf(h) !== by);
 
+/** What a hook has changed before. If it comes again somebody has taken the change back, and it is left as they want it. */
+const seen = new WeakMap<Hook, Set<string>>();
+const sum = (id: NoteId, text: string) => {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) n = (Math.imul(n, 31) + text.charCodeAt(i)) | 0;
+  return `${id} ${text.length} ${n}`;
+};
+
 /** A text is saved. What a hook makes of it is saved too, unless somebody has written on: then it is asked again soon. */
 async function saved(kind: "save" | "make", id: NoteId, text: string, head: number, by?: string) {
   if (by && quiet()) return;
   for (const hook of asked(by)) {
     const answer = await before(hook, { kind, note: id, text, by: by ?? "app" }, WAIT, `${title(id)} was saved as it was written`);
     if (typeof answer !== "string" || answer === text) continue;
+    if (isBlank(answer) && !isBlank(text)) {
+      bad(hook, "before", new Error(`its hook “${hook.id}” gave back an empty text, so ${title(id)} was left as it was`));
+      continue;
+    }
+    const mark = sum(id, text);
+    const had = seen.get(hook) ?? new Set();
+    if (had.has(mark)) continue;
     const owner = ownerOf(hook);
     const now = await inTurn(async () => (owner && still(id, text) ? as({ id: owner, listed: true }, () => core.write(id, head, answer)) : undefined)).catch((e) => bad(hook, "before", e));
     if (!now?.ok) return;
+    seen.set(hook, had.add(mark));
+    if (text.length - answer.length > Math.max(200, text.length / 2)) say(`${plugins.list.find((p) => p.id === owner)?.name} took away much of ${title(id)}.`, { title: "See what", run: () => go("form:night") });
     [text, head] = [answer, now.head];
   }
 }

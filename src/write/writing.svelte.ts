@@ -26,7 +26,7 @@ const place = () => `minna writing ${notes.folder} `;
 const open = new Map<NoteId, Writing>();
 /** Those with something to save that are no note yet, wherever they are written: on the page for it or on a wall. */
 const begun = new Set<Writing>();
-const isBlank = (text: string) => !text.replace(/^---\n[^]*?\n---\n/, "").replace(/^#+ */, "").trim();
+export const isBlank = (text: string) => !text.replace(/^---\n[^]*?\n---\n/, "").replace(/^#+ */, "").trim();
 const folderOf = (id: NoteId) => id.slice(0, Math.max(0, id.lastIndexOf("/")));
 
 /** One note while it is open, however many sheets show it. */
@@ -144,11 +144,12 @@ export class Writing {
     this.#keep();
     return this.save();
   }
-  #show(text: string, from?: Field) {
+  /** `tool`: a plugin did it by itself. */
+  #show(text: string, from?: Field, tool = false) {
     if (this.clashes.length) this.#follow(text);
     this.text = text;
     if (from) this.#at = where();
-    for (const field of this.fields) if (field !== from) field.outside(text);
+    for (const field of this.fields) if (field !== from) field.outside(text, tool);
   }
 
   /** Saves what is here now. Resolves when that is done, or cannot be done yet. */
@@ -285,7 +286,7 @@ export class Writing {
     if (head === this.#tool) clashes = [];
     this.#earlier = this.#earlier.map((text) => merge(base, text, theirs).text);
     this.#base = theirs;
-    if (text !== this.text) this.#show(text);
+    if (text !== this.text) this.#show(text, undefined, head === this.#tool);
     if (clashes.length) this.#clashed([...this.clashes.filter((c) => !c.mine || !clashes.some((n) => n.mine === c.mine)), ...clashes]);
     return true;
   }

@@ -5,8 +5,8 @@ export const hand: {
   now?: () => Hand | null;
   /** A plugin is asked something, or shows something. If it wrote then, it would be asked again, without end. */
   asked?: boolean;
-  /** The plugins that are in the middle of a hook. */
-  hooks?: string[];
+  /** The plugins that are in the middle of a hook, once for each. */
+  hooks?: { id: string }[];
   /** The last key wrote something. Nothing is offered to whoever only moves about, nor after what a plugin has written. */
   typed?: boolean;
 } = {};
