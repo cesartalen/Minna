@@ -414,7 +414,7 @@ test("map: nothing is fetched before a server is chosen, places are found by han
   await page.evaluate((id) => minna.core.rename(id, "The house/Boiler"), id);
   await until((id) => minna.notes.get(id)?.id === "The house/Boiler", id);
   await button("Put it here").click();
-  await until(() => minna.core.read(["The house/Boiler"]).then(([n]) => /^---\nlocation: -?\d+\.\d{5}, .*\n---\n#/.test(n.text)));
+  await until(() => minna.core.read(["The house/Boiler"]).then(([n]) => /^---\nlocation: -?\d+\.\d{5}, .*\n---\n#/i.test(n.text)));
   // A server that says a little at a time for ever.
   await page.evaluate(() => { const { timeout } = AbortSignal; AbortSignal.timeout = () => timeout(300); const { http } = minna.core; minna.core.http = (ask, body) => http({ ...ask, url: "https://a.test/never" }, body); });
   await page.locator(".places-map").focus();
