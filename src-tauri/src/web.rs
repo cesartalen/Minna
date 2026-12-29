@@ -148,9 +148,14 @@ pub struct Told {
     some: Notify,
     /// In the last second, also what came to nothing.
     lately: Mutex<Option<(Instant, u32)>>,
+    /// The last has been told.
+    over: AtomicBool,
 }
 impl Told {
     fn tell(&self, what: &'static str, value: Value) {
+        if self.over.load(Ordering::SeqCst) {
+            return;
+        }
         let mut all = lock(&self.all);
         let count = all.iter().filter(|(one, _)| *one == what).count();
         let last = all.last_mut();
@@ -456,6 +461,7 @@ impl Of {
     /// It is over for this view, also if the plugin does nothing about it. Not at once, since the browser is in the middle of telling us.
     fn end(&self, what: &'static str, why: &str) {
         self.tell(what, why);
+        self.told.over.store(true, Ordering::SeqCst);
         let (app, key) = (self.app.clone(), self.key);
         tauri::async_runtime::spawn(async move {
             let gone = move || drop(VIEWS.with_borrow_mut(|all| all.remove(&key)));
