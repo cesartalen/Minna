@@ -2,7 +2,11 @@
 //! What was written is with the core, or in the browser's own storage, and the page takes it up when it begins.
 //! See learn.microsoft.com/microsoft-edge/webview2/concepts/process-related-events
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::WebviewWindow;
+
+/// All of Minna is started again.
+pub static AGAIN: AtomicBool = AtomicBool::new(false);
 
 /// Falls that are longer ago than this have nothing to do with each other.
 const TOGETHER: u64 = 10 * 60;
@@ -83,6 +87,8 @@ fn up(app: &tauri::AppHandle, label: &str, whole: bool) {
     if whole {
         // Its windows have gone with it. The new Minna waits until this one, which is not to be seen, has let go.
         let _ = main.hide();
+        kept.no_window();
+        AGAIN.store(true, Ordering::SeqCst);
         return app.request_restart();
     }
     // A small window of a plugin's goes with the page when the plugin has to.

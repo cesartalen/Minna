@@ -276,6 +276,11 @@ impl App {
         then
     }
 
+    /// The next Minna is not to think that this one still shows a window, and give way to it.
+    pub(crate) fn no_window(&self) {
+        let _ = fs::write(self.data.join("window"), "");
+    }
+
     /// What waited for the first frame can begin.
     pub(crate) fn painted(&self) {
         self.events.shown.store(true, Ordering::SeqCst);
