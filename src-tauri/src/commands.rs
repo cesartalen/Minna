@@ -94,7 +94,7 @@ pub struct Kept {
 }
 
 pub struct App {
-    data: PathBuf,
+    pub(crate) data: PathBuf,
     /// "", "failed" or "asked"
     safe: &'static str,
     kept: Mutex<Kept>,

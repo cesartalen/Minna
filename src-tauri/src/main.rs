@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ask;
+#[cfg(windows)]
+mod browser;
 mod changes;
 mod commands;
 mod desktop;
@@ -301,6 +303,9 @@ fn main() {
     let Some(only) = first(&data) else {
         return;
     };
+    // The Minna that had it has ended, and its browser should have too.
+    #[cfg(windows)]
+    browser::end(&data, Duration::from_secs(5));
     let own = PathBuf::from(folder::shown(&data));
     thread::spawn(move || programs::clear(&own));
     let app = Arc::new(App::new(
@@ -401,6 +406,8 @@ fn main() {
             paint_as_kept(&window, &kept, window.theme()?);
             desktop::links(&window);
             #[cfg(windows)]
+            browser::noted(&window, &data);
+            #[cfg(windows)]
             fs::write(data.join("window"), (window.hwnd()?.0 as isize).to_string())?;
             let (seen, told) = (window.clone(), window.clone());
             let take = move || shot::take(&seen);
@@ -452,8 +459,13 @@ fn main() {
                     let _ = window.hide();
                     window.state::<Arc<App>>().closing();
                     let _ = window.eval("dispatchEvent(new Event('closing'))");
+                    #[cfg(windows)]
+                    let data = window.state::<Arc<App>>().data.clone();
                     thread::spawn(move || {
                         thread::sleep(CLOSING);
+                        // The page has hung, and then the browser that it is in would live on.
+                        #[cfg(windows)]
+                        browser::end(&data, Duration::ZERO);
                         let _ = window.destroy();
                     });
                 }
