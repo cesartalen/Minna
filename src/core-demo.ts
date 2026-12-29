@@ -120,7 +120,9 @@ function written(note: Note, text: string): Note {
   const start = (named ? all : all.slice(Math.min(title.length, 200))).replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
   const day = /^\d{4}-\d\d-\d\d/.exec(note.id.split("/").pop()!)?.[0];
   const date = /^date: (.+)$/m.exec(text)?.[1] ?? day ?? note.date;
-  return placed({ ...note, kind: day && note.kind === "note" ? "day" : note.kind, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !named, start, date, words: all.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length });
+  const front = /^---\n([^]*?\n)---\n/.exec(text)?.[1] ?? "";
+  const meta = Object.fromEntries([...front.matchAll(/^(\w[\w -]*): *(.*)$/gm)].map(([, name, value]) => [name!.toLowerCase(), value!]));
+  return placed({ ...note, meta, kind: day && note.kind === "note" ? "day" : note.kind, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !named, start, date, words: all.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length });
 }
 
 /** Files that a plugin shows. A test changes them as another program does. */
@@ -500,7 +502,7 @@ export const demo: Core = {
     let id = `${folder}/${line}`;
     for (let i = 2; noteOf(id); i++) id = `${folder}/${line} ${i}`;
     const whole = text.startsWith("---\n") ? text : `---\ndate: ${day}\n---\n${text}`;
-    const after = { note: { ...written(blank(id), whole), head: 1 }, text: whole };
+    const after = { note: { ...written({ ...blank(id), date: day }, whole), head: 1 }, text: whole };
     const change = make(null, after).id;
     return { ok: true, id, head: 1, change, seq: tell(null, after) };
   },

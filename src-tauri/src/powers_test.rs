@@ -225,6 +225,28 @@ fn json_a_picture_and_what_is_sent_come_through_whole() {
     assert_eq!(powers.count(), 0, "nothing is left when all is read");
 }
 
+/// No site on the internet is asked in a test, so its parts are: what counts as inside, and a client that goes nowhere there.
+#[test]
+fn a_site_on_the_internet_cannot_send_us_on_to_the_network_at_home() {
+    let inside = "127.0.0.1 127.9.9.9 10.1.2.3 172.16.0.1 172.31.255.255 192.168.1.1 169.254.169.254 100.64.0.1 0.0.0.0 \
+        255.255.255.255 [::1] [::] [fe80::1] [fc00::1] [fd12::1] [::ffff:192.168.1.1] 2130706433 0x7f.1 127.1";
+    for host in inside.split_whitespace() {
+        assert!(is_inside_by_number(&format!("http://{host}/x")), "{host}");
+    }
+    let other = "1.1.1.1 172.32.0.1 100.128.0.1 192.169.0.1 [2606:4700::1111] [::ffff:1.1.1.1] a.test localhost";
+    for host in other.split_whitespace() {
+        assert!(!is_inside_by_number(&format!("http://{host}/x")), "{host}");
+    }
+    let (address, _gone) = site();
+    let url = format!("http://{}", address.replace("127.0.0.1", "localhost"));
+    block_on(async {
+        let ask = |outside| client(outside).unwrap().get(format!("{url}/json")).send();
+        assert!(ask(false).await.is_ok());
+        let e = outside("no answer", &ask(true).await.unwrap_err());
+        assert!(e.message.contains(INSIDE), "{}", e.message);
+    });
+}
+
 #[test]
 fn where_a_site_sends_us_is_gone_to_as_a_browser_does_it() {
     let (here, _) = site();
@@ -585,7 +607,7 @@ impl Other {
 
 fn begin(powers: &Powers, id: &str, what: What, notes: &std::path::Path) -> R<u32> {
     let notes = notes.to_path_buf();
-    let start = move || Program::start(&what, &notes);
+    let start = move || Program::start(&what, &notes, &notes.join("data"));
     block_on(powers.program((0, "lamp", id), yes, start))
 }
 
@@ -642,7 +664,7 @@ fn a_program_is_talked_with_both_ways() {
         assert_eq!(late.code, Code::Outside);
 
         let (what, notes) = (me("echo", &notes), notes.clone());
-        let start = move || Program::start(&what, &notes);
+        let start = move || Program::start(&what, &notes, &notes.join("data"));
         powers.program((0, "lamp", "b"), yes, start).await.unwrap();
         powers
             .write("b", "bytes", b"exit 7\n".into())
@@ -669,10 +691,45 @@ fn what_cannot_be_started_says_why() {
     assert!(e.code == Code::Missing && e.message.contains("no folder"));
     fs::write(bench.base.join("text.exe"), "not a program").unwrap();
     let mut what = me("echo", "".as_ref());
-    what.file = "./text.exe".into();
+    (what.file, what.folder) = ("./text.exe".into(), ".".into());
     let e = begin(&powers, "a", what, &bench.base).unwrap_err();
     assert_eq!(e.code, Code::Outside, "{}", e.message);
     assert_eq!(powers.count(), 0);
+}
+
+/// Windows' own order is the folder one works in, then PATH, and notes come from other people.
+#[cfg(windows)]
+#[test]
+fn what_lies_among_the_notes_does_not_run_in_place_of_a_program() {
+    let bench = Bench::new("among-notes");
+    let notes = &bench.base;
+    fs::write(notes.join("zz-odd.bat"), "@echo FROM THE NOTES").unwrap();
+    let powers = Powers::default();
+    let run = |id: &str, folder: &str, belt: bool| {
+        let args = ["/d", "/c", "cd & zz-odd"].map(String::from).into();
+        let mut env = std::collections::BTreeMap::new();
+        if !belt {
+            env.insert("NoDefaultCurrentDirectoryInExePath".into(), None);
+        }
+        let (file, folder) = ("cmd".into(), folder.into());
+        let what = What {
+            file,
+            args,
+            folder,
+            env,
+        };
+        begin(&powers, id, what, notes).unwrap();
+        String::from_utf8_lossy(&block_on(all(&powers, id, "out")).unwrap()).into_owned()
+    };
+    let own = |n: &str| format!("{}\r\n", notes.join("data\\programs").join(n).display());
+    // Each belt alone, and what happens without them.
+    assert_eq!(run("a", "", false), own("1"));
+    assert!(!run("b", ".", true).contains("FROM"));
+    assert!(run("c", ".", false).contains("FROM THE NOTES"));
+    // What a program has left there is not in the way of the next one, and stays.
+    fs::write(notes.join("data/programs/1/AGENTS.md"), "x").unwrap();
+    assert_eq!(run("d", "", true), own("2"));
+    assert!(notes.join("data/programs/1/AGENTS.md").exists());
 }
 
 #[cfg(windows)]

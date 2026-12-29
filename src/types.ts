@@ -282,8 +282,9 @@ export interface Minna extends Powers {
     links(id: NoteId): Note[];
     readonly index: Term[];
     search(query: string): Promise<Found>;
-    save(id: NoteId, text: string): Promise<Saved>;
-    create(text: string): Promise<Saved>;
+    /** `head`: that of the text it was made from. */
+    save(id: NoteId, text: string, head?: number): Promise<Saved>;
+    create(text: string, folder?: string): Promise<Saved>;
     remove(id: NoteId): Promise<void>;
   };
   /** Files with the endings that plugins show. */

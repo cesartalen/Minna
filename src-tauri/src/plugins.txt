@@ -258,8 +258,8 @@ Everything here is plain data. Read it, and never edit it: an edit is lost, or m
 
 Changing notes:
 
-- `await minna.core.create("Diary", "# A walk\n\nIt snowed.")` makes a note in a folder and answers `{ ok, id }`. Its date is today. For another day, begin the text with `---\ndate: 2026-10-14\n---\n`. The first line names the file, or `title:` between the `---` lines. For a day in the diary, let the title be the date: `---\ntitle: 2026-10-14\n---\n`.
-- `await minna.notes.save(id, wholeText)`. If the answer has `ok: false`, somebody else was first: read again and do it over.
+- `await minna.notes.create("# A walk\n\nIt snowed.", "Diary")` makes a note in a folder and answers `{ ok, id }`. "" is the top, and without a folder it is the inbox. (`minna.core.create` does it without a step for Ctrl Z.) Its date is today. For another day, begin the text with `---\ndate: 2026-10-14\n---\n`. The first line names the file, or `title:` between the `---` lines. For a day in the diary, let the title be the date: `---\ntitle: 2026-10-14\n---\n`.
+- `const [now] = await minna.core.read([id])` gives the note as it is in this moment, `{ text, head }`, or nothing if it is gone. `await minna.notes.save(id, wholeText, now.head)` saves what you made of it. If the answer has `ok: false`, somebody else was first: read again and do it over. This also works while the person writes in the note: both are kept.
 - Change notes only when the person asked for it by pressing something, or in a hook. They can undo it with Ctrl Z, or for a plugin with a hook under "What changed".
 
 Keeping things:
@@ -284,10 +284,12 @@ if (!answer.ok) throw new Error(`The site said ${answer.status}`);
 const tides = await answer.json();
 ```
 
-- `fetch(url, { method, headers, body, signal, timeout, redirect })` gives an ordinary `Response`: `ok`, `status`, `headers`, `json()`, `text()`, `arrayBuffer()`, `blob()`, `body`. No site can refuse it because of where it comes from, and any header may be sent. No cookies are kept: those that the answer sets are in `answer.cookies`, and you send your own in the header `Cookie`. `redirect` is `"follow"` or `"manual"`. When a site sends you on to another site, only these of your headers go along: `Accept`, `Accept-Language`, `Cache-Control`, `Content-Type`, `Content-Encoding`, `Content-Language`, `Range` and `User-Agent`, so no key or cookie of yours. What you send in the body does go there if the site asks for it (307 and 308): with `"manual"` you decide yourself, from the header `Location`.
+- `fetch(url, { method, headers, body, signal, timeout, redirect })` gives an ordinary `Response`: `ok`, `status`, `headers`, `json()`, `text()`, `arrayBuffer()`, `blob()`, `body`. No site can refuse it because of where it comes from, and any header may be sent. No cookies are kept: those that the answer sets are in `answer.cookies`, and you send your own in the header `Cookie`. `redirect` is `"follow"` or `"manual"`. When a site sends you on to another site, only these of your headers go along: `Accept`, `Accept-Language`, `Cache-Control`, `Content-Type`, `Content-Encoding`, `Content-Language`, `Range` and `User-Agent`, so no key or cookie of yours. What you send in the body does go there if the site asks for it (307 and 308): with `"manual"` you decide yourself, from the header `Location`. A site on the internet cannot send you on to this computer or the network at home, where a router might do what it is asked: that fails with the code `outside`. You may ask there yourself.
 - `timeout` is the longest silence in milliseconds: 60000 unless you say, and 0 or `Infinity` for as long as it takes. `signal: AbortSignal.timeout(5000)` limits the whole.
 - An answer that comes little by little: `for await (const text of answer.body.pipeThrough(new TextDecoderStream())) { ... }`. A piece can end in the middle of a line. `break` ends the request. When you stop a request that is sending something, the rest of it is not sent, but what has gone cannot be taken back.
 - `img.src = await minna.internet.picture("https://...")` shows a picture. An address straight in `<img>` is blocked. What you get has the picture in it, at most 10 MB, so keep it while you need it rather than ask again.
+- Unless you give a `User-Agent` it says "Minna" and its version. Many servers, such as those with maps, ask in their rules for a name of its own for each program and a way to reach its maker: read the rules, and follow them or use another server.
+- Do not fetch the same thing twice. What you can fetch again belongs in the browser's own store, `const store = await caches.open("my-id")`, with `store.match(url)` and `store.put(url, new Response(bytes, { headers }))`. It is on this computer and not in the notes folder. Nothing in it is ever taken away by itself, so do that. `examples/places/tiles.js` does it as servers ask for.
 - A font: `const face = new FontFace("Tide", await answer.arrayBuffer()); await face.load(); document.fonts.add(face);`, and `document.fonts.delete(face)` in the function that `start` returns.
 - There are no workers (`Worker`, `SharedWorker`, service workers), and no page or file of yours reaches the internet by itself. Do heavy work in pieces, with `await new Promise(requestAnimationFrame)` between them.
 - A page from the internet cannot be shown inside Minna. Show what you need of it yourself, as text.
@@ -304,7 +306,11 @@ for await (const text of program.out.pipeThrough(new TextDecoderStream())) show(
 - `run(file, args, { input, folder, env, signal })` waits until the program has ended, and gives its number and all it wrote as text. What it has started and left behind is ended too: use `start` for what goes on. A number other than 0 is no error here: look at `code`.
 - `start(file, args, { folder, env, signal })` gives `out` and `err` (streams of bytes), `write(textOrBytes)`, `end()` when there is no more to write, `exit` (a promise of its number, null if it was stopped), `stop()` and `pid`. Read both `out` and `err`: a program waits when a megabyte is unread.
 - `file` is a name that Windows finds, or a path. What ends with `.cmd` needs its ending: `npm.cmd`. There is no shell, so `args` is a list, each reaches the program as it is, and `|`, `>` and `%PATH%` mean nothing. Never put words from notes or from the internet where they become a program's name or an option.
-- It works in the notes folder unless you give another `folder`. A program that writes there changes notes as any other program does: it is listed under "What changed" and can be undone.
+- Many programs write for a terminal: colours (`\x1b[31m`), a line that is written over after `\r`, half a sign at the end of a piece. `examples/ask-agent/plain.js` makes plain text of it.
+- A program may never end, or end and leave something behind that keeps `out` open. Show that it works, give the person a way to stop it, put a limit on how much you keep, and call `stop()` a moment after `exit`: that ends all it has started.
+- Which program to run is the person's choice, and so is what it is started with: ask for it, show it where it is run, and keep it with `minna.remember`, which stays on this computer.
+- It works in an empty folder of Minna's, outside the notes, unless you give another `folder`: a whole path, or one from the notes folder, which itself is `"."`. **Take care with the notes folder.** Notes are synced and shared, and Windows and many programs look for other programs in the folder they work in before anywhere else, so a file `git.exe` or `node.bat` that somebody has put among the notes may run instead of the real one. Agents also obey files such as `AGENTS.md` that lie there. Let a program work there only if it must, and tell the person. What it writes there changes notes as any other program does: it is listed under "What changed" and can be undone.
+- To give a program the notes without that, write them to its input, or give it their whole path as an argument.
 - The program may not be installed. Then the code is `missing`: say so to the person in plain words.
 
 ```js
@@ -416,4 +422,4 @@ Whoever makes a plugin can be spared from pressing "Use the new one" each time. 
 - It works in a small sheet, in the dark, and with the largest text.
 - Tell the person in one or two sentences what it does, and how to turn it on.
 
-Six whole plugins to learn from: https://github.com/cesartalen/Minna/tree/main/examples
+Whole plugins to learn from: https://github.com/cesartalen/Minna/tree/main/examples
