@@ -902,7 +902,8 @@ fn download(
         return Ok(());
     }
     // It belongs to this thread, and waits here for the answer.
-    thread_local!(static WAITING: RefCell<HashMap<u64, Box<dyn FnOnce(bool)>>> = RefCell::default());
+    type Answer = Box<dyn FnOnce(bool)>;
+    thread_local!(static WAITING: RefCell<HashMap<u64, Answer>> = RefCell::default());
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     WAITING.with_borrow_mut(|all| all.insert(number, Box::new(answer)));
