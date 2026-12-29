@@ -1,1 +1,1 @@
-{ "id": "flashcards", "name": "Five questions", "api": 1 }
+{ "id": "flashcards", "name": "Five questions", "api": 1, "on": false }

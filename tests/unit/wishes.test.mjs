@@ -198,6 +198,7 @@ test("what a new person asks for", async () => {
   assert.match(none.say, /no questions yet.* :: /);
   assert.equal(does(none), false);
   assert.equal(await ask("quiz me", undefined, { asides: [] }), null, "turned off");
+  assert.deepEqual((await ask("make this a question", undefined, { asides: [] })).run, ["settings"], "turned off");
   assert.deepEqual([(await ask("questions")).run, (await ask("questions")).mild], [["quiz"], true]);
   for (const words of ["use another folder", "choose a folder", "open my notes folder", "turn on a plugin", "turn off plugins"]) assert.deepEqual((await ask(words)).run, ["settings"], words);
   assert.equal(await said("new part Garden"), "Make a part of everything about Garden");

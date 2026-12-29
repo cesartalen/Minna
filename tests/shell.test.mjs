@@ -765,11 +765,20 @@ test("words of the app are not marked, but what one reads, and what a plugin sho
   assert.notEqual(await marked(page.locator("dialog .path")), "");
 });
 
-test("what comes with Minna is turned off and on again", async () => {
+test("Five questions is off until somebody wants it, and off it leaves no button", async () => {
   await start();
   const quiz = button("Five questions").first();
-  await quiz.waitFor();
+  await until(() => minna.questions.ready && minna.notes.status.phase === "ready");
+  for (const go of ["today", "part:italian", "note:The house/Boiler service"]) {
+    await page.evaluate((go) => minna.go(go), go);
+    await until(() => document.querySelector("main [data-leaf] .slot")?.innerText.trim());
+    assert.equal(await page.getByRole("button", { name: /^(Five questions|Question)$/ }).count(), 0, go);
+  }
+  // A page of its own that was open the last time shows the notes instead.
+  await page.evaluate(() => minna.go("form:quiz"));
+  await page.locator("main [data-note]").first().waitFor();
   await page.evaluate(() => minna.run("settings"));
+  await button("Turn on Five questions").click();
   await button("Turn off Five questions").click();
   await button("Turn on Five questions").click();
   await button("Turn off Five questions").waitFor();
@@ -779,6 +788,7 @@ test("what comes with Minna is turned off and on again", async () => {
 
 test("Five questions is listed when there is a question, from the first moment of the next start", async () => {
   await start();
+  await page.evaluate(() => minna.allow("flashcards", ""));
   const quiz = page.locator('.foot [data-drag="form:quiz"]');
   await quiz.waitFor();
   const ask = (some) => page.evaluate((some) => {
@@ -1004,6 +1014,7 @@ test("what is new since one last looked, and how much waits, is told in the colu
   await button("What changed").waitFor();
   await until(() => minna.changes.all.length);
   assert.equal(await sign("night").count(), 0);
+  await page.evaluate(() => minna.allow("flashcards", ""));
   await page.evaluate(() => minna.add("form", { ...minna.get("form", "quiz"), waits: () => 12 }, "test"));
   await until(() => document.querySelector('.foot [data-drag="form:quiz"] small')?.innerText === "12");
 });

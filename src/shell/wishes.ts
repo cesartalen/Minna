@@ -263,11 +263,13 @@ function opening(words: string, w: World): Wish {
   return { say: `Go to ${thing.name}`, go: thing.sheet.part ? `part:${thing.sheet.part}` : `form:${thing.sheet.form}` };
 }
 
+/** Is the plugin that asks questions on? */
+const quizzes = (w: World) => !!w.unasked || w.asides.some((a) => a.id === "quiz");
 /** In this order: the first that has an answer is what was meant. `own` gives words as they were written, with their capitals. */
 const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wish | null][] = [
   [/^(undo|redo)(?: that| it)?$/, ([, what]) => ({ say: `${cap(what!)} the last change`, run: [what!] })],
   [/^(?:undo |show |see )?what .*agent (?:did|do|(?:has )?done|changed)$|^(?:open |show |go to )?(?:last night|what(?: has)? changed)$/, () => ({ say: "See what the agent did, and undo any of it", go: "form:night" })],
-  [/^(?:make|turn) (?:this|it|that) (?:into )?a (?:question|card)$/, () => ({ say: "Write it on one line in a note, with two colons between: “il conto :: the bill”. Then it is a question." })],
+  [/^(?:make|turn) (?:this|it|that) (?:into )?a (?:question|card)$/, (_, w) => quizzes(w) ? { say: "Write it on one line in a note, with two colons between: “il conto :: the bill”. Then it is a question." } : { say: "Five questions is off. Open Settings to turn it on", run: ["settings"] }],
   [/^(?:open |show |go to )?(?:the |my )?(settings|help)$|^(?:use|choose|open|change) (?:an?other |a different |an? |the |my )?(?:notes )?folder$|^(?:(?:turn|switch) (?:on|off) )?(?:a |the |my )?plugins?$/,
     ([, what = "settings"]) => ({ say: `Open ${cap(what)}`, run: [what] })],
   [/^(?:(?:change|open|show) )?(?:the |my )?(?:look|colou?rs|fonts?)$|^(?:open )?make it (?:mine|yours)$/, () => ({ say: "Open Make it yours", run: ["yours"] })],
@@ -292,7 +294,7 @@ const WISHES: [RegExp, (m: string[], w: World, own: (s: string) => string) => Wi
   }],
   [/^(?:practi[sc]e|quiz me|test me|(?:five |my |ask me )?questions)(?: (?:on |in |my )?(.+))?$/, ([, what], w) => {
     if (w.unasked) return { say: "There are no questions yet. Write one in any note, such as “il conto :: the bill”." };
-    if (!w.asides.some((a) => a.id === "quiz")) return null;
+    if (!quizzes(w)) return null;
     const thing = what ? meant(what, w, false) : null;
     if (what && !thing) return unknown(what, w);
     return thing?.sheet.part ? { say: `Five questions from ${thing.name}`, run: ["quiz", thing.sheet.part] } : { say: "Five questions", run: ["quiz"] };

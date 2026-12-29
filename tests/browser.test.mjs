@@ -213,6 +213,7 @@ test("coming back to a form at once gives it the focus", async () => {
 });
 
 test("a strong colour is there from the first frame when the layout is switched", async () => {
+  await page.evaluate(() => minna.allow("flashcards", ""));
   const seen = await page.evaluate(async () => {
     const frame = () => new Promise((ok) => requestAnimationFrame(ok));
     const strong = (all) => [...document.querySelectorAll(`${all} [data-leaf]`)].filter((e) => e.querySelector(".panel")).length;

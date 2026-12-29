@@ -220,6 +220,9 @@ test("the first day", { timeout: 600_000 }, async (t) => {
     await page.keyboard.type("Garden");
     await page.keyboard.press("Enter");
     await until(() => has(".minna/parts.md", "## Garden"));
+    await button("Settings").click();
+    await button("Turn on Five questions").click();
+    await page.keyboard.press("Escape");
     await button("Five questions").click();
     await says(/Question 1 of/);
     await button("Show the answer").click();

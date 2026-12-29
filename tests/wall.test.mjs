@@ -361,6 +361,7 @@ test("what is written on the wall is there after a reload, and becomes that very
 });
 
 test("keys in a text field on the wall never touch the tidy page behind it", async () => {
+  await page.evaluate(() => minna.allow("flashcards", ""));
   await page.evaluate(() => minna.run("put", "form:quiz"));
   await rest();
   const guess = page.getByRole("textbox", { name: "Your guess" });
