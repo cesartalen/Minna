@@ -32,6 +32,7 @@
       const seen = [...el.children].filter((x) => !((x as HTMLElement).inert = x.getBoundingClientRect().top > bottom - 1)).length;
       room = Math.min(seen, extras.length);
     };
+    $effect(look); // when the plugins have put theirs in. The observer waits for the next frame
     const observer = new ResizeObserver(look);
     for (const x of [el, ...el.children]) observer.observe(x);
     return () => observer.disconnect();

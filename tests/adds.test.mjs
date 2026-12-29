@@ -307,10 +307,20 @@ for (const [kind, code] of [["mark", "find: async () => [[0, 1]]"], ["drawing", 
 
 test("additions in the bar without room are among the dots, and not on the way of Tab", async () => {
   await start({ viewport: { width: 780, height: 800 } });
+  // From the moment they are there, and not only when the next frame is drawn.
+  await page.evaluate(() => {
+    new MutationObserver((_, own) => {
+      const more = document.querySelector(".bar .more");
+      if (!more) return;
+      own.disconnect();
+      const { bottom } = more.getBoundingClientRect();
+      window.early = [...more.children].filter((x) => !x.inert && x.getBoundingClientRect().top > bottom - 1).length;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
   await own(`for (let i = 0; i < 4; i++) minna.add("command", { id: "hello-" + i, title: "Long button " + i, at: "bar", run() {} });
     for (const i of ["first", "second"]) minna.add("extra", { id: "hello-" + i, at: "bar", mount(el) { el.append(Object.assign(document.createElement("button"), { textContent: i + " extra", className: "tool" })); } });`);
   await page.locator(".bar .more").getByText("first extra").waitFor();
-  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => window.early), 0);
   const reached = new Set();
   for (let i = 0; i < 40; i++) {
     await page.keyboard.press("Tab");
