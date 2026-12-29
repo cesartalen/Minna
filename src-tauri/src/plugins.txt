@@ -192,6 +192,37 @@ All are optional. Leave out `every` if you have no `tick`.
 - When a plugin has a hook, whatever it changes in notes and files is listed under "What changed" with its name, and undone there. While the person writes in the note, Ctrl Z also takes back what you changed, as a step of its own. You are not asked about that same text again, so it stays as they want it.
 - It throws, or is late, three times in a row? Then the hook is taken away until the plugin is turned on again. `minna.writing` is null in a hook, for as long as it works and at most 30 seconds.
 
+## Settings
+
+```js
+minna.add("settings", { id: "tide-table", fields: [          // the plugin's own id
+  { id: "place", title: "Harbour", more: "Where the tide is told for.", type: "text", value: "Lisbon" },
+  { id: "days", title: "Days ahead", type: "number", value: 3, min: 1, max: 14 },
+  { id: "unit", title: "Height in", type: "choice", value: "m", options: [["m", "Metres"], ["ft", "Feet"]] },
+] });
+minna.watch(() => minna.settings.get("place"), (place) => draw(place));   // at once, and at every change
+```
+
+- Minna draws them in Settings, below your plugin, so make no page of your own for them. `value` is the standard value and is needed. The types are `text`, `number` (`min`, `max`, `step`), `switch` (true or false), `choice` (`options`), `list` (some texts), `note` (its id) and `folder` (`"The house/Papers"`). The last two may be "".
+- `minna.settings.get(id)` always gives a value that fits the field. If what is kept is wrong, or from an older version of yours, it gives the standard value, and it is said in the errors. A note may have been removed since, so look whether `minna.notes.get` finds it. Add the fields in `start`, before you read them. What was chosen is there from the beginning.
+- `await minna.settings.set(id, value)` when the person chooses it somewhere else, such as in your form. It is one step to undo, like what they choose in Settings. `undefined` is the standard value again.
+- They are kept in the notes folder, in `.minna/data/tide-table/settings.json`: `{ "place": "Porto" }`, only what differs from the standard. You can read and write that file when the person asks you to set something, and it is heard at once. What you write there is not listed under "What changed". Never put keys or passwords there.
+
+## Let other plugins use yours
+
+```js
+minna.add("tool", { id: "tides", next: async (place) => ({ at: "14:20", height: 3.1 }) });     // in one plugin
+
+const { at } = await minna.get("tool", "tides").next("Lisbon");                                // in another, when it is needed
+minna.watch(() => minna.get("tool", "tides"), (tides) => { button.hidden = !tides; });         // when it comes and goes
+```
+
+- `minna.get("tool", id)` is undefined when no plugin that is on has it. Do not ask once in `start`: the other may start later. Ask when you need it, or in `watch`. Then no order matters. Say to the person which plugin is missing, or do without it.
+- Each function gives a promise, whatever it gives where it was made. It fails if the function throws, and also when the other plugin is turned off or gets new files before it has answered. An object you have kept from before fails as well, so do not keep it. There is no limit of time: if it matters, `Promise.race` with one of your own.
+- What is not a function comes as it is, such as `version: 2`. When you change what a function takes or gives, give the tool a new id (`tides-2`) and offer both for a while. If two plugins offer the same id, the last one is used, and the person can choose in Settings.
+- Take and give plain data. What a function changes in notes is done by the plugin that has the function, and told under its name.
+- **There is no wall between plugins.** Whoever uses your function does it with your powers. The person is told that when they turn a plugin on, and Settings says which plugins yours has asked for tools. So offer what is narrow, such as `next(place)`, never something like `fetch(url)` or `run(program)`, and look at what you are given.
+
 ## Show something of Minna's inside your own
 
 ```js
@@ -231,7 +262,8 @@ Keeping things:
 
 | For | Use | Read it |
 |---|---|---|
-| what the person decided, with undo | `minna.change("Six glasses", (draft) => { draft.plugins["my-id"] = { goal: 6 }; })` | `minna.state.arrangement.plugins["my-id"] ?? { goal: 8 }` |
+| what the person chooses | `settings`, above | `minna.settings.get("goal")` |
+| something else they decided, with undo | `minna.change("Six glasses", (draft) => { draft.plugins["my-id"] = { goal: 6 }; })` | `minna.state.arrangement.plugins["my-id"] ?? { goal: 8 }` |
 | where they were | `minna.remember("my-id/open", value)` | `minna.state.remembered["my-id/open"]` |
 | what happened, never changed | `await minna.log.append(data)` | `await minna.log.read()`: `[{ id, at, data }]`, oldest first, where `at` is milliseconds and `data` is what you gave |
 

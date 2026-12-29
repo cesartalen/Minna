@@ -244,7 +244,7 @@ export interface Minna extends Powers {
   readonly state: State;
   /** The text somebody writes in, or did last if it is still open for writing. Ask when it is needed: `watch` does not follow it. */
   readonly writing: Hand | null;
-  /** One undo step. A plugin has three places to keep things:
+  /** One undo step. What a person chooses is best kept with `settings`. A plugin has three more places to keep things:
    *    change     what a person has decided and may want to undo, such as a goal: in `draft.plugins[id]`
    *    remember   where they were, such as what is open or half written. The latest is all there is
    *    log        what has happened and is never changed, such as every answer. Counted together when needed */

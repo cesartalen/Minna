@@ -125,8 +125,10 @@ test("every kind of setting: the plugin hears of it, it is kept in a file, and i
   const own = await opened();
   await own.getByLabel("Place").fill("Porto");
   await page.keyboard.press("Tab");
-  await now("place", "Porto");
-  await page.keyboard.type("12");
+  await page.keyboard.type("1");
+  await now("place", "Porto"); // the first is saved in the middle of the second
+  await page.waitForTimeout(100);
+  await page.keyboard.type("2");
   await page.keyboard.press("Tab");
   await now("glasses", 12);
   await page.keyboard.press("Space");

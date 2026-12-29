@@ -7,35 +7,45 @@
   /** The settings of a plugin. It says what there is, and Minna draws it, so that they all look and work the same. */
   let { plugin, fields }: { plugin: string; fields: Field[] } = $props();
   let words = $state("");
+  type El = HTMLInputElement & HTMLTextAreaElement & HTMLSelectElement;
 
   /** What it leads to, for a note or a folder. */
-  const places = (f: Field) => (f.type === "note" ? notes.all.map((n) => [n.id, n.title]) : [...new Set(notes.all.map((n) => n.folder))].map((x) => [x, ""])) as [string, string][];
-  function set(f: Field, el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: Json | undefined) {
-    const found = (f.type === "note" || f.type === "folder") && value ? places(f).find((p) => p.some((x) => x && x.toLowerCase() === String(value).toLowerCase()))?.[0] : value;
+  const places = (f: Field) => (f.type === "note" ? notes.all.map((n) => [n.id, n.title]) : [...new Set(notes.all.map((n) => n.folder))].map((x) => [x])) as [string, string?][];
+  const leads = (f: Field) => f.type === "note" || f.type === "folder";
+  function onchange(e: Event, f: Field) {
+    const el = e.currentTarget as El;
+    const text = el.value.trim();
+    let value: Json | undefined = text;
+    if (f.type === "switch") value = el.checked;
     // An empty number is the standard one again, but not what the browser gives as empty since it is none.
-    if ((value !== undefined && (found === undefined || !fits(f, found))) || (el as HTMLInputElement).validity.badInput) {
-      say(`“${f.title ?? f.id}” takes ${takes(f)}, so it is as it was.`);
-      return show(f, el);
-    }
-    write(plugin, f, found).then(() => show(f, el), (e) => (show(f, el), trouble(e)));
+    if (f.type === "number") value = text ? Number(text) : el.validity.badInput ? NaN : undefined;
+    if (f.type === "list") value = text.split(/\s*\n\s*/).filter(Boolean);
+    if (leads(f) && text) value = places(f).find((p) => p.some((x) => x?.toLowerCase() === text.toLowerCase()))?.[0] ?? null;
+    if (value === undefined || fits(f, value)) return void write(plugin, f, value).catch(trouble).then(() => put(f)(el));
+    say(`“${f.title ?? f.id}” takes ${takes(f)}, so it is as it was.`);
+    put(f)(el);
   }
-  const shown = (f: Field) => [read(plugin, f)].flat().join("\n");
-  const show = (f: Field, el: HTMLElement) => (f.type === "switch" ? ((el as HTMLInputElement).checked = !!read(plugin, f)) : ((el as HTMLInputElement).value = shown(f)));
+  const kept = (f: Field) => JSON.stringify(read(plugin, f));
+  /** Shows what is kept. As a text, so that nothing happens in a field somebody writes in when only another one has changed. */
+  const put = (f: Field, now = kept(f)) => (el: Element) => {
+    const value: unknown = JSON.parse(now);
+    if (f.type === "switch") (el as El).checked = value as boolean;
+    else (el as El).value = [value].flat().join("\n");
+  };
 </script>
 
 <details>
   <summary>Settings</summary>
   {#each fields as f (f.id)}
     {const id = $derived(`set-${plugin}-${f.id}`)}
-    {const all = $derived({ id, "aria-describedby": f.more ? `${id}-more` : undefined })}
+    {const now = $derived(kept(f))}
     <div>
-      <label for={id}>{f.title ?? f.id}{#if f.more}<small id="{id}-more">{f.more}</small>{/if}</label>
-      {#if f.type === "switch"}<input {...all} type="checkbox" role="switch" checked={!!read(plugin, f)} onchange={(e) => set(f, e.currentTarget, e.currentTarget.checked)} />
-      {:else if f.type === "choice"}<select {...all} value={shown(f)} onchange={(e) => set(f, e.currentTarget, e.currentTarget.value)}>{#each optionsOf(f) as [value, title = value] (value)}<option {value}>{title}</option>{/each}</select>
-      {:else if f.type === "list"}<textarea {...all} rows="3" placeholder="One on each line" value={shown(f)} onchange={(e) => set(f, e.currentTarget, e.currentTarget.value.split("\n").map((x) => x.trim()).filter(Boolean))}></textarea>
-      {:else if f.type === "number"}<input {...all} type="number" min={f.min} max={f.max} step={f.step ?? "any"} value={shown(f)} onchange={(e) => set(f, e.currentTarget, e.currentTarget.value ? e.currentTarget.valueAsNumber : undefined)} />
-      {:else}<input {...all} list={f.type === "text" ? undefined : `${id}-all`} value={shown(f)} oninput={(e) => (words = e.currentTarget.value.toLowerCase())} onfocus={() => (words = "")} onchange={(e) => set(f, e.currentTarget, e.currentTarget.value.trim())} />
-        {#if f.type !== "text"}<datalist id="{id}-all">{#each places(f).filter((p) => p.join(" ").toLowerCase().includes(words)).slice(0, 30) as [value, title] (value)}<option {value}>{title}</option>{/each}</datalist>{/if}
+      <label for={id}>{f.title ?? f.id}<small id="{id}-more">{f.more}</small></label>
+      {#if f.type === "choice"}<select {id} aria-describedby="{id}-more" onchange={(e) => onchange(e, f)} {@attach put(f, now)}>{#each optionsOf(f) as [value, title = value] (value)}<option {value}>{title}</option>{/each}</select>
+      {:else if f.type === "list"}<textarea {id} aria-describedby="{id}-more" rows="3" placeholder="One on each line" onchange={(e) => onchange(e, f)} {@attach put(f, now)}></textarea>
+      {:else}<input {id} aria-describedby="{id}-more" type={f.type === "switch" ? "checkbox" : f.type} role={f.type === "switch" ? "switch" : null} min={f.min} max={f.max} step={f.step ?? "any"} list="{id}-all"
+          onfocus={() => (words = "")} oninput={(e) => (words = e.currentTarget.value.toLowerCase())} onchange={(e) => onchange(e, f)} {@attach put(f, now)} />
+        {#if leads(f)}<datalist id="{id}-all">{#each places(f).filter((p) => p.join(" ").toLowerCase().includes(words)).slice(0, 30) as [value, title] (value)}<option {value}>{title}</option>{/each}</datalist>{/if}
       {/if}
     </div>
   {/each}
@@ -47,7 +57,6 @@
   label { flex: 1 1 200px; }
   small { display: block; font-size: 14px; line-height: 20px; color: var(--sub); }
   input, select, textarea { width: 260px; min-height: 36px; padding: 5px 10px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-  textarea { resize: vertical; }
   [role] { width: 20px; min-height: 20px; accent-color: var(--blue); }
   @media (max-width: 760px) {
     summary { padding: 11px 0; }
