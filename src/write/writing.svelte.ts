@@ -65,6 +65,7 @@ export class Writing {
   #folder: string;
   #key: string;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #telling: ReturnType<typeof setTimeout> | undefined;
   #kept = 0;
   #since: number | undefined;
   #tries = 0;
@@ -187,6 +188,11 @@ export class Writing {
     const key = place() + this.#key;
     this.#kept = Date.now();
     const now = () => (this.dirty ? JSON.stringify({ id: this.id, base: this.#base, text: this.text!, folder: this.#folder, at: this.#kept } satisfies Kept) : null);
+    // The browser writes its store down only every few seconds, so the core is told too, five times a second.
+    this.#telling ??= setTimeout(() => {
+      this.#telling = undefined;
+      core.draft(key, now()).catch(() => {});
+    }, 200 + this.text!.length / 1000);
     try {
       if (this.dirty) store?.setItem(key, now()!);
       else store?.removeItem(key);
@@ -475,7 +481,7 @@ export const recovered = (key: string) => found.get(key);
 
 /** Takes up what was typed but not saved when Minna was last closed. */
 export function recover() {
-  const keys = Object.keys(store ?? {}).filter((key) => key.startsWith(place()));
+  const keys = [...new Set([...Object.keys(store ?? {}), ...Object.keys(notes.drafts)])].filter((key) => key.startsWith(place()));
   return Promise.all(
     keys.map((key) => {
       const own = key.slice(place().length);
@@ -504,8 +510,12 @@ async function newest(kept: Kept): Promise<Kept | undefined> {
   return late > 0 ? undefined : kept;
 }
 async function take(key: string, own: string): Promise<Writing> {
-  const kept = JSON.parse(store!.getItem(key)!) as Kept;
-  const drop = () => store!.removeItem(key);
+  const both = [notes.drafts[key], store?.getItem(key)].flatMap((text) => (text ? [JSON.parse(text) as Kept] : []));
+  const kept = both.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0]!;
+  const drop = () => {
+    store?.removeItem(key);
+    void core.draft(key, null).catch(() => {});
+  };
   // The core may have kept the same text, which then needs no asking about.
   notes.unsaved = notes.unsaved.filter((u) => u.id !== kept.id || u.text !== kept.text);
   if (kept.id) {

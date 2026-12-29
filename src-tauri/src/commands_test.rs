@@ -403,6 +403,35 @@ fn windows_that_go_down_together_are_one_fall() {
 }
 
 #[test]
+fn what_was_typed_when_the_browser_went_down_is_given_to_the_next_page() {
+    let bench = Bench::new("typed");
+    let app = App::new(bench.data(), false);
+    let start = |app: &Arc<App>| app.start(Channel::new(|_| Ok(()))).unwrap();
+    app.draft("a".into(), Some("saved since".into()));
+    app.draft("a".into(), None);
+    app.draft("b".into(), Some("one".into()));
+    app.draft("b".into(), Some("one two".into()));
+    app.fell_at("main", 1000);
+    let page = start(&Arc::new(app));
+    assert!(
+        page.drafts.is_empty() && !page.typing,
+        "the browser has them"
+    );
+
+    let app = App::new(bench.data(), false);
+    app.draft("b".into(), Some("one two".into()));
+    app.fell_at("", 2000);
+    let (page, first) = Page::new(App::new(bench.data(), false));
+    assert_eq!(first.drafts, [("b".into(), "one two".into())].into());
+    assert!(first.typing);
+    // Also if that page goes down before it has begun.
+    let again = start(&page.app);
+    assert_eq!((again.drafts, again.typing), (first.drafts, false));
+    page.app.begun().unwrap();
+    assert!(start(&page.app).drafts.is_empty());
+}
+
+#[test]
 fn a_start_that_never_finished_is_followed_by_a_safe_one() {
     let bench = Bench::new("safe");
     let app = App::new(bench.data(), false);

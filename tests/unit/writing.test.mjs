@@ -310,6 +310,18 @@ test("a text from before the last save never comes back, also not its odd letter
   keep("f", { text: `${now} and the last`, at: Date.now() });
   await recover();
   await until(async () => (await inFolder()) === `${now} and the last`, "it was lost");
+  // The core has newer letters than the browser had written down.
+  keep("g", { base: `${now} and the last`, text: `${now} and the last w`, at: Date.now() });
+  notes.drafts = { [`${where}g`]: JSON.stringify({ id: boiler, base: `${now} and the last`, text: `${now} and the last words`, folder: "inbox", at: Date.now() }) };
+  await recover();
+  await until(async () => (await inFolder()) === `${now} and the last words`, "it was lost");
+  // And the browser has newer ones, if the page was loaded again since.
+  const done = `${now} and the last words`;
+  notes.drafts = { [`${where}g`]: JSON.stringify({ id: boiler, base: done, text: `${done} o`, folder: "inbox", at: Date.now() }) };
+  keep("g", { base: done, text: `${done} of all`, at: Date.now() + 5 });
+  await recover();
+  await until(async () => (await inFolder()) === `${done} of all`, "it was lost");
+  notes.drafts = {};
   assert.deepEqual(writing(boiler).clashes, []);
   // A new note that was made and written on since is not made twice.
   const { id } = await notes.create("# A thought about bread\n\nIt needs time.", "inbox");
@@ -319,6 +331,23 @@ test("a text from before the last save never comes back, also not its odd letter
   assert.equal(notes.all.length, count + 1);
   assert.match(await inFolder(id), /It needs time/);
   await notes.remove(id);
+});
+
+test("the core is told of what is typed, a few times a second, and that it is saved", async () => {
+  await wait(300); // what the tests above have written is told
+  const told = [];
+  const back = instead("draft", async (_, key, text) => void told.push(text && JSON.parse(text).text), Infinity);
+  const [w, f] = await opened(boiler);
+  const was = f.text();
+  for (const c of "quick") f.type(f.text() + c);
+  await until(() => told.length, "not told");
+  assert.deepEqual(told, [`${was}quick`]);
+  await w.done();
+  await until(() => told.length === 2, "not told that it is saved");
+  assert.equal(told[1], null);
+  back();
+  w.fields.clear();
+  w.close();
 });
 
 test("a storm: a core that is late, busy, or was changed first, and no word is lost", async () => {

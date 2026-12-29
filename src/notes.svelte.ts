@@ -111,6 +111,8 @@ class Notes {
   folder = $state.raw<string | null>(null);
   status = $state.raw<Start["status"]>({ phase: "names", done: 0, total: 0 });
   unsaved = $state.raw<Start["unsaved"]>([]);
+  /** What was being typed when the browser went down. `recover` takes it up. */
+  drafts: Start["drafts"] = {};
   /** Notes that last from one day to another, oldest first. */
   landmarks = $derived(this.all.filter((n) => n.span).sort((a, b) => (a.span!.from < b.span!.from ? -1 : 1)));
 
@@ -251,6 +253,7 @@ class Notes {
     this.folder = start.folder;
     this.status = start.status;
     this.unsaved = start.unsaved;
+    this.drafts = start.drafts;
     this.#byId = new Map(start.notes.map((n) => [n.id, n]));
     this.#parts = start.parts;
   }

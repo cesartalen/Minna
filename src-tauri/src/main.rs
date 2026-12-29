@@ -380,6 +380,7 @@ fn main() {
             commands::remove,
             commands::set_parts,
             commands::forget,
+            commands::draft,
             commands::changes,
             commands::picture_sides,
             commands::undo,

@@ -274,6 +274,10 @@ pub struct Start {
     pub safe: String,
     /// The page before this one went down.
     pub fell: bool,
+    /// Somebody was typing just then, so the last letters may be missing.
+    pub typing: bool,
+    /// What the page had told of with `draft` when the whole browser went.
+    pub drafts: BTreeMap<String, String>,
     pub repaired: Repaired,
 }
 
