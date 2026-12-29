@@ -1239,6 +1239,20 @@ test("what cannot go back to in between is left out, and that is said", async ()
   assert.equal(await run.count(), 0);
 });
 
+test("when words went from one note to another, undo of the second says that they are nowhere, and offers the first", async () => {
+  const roof = { id: "901", title: "Roof" };
+  const plan = (more) => ({ id: "902", title: "Plan", undone: "950", ...more });
+  await told([plan({ strays: ["901"] }), roof]);
+  const row = page.locator('[data-change="902"]');
+  const line = row.getByText("Words that came from “Roof” went with it, and are not there either now.");
+  await line.waitFor();
+  await row.getByRole("button", { name: "Undo that change too" }).click();
+  await asked("901");
+  await told([plan(), roof]);
+  await row.waitFor();
+  assert.equal(await line.count(), 0);
+});
+
 test("what could not be undone is said also to somebody who went somewhere else meanwhile", async () => {
   await told([{ id: "903", title: "Draft", kind: "new" }], { 903: "gone" });
   await page.getByRole("button", { name: "Undo the change to Draft" }).click();

@@ -400,6 +400,8 @@ pub struct Change {
     pub steps: Vec<Between>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub back: Option<Back>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strays: Vec<String>,
 }
 
 /// Can a change to a picture be undone, and if not, why?

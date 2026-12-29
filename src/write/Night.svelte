@@ -134,7 +134,7 @@
 
   const WHY: Record<Why, string> = {
     touched: "The same paragraph has been written in since, so nothing was done. Change the note yourself, or keep the earlier text.",
-    words: "Without the other paragraphs its words would be gone, or there twice, so nothing was done.",
+    words: "Some words would then be gone, or there twice, so nothing was done. Undo or redo what they belong with first.",
     gone: "It is gone already, so there was nothing left to undo.",
     taken: "Another note has its old name now, so nothing was done. Move that one to another part, and try again.",
     busy: "Another program is using the file. Try again in a moment.",
@@ -245,6 +245,10 @@
             {#if !cannot}<button class="btn alt" aria-disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>{/if}
             <p class={["quiet", { line: !out && !off && !cannot }]} role="status">{off ? back(c) : [!out && c.back && `What came after ${time(c.back.at)} is undone.`, !out && c.kind === "moved" && was(c), c.why].filter(Boolean).join(" ")} {cannot}</p>
           </div>
+          {const strays = $derived(changes.all.filter((x) => c.strays?.includes(x.id)))}
+          {#if strays.length}
+            <p class="quiet more" role="status">Words that came from {strays.slice(0, 3).map((x) => `“${x.title}”`).join(", ")}{strays.length > 3 ? ` and ${strays.length - 3} more` : ""} went with it, and are not there either now. <button class="link" aria-disabled={busy} onclick={() => take(strays.map((x) => [x.id, x]))}>{strays.length > 1 ? "Undo those changes too" : "Undo that change too"}</button></p>
+          {/if}
           {const steps = $derived(c.steps?.filter((s) => s.id) ?? [])}
           {#if out && !off && (c.back || steps.length)}
             <p class="quiet more">

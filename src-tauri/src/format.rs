@@ -1287,9 +1287,12 @@ pub fn paragraphs(t: &str) -> Vec<(usize, &str)> {
     out.into_iter().map(trim).collect()
 }
 
+/// A paragraph before and after. None: it was not there.
+pub type Changed = (Option<String>, Option<String>);
+
 /// Paragraphs that differ, as before and after. `moved` came from other notes: they stand by themselves
 /// instead of looking like a new wording of what was there. When only front matter differs, its lines are given.
-pub fn pieces(a: &str, b: &str, moved: &HashSet<&str>) -> Vec<(Option<String>, Option<String>)> {
+pub fn pieces(a: &str, b: &str, moved: &HashSet<&str>) -> Vec<Changed> {
     let texts = |t| paragraphs(t).into_iter().map(|p| p.1).collect::<Vec<_>>();
     let out = differ(&texts(a), &texts(b), moved);
     match out.is_empty() {
@@ -1299,7 +1302,7 @@ pub fn pieces(a: &str, b: &str, moved: &HashSet<&str>) -> Vec<(Option<String>, O
 }
 
 /// The lines of front matter that differ.
-pub fn front_pieces(a: &str, b: &str) -> Vec<(Option<String>, Option<String>)> {
+pub fn front_pieces(a: &str, b: &str) -> Vec<Changed> {
     differ(&fields(a), &fields(b), &HashSet::new())
 }
 
@@ -1315,7 +1318,7 @@ pub fn alone<'a>(
     before: &'a str,
     after: &'a str,
     moved: &'a HashSet<&str>,
-    pieces: &'a [(Option<String>, Option<String>)],
+    pieces: &'a [Changed],
     undone: &'a [bool],
 ) -> impl Fn(usize) -> bool + 'a {
     let both = [before, after].map(parted);
@@ -1328,6 +1331,67 @@ pub fn alone<'a>(
         .map(|p| p.text.trim_start())
         .collect();
     let code = both.iter().flat_map(|p| &p.all).any(|p| p.code || p.split);
+    let (each, all) = counted(before, after, pieces, undone);
+    let few: Vec<[Vec<Vec<u64>>; 2]> = pieces
+        .iter()
+        .map(|(old, new)| [old, new].map(|side| few_words(side.as_deref().unwrap_or(""))))
+        .collect();
+    // A short line has no three words in a row left when one of them is changed. So it may not go when what was nearly the
+    // same on the other side would not be there either.
+    let nowhere = move |i: usize| {
+        let there = |line: &Vec<u64>| {
+            let mut sides = few.iter().zip(undone).enumerate();
+            sides.any(|(j, (f, undone))| f[usize::from(*undone == (i == j))].contains(line))
+        };
+        let goes = usize::from(!undone[i]);
+        few[i][goes].iter().filter(|line| !there(line)).any(|line| {
+            let others = few.iter().flat_map(|f| &f[1 - goes]);
+            let mut like = others.filter(|other| alike(line, other)).peekable();
+            like.peek().is_some() && !like.any(there)
+        })
+    };
+    move |i| {
+        let (old, new) = &pieces[i];
+        let [was, is] = &each[i];
+        let kept = |phrase: &u64| {
+            let [a, b, now] = all[phrase];
+            let [was, is] = [was, is].map(|c| c.get(phrase).copied().unwrap_or(0));
+            within(&[a, b, now + if undone[i] { is - was } else { was - is }])
+        };
+        let which = || -> Vec<usize> {
+            (0..pieces.len())
+                .filter(|j| undone[*j] != (*j == i))
+                .collect()
+        };
+        !front
+            && !new.as_ref().is_some_and(|p| moved.contains(&**p))
+            && !old.iter().chain(new).any(|p| split.contains(&**p))
+            && was.keys().chain(is.keys()).all(kept)
+            && !nowhere(i)
+            // What is there now and is no part of a block does not stand in one.
+            && (!code || new.is_some() || without(before, after, moved, &which()).is_some())
+    }
+}
+
+/// Whether that promise holds for the note as it is with these undone.
+pub fn keeps(before: &str, after: &str, pieces: &[Changed], undone: &[bool]) -> bool {
+    counted(before, after, pieces, undone)
+        .1
+        .values()
+        .all(within)
+}
+
+fn within([was, is, now]: &[i32; 3]) -> bool {
+    (was.min(is)..=was.max(is)).contains(&now)
+}
+
+/// The phrases on both sides of each piece, and how often each is there in all: before, after, and with these undone.
+fn counted(
+    before: &str,
+    after: &str,
+    pieces: &[Changed],
+    undone: &[bool],
+) -> (Vec<[Phrases; 2]>, HashMap<u64, [i32; 3]>) {
     // Every other paragraph is in all of them, so it makes no difference.
     let lines = front_pieces(before, after);
     let mut short = HashSet::new();
@@ -1341,7 +1405,7 @@ pub fn alone<'a>(
         short.extend(all.map(|w| phrase(SOME, &w)));
     }
     let count = |side: &Option<String>| phrases(side.as_deref().unwrap_or(""), &short);
-    let counts = |all: &[(Option<String>, Option<String>)]| -> Vec<[HashMap<u64, i32>; 2]> {
+    let counts = |all: &[Changed]| -> Vec<[Phrases; 2]> {
         all.iter()
             .map(|(old, new)| [count(old), count(new)])
             .collect()
@@ -1358,27 +1422,25 @@ pub fn alone<'a>(
             }
         }
     }
-    move |i| {
-        let (old, new) = &pieces[i];
-        let [was, is] = &each[i];
-        let kept = |phrase: &u64| {
-            let [a, b, now] = all[phrase];
-            let [was, is] = [was, is].map(|c| c.get(phrase).copied().unwrap_or(0));
-            let then = now + if undone[i] { is - was } else { was - is };
-            (a.min(b)..=a.max(b)).contains(&then)
-        };
-        let which = || -> Vec<usize> {
-            (0..pieces.len())
-                .filter(|j| undone[*j] != (*j == i))
-                .collect()
-        };
-        !front
-            && !new.as_ref().is_some_and(|p| moved.contains(&**p))
-            && !old.iter().chain(new).any(|p| split.contains(&**p))
-            && was.keys().chain(is.keys()).all(kept)
-            // What is there now and is no part of a block does not stand in one.
-            && (!code || new.is_some() || without(before, after, moved, &which()).is_some())
-    }
+    (each, all)
+}
+
+pub type Phrases = HashMap<u64, i32>;
+
+/// The lines of a few words, in which one may have been changed.
+fn few_words(t: &str) -> Vec<Vec<u64>> {
+    let all = t.lines().map(words);
+    all.filter(|w| (2..=6).contains(&w.len())).collect()
+}
+
+/// Is one word more, less or another all that differs, and two or more the same?
+fn alike(a: &[u64], b: &[u64]) -> bool {
+    let (short, long) = (a.len().min(b.len()), a.len().max(b.len()));
+    let first = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let ends = a.iter().rev().zip(b.iter().rev());
+    let last = ends.take(short - first).take_while(|(a, b)| a == b);
+    let same = first + last.count();
+    same >= 2 && same + 1 == long
 }
 
 /// Kinds of phrases, which are counted each for itself.
@@ -1395,13 +1457,16 @@ fn phrase(kind: u64, words: &[u64]) -> u64 {
 
 /// How often each run of three words is in a paragraph, line by line and across them. A shorter line counts as a whole, and
 /// wherever it is a part of another line, if it is one of the `short`.
-fn phrases(t: &str, short: &HashSet<u64>) -> HashMap<u64, i32> {
-    let mut out: HashMap<u64, i32> = HashMap::new();
+fn phrases(t: &str, short: &HashSet<u64>) -> Phrases {
+    let mut out = Phrases::new();
     let mut add = |phrase| *out.entry(phrase).or_default() += 1;
     let mut all = vec![];
-    let fence = |l: &&str| ["```", "~~~"].iter().any(|f| l.trim_start().starts_with(f));
-    for line in t.lines().filter(|l| !fence(l)) {
+    for line in t.lines() {
         let words = words(line);
+        // Such as ```js, which many blocks begin with.
+        if words.len() < 2 && line.trim_start().starts_with(['`', '~']) {
+            continue;
+        }
         words.windows(3).for_each(|w| add(phrase(RUN, w)));
         if matches!(words.len(), 1 | 2) {
             add(phrase(WHOLE, &words));
@@ -1414,6 +1479,30 @@ fn phrases(t: &str, short: &HashSet<u64>) -> HashMap<u64, i32> {
     }
     all.windows(3).for_each(|w| add(phrase(ACROSS, w)));
     out
+}
+
+/// What words are known by in another note, and how often: four in a row, since three are often there by chance in a long
+/// run, a line of one, and wherever they are the lines of two or three that are among the `short`.
+pub fn known(t: &str, short: &HashSet<u64>) -> Phrases {
+    let mut out = Phrases::new();
+    let mut add = |phrase| *out.entry(phrase).or_default() += 1;
+    for words in t.lines().map(words) {
+        words.windows(4).for_each(|w| add(phrase(RUN, w)));
+        if words.len() == 1 {
+            add(phrase(WHOLE, &words));
+        }
+        let some = [2, 3].into_iter().flat_map(|n| words.windows(n));
+        some.map(|w| phrase(SOME, w))
+            .filter(|w| short.contains(w))
+            .for_each(&mut add);
+    }
+    out
+}
+
+/// The lines of two or three words, for `known`.
+pub fn short_lines(t: &str) -> impl Iterator<Item = u64> {
+    let all = t.lines().map(words).filter(|w| matches!(w.len(), 2 | 3));
+    all.map(|w| phrase(SOME, &w))
 }
 
 /// The words of a line, small or capital, as numbers. Without what makes it a list, a task, a quote or a heading. Signs that
@@ -1449,7 +1538,7 @@ fn fields(t: &str) -> Vec<&str> {
     own.filter(|l| *l != "---" && !l.is_empty()).collect()
 }
 
-fn differ(a: &[&str], b: &[&str], moved: &HashSet<&str>) -> Vec<(Option<String>, Option<String>)> {
+fn differ(a: &[&str], b: &[&str], moved: &HashSet<&str>) -> Vec<Changed> {
     let mut out = vec![];
     for Gap { was, now } in gaps(a, b) {
         let mut old = a[was].iter();

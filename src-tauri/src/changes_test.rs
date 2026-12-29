@@ -1227,7 +1227,8 @@ fn paragraphs_that_cannot_go_alone_have_no_id() {
 fn broken_promise(was: &str, now: &str, is: &str) -> Option<String> {
     let count = |t: &str| {
         let mut all: BTreeMap<String, usize> = BTreeMap::new();
-        for line in t.lines().filter(|l| !l.starts_with(['`', '~'])) {
+        let fence = |l: &str| l.starts_with(['`', '~']) && !l.contains(' ');
+        for line in t.lines().filter(|l| !fence(l)) {
             let line = line.trim_start_matches([' ', '-', '>', '#']);
             let words: Vec<&str> = line.split_whitespace().collect();
             let words = match words.split_first() {
@@ -1393,7 +1394,7 @@ fn what_an_agent_does_to_words_is_never_half_undone() {
                 buttons * 10 >= pieces * 8 && pieces > 10,
                 "{what}: {buttons} of {pieces}"
             ),
-            // Four words with one of them changed have no three in a row left.
+            // A few words of which one was changed: the old ones may come back beside the new.
             4 => assert!(buttons * 4 <= pieces, "{buttons} of {pieces}"),
             10 => {}
             _ => assert_eq!(buttons, 0, "{what}: of {pieces}"),
@@ -1463,6 +1464,99 @@ fn ordinary_changes_have_buttons() {
     }
 }
 
+/// The ways in which words can move, each seen by one of the counts in `format`, and by no other.
+#[test]
+fn each_way_of_moving_words_is_seen() {
+    // Before, after, which are undone, and which have a button then.
+    type Way = (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static [usize],
+        &'static [bool],
+    );
+    let ways: [Way; 10] = [
+        (
+            "three words in a line, that stand across two lines elsewhere",
+            "the roof leaks\n\nk\n\nm\n\nwe saw the roof\nleaks it is said",
+            "k\n\n- the roof leaks\n\nm",
+            &[2],
+            &[false, false, true],
+        ),
+        (
+            "three words across lines, when a paragraph is wrapped anew",
+            "one two three\nfour five six\n\nk",
+            "k\n\nnew one two\nthree four\nfive six too",
+            &[],
+            &[false, false],
+        ),
+        (
+            "a short line, whose words are in a longer one too",
+            "Call Lena\n\nk\n\nm\n\ncall Lena about the stove",
+            "k\n\n- Call Lena\n\nm",
+            &[2],
+            &[false, false, true],
+        ),
+        (
+            "a short line that became a part of a longer one",
+            "Call Lena\n\nk",
+            "k\n\nToday: call Lena",
+            &[],
+            &[false, false],
+        ),
+        (
+            "a property that became a paragraph",
+            "---\ngist: the roof leaks\n---\nk\n\nx",
+            "---\ndate: 1\n---\nk\n\nthe roof leaks\n\ny",
+            &[],
+            &[false, true],
+        ),
+        (
+            "words after the signs of a block",
+            "``` the roof leaks\n\nk",
+            "k\n\nthe roof leaks",
+            &[],
+            &[false, false],
+        ),
+        (
+            "two blocks in the same language",
+            "```js\na b c\n```\n\nk",
+            "k\n\n```js\nd e f\n```",
+            &[],
+            &[true, true],
+        ),
+        (
+            "a short line with a word less: the old one may come back, but the new one may not go",
+            "Pay the electricity bill\n\nk",
+            "k\n\nPay electricity bill",
+            &[],
+            &[true, false],
+        ),
+        (
+            "a short line with another word, and one that is undone: both are there, and one can go",
+            "Call Lena today\n\nk",
+            "k\n\nCall Lena tomorrow",
+            &[0],
+            &[true, true],
+        ),
+        (
+            "two short lines that have little in common",
+            "Buy milk\n\nk",
+            "k\n\nBuy bread",
+            &[],
+            &[true, true],
+        ),
+    ];
+    for (what, was, now, off, buttons) in ways {
+        let none = HashSet::new();
+        let pieces = format::pieces(was, now, &none);
+        let undone: Vec<bool> = (0..pieces.len()).map(|i| off.contains(&i)).collect();
+        let alone = format::alone(was, now, &none, &pieces, &undone);
+        let can: Vec<bool> = (0..pieces.len()).map(alone).collect();
+        assert_eq!(can, buttons, "{what}: {pieces:?}");
+    }
+}
+
 /// Two that could each be undone alone, but not both.
 #[test]
 fn buttons_are_worked_out_again_after_each() {
@@ -1481,19 +1575,195 @@ fn buttons_are_worked_out_again_after_each() {
         piece(&core, "a", 1),
         theirs(&core, "a").id,
     ];
-    undo_id(&mut core, &ids[0]);
+    let first = undo_id(&mut core, &ids[0]);
     // The words are there twice now: not a third time, but the last can go.
     assert_eq!(can(&core), [true, false, true]);
     // Nor by its id, as from a page that has not been told yet.
     let stale = undo_all(&mut core, &[&ids[1]]);
     assert_eq!((stale.done.len(), &*stale.refused[0].why), (0, "words"));
     let third = piece(&core, "a", 2);
-    undo_id(&mut core, &third);
+    let by = undo_id(&mut core, &third);
     assert_eq!(can(&core), [false, true, true]);
     assert_eq!(off(&core, "a").0, [true, false, true]);
+    // Nor is one done again by an id from before.
+    let stale = undo_all(&mut core, &[&first]);
+    assert_eq!((stale.done.len(), &*stale.refused[0].why), (0, "words"));
+    let by = undo_id(&mut core, &by);
+    undo_id(&mut core, &by);
     let whole = undo_id(&mut core, &ids[2]);
     assert_eq!(b.read("a.md").unwrap(), was);
     undo_id(&mut core, &whole);
+}
+
+/// Undone, done again, undone, and then back the way one came: the older redo is undone after the newer undo was.
+#[test]
+fn the_list_says_what_the_note_says_all_the_way_back() {
+    for part in [true, false] {
+        let (b, mut core) = bench("way-back", &[("a.md", "one\n\ntwo\n")]);
+        b.write("a.md", "ONE\n\nTWO\n");
+        core.look_now().unwrap();
+        let id = match part {
+            true => piece(&core, "a", 0),
+            false => theirs(&core, "a").id,
+        };
+        let is_off = |core: &Core| match part {
+            true => off(core, "a").0[0],
+            false => off(core, "a").1,
+        };
+        let first = undo_id(&mut core, &id);
+        let second = undo_id(&mut core, &first);
+        let third = undo_id(&mut core, &id);
+        for (by, gone) in [(&third, false), (&second, true), (&first, false)] {
+            undo_id(&mut core, by);
+            assert_eq!(is_off(&core), gone);
+            assert_eq!(b.read("a.md").unwrap().starts_with("one"), gone);
+        }
+        let whole = theirs(&core, "a").id;
+        undo_id(&mut core, &whole);
+        assert_eq!(b.read("a.md").unwrap(), "one\n\ntwo\n");
+    }
+}
+
+/// How a note is as its row in the list says it: before, or after, or some of each.
+fn as_listed(c: &Change, was: &str, steps: &[String]) -> String {
+    if c.undone.is_some() {
+        return was.into();
+    }
+    // The steps that are left tell which was the last.
+    let now = &steps[c.steps.len()];
+    let undone: Vec<usize> = (0..c.pieces.len())
+        .filter(|i| c.pieces[*i].undone.is_some())
+        .collect();
+    format::without(was, now, &HashSet::new(), &undone).unwrap()
+}
+
+/// A paragraph that was moved, and then also put back: with the last one undone, the first time had it nowhere.
+#[test]
+fn a_step_keeps_the_promise_too() {
+    let was = "# T\n\nmy long words here\n\nother\n\nend\n";
+    let first = "# T\n\nother\n\nend\n\nmy long words here\n";
+    let last = "# T\n\nmy long words here\n\nother\n\nend\n\nmy long words here\n\nnew\n";
+    let (b, mut core) = bench("step-words", &[("a.md", was)]);
+    for text in [first, last] {
+        b.write("a.md", text);
+        core.look_now().unwrap();
+        later(&mut core, MINUTE);
+    }
+    let step = |core: &Core| theirs(core, "a").steps[0].id.clone().unwrap();
+    let copy = piece(&core, "a", 0);
+    let by = undo_id(&mut core, &copy);
+    let now = last.replace("end\n\nmy long words here", "end");
+    assert_eq!(b.read("a.md").unwrap(), now);
+    let id = step(&core);
+    let no = undo_all(&mut core, &[&id]);
+    assert_eq!((no.done.len(), &*no.refused[0].why), (0, "words"));
+    assert_eq!(b.read("a.md").unwrap(), now);
+    undo_id(&mut core, &by);
+    undo_id(&mut core, &id);
+    assert_eq!(b.read("a.md").unwrap(), first);
+}
+
+/// When the paragraphs that came after a step are undone, there is nothing left to go back from.
+#[test]
+fn a_step_where_one_is_already_is_said_to_be() {
+    let (b, mut core) = bench("step-there", &[("a.md", "one\n\ntwo\n")]);
+    for text in ["ONE\n\ntwo\n", "ONE\n\ntwo\n\nthree\n"] {
+        b.write("a.md", text);
+        core.look_now().unwrap();
+        later(&mut core, MINUTE);
+    }
+    let last = piece(&core, "a", 1);
+    undo_id(&mut core, &last);
+    let id = theirs(&core, "a").steps[0].id.clone().unwrap();
+    let no = undo_all(&mut core, &[&id]);
+    assert_eq!((no.done.len(), &*no.refused[0].why), (0, "gone"));
+}
+
+/// Any buttons in any order, with Ctrl+Z and Ctrl+Y between them. After each the note is as its row says, Ctrl+Z and
+/// Ctrl+Y give just what was there, and nothing that is offered is refused, but for a step that would break the promise.
+#[test]
+fn whatever_is_pressed_the_list_and_the_note_agree() {
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for seed in 1..120 {
+        let mut r = Rng((seed * 7919) | 1);
+        let mut all: Vec<String> = (0..r.below(6) + 3).map(|_| a_paragraph(&mut r)).collect();
+        let was = all.join("\n\n") + "\n";
+        let (b, mut core) = bench("presses", &[("a.md", &was)]);
+        let mut steps = vec![];
+        for _ in 0..r.below(2) + 1 {
+            for _ in 0..r.below(3) + 1 {
+                agent(r.below(5), &mut all, &mut r);
+            }
+            let now = all.join("\n\n") + "\n";
+            if now != was && steps.last() != Some(&now) {
+                b.write("a.md", &now);
+                core.look_now().unwrap();
+                later(&mut core, MINUTE);
+                steps.push(now);
+            }
+        }
+        if steps.is_empty() {
+            continue;
+        }
+        // As the page has them: what to undo, and the text before it.
+        let mut back: Vec<(String, String)> = vec![];
+        let mut forth: Vec<(String, String)> = vec![];
+        for n in 0..24 {
+            let text = b.read("a.md").unwrap();
+            let c = theirs(&core, "a");
+            let (what, id, to) = match r.below(6) {
+                0 | 1 if n > 4 && !back.is_empty() => {
+                    let (id, to) = back.pop().unwrap();
+                    ("back", id, Some(to))
+                }
+                2 if !forth.is_empty() => {
+                    let (id, to) = forth.pop().unwrap();
+                    ("forth", id, Some(to))
+                }
+                3 => ("whole", c.undone.unwrap_or(c.id), None),
+                4 if c.undone.is_none() && c.back.is_some() => ("step", c.back.unwrap().by, None),
+                4 if c.undone.is_none() && !c.steps.is_empty() => {
+                    ("step", c.steps[0].id.clone().unwrap(), None)
+                }
+                _ if c.undone.is_none() => {
+                    let can = c.pieces.into_iter().filter(|p| p.id.is_some());
+                    let can: Vec<String> = can.map(|p| p.undone.or(p.id).unwrap()).collect();
+                    let Some(id) = r.of(&can) else { continue };
+                    ("part", id.clone(), None)
+                }
+                _ => continue,
+            };
+            let done = undo_all(&mut core, &[&id]);
+            let now = b.read("a.md").unwrap();
+            let c = theirs(&core, "a");
+            assert_eq!(now, as_listed(&c, &was, &steps), "{seed}: {what} {id}");
+            *count.entry(what).or_default() += 1;
+            if what == "step" && done.done.is_empty() {
+                let why = &*done.refused[0].why;
+                assert!(["words", "gone"].contains(&why) && now == text, "{why}");
+                continue;
+            }
+            assert!(done.refused.is_empty(), "{seed}: {what} {done:?}");
+            let by = (done.done[0].by.clone(), text);
+            match what {
+                "back" => forth.push(by),
+                "forth" => back.push(by),
+                _ => {
+                    back.push(by);
+                    forth.clear();
+                }
+            }
+            if let Some(to) = to {
+                assert_eq!(now, to, "{seed}: {what}");
+            }
+        }
+        core.check_all();
+    }
+    println!("{count:?}");
+    assert!(
+        count.len() == 5 && count.values().all(|n| *n > 50),
+        "{count:?}"
+    );
 }
 
 #[test]
@@ -1557,6 +1827,177 @@ fn what_was_moved_or_is_half_a_block_is_not_undone_alone() {
     let whole = theirs(&core, "m").id;
     undo_id(&mut core, &whole);
     assert_eq!(b.read("m.md").unwrap(), "mine\n\none\n\ntwo\n\nthree\n");
+}
+
+/// Words that went from one note to another, as they were or in another way, are always in one of them. When a whole
+/// change is undone they may be in neither, and then the list says which one has them.
+#[test]
+fn words_that_went_to_another_note_are_not_lost() {
+    let roof = "The roof leaks near the chimney.";
+    for (there, from) in [
+        (roof, true),
+        ("- The roof leaks near the chimney", false),
+        ("Lena says: the roof leaks near our chimney.", false),
+    ] {
+        let a = format!("# A\n\n{roof}\n\nstay\n\nold\n");
+        let b_ = "# B\n\nx\n\ny\n";
+        let (b, mut core) = bench("went", &[("a.md", &a), ("b.md", b_)]);
+        b.write("a.md", "# A\n\nstay\n\nnew\n");
+        b.write("b.md", format!("# B\n\nx\n\n{there}\n\nz\n"));
+        core.look_now().unwrap();
+        let place = |core: &Core, note: &str, words: &str| {
+            let all = theirs(core, note).pieces;
+            let has = |s: &Option<String>| s.as_ref().is_some_and(|s| s.contains(words));
+            all.iter().position(|p| has(&p.before) || has(&p.after))
+        };
+        let can = |core: &Core, note: &str| {
+            let i = place(core, note, "chimney").unwrap();
+            theirs(core, note).pieces[i].id.is_some()
+        };
+        assert_eq!((can(&core, "a"), can(&core, "b")), (true, false), "{there}");
+        let stale = |core: &Core| {
+            let p = &theirs(core, "a").pieces[place(core, "a", "chimney").unwrap()];
+            p.undone.clone().unwrap()
+        };
+        // With the words back where they were, they can go from the other, but then not from the first again.
+        let i = place(&core, "a", "chimney").unwrap();
+        let id = piece(&core, "a", i);
+        undo_id(&mut core, &id);
+        assert_eq!(can(&core, "b"), !from, "{there}");
+        if !from {
+            let id = piece(&core, "b", place(&core, "b", "chimney").unwrap());
+            let by = undo_id(&mut core, &id);
+            assert!(!can(&core, "a"));
+            let id = stale(&core);
+            let no = undo_all(&mut core, &[&id]);
+            assert_eq!((no.done.len(), &*no.refused[0].why), (0, "words"));
+            undo_id(&mut core, &by);
+        }
+        let by = stale(&core);
+        undo_id(&mut core, &by);
+        // The whole.
+        assert!(theirs(&core, "b").strays.is_empty());
+        let whole = theirs(&core, "b").id;
+        undo_id(&mut core, &whole);
+        assert_eq!(b.read("b.md").unwrap(), b_);
+        let other = theirs(&core, "a");
+        assert_eq!(theirs(&core, "b").strays, [&*other.id], "{there}");
+        assert!(other.strays.is_empty());
+        let by = undo_id(&mut core, &other.id);
+        assert_eq!(b.read("a.md").unwrap(), a);
+        assert!(theirs(&core, "b").strays.is_empty());
+        undo_id(&mut core, &by);
+        // Or when the person has them somewhere there already.
+        core.set("a", "# A\n\nstay\n\nnew\n\nthe roof leaks near our chimney, the roof leaks near the chimney\n");
+        assert!(theirs(&core, "b").strays.is_empty());
+    }
+}
+
+/// Any paragraphs in any order, in notes between which words were moved: four in a row that were somewhere before and after
+/// are always somewhere, and nothing that is offered is refused.
+#[test]
+fn no_paragraph_alone_takes_words_out_of_every_note() {
+    let runs = |texts: &[String]| -> BTreeSet<String> {
+        let lines = texts.iter().flat_map(|t| t.lines());
+        let mut all = BTreeSet::new();
+        for line in lines {
+            let words: Vec<&str> = line.trim_start_matches("- ").split_whitespace().collect();
+            all.extend(words.windows(4).map(|w| w.join(" ")));
+        }
+        all
+    };
+    let (mut pressed, mut moved) = (0, 0);
+    for seed in 1..60 {
+        let mut r = Rng((seed * 7919) | 1);
+        let mut notes: Vec<Vec<String>> = (0..3)
+            .map(|_| (0..r.below(3) + 3).map(|_| sentence(&mut r)).collect())
+            .collect();
+        let read = |b: &Bench| ["a.md", "b.md", "c.md"].map(|n| b.read(n).unwrap());
+        let texts = |notes: &[Vec<String>]| -> Vec<String> {
+            notes.iter().map(|n| n.join("\n\n") + "\n").collect()
+        };
+        let was = texts(&notes);
+        let files = [("a.md", &*was[0]), ("b.md", &*was[1]), ("c.md", &*was[2])];
+        let (b, mut core) = bench("between", &files);
+        for _ in 0..r.below(4) + 1 {
+            let (from, to) = (r.below(3), r.below(3));
+            if notes[from].len() < 2 {
+                continue;
+            }
+            let i = r.below(notes[from].len());
+            let one = notes[from].remove(i);
+            let one = match r.below(4) {
+                0 => format!("- {one}"),
+                1 => reworded(&one, &mut r),
+                2 => format!("{one} {}", sentence(&mut r)),
+                _ => one,
+            };
+            let at = r.below(notes[to].len() + 1);
+            notes[to].insert(at, one);
+            let i = r.below(notes[to].len());
+            notes[to][i] = reworded(&notes[to][i], &mut r);
+        }
+        let now = texts(&notes);
+        for (file, text) in files.iter().zip(&now) {
+            b.write(file.0, text);
+        }
+        core.look_now().unwrap();
+        let both: Vec<String> = runs(&was).intersection(&runs(&now)).cloned().collect();
+        moved += usize::from(!both.is_empty());
+        for _ in 0..10 {
+            let all = list(&core).into_iter().filter(|c| c.undone.is_none());
+            let can: Vec<String> = all
+                .flat_map(|c| c.pieces)
+                .filter(|p| p.id.is_some())
+                .map(|p| p.undone.or(p.id).unwrap())
+                .collect();
+            let Some(id) = r.of(&can) else { break };
+            undo_id(&mut core, id);
+            pressed += 1;
+            let is = runs(&read(&b));
+            let gone: Vec<&String> = both.iter().filter(|run| !is.contains(*run)).collect();
+            assert!(
+                gone.is_empty(),
+                "{seed}: {gone:?} of {was:#?} {now:#?} {:#?}",
+                read(&b)
+            );
+        }
+    }
+    assert!(pressed > 100 && moved > 30, "{pressed} {moved}");
+}
+
+/// A part of a note that became a note of its own, and what was gone back from in the middle.
+#[test]
+fn words_that_went_to_a_new_note_or_after_a_step_are_not_lost() {
+    let long = "A line that only this note has.";
+    let (b, mut core) = bench(
+        "went-new",
+        &[("a.md", &format!("a\n\n{long}\n")), ("c.md", "c\n")],
+    );
+    b.write("c.md", "c\n\nmore\n");
+    core.look_now().unwrap();
+    later(&mut core, MINUTE);
+    b.write("a.md", "a\n");
+    b.write("b.md", format!("# B\n\n{long}\n"));
+    core.look_now().unwrap();
+    let ids = ["a", "b"].map(|n| theirs(&core, n).id);
+    let by = undo_id(&mut core, &ids[1]);
+    assert!(b.read("b.md").is_none());
+    let list_ = list(&core);
+    let new = list_.iter().find(|c| c.id == ids[1]).unwrap();
+    assert_eq!(new.strays, [ids[0].clone()]);
+    undo_id(&mut core, &by);
+    // Into a note that was changed before as well.
+    later(&mut core, MINUTE);
+    b.write("b.md", "# B\n");
+    b.write("c.md", format!("c\n\nmore\n\n{long}\n"));
+    core.look_now().unwrap();
+    let step = theirs(&core, "c").steps[0].id.clone().unwrap();
+    let by = undo_id(&mut core, &step);
+    assert_eq!(b.read("c.md").unwrap(), "c\n\nmore\n");
+    assert!(!theirs(&core, "c").strays.is_empty());
+    undo_id(&mut core, &by);
+    assert!(theirs(&core, "c").strays.is_empty());
 }
 
 /// Front matter that was changed as well does not go with the last paragraph. It is shown when it is all that is left.
