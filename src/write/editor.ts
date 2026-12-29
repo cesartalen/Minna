@@ -1230,6 +1230,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     select(...seen, false);
     held = null; // a press may move it
   });
+  // The browser tells of a moved caret a little later, and by then a button may have written where it was before.
+  listen("blur", () => points() && !composing && saw());
   listen("mousedown", (e) => {
     next = held = cutAt = null;
     const picture = (e.target as Element).closest(".picture");

@@ -141,6 +141,26 @@ test("a button elsewhere writes where the caret was, and in no note that is only
   assert.equal((await inFolder()).split("(A)").length, 2);
 });
 
+test("a caret that moves right before the hand leaves the text is where a button writes", async () => {
+  await allow("adds-a");
+  await show("The last line");
+  await write();
+  // The browser tells of a moved caret a little later, and here there is no later.
+  await page.evaluate(() => {
+    for (let i = 0; i < 5; i++) getSelection().modify("move", "backward", "character");
+    [...document.querySelectorAll(".bar button")].find((b) => b.textContent.trim() === "bar A").focus();
+    minna.run("adds-a-key");
+  });
+  await has("The last(A) line");
+  await page.locator(beside + ".ed").focus();
+  await page.evaluate(() => {
+    getSelection().modify("move", "forward", "character");
+    document.querySelector("header input, .side input, input").focus(); // a field takes the caret with it
+    minna.run("adds-a-key");
+  });
+  await has("The last(A) (A)line");
+});
+
 test("suggestions of several plugins: one is taken by the keyboard, one by the pointer, and Escape puts them away", async () => {
   await allow("adds-a", "adds-b");
   await show("Well");
