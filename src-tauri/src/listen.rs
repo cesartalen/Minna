@@ -6,6 +6,7 @@ use crate::{
     watch::lock,
 };
 use bytes::Bytes;
+use futures_util::future::{Either, select};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
     HeaderMap, Method, Request, Response, StatusCode,
@@ -14,32 +15,42 @@ use hyper::{
     server::conn::http1,
     service::service_fn,
 };
-use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     convert::Infallible,
     io::ErrorKind,
     net::Ipv4Addr,
-    sync::{Arc, Mutex},
+    pin::pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::Duration,
 };
 use tokio::{
     net::{TcpListener, TcpSocket},
-    sync::{Mutex as Turn, Semaphore, mpsc, oneshot},
+    sync::{Mutex as Turn, Semaphore, mpsc, oneshot, watch},
     task::{AbortHandle, JoinSet},
-    time::timeout,
+    time::{Instant, timeout, timeout_at},
 };
 
 use tokio_tungstenite::tungstenite::handshake::client::generate_key;
 
 /// What comes with a question, in bytes.
 const MOST: usize = 10 << 20;
-/// Programs that are connected at once, and how long one may take to say what it wants.
+/// The same for all questions together, until they are answered, in KB.
+const TOGETHER: usize = 40 << 10;
+/// Questions at once, each on a line of its own.
 const LINES: usize = 100;
+/// Lines that have not shown the key yet. When there is one more, the oldest has to go, so that nobody without it keeps others out.
+const STRANGERS: usize = 32;
+/// How long it may take to show the key, to send what comes with the question, for a plugin to think, and to take the answer.
+const HEAD: Duration = Duration::from_secs(5);
 const SAYING: Duration = Duration::from_secs(30);
-/// The longest that a plugin may think.
 const THINKING: Duration = Duration::from_secs(120);
+const TAKING: Duration = Duration::from_secs(60);
 
 #[derive(Serialize)]
 struct Asked<'a> {
@@ -65,6 +76,8 @@ struct Door {
     port: u16,
     key: String,
     waiting: Arc<Waiting>,
+    lines: Semaphore,
+    room: Semaphore,
     /// JSON with its length before it, and then what came with it.
     to: mpsc::Sender<Vec<u8>>,
 }
@@ -138,6 +151,8 @@ impl Listener {
             port,
             key,
             waiting: waiting.clone(),
+            lines: Semaphore::new(LINES),
+            room: Semaphore::new(TOGETHER),
             to,
         });
         let all = tokio::spawn(answer(listener, door)).abort_handle();
@@ -191,31 +206,56 @@ impl Listener {
 }
 
 async fn answer(listener: TcpListener, door: Arc<Door>) {
-    let lines = Arc::new(Semaphore::new(LINES));
     let mut all = JoinSet::new();
+    let mut strangers: VecDeque<(AbortHandle, Arc<AtomicBool>)> = VecDeque::new();
     loop {
-        let Ok(turn) = lines.clone().acquire_owned().await else {
-            return;
-        };
         while all.try_join_next().is_some() {}
         let Ok((line, _)) = listener.accept().await else {
             // It may be out of something for a while.
             tokio::time::sleep(Duration::from_millis(100)).await;
             continue;
         };
+        strangers.retain(|(line, known)| !line.is_finished() && !known.load(Relaxed));
+        if strangers.len() >= STRANGERS
+            && let Some((oldest, _)) = strangers.pop_front()
+        {
+            oldest.abort();
+        }
         let door = door.clone();
-        all.spawn(async move {
-            let _turn = turn;
+        let known = Arc::new(AtomicBool::new(false));
+        let its = known.clone();
+        let line = all.spawn(async move {
+            // When it is over at the latest, whatever it waits for.
+            let (within, mut until) = watch::channel(Instant::now() + HEAD);
             let serve = service_fn(|request| async {
-                let reply = door.serve(request).await;
+                let may = door.may(&request);
+                if may.is_ok() {
+                    its.store(true, Relaxed);
+                    within.send_replace(Instant::now() + SAYING * 3 + THINKING);
+                }
+                let reply = match may {
+                    Ok(()) => door.serve(request).await,
+                    Err(no) => Err(no),
+                };
+                if its.load(Relaxed) {
+                    within.send_replace(Instant::now() + TAKING);
+                }
                 Ok::<_, Infallible>(reply.unwrap_or_else(|(status, why)| said(status, why)))
             });
-            let _ = http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(SAYING)
-                .serve_connection(TokioIo::new(line), serve)
-                .await;
+            // One question a line.
+            let line = http1::Builder::new()
+                .keep_alive(false)
+                .serve_connection(TokioIo::new(line), serve);
+            let mut line = pin!(line);
+            loop {
+                let last = *until.borrow_and_update();
+                let next = pin!(until.changed());
+                let Ok(Either::Right(_)) = timeout_at(last, select(&mut line, next)).await else {
+                    return;
+                };
+            }
         });
+        strangers.push_back((line, known));
     }
 }
 
@@ -291,12 +331,20 @@ impl Door {
     }
 
     async fn serve(&self, request: Request<Incoming>) -> Result<Reply, No> {
-        self.may(&request)?;
+        let busy = |_| (StatusCode::SERVICE_UNAVAILABLE, "Too many ask at once.");
+        let gone = |_| (StatusCode::SERVICE_UNAVAILABLE, "It is being closed.");
+        let turn = timeout(SAYING, self.lines.acquire()).await;
+        let _turn = turn.map_err(busy)?.map_err(gone)?;
         let (head, body) = request.into_parts();
         let large = (StatusCode::PAYLOAD_TOO_LARGE, "At most 10 MB.");
         if body.size_hint().lower() > MOST as u64 {
             return Err(large);
         }
+        // As much as it says that it is, or may be.
+        let size = body.size_hint().upper().unwrap_or(MOST as u64);
+        let size = size.min(MOST as u64).div_ceil(1024) as u32;
+        let room = timeout(SAYING, self.room.acquire_many(size)).await;
+        let _room = room.map_err(busy)?.map_err(gone)?;
         let body = timeout(SAYING, Limited::new(body, MOST).collect())
             .await
             .map_err(|_| (StatusCode::REQUEST_TIMEOUT, "It took too long to come."))?

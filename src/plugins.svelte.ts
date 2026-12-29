@@ -299,6 +299,10 @@ async function start(some: PluginInfo[], patience?: number) {
 const ROOM = 100_000;
 const weigh = (x: unknown) => JSON.stringify(x)?.length ?? 0;
 
+/** Whether what it does is told in "What changed", by its name: it may do it by itself, or for another program. A plugin can never have it
+ *  the other way, and what it does then is not the person's own. */
+const byItself = (id: string) => registry.has("hook", id) || untrack(() => plugins.list.some((p) => p.id === id && p.powers.includes("listen")));
+
 /** What only reads. */
 const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read", "others", "readOther"]);
 /** Outside Minna nothing is read either. */
@@ -312,7 +316,7 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => {
         if (!signal.aborted || reads.has(key)) {
-          const answer: unknown = as({ id, listed: registry.has("hook", id), signal }, () => value.apply(from, args));
+          const answer: unknown = as({ id, listed: byItself(id), signal }, () => value.apply(from, args));
           // Given on with its error, so that the page still hears of one that the plugin does not catch.
           return answer instanceof Promise ? answer.catch((e) => {
             if (e && typeof e === "object") owners.set(e, id);
