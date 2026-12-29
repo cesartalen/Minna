@@ -614,6 +614,82 @@ test("calendar: today's note is a key away, made once, from a template that asks
   await page.getByRole("button", { name: "Open week 41" }).waitFor();
 });
 
+test("calendar: a template with lines in it, one that does not answer, and never two notes for one day or week", async () => {
+  await start({ viewport: { width: 1280, height: 800 }, locale: "sv-SE" });
+  await allow("templates");
+  await allow("calendar");
+  const id = `Diary/${day(0)}`;
+  const set = async (more) => { await agent(".minna/data/calendar/settings.json", JSON.stringify(more)); await page.waitForTimeout(300); };
+  const ofDay = () => page.evaluate((day) => minna.notes.all.filter((n) => n.id.includes(day)).map((n) => n.id), day(0));
+  const press = () => page.keyboard.press("Control+Shift+d");
+  const shown = (words) => page.locator("section.beside .ed", { hasText: words }).waitFor();
+  const away = async (id) => { await page.keyboard.press("Escape"); await page.evaluate(async (id) => { const [now] = await minna.core.read([id]); await minna.core.remove(id, now.head); }, id); await until((id) => !minna.notes.get(id), id); };
+  // Lines "---" in the text are no properties.
+  await set({ day: await make("Templates", "Slept {{ask: How?}}\n\n---\n\nDone\n\n---\n\nEnd\n") });
+  await press();
+  await typed("How?").fill("well");
+  await page.keyboard.press("Enter");
+  await becomes(id, `---\ntitle: ${day(0)}\n---\nSlept well\n\n---\n\nDone\n\n---\n\nEnd\n`);
+  await until(() => document.activeElement?.closest(".ed[contenteditable=true]"));
+  await away(id);
+  // The file comes while the question is open. It is opened, and the answer is not lost.
+  await press();
+  await typed("How?").fill("badly");
+  await make("Diary", `---\ntitle: ${day(0)}\ndate: 2026-01-05\n---\nTheirs\n`);
+  await page.keyboard.press("Enter");
+  await shown("Theirs");
+  assert.deepEqual(await ofDay(), [id]);
+  await page.getByRole("button", { name: "Add the template to it" }).click();
+  await becomes(id, `---\ntitle: ${day(0)}\ndate: 2026-01-05\n---\nTheirs\n\nSlept badly\n\n---\n\nDone\n\n---\n\nEnd\n`);
+  // Its date is another, and it is that day's all the same, also in the calendar.
+  await press();
+  await page.waitForTimeout(400);
+  assert.deepEqual(await ofDay(), [id]);
+  await page.evaluate((day) => { minna.remember("calendar/day", day); minna.go("form:calendar"); }, day(0));
+  await page.locator(".calendar-day.calendar-written[aria-pressed=true]").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Write in the diary" }).count(), 0);
+  await away(id);
+  // It comes in the very moment that ours is made.
+  await set({});
+  await page.evaluate(({ day }) => {
+    const { create } = minna.core;
+    minna.core.create = (folder, text) => { minna.core.create = create; return create(folder, `---\ntitle: ${day}\n---\nFirst\n`).then(() => create(folder, text)); };
+  }, { day: day(0) });
+  await press();
+  await shown("First");
+  await until((day) => minna.notes.all.filter((n) => n.id.includes(day)).length === 1, day(0));
+  assert.deepEqual(await ofDay(), [id]);
+  await away(id);
+  // Templates from another plugin, which gives what is no text, or nothing at all.
+  await start({ viewport: { width: 1280, height: 800 }, locale: "sv-SE" });
+  await allow("odd-templates");
+  await allow("calendar");
+  await set({ day: await make("Templates", "Any\n") });
+  await page.evaluate(() => void (window.given = () => 5));
+  await press();
+  await page.getByText("The template was not used: what it gave is no text").waitFor();
+  await becomes(id, `---\ntitle: ${day(0)}\n---\n`);
+  await until(() => document.activeElement?.closest(".ed[contenteditable=true]"));
+  await away(id);
+  await page.evaluate(() => void (window.given = () => new Promise(() => {})));
+  await press();
+  await page.waitForTimeout(1700);
+  await press();
+  await page.getByRole("button", { name: "Make the note without it" }).click();
+  await becomes(id, `---\ntitle: ${day(0)}\n---\n`);
+  // Weeks as other programs name them.
+  for (const [name, text] of [["2027-W10", "# Skiing"], ["2027-w12", "a"], ["2027-W14", "# Easter"]]) {
+    const made = await make("Diary", `---\ntitle: ${name}\ndate: 2027-01-01\n---\n`);
+    await agent(made, `---\ndate: 2027-01-01\n---\n${text}\n`);
+  }
+  await page.evaluate(() => { minna.remember("calendar/day", "2027-03-15"); minna.go("form:calendar"); });
+  for (const week of [10, 12]) await page.getByRole("button", { name: `Open week ${week}` }).waitFor();
+  await page.evaluate(() => minna.remember("calendar/day", "2027-04-07"));
+  await page.evaluate(() => minna.go("today"));
+  await page.evaluate(() => minna.go("form:calendar"));
+  await page.getByRole("button", { name: "Open week 14" }).waitFor();
+});
+
 test("calendar: weeks as in the language, midnight, travelling, and events from another plugin", async () => {
   await start({ viewport: { width: 1280, height: 800 }, locale: "en-US" });
   await allow("calendar");

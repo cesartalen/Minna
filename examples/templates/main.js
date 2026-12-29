@@ -90,7 +90,7 @@ export function start(minna) {
       minna.run("edit", made.id);
     };
     const here = () => {
-      hand.put(fill(text, { answers: { ...answers, "": hand.title }, day: today(), here: true }).text.replace(/\s+$/, ""));
+      hand.put(fill(text, { answers: { ...answers, "": hand.title }, day: today(), here: true }).text.trimEnd());
       it.close();
     };
     // Where one writes the template is put, and elsewhere it becomes a note. The other is a press away.

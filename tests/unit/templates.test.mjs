@@ -47,6 +47,25 @@ test("an answer is text, whatever is in it", () => {
   assert.match(front[3], /^said: ".*\\"x\\".*"$/);
 });
 
+test("answers with signs that mean something at the top of a note", () => {
+  const top = (value, answer) => fill(`---\nx: ${value}\n---\nHi`, { day: "2026-03-29", answers: { Q: answer } }).text.split("\n")[1];
+  assert.equal(top("{{ask: Q}}", "12: x"), 'x: "12: x"');
+  assert.equal(top("{{ask: Q}}", "1 # two"), 'x: "1 # two"');
+  assert.equal(top("{{ask: Q}}", "-5.2"), "x: -5.2");
+  assert.equal(top('"{{ask: Q}}"', "C:\\new"), "x: 'C:\\new'");
+  assert.equal(top("{{ask: Q}}", '#C:\\it\'s "new"'), "x: '#C:\\it''s \"new\"'");
+  assert.equal(fill("---\n{{ask: Q}}: {{ask: Q}}\n---\n", { day: "2026-03-29", answers: { Q: "a: b" } }).text, '---\na b: "a: b"\n---\n');
+  const about = "---\nabout: |\n  One {{ask: Q}}\n\n  - two: {{ask: Q}}\nx: 1\n---\n";
+  assert.equal(fill(about, { day: "2026-03-29", answers: { Q: "# a: b" } }).text, about.replaceAll("{{ask: Q}}", "# a: b"));
+  for (const text of ["{{ask: Q}}\nx: 1\n---\nHi\n", "---\ntemplate: A\n---\n{{ask: Q}}\nx: 1\n---\nHi\n"])
+    assert.equal(fill(text, { day: "2026-03-29", answers: { Q: "---" } }).text, "\n---\nx: 1\n---\nHi\n", "an answer begins no properties");
+  const from = performance.now();
+  const long = `---\nfolder: a${" ".repeat(50_000)}b\ndate: a${" ".repeat(50_000)}b\n---\n{{${" ".repeat(50_000)}\n{{ask: ${" ".repeat(50_000)}`;
+  asks(long);
+  fill(long, { day: "2026-03-29" });
+  assert.ok(performance.now() - from < 500);
+});
+
 test("without anything at the top, and names", () => {
   assert.equal(fill("a {{date}}", { day: "2024-02-29" }).text, "a 2024-02-29");
   assert.equal(fill("---\ntemplate: x\n---\nHi", { day: "2024-02-29" }).text, "Hi");

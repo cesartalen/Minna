@@ -41,7 +41,7 @@ function mount(el, props, minna, diary) {
     const wide = !small && w >= 640;
     box.dataset.size = w < 230 ? "day" : small ? "week" : wide ? "wide" : "month";
 
-    const on = Map.groupBy(part ? minna.notes.of(part) : minna.notes.all, (note) => note.date);
+    const on = Map.groupBy(part ? minna.notes.of(part) : minna.notes.all, dayOf);
     const first = beginning(small ? day : day.slice(0, 8) + "01", weeks);
     const days = [first];
     while (days.length < 7 || (!small && (days.length % 7 || plus(days.at(-1), 1).slice(0, 7) === day.slice(0, 7)))) days.push(plus(days.at(-1), 1));
@@ -163,6 +163,10 @@ function mount(el, props, minna, diary) {
   };
 }
 
+const leaf = (note) => note.id.slice(note.id.lastIndexOf("/") + 1);
+/** A file that is named by a day is that of the day, whatever date is in it. */
+const dayOf = (note) => (note.kind === "day" ? leaf(note).slice(0, 10) : note.date);
+
 /** The notes of days and weeks: opened, or made if there are none. */
 function diaryOf(minna) {
   const { notes, settings } = minna;
@@ -171,40 +175,82 @@ function diaryOf(minna) {
   const weeks = () => weeksOf(settings.get("weeks"), navigator.language);
   const folder = () => settings.get("folder") || days()[0]?.folder || "Diary";
   const nameOf = ({ year, week }) => `${year}-W${String(week).padStart(2, "0")}`;
-  const findDay = (day) => days().find((note) => note.date === day);
-  const findWeek = (week) => notes.all.find((note) => note.title === nameOf(week));
+  const findDay = (day) => { const some = days().filter((note) => dayOf(note) === day); return some.find((note) => leaf(note) === day) ?? some[0]; };
+  /** By the name of the file, which other programs may write as 2027-w5, or else by its title. */
+  const findWeek = (week) => {
+    const name = new RegExp(`(?:^|/)${week.year}-w0?${week.week}$`, "i");
+    return notes.all.find((note) => name.test(note.id)) ?? notes.all.find((note) => note.title === nameOf(week));
+  };
 
   /** `title` names the file without being words in the text, and a file that is named by a date is a day in the diary. */
-  async function make(title, day, template, isWeek) {
-    let text = "";
+  async function make(title, day, template, isWeek, find) {
+    let [text, trouble] = ["", ""];
     if (template) {
       const tool = minna.get("tool", "templates");
       const { week, year } = weekOf(day, weeks());
-      if (tool) text = await tool.text(template, { title, day, more: { week, year } }).catch((e) => void minna.say(`The template was not used: ${e.message}`));
-      else minna.say("The template was not used, since the plugin Templates is not on.");
-      if (text === null) return; // the person wants no note after all
-    text = text?.replaceAll("\r\n", "\n");
+      try {
+        if (!tool) throw new Error("the plugin Templates is not on");
+        text = await tool.text(template, { title, day, more: { week, year } });
+        if (text === null) return; // the person wants no note after all
+        if (typeof text !== "string") throw new Error("what it gave is no text");
+      } catch (e) {
+        text = "";
+        trouble = `The template was not used: ${e.message}`;
+      }
+      text = text.replaceAll("\r\n", "\n");
     }
-    const [, front = "", body = text ?? ""] = /^---\r?\n([^]*?)^---[ \t]*(?:\r?\n|$)([^]*)$/m.exec(text ?? "") ?? [];
-    const others = front.split("\n").filter((line) => line.trim() && !/^title:/i.test(line));
+    const [, front = "", body = text] = /^\ufeff?---[ \t]*\n([^]*?)(?:^|\n)---[ \t]*(?:\n|$)([^]*)$/.exec(text) ?? [];
+    const others = front.trim() ? front.split("\n").filter((line) => !/^title:/i.test(line)) : [];
     if (isWeek && !others.some((line) => /^date:/i.test(line))) others.unshift(`date: ${day}`);
+    // It may have come while somebody answered, or in this very moment.
+    const place = `${folder()}/${title}`;
+    const [there] = await minna.core.read([place]);
+    if (find() || there) return other(find()?.id ?? there.id, body);
     const made = await notes.create(["---", `title: ${title}`, ...others, "---", body].join("\n"), folder());
     if (!made.ok) throw new Error("it could not be kept");
-    for (let i = 0; i < 40 && !notes.get(made.id); i++) await new Promise((ok) => setTimeout(ok, 50));
-    return made.id;
+    await until(() => notes.get(made.id));
+    const edit = async () => (await minna.run("edit", made.id), trouble && minna.say(trouble)); // last, or it is covered by other words
+    if (leaf(made).toLowerCase() === title.toLowerCase()) return edit();
+    // The name was taken, so this one got a number. Once the other is met there is no need for it.
+    if (!(await until(() => find()))) return edit();
+    await minna.core.undo([made.change]);
+    other(find().id, body);
   }
-  const open = (had, ...how) => {
+  async function until(what) {
+    for (let i = 0; i < 40 && !what(); i++) await new Promise((ok) => setTimeout(ok, 50));
+    return what();
+  }
+  /** Opens the note that is there, and what was to be in a new one can be put last in it. */
+  function other(id, body) {
+    minna.run("open", id);
+    if (!body.trim()) return;
+    minna.say("There is a note already, so no new one was made.", { title: "Add the template to it", run: async () => {
+      for (let i = 0; i < 5; i++) {
+        const [now] = await minna.core.read([id]);
+        if (!now) break;
+        if ((await notes.save(id, `${now.text.trimEnd()}\n\n${body.trim()}\n`, now.head)).ok) return;
+      }
+      minna.say("It could not be added.");
+    } });
+  }
+  function open(find, title, day, template, isWeek) {
+    const had = find();
     if (had) return minna.run("open", had.id);
-    const [title] = how;
-    if (under.has(title)) return;
-    under.set(title, make(...how).then((id) => id && minna.run("edit", id), (e) => minna.say(`The note could not be made: ${e.message}`)).finally(() => under.delete(title)));
-  };
+    const begin = (template) => {
+      const mine = make(title, day, template, isWeek, find).catch((e) => minna.say(`The note could not be made: ${e.message}`)).finally(() => under.get(title)?.mine === mine && under.delete(title));
+      under.set(title, { mine, at: Date.now(), template });
+    };
+    const now = under.get(title);
+    if (!now) begin(template);
+    // The one that asks does so in a dialog, over the button. Whoever can press it again waits for nothing they can see.
+    else if (now.template && Date.now() - now.at > 1500) minna.say("The template has not answered yet.", { title: "Make the note without it", run: () => find() || begin("") });
+  }
   return {
     weeks,
     findDay,
     findWeek,
-    openDay: (day) => open(findDay(day), day, day, settings.get("day"), false),
-    openWeek: (week) => open(findWeek(week), nameOf(week), week.from, settings.get("week"), true),
+    openDay: (day) => open(() => findDay(day), day, day, settings.get("day"), false),
+    openWeek: (week) => open(() => findWeek(week), nameOf(week), week.from, settings.get("week"), true),
   };
 }
 
