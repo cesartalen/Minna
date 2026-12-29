@@ -1,6 +1,5 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { MediaQuery } from "svelte/reactivity";
   import { core } from "./core.ts";
   import Icon from "./Icon.svelte";
   import { making } from "./making.svelte.ts";
@@ -11,7 +10,6 @@
   import { app, FIRST, trouble, zoom } from "./state.svelte.ts";
   import { and, hex } from "./ui.ts";
 
-  const night = new MediaQuery("prefers-color-scheme: dark");
   const serif = '"Text Serif", Georgia, serif';
 
   // A look is variables on the root, and everything else follows by itself. What is undefined is as in app.css.
@@ -19,7 +17,7 @@
   $effect.pre(() => {
     const v = app.look;
     const look = get("look", v.id) ?? get("look", "clear");
-    const dark = v.mode === "dark" || (v.mode === "auto" && night.current);
+    const { dark } = app;
     const vars: Record<string, string | undefined> = {
       "--h": `${v.hue}`,
       "--c": v.ink ? "0" : "1",

@@ -136,6 +136,8 @@ class Notes {
   get = (id: NoteId): Note | undefined => this.#byId.get(id) ?? this.#earlier.get(id);
   /** undefined while it is fetched, "" if there is none. */
   text = (id: NoteId): string | undefined => texts.get(id)?.text;
+  /** It was read in another way. What has been heard of since is newer. */
+  met = (id: NoteId, now: Text | null | undefined) => void (texts.get(id) ?? texts.put(id, now ?? { id, head: 0, text: "" }));
   gather = (about: string): Gathered | undefined => gathered.get(about);
   search = (query: string) => core.search(query);
 
@@ -169,7 +171,7 @@ class Notes {
    * `base` is the head of the text it was made from: by default the one `text` gave last. A conflict writes nothing.
    * `on` is the change of the sitting it belongs to.
    */
-  save = (id: NoteId, text: string, base?: number, on = "", at = where()): Promise<Saved> => {
+  save = (id: NoteId, text: string, base?: number, on = "", at = where(), say = `Writing in “${this.get(id)?.title ?? id}”`): Promise<Saved> => {
     const mine = written.get(id);
     const seen = texts.get(id)?.head;
     const by = who();
@@ -181,7 +183,7 @@ class Notes {
       if (saved.ok) {
         written.set(id, saved.head);
         texts.put(id, { id, head: saved.head, text });
-        listed(`Writing in “${this.get(id)?.title ?? id}”`, saved.change, at, by);
+        listed(say, saved.change, at, by);
         if (saved.change) hooked.saved?.("save", id, text, saved.head, by?.id);
       }
       return saved;

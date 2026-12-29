@@ -1,3 +1,4 @@
+import { MediaQuery } from "svelte/reactivity";
 import { core, type CoreError, type Json, type Part, type Why } from "./core.ts";
 import type { Arrangement, Leaf, Message, Node, Page, Pick, Sheet } from "./types.ts";
 import { ending, isPicture, shown as endings } from "./ui.ts";
@@ -33,11 +34,15 @@ export function first(parts: Part[]): Arrangement {
   return { pages: [{ id: "today", name: "Today", layout: "tidy", root }], look, use: {}, plugins: {}, column: true };
 }
 
+const night = new MediaQuery("prefers-color-scheme: dark");
+
 // Always whole new objects, never proxies: undo keeps the old one, and plugins get plain data.
 class State {
   arrangement = $state.raw(first([]));
   /** Derived, so that moving a sheet does not count as a change of look. */
   look = $derived(this.arrangement.look);
+  /** Whether the window is dark now, also when it follows the computer. */
+  dark = $derived(this.look.mode === "dark" || (this.look.mode === "auto" && night.current));
   space = $derived(this.arrangement.space);
   remembered = $state.raw<Record<string, Json>>({});
   steps = $state.raw<Step[]>([]);
@@ -98,8 +103,12 @@ export const keep = () => (writing = writing.then(write));
 /** What has to be done before the window closes or another folder is opened. */
 const last = new Set<() => Promise<unknown>>();
 export const atEnd = (run: () => Promise<unknown>) => void last.add(run);
+/** What is done before that, by what may write notes and more. */
+const before = new Set<() => Promise<unknown>>();
+export const atLeave = (run: () => Promise<unknown>) => void before.add(run);
 export const settled = () => Promise.allSettled([...last].map((run) => run()));
 export async function end() {
+  await Promise.allSettled([...before].map((run) => run()));
   await settled();
   await hops;
   await keep();

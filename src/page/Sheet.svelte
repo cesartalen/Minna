@@ -5,6 +5,7 @@
 
 <script lang="ts">
   import { tick, untrack, type Snippet } from "svelte";
+  import { answered } from "../plugins.svelte.ts";
   import { cubicOut } from "svelte/easing";
   import Icon from "../Icon.svelte";
   import Menu from "../Menu.svelte";
@@ -146,7 +147,7 @@
     untrack(() => (w !== inner.w || h !== inner.h) && (stage.atOnce ? follow(false) : soon(follow)));
   });
 
-  let strong = $state(untrack(() => !!form?.panel?.(sheet, at.w, at.h - top)));
+  let strong = $state(untrack(() => !!form && !!answered("form", form, () => form.panel?.(sheet, at.w, at.h - top))));
   let body: HTMLElement;
   let wait: ReturnType<typeof setTimeout> | undefined;
   function count() {

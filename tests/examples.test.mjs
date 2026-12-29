@@ -130,7 +130,7 @@ test("word count: it follows what is written, and the goal can be undone", async
   await go("form:word-count");
   await page.locator(".word-count-goal").fill("400");
   await page.keyboard.press("Tab");
-  await until(() => minna.app.arrangement.plugins["word-count"]?.goal === 400);
+  await until(() => minna.notes.text(".minna/data/word-count/settings.json")?.includes("400"));
   await page.getByRole("button", { name: "Undo" }).click();
   await until(() => document.querySelector(".word-count-goal").value === "250");
 });
