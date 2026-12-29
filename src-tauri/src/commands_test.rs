@@ -1136,11 +1136,10 @@ fn a_new_file_is_written_though_empty_headers_do_not_come_through() {
     let bench = Bench::new("write-other");
     let page = Page::open(&bench);
     let folder = page.app.chosen().unwrap();
-    folder
-        .core()
-        .unwrap()
-        .show_endings(vec!["canvas".into()])
-        .unwrap();
+    let mut core = folder.core().unwrap();
+    plugins::on_with(&core.db, &["canvas"]);
+    core.show_endings().unwrap();
+    drop(core);
     let write = |base: &str, text: &[u8]| {
         let write = |c: &mut Core| c.as_plugin(Some(by.clone()), |c| c.write_file(&id, base, text));
         page.app.change(|c| Ok((write(c)?, By::App))).unwrap().0

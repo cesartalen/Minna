@@ -71,6 +71,8 @@ export class Writing {
   #saving: Promise<boolean> | undefined;
   /** The head of what a plugin did by itself. Where the person has written on, that is what counts, and nobody is asked. */
   #tool = 0;
+  /** The head of what was last done outside Minna. */
+  #outside = 0;
   /** Others wrote during a composition, which must not be disturbed. It is read when that is done. */
   #held = false;
   /** It has become another note than the one that was opened, which the person should know. */
@@ -265,6 +267,7 @@ export class Writing {
   /** Not now, if somebody is in the middle of a composed word. */
   #take(theirs: string, head: number, own = false) {
     if ([...this.fields].some((field) => field.composing())) return !(this.#held = true);
+    const alone = head === this.#tool && this.#outside <= this.#head; // and nobody else's words came with it
     this.#head = head;
     this.adrift = false;
     this.trouble = "";
@@ -283,7 +286,7 @@ export class Writing {
     let { text, clashes } = merge(base, this.text, theirs);
     // Or they had, and took them away. Whoever is writing goes on, and else it is asked.
     if (base !== this.#base && !this.#writing) clashes = lacking(text, theirs);
-    if (head === this.#tool) clashes = [];
+    if (alone) clashes = [];
     this.#earlier = this.#earlier.map((text) => merge(base, text, theirs).text);
     this.#base = theirs;
     if (text !== this.text) this.#show(text, undefined, head === this.#tool);
@@ -343,6 +346,7 @@ export class Writing {
   }
   changed(head: number, own: boolean, tool = false) {
     if (tool) this.#tool = head;
+    else if (!own) this.#outside = head;
     if (!this.#saving && head !== this.#head) void this.#look(false, own);
   }
   /** The folder is back. */

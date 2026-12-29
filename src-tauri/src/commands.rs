@@ -747,9 +747,9 @@ pub fn save_picture(app: Now, request: Request<'_>) -> R<String> {
 
 /// What plugins that are on show besides notes and pictures. Their files are met in a moment.
 #[tauri::command(async)]
-pub fn show_endings(app: Now, endings: Vec<String>) -> R<()> {
+pub fn show_endings(app: Now) -> R<()> {
     let folder = app.chosen()?;
-    folder.core()?.show_endings(endings)?;
+    folder.core()?.show_endings()?;
     let _ = folder.wake.send(Wake::Look);
     Ok(())
 }
@@ -968,7 +968,11 @@ pub fn plugin_shot(app: Now, window: WebviewWindow, id: String) -> R<()> {
 
 #[tauri::command(async)]
 pub fn plugin_deny(app: Now, id: String) -> R<PluginInfo> {
-    let deny = |c: &mut Core| Ok((plugins::deny(&c.db, &c.root, &id)?, By::App));
+    let deny = |c: &mut Core| {
+        let denied = plugins::deny(&c.db, &c.root, &id)?;
+        c.show_endings()?;
+        Ok((denied, By::App))
+    };
     let denied = app.change(deny);
     app.powers.stop_plugin(&id); // now nothing new can begin
     denied.map(|x| x.0)

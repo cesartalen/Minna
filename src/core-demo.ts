@@ -125,7 +125,7 @@ function written(note: Note, text: string): Note {
 
 /** Files that a plugin shows. A test changes them as another program does. */
 const others = new Map<string, { mark: string; bytes: Uint8Array<ArrayBuffer> }>();
-let endings: string[] = [];
+const endings = () => plugins().flatMap((p) => p.shows.map((e) => e.slice(1)));
 const fileUndo = new Map<string, () => number>();
 const letters = (s: string) => new TextEncoder().encode(s);
 function putFile(id: string, bytes: Uint8Array, by: "app" | "outside" = "app") {
@@ -433,8 +433,8 @@ export const demo: Core = {
     pasted[link] = `data:image/${kind};base64,${btoa(text)}`;
     return link;
   },
-  showEndings: async (now) => void (endings = now),
-  others: async () => [...others].filter(([id]) => endings.includes(id.split(".").pop()!)).map(([id, { mark, bytes }]) => ({ id, mark, size: bytes.length })).sort((a, b) => a.id.localeCompare(b.id)),
+  showEndings: async () => {},
+  others: async () => [...others].filter(([id]) => endings().includes(id.split(".").pop()!)).map(([id, { mark, bytes }]) => ({ id, mark, size: bytes.length })).sort((a, b) => a.id.localeCompare(b.id)),
   async readOther(id) {
     const { mark, bytes } = others.get(id) ?? fail("missing", id);
     return new Uint8Array([...letters(`${mark}\n`), ...bytes]);
@@ -442,7 +442,7 @@ export const demo: Core = {
   /** With the mark "outside" as another program does it. */
   async writeOther(id, mark, bytes) {
     if (mark === "outside") return { ok: true, change: "", ...putFile(id, bytes, mark) };
-    if (!endings.includes(id.split(".").pop()!)) fail("name", id);
+    if (!endings().includes(id.split(".").pop()!)) fail("name", id);
     const now = others.get(id)?.mark ?? "";
     if (mark !== now) return { ok: false, mark: now, change: "", seq };
     const old = others.get(id);
@@ -468,8 +468,22 @@ export const demo: Core = {
     if (id.startsWith(".minna/")) {
       const now = world.files[id];
       if ((now?.head ?? 0) !== base) return { ok: false, id, head: now?.head ?? 0, text: now?.text ?? null };
-      world.files[id] = { id, head: base + 1, text };
-      return { ok: true, id, head: base + 1, change: "", seq: emit({ files: [id] }) };
+      if (now?.text === text) return { ok: true, id, head: base, change: "", seq };
+      const put = (text: string | undefined) => {
+        const head = (world.files[id]?.head ?? 0) + 1;
+        if (text === undefined) delete world.files[id];
+        else world.files[id] = { id, head, text };
+        return emit({ files: [id] });
+      };
+      // Undoing it is a change too, with the next number, and has the way back again.
+      const swap = (text: string | undefined): number => {
+        const was = world.files[id]?.text;
+        fileUndo.set(String(count + 1), () => swap(was));
+        return put(text);
+      };
+      const at = swap(text);
+      const change = String(++count);
+      return { ok: true, id, head: base + 1, change, seq: at };
     }
     const before = sideOf(id) ?? fail("missing", id);
     const { note } = before!;

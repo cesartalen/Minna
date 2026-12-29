@@ -52,7 +52,7 @@ export function start() {
     () => {
       shown.clear();
       for (const { id } of list("file")) shown.add(id);
-      if (notes.folder) core.showEndings([...shown].map((e) => e.slice(1))).then(() => {
+      if (notes.folder) core.showEndings().then(() => {
         met.stale();
         void files.all; // before somebody asks, since a link looks as if it led nowhere until then
       }, trouble);

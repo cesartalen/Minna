@@ -5,6 +5,8 @@ import { list, ownerOf, watch } from "../registry.svelte.ts";
 import { go, inTurn, say } from "../state.svelte.ts";
 import type { Deed, Entry, Hook } from "../types.ts";
 import { as } from "../who.ts";
+import { parse, source } from "../write/md.ts";
+import { pairs } from "../write/versions.ts";
 import { asking, hand } from "../write/hand.ts";
 import { isBlank, still } from "../write/writing.svelte.ts";
 
@@ -62,33 +64,57 @@ async function before(hook: Hook, deed: Deed, ms: number, late: string) {
 }
 const asked = (by?: string) => list("hook").filter((h) => h.before && ownerOf(h) !== by);
 
-/** What a hook has changed before. If it comes again somebody has taken the change back, and it is left as they want it. */
-const seen = new WeakMap<Hook, Set<string>>();
-const sum = (id: NoteId, text: string) => {
-  let n = 0;
-  for (let i = 0; i < text.length; i++) n = (Math.imul(n, 31) + text.charCodeAt(i)) | 0;
-  return `${id} ${text.length} ${n}`;
+/** What a hook has done in a note, by paragraphs: how it was, and what each was before the hook made it what it is. Is one of them as before
+ *  again, somebody has taken that back, and then the hook leaves the paragraph alone, however they write on in it. */
+interface Done { was: string[]; from: Map<string, string>; left: Set<string> }
+const done = new WeakMap<Hook, Map<NoteId, Done>>();
+/** The front matter is the first of them. */
+const cut = (text: string) => {
+  const { front, blocks } = parse(text);
+  const all = [front, ...blocks.map(source)];
+  let end = 0;
+  return { all, at: all.map((one, i) => (end += one.length + (i > 1 ? blocks[i - 2]!.sep.length : 0)) - one.length) };
 };
+function follow(its: Done, all: string[]) {
+  its.left = new Set(pairs(its.was, all).flatMap(([i, j]) => {
+    const [was, now] = [its.was[i]!, all[j]!];
+    return (its.left.has(was) && its.from.get(now) !== was) || (was !== now && its.from.get(was) === now) ? now : [];
+  }));
+  its.was = all;
+}
 
 /** A text is saved. What a hook makes of it is saved too, unless somebody has written on: then it is asked again soon. */
 async function saved(kind: "save" | "make", id: NoteId, text: string, head: number, by?: string) {
-  if (by && quiet()) return;
+  if ((by && quiet()) || id.startsWith(".minna/")) return;
   for (const hook of asked(by)) {
-    const answer = await before(hook, { kind, note: id, text, by: by ?? "app" }, WAIT, `${title(id)} was saved as it was written`);
+    let answer = await before(hook, { kind, note: id, text, by: by ?? "app" }, WAIT, `${title(id)} was saved as it was written`);
+    const its = done.get(hook)?.get(id) ?? { was: [], from: new Map(), left: new Set() };
+    const now = cut(text).all;
+    follow(its, now);
     if (typeof answer !== "string" || answer === text) continue;
     if (isBlank(answer) && !isBlank(text)) {
       bad(hook, "before", new Error(`its hook “${hook.id}” gave back an empty text, so ${title(id)} was left as it was`));
       continue;
     }
-    const mark = sum(id, text);
-    const had = seen.get(hook) ?? new Set();
-    if (had.has(mark)) continue;
+    const { all, at } = cut(answer);
+    const twos = pairs(now, all);
+    for (const [i, j] of twos.toReversed()) {
+      if (!its.left.has(now[i]!) || now[i] === all[j]) continue;
+      answer = answer.slice(0, at[j]) + now[i] + answer.slice(at[j]! + all[j]!.length);
+      all[j] = now[i]!;
+    }
+    // Without pairs, as when it joins two paragraphs, only all of it can be known again.
+    if (answer === text || (twos.length < all.length && its.from.get(answer) === text)) continue;
     const owner = ownerOf(hook);
-    const now = await inTurn(async () => (owner && still(id, text) ? as({ id: owner, listed: true }, () => core.write(id, head, answer)) : undefined)).catch((e) => bad(hook, "before", e));
-    if (!now?.ok) return;
-    seen.set(hook, had.add(mark));
+    const saved = await inTurn(async () => (owner && still(id, text) ? as({ id: owner, listed: true }, () => core.write(id, head, answer)) : undefined)).catch((e) => bad(hook, "before", e));
+    if (!saved?.ok) return;
+    if (its.from.size > 500) its.from.clear();
+    for (const [i, j] of twos) if (now[i] !== all[j]) its.from.set(all[j]!, now[i]!);
+    its.from.set(answer, text);
+    its.was = all;
+    done.set(hook, (done.get(hook) ?? new Map()).set(id, its));
     if (text.length - answer.length > Math.max(200, text.length / 2)) say(`${plugins.list.find((p) => p.id === owner)?.name} took away much of ${title(id)}.`, { title: "See what", run: () => go("form:night") });
-    [text, head] = [answer, now.head];
+    [text, head] = [answer, saved.head];
   }
 }
 

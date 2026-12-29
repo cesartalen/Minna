@@ -4,6 +4,7 @@ import { notes, questions } from "../notes.svelte.ts";
 import { calm, flash, narrow, stage, undoing } from "../page/open.svelte.ts";
 import { fits, least, pageName } from "../page/sheets.ts";
 import { bestSpot, copy, drop, leaves, neat, type Side } from "../page/tree.ts";
+import { answered } from "../plugins.svelte.ts";
 import { extra, get, list, run } from "../registry.svelte.ts";
 import { app, change, changePage, enter, first, FIRST, go, offers, openPage, remember, say, settled, spaceOf, together, trouble, turnTo, uid } from "../state.svelte.ts";
 import type { Node, Page, Part, Sheet } from "../types.ts";
@@ -48,7 +49,7 @@ export const asks = () => !!questions.all.length || (questions.ready && notes.st
 export const asides = () =>
   [...new Set(["quiz", "night", "index", ...extra("form")])].flatMap((id) => {
     const form = get("form", id);
-    return form?.title && (id !== "quiz" || (asks() ?? app.remembered.asks)) ? { id, title: form.title, waits: form.waits } : [];
+    return form?.title && (id !== "quiz" || (asks() ?? app.remembered.asks)) ? { id, title: form.title, waits: () => answered("form", form, () => form.waits?.()) } : [];
   });
 
 export const pages = () => app.arrangement.pages.filter((p) => !p.id.includes(":"));

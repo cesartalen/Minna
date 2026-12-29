@@ -19,8 +19,8 @@ fn look(core: &mut Core) {
 }
 
 fn show(core: &mut Core, endings: &[&str]) {
-    let all = endings.iter().map(|e| e.to_string()).collect();
-    core.show_endings(all).unwrap();
+    plugins::on_with(&core.db, endings);
+    core.show_endings().unwrap();
     look(core);
 }
 
@@ -109,16 +109,40 @@ fn only_what_is_asked_for_is_met_and_nobody_is_said_to_have_made_it() {
 }
 
 #[test]
+fn only_what_a_plugin_that_is_on_has_told_of_is_shown() {
+    let bench = Bench::new("others-told");
+    bench.write("server.env", "password");
+    bench.write("a.canvas", "{}");
+    let mut core = ready(&bench, &["canvas"]);
+    let ask = |core: &mut Core| {
+        core.show_endings().unwrap();
+        look(core);
+        let seen = list(&core.db).unwrap();
+        seen.into_iter().map(|f| f.id).collect::<Vec<_>>()
+    };
+    assert_eq!(ask(&mut core), ["a.canvas"]);
+    assert!(may_read(&core.db, "server.env").is_err());
+    assert!(core.write_file("new.pdf", "", b"x").is_err());
+    assert!(core.write_file("new.canvas", "", b"x").unwrap().ok);
+    // Turned off, it has told of nothing.
+    core.db
+        .execute("UPDATE plugin SET state='off' WHERE id='shows'", [])
+        .unwrap();
+    ask(&mut core);
+    assert!(core.write_file("more.canvas", "", b"x").is_err());
+}
+
+#[test]
 fn minnas_own_endings_are_not_for_plugins() {
     let bench = Bench::new("others-own");
     bench.write("a.md", "a note");
     bench.write("a.png", "a picture");
     let mut core = ready(&bench, &["canvas"]);
     for bad in ["md", "png", "svg", "", ".canvas", "a/b", "Canvas", "a b"] {
-        let error = core.show_endings(vec![bad.into()]).unwrap_err();
-        assert_eq!(error.code, Code::Name, "{bad}");
+        plugins::on_with(&core.db, &["canvas", bad]);
+        core.show_endings().unwrap();
+        assert_eq!(core.pictures.endings.len(), 1, "{bad}");
     }
-    assert_eq!(core.pictures.endings.len(), 1, "as before");
     for bad in [
         "a.md",
         "a.png",

@@ -383,6 +383,7 @@ test("words chosen with the pointer to a drawing or from it: nothing below it go
     ["up onto it", q.x + 50, q.y + 12, d.x + 60, d.y + 40, "above words"],
   ]) {
     await page.keyboard.press("Control+End");
+    await until(() => document.querySelector("section.beside .ed pre")?.dataset.folded === ""); // undo may have put the caret in it
     await mouse.move(x, y);
     await mouse.down();
     await mouse.move((x + x2) / 2, (y + y2) / 2, { steps: 4 });

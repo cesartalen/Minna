@@ -114,8 +114,8 @@ export interface Entries {
   /** Letters in the text that look different, and nothing else: CSS says how, with `::highlight(<id>)`. Asked for each paragraph,
    *  item and cell when it has changed, and for all when any state it read has. `text` is as it is read, without the signs of Markdown. */
   mark: { id: string; find(text: string, type: TextType, note?: NoteId): Iterable<readonly [from: number, to: number]> };
-  /** Draws a block in the text in its own way. The block's text shows again while the caret is in it. */
-  drawing: View<Block> & { fits(block: Block): boolean };
+  /** Draws a block in the text in its own way. The block's text shows again while the caret is in it: then it is `open`. */
+  drawing: View<Block & { open: boolean }> & { fits(block: Block): boolean };
   /** Shows files that are no notes, such as ".canvas". `id` is the ending, in small letters. Of several with one ending the last wins, as with
    *  everything else, and the person can choose. ".md" and pictures are Minna's own. `update` comes when the size is another. */
   file: View<{ file: string; w: number; h: number }>;
@@ -125,8 +125,29 @@ export interface Entries {
    *  text that is given back within a second is saved in their place, unless somebody has written on meanwhile. Then it is asked again.
    *  `after`: it is done, by anybody, also outside Minna. `tick`: every so many seconds, at least 10. */
   hook: Hook;
+  /** Functions for other plugins, which find them with `minna.get("tool", id)`. There each gives a promise, whatever it gives here. It fails
+   *  if the function throws, or when either of the two plugins stops before the answer is here. */
+  tool: { id: string; title?: string; [name: string]: any };
+  /** What a person can choose about the plugin, drawn by Minna in Settings. `id` is the plugin's own. Read them with `minna.settings`. */
+  settings: { id: string; fields: Field[] };
   /** What may come next while somebody writes. `before` is what stands before the caret in its paragraph. */
   suggest: { id: string; offer(before: string, note?: NoteId): Offer | null | undefined | Promise<Offer | null | undefined> };
+}
+export interface Field {
+  id: string;
+  title?: string;
+  /** A sentence below the title. */
+  more?: string;
+  /** `switch` is true or false, `list` some texts, `note` the id of a note, and `folder` one such as "The house/Papers". The last two may be "". */
+  type: "text" | "number" | "switch" | "choice" | "list" | "note" | "folder";
+  /** The standard value: until a person has chosen, and when what is kept does not fit. */
+  value: string | number | boolean | string[];
+  /** For a choice: ["small", "large"], or with what a person sees [["s", "Small"], ["l", "Large"]]. */
+  options?: (string | [value: string, title: string])[];
+  /** For a number. */
+  min?: number;
+  max?: number;
+  step?: number;
 }
 export interface Hook {
   id: string;
@@ -195,12 +216,21 @@ export interface State {
   readonly remembered: Record<string, Json>;
   /** The open page's id. */
   readonly page: string;
+  /** Whether the window is dark now, also when it follows the computer. */
+  readonly dark: boolean;
   readonly pick: Pick | null;
 }
 
 export interface Minna extends Powers {
   readonly api: 1;
   readonly id: string;
+  /** The fields that it has added with the kind `settings`. */
+  readonly settings: {
+    /** Always a value of the right type. `watch` follows it. */
+    get(id: string): any;
+    /** One undo step. undefined: the standard value again. */
+    set(id: string, value: Json | undefined): Promise<void>;
+  };
   /** Aborted when the plugin has stopped. From then on it can still read, and everything else below does nothing and gives a promise that fails. */
   readonly signal: AbortSignal;
   /** The address of a file in the plugin's own folder. */
@@ -213,10 +243,13 @@ export interface Minna extends Powers {
   run(command: string, arg?: unknown): void;
   /** Runs again whenever any state read inside `read` changes. The app's state, that is: signals of a plugin's own are not followed. */
   watch<T>(read: () => T, run: (value: T) => void): () => void;
+  /** `run` is called before the plugin stops: when the window closes, when another folder is opened, when it is turned off or gets new files.
+   *  What it does or promises is waited for, at most two seconds, and until then everything here works. */
+  leaving(run: () => unknown): () => void;
   readonly state: State;
   /** The text somebody writes in, or did last if it is still open for writing. Ask when it is needed: `watch` does not follow it. */
   readonly writing: Hand | null;
-  /** One undo step. A plugin has three places to keep things:
+  /** One undo step. What a person chooses is best kept with `settings`. A plugin has three more places to keep things:
    *    change     what a person has decided and may want to undo, such as a goal: in `draft.plugins[id]`
    *    remember   where they were, such as what is open or half written. The latest is all there is
    *    log        what has happened and is never changed, such as every answer. Counted together when needed */

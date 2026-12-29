@@ -118,7 +118,7 @@
       if (typeof offer.instead !== "string" || !now.endsWith(offer.instead)) throw new TypeError(`suggest "${s.id}": instead must be the end of what stands before the caret`);
       if (quiet !== undefined && (!offer.instead || now.length - offer.instead.length < quiet.length)) return; // not begun since then
       if (!offered.length) on = 0;
-      offers = [...offers, ...offer.options.map((o) => ({ by: s, title: String(o.title), more: o.more, take: () => choose(s, offer.instead, o) }))].slice(0, 8);
+      offers = [...offers, ...offer.options.map((o) => ({ by: s, title: String(o.title), more: o.more && String(o.more), take: () => choose(s, offer.instead, o) }))].slice(0, 8);
     };
     const wait: Promise<void>[] = [];
     for (const s of some) {
