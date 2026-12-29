@@ -1,7 +1,7 @@
 // The board example reads and changes the lines of a note, and nothing else in it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { add, addColumn, move, read, tick, write } from "../../examples/board/text.js";
+import { add, addColumn, move, read, tick, where, write } from "../../examples/board/text.js";
 
 const NOTE = `---
 title: "Garden"
@@ -74,6 +74,15 @@ test("a tick is one letter, and other words are only in that card", () => {
   assert.equal(add("1. a\n\n2. b\n", 0, "c"), "1. a\n\n2. b\n\n3. c\n");
   assert.equal(addColumn(NOTE, "Later"), `${NOTE}\n## Later\n`);
   assert.equal(addColumn("", "Later"), "## Later\n");
+});
+
+test("tags among words, tabs, code without an end and columns with one name", () => {
+  assert.deepEqual(cards("<b>Now</b> and\n- a\n<div>\n- no\n\n- b\n\n<br/>\n- no\n"), [["", "a", "b"]]);
+  const tabs = "## A\n- one\n\t- in\n\n## B\n   - two\n";
+  assert.equal(move(tabs, key(tabs, "one"), 1), "## A\n\n## B\n   - two\n   - one\n       - in\n");
+  assert.throws(() => addColumn("## A\n```\ncode", "B"), /no end/);
+  const { columns } = read("## 1\n### To do\n- a\n## 2\n### To do\n- b\n");
+  assert.deepEqual([where(columns, 3, "To do"), where(columns, 1, "To do"), where(columns, 0, "To do"), where(columns, 9, "x")], [3, 1, 1, -1]);
 });
 
 test("in notes of any kind a change leaves all other lines as they were", () => {

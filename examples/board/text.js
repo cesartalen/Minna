@@ -7,9 +7,12 @@ const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const UNDER = /^ {0,3}(=+|-+)[ \t]*$/;
 const BOX = /^\[([ xX])\](?:[ \t]+|$)/;
+// HTML that is a block of its own, until the next empty line. A tag among words is part of a paragraph.
+const HTML = /^ {0,3}<(?:[!?]|(?:pre|script|style|textarea)(?:[\s>]|$)|\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$))/i;
+const TAG = /^ {0,3}<(?:\/[a-z][\w-]*\s*|[a-z][\w-]*(?:\s+[\w:.-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?)>\s*$/i;
 const blank = (line) => !line?.trim();
 /** Something begins here that is no more words of the paragraph above. */
-const begins = (line) => ITEM.test(line) || HEADING.test(line) || FENCE.test(line) || RULE.test(line) || /^ {0,3}(>|<[a-z/!?])/i.test(line);
+const begins = (line) => ITEM.test(line) || HEADING.test(line) || FENCE.test(line) || RULE.test(line) || /^ {0,3}>/.test(line) || HTML.test(line);
 
 const split = (text) => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const bare = (line) => line.replace(/\r?\n$/, "");
@@ -80,7 +83,7 @@ export function read(text) {
       if (!line.includes("-->")) until((l) => l.includes("-->"));
       i++;
       words = false;
-    } else if (/^ {0,3}<[a-z/!?]/i.test(line)) until(blank);
+    } else if (HTML.test(line) || (!words && TAG.test(line))) until(blank);
     else if (item && !(words && (!item[4] || !/^([-*+]|1[.)])$/.test(item[2])))) {
       const [, room, mark, space, rest] = item;
       const inside = room.length + mark.length + (rest && space.length < 5 ? space.length : 1);
@@ -115,6 +118,8 @@ export function read(text) {
   return { lines: all, columns: columns.filter((c) => (c === columns[0] || c === title ? c.cards.length : true)) };
 }
 
+/** Which column it is now: the one in the same place, if it still has the name, else the first with that name. -1: none. */
+export const where = (columns, at, title) => (columns[at]?.title === title ? at : columns.findIndex((c) => c.title === title));
 export const find = (board, key) => {
   for (const column of board.columns) for (const card of column.cards) if (card.key === key) return { column, card };
 };
@@ -161,7 +166,14 @@ function put(board, column, next, chunk, eol) {
   lines.splice(at, 0, ...before, ...chunk, ...after);
 }
 /** The lines moved in or out, so that a card is beside its neighbours and not inside one of them. */
-const shift = (chunk, by) => (by > 0 ? chunk.map((l) => (blank(l) ? l : " ".repeat(by) + l)) : chunk.map((l) => l.replace(new RegExp(`^ {0,${-by}}`), "")));
+const shift = (chunk, by) =>
+  chunk.map((l) => {
+    if (!by || blank(l)) return l;
+    if (!/^ *\t/.test(l)) return by > 0 ? " ".repeat(by) + l : l.replace(new RegExp(`^ {0,${-by}}`), "");
+    // Room before a tab changes nothing, so the tab becomes room.
+    const { rest, room } = dedent(l, Infinity);
+    return " ".repeat(Math.max(0, room + by)) + rest;
+  });
 
 /** Moves a card to a column, before the card with the key `next`, or last. */
 export const move = (text, key, to, next) =>
@@ -217,7 +229,12 @@ export const add = (text, to, words) =>
     put(board, column, undefined, chunkOf(head + (like?.box ? "[ ] " : ""), head.length, words, eol), eol);
   });
 /** A new column, last, with a heading like the others. */
-export const addColumn = (text, name) =>
+export function addColumn(text, name) {
+  const next = withColumn(text, name);
+  if (read(next).columns.length <= read(text).columns.length) throw new Error("it ends in a block of code that has no end. Open the note and end it first");
+  return next;
+}
+const withColumn = (text, name) =>
   edit(text, 0, (board, eol) => {
     const { lines, columns } = board;
     const level = columns.findLast((c) => c.level)?.level ?? 2;

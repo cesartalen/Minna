@@ -13,15 +13,17 @@ export function tasksIn(text) {
   const lines = text.split("\n");
   let i = 0;
   if (/^---\r?$/.test(lines[0])) i = lines.findIndex((l, j) => j && /^---\s*$/.test(l)) + 1;
-  let fence = "";
+  let [fence, deep] = ["", 0]; // a block of code, and how many ">" it is within
   for (; i < lines.length; i++) {
     const raw = lines[i].replace(/\r$/, "");
+    const within = /^(?:[ \t]*>)*/.exec(raw)[0].split(">").length - 1;
+    if (fence && within < deep) fence = ""; // the quote has ended, and what was in it
     const mark = /^[ \t>]*(`{3,}(?!.*`)|~{3,})[ \t]*(.*)/.exec(raw);
     if (fence) {
       if (mark?.[1].startsWith(fence) && !mark[2]) fence = "";
       continue;
     }
-    if (mark) fence = mark[1];
+    if (mark) [fence, deep] = [mark[1], within];
     const [, , box, , words] = TASK.exec(raw) ?? [];
     if (!box) continue;
     const day = DAY.exec(words.trimEnd());

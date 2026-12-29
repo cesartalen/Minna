@@ -42,6 +42,18 @@ export const clean = (view, i) => ({
   filter: texts(view?.filter),
 });
 
+/** All of them, each with a name of its own. */
+export function cleanAll(views) {
+  const taken = new Set();
+  return views.map((view, i) => {
+    const one = clean(view, i);
+    const { name } = one;
+    for (let n = 2; taken.has(one.name); n++) one.name = `${name} (${n})`;
+    taken.add(one.name);
+    return one;
+  });
+}
+
 /** A function that answers for a note, or undefined for words that are no filter. */
 export function filterOf(words) {
   const [, column, how, value = ""] = FILTER.exec(words.trim()) ?? [];

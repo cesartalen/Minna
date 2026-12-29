@@ -1,10 +1,11 @@
 // Notes as rows and their properties as columns. A value is changed in the table, and written at the top of its note: see text.js.
 // What is shown is a view, and views are kept in a file: see view.js.
-import { isName, read, write } from "./text.js";
-import { clean, filterOf, isFixed, lay, names, shown, TESTS, valueOf } from "./view.js";
+import { isName, join, read, split, write } from "./text.js";
+import { clean, cleanAll, filterOf, isFixed, lay, names, shown, TESTS, valueOf } from "./view.js";
 
 const FILE = ".minna/data/table/views.json";
 const STEP = 200; // rows that are drawn at once
+const MOST = 60; // columns
 const make = (tag, name, text = "", more = {}) => Object.assign(document.createElement(tag), { className: name, textContent: text }, more);
 const unlinked = (text) => text.replace(/\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, to, as) => as ?? to.split("/").pop());
 
@@ -33,7 +34,7 @@ function mount(el, props, minna) {
     try {
       const all = text?.trim() ? JSON.parse(text) : {};
       if (typeof all !== "object" || Array.isArray(all) || !Array.isArray(all.views ?? [])) throw new Error('it is not { "views": [ … ] }');
-      return { all, views: (all.views ?? []).map(clean) };
+      return { all, views: cleanAll(all.views ?? []) };
     } catch (e) {
       return { all: {}, views: [], bad: e.message };
     }
@@ -54,7 +55,7 @@ function mount(el, props, minna) {
         const { all, bad } = parse(file?.text);
         if (bad) throw new Error(`${FILE} cannot be read: ${bad}`);
         if (!all.views?.length) all.views = [first()];
-        const k = all.views.findIndex((v, j) => clean(v, j).name === name);
+        const k = cleanAll(all.views).findIndex((v) => v.name === name);
         if (k < 0) throw new Error("somebody else has taken that view away");
         const open = edit(all.views, k);
         const saved = await minna.notes.save(FILE, `${JSON.stringify(all, null, 2)}\n`, file?.head ?? 0);
@@ -100,7 +101,7 @@ function mount(el, props, minna) {
     const fresh = make("button", "tool", "New view", { onclick: async () => {
       let name;
       await change((all, k) => {
-        const taken = new Set(all.map((v, j) => clean(v, j).name));
+        const taken = new Set(cleanAll(all).map((v) => v.name));
         for (let n = all.length + 1; !name || taken.has(name); n++) name = `View ${n}`;
         all.push({ ...all[k], name });
         return name;
@@ -125,7 +126,7 @@ function mount(el, props, minna) {
   function drawHow({ views, i }) {
     const v = views[i];
     const columns = make("div", "table-chips", "", { role: "group", ariaLabel: "Columns" });
-    columns.append(...v.columns.map((c, k) => chip(c, c, () => set({ columns: v.columns.filter((x) => x !== c) }), k ? [make("button", "", "‹", { ariaLabel: `Move ${c} earlier`, title: "Move earlier", onclick: () => set({ columns: v.columns.toSpliced(k - 1, 2, c, v.columns[k - 1]) }) })] : [])));
+    columns.append(...v.columns.slice(0, MOST).map((c, k) => chip(c, c, () => set({ columns: v.columns.filter((x) => x !== c) }), k ? [make("button", "", "‹", { ariaLabel: `Move ${c} earlier`, title: "Move earlier", onclick: () => set({ columns: v.columns.toSpliced(k - 1, 2, c, v.columns[k - 1]) }) })] : [])));
     columns.append(input("", (c) => {
       if (c && !v.columns.some((x) => x.toLowerCase() === c.toLowerCase())) isName(c) ? set({ columns: [...v.columns, c] }) : minna.say("A column's name has only letters, digits, spaces, “-” and “_”.");
     }, { placeholder: "Another column", ariaLabel: "Another column", names: true }));
@@ -207,7 +208,8 @@ function mount(el, props, minna) {
   function draw() {
     if (field || pressing) return;
     const state = now();
-    const v = state.views[state.i];
+    const whole = state.views[state.i];
+    const v = { ...whole, columns: whole.columns.slice(0, MOST) };
     const some = rows();
     const groups = some && lay(some, v);
     const count = groups?.reduce((n, g) => n + g.notes.length, 0) ?? 0;
@@ -226,6 +228,7 @@ function mount(el, props, minna) {
     known.replaceChildren(...[...new Set(["title", "folder", "date", "words", ...names(minna.notes.all)])].slice(0, 200).map((n) => new Option(n)));
     const parts = [];
     if (state.bad) parts.push(make("p", "table-none", `${FILE} cannot be read, so all notes are shown: ${state.bad}`));
+    if (whole.columns.length > MOST) parts.push(make("p", "table-none", `The view has ${whole.columns.length.toLocaleString("en")} columns, and the first ${MOST} are shown.`));
     if (!groups) parts.push(make("p", "table-none", "Looking…"));
     else if (!count) parts.push(make("p", "table-none", "No notes are like that."));
     else parts.push(drawTable(v, groups));
@@ -255,11 +258,12 @@ function mount(el, props, minna) {
     const mine = (field = { save: async () => {} });
     const [from] = await minna.core.read([id]);
     if (!from || field !== mine || !td.isConnected) return void (field === mine && (field = undefined));
-    const others = minna.notes.all.flatMap((n) => n.meta[column.toLowerCase()] ?? []);
+    const all = minna.notes.all.map((n) => valueOf(n, column)).filter((v) => v.length);
     const was = read(from.text, column) ?? "";
-    const many = Array.isArray(was) || (!was && minna.notes.all.some((n) => Array.isArray(n.meta[column.toLowerCase()])));
-    const start = shown(was);
-    values.replaceChildren(...[...new Set(others)].filter(Boolean).slice(0, 50).map((v) => new Option(v)));
+    // A cell without a value gets a list when most of the others have one.
+    const many = Array.isArray(was) || (!was && all.filter(Array.isArray).length > all.length / 2);
+    const start = Array.isArray(was) ? join(was) : was;
+    values.replaceChildren(...[...new Set(all.flat())].slice(0, 50).map((v) => new Option(v)));
     const it = make("input", "table-field", "", { value: start, ariaLabel: `${column} of ${minna.notes.get(id)?.title}` });
     if (many) it.title = "Several, with a comma between them";
     else it.setAttribute("list", values.id);
@@ -267,13 +271,12 @@ function mount(el, props, minna) {
     mine.save = () => {
       if (done || it.value === start) return turn;
       done = true;
-      // A comma between quotes or in a link is no end.
-      const value = many ? (it.value.match(/(?:"[^"]*"|\[\[.*?\]\]|[^,])+/g) ?? []).map((s) => s.trim().replace(/^"(.*)"$/, "$1")) : it.value;
+      const value = many ? split(it.value) : it.value;
       turn = turn.then(async () => {
         for (let i = 0; i < 5; i++) {
           const [note] = await minna.core.read([id]);
           if (!note) throw new Error("the note is gone");
-          if (`${read(note.text, column) ?? ""}` !== `${was}`) throw new Error(`somebody else has set it to “${shown(read(note.text, column) ?? "")}”`);
+          if (JSON.stringify(read(note.text, column) ?? "") !== JSON.stringify(was)) throw new Error(`somebody else has set it to “${shown(read(note.text, column) ?? "")}”`);
           const text = write(note.text, column, value);
           if (text === note.text || (await minna.notes.save(note.id, text, note.head)).ok) return;
         }

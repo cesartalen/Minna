@@ -14,6 +14,7 @@ test("a task is any item with a box, and its day the last word", () => {
     [12, "2026-12-31", "2026-12-31", false],
     [13, "Pay the rent", "2026-12-31", false],
   ]);
+  assert.deepEqual(tasksIn("> ```\n> - [ ] no\n\n- [ ] a\n```\n> - [ ] no\n```\n> > ~~~\n> - [ ] b").map((t) => t.text), ["a", "b"], "code in a quote ends with it");
   assert.deepEqual(tasksIn("---\n- [ ] a"), [{ line: 1, raw: "- [ ] a", text: "a", day: "", done: false }]);
 });
 

@@ -1,8 +1,8 @@
 // The table example reads and changes properties, and leaves all other lines as they are. A view's filters are words.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { read, write } from "../../examples/table/text.js";
-import { clean, lay, names } from "../../examples/table/view.js";
+import { join, read, split, write } from "../../examples/table/text.js";
+import { clean, cleanAll, lay, names } from "../../examples/table/view.js";
 
 const NOTE = `---
 Title:   "One: two"
@@ -78,9 +78,19 @@ test("whatever is written is read back the same, and nothing else has changed", 
     if (!value.length) continue;
     const next = write(NOTE, name, value);
     assert.deepEqual(read(next, name), value, JSON.stringify(next));
+    if (Array.isArray(value)) assert.deepEqual(split(join(value)), value, "as it is written in a cell");
     for (const other of others) if (other !== name) assert.equal(read(next, other), read(NOTE, other));
     assert.ok(next.endsWith("---\n# Text\n\nrating: 1\n"));
   }
+});
+
+test("several values are written in a cell with quotes only where they are needed", () => {
+  const text = '---\nauthors: ["Doe, John", "Roe, Jane"]\nbelow:\n  - "Poe, E"\n  - \'It\'\'s, me\'\n---\n';
+  assert.equal(join(read(text, "authors")), '"Doe, John", "Roe, Jane"');
+  assert.equal(write(text, "authors", split(`${join(read(text, "authors"))}, Ann`)), text.replace('Jane"]', 'Jane", Ann]'));
+  assert.equal(write(text, "below", split(`${join(read(text, "below"))}, Ann`)), text.replace("me'\n", "me'\n  - Ann\n"));
+  assert.equal(join(["#a b", "[[c, d]]", "-e"]), "#a b, [[c, d]], -e");
+  assert.deepEqual(cleanAll([{ name: "A" }, { name: "A" }, {}, { name: "A" }]).map((v) => v.name), ["A", "A (2)", "View 3", "A (3)"]);
 });
 
 test("a view is filtered, sorted and grouped, whatever somebody has written in it", () => {

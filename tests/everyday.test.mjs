@@ -223,6 +223,46 @@ test("board: any note is shown as one, and new ones are found", async () => {
   await page.locator("[data-leaf] .board").waitFor();
 });
 
+test("board: columns with one name, quick presses, and a note that is removed", async () => {
+  await allow("board");
+  const twice = "---\ndate: 2026-12-01\n---\n# Weeks\n\n## Week 1\n\n### To do\n\n- one\n\n## Week 2\n\n### To do\n\n- [ ] two\n\n### Done\n";
+  const id = await make("The house", twice);
+  const other = await make("The house", "---\ndate: 2026-12-01\n---\n# Other\n\n- else\n");
+  await page.evaluate((note) => minna.go("form:board", { note }), id);
+  await page.locator(".board-column", { hasText: "two" }).locator(".board-add").click();
+  await page.keyboard.type("three");
+  await page.keyboard.press("Enter");
+  let now = twice.replace("- [ ] two\n", "- [ ] two\n- [ ] three\n");
+  await becomes(id, now);
+  await page.keyboard.press("Escape");
+  await page.locator(".board-field").waitFor({ state: "detached" });
+  await card("two").getByRole("checkbox").dblclick();
+  await page.waitForTimeout(500);
+  assert.equal(await file(id), now, "twice is as before");
+  await card("two").focus();
+  await page.evaluate(() => { const it = document.activeElement; for (let i = 0; i < 2; i++) it.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true })); });
+  now = now.replace("- [ ] two\n", "").replace("- one\n", "- [ ] two\n- one\n");
+  await becomes(id, now);
+  assert.equal(await page.getByText("was not changed").count(), 0);
+  // An agent changes a card while it is emptied here: theirs stays.
+  await card("three").click();
+  await page.locator(".board-field").fill("");
+  await agent(id, (now = now.replace("three", "3")));
+  await page.locator(".board-field").press("Enter");
+  await card("3").waitFor();
+  assert.equal(await file(id), now);
+  // It is removed while somebody writes.
+  await card("3").click();
+  await page.locator(".board-field").fill("My words");
+  await page.evaluate(async (id) => { const [now] = await minna.core.read([id]); await minna.core.remove(id, now.head); }, id);
+  await until((id) => !minna.notes.get(id), id);
+  await page.locator(".board-field").press("Enter");
+  await until(() => minna.notes.all.some((n) => n.title === "Words for a board" && n.start.includes("My words")));
+  await page.getByRole("button", { name: "New board" }).waitFor();
+  await page.evaluate((note) => minna.go("form:board", { note }), other);
+  await card("else").waitFor();
+});
+
 test("board: how it looks", { skip: !process.env.SHOTS }, async () => {
   for (const [name, width, height] of [["desk", 1280, 800], ["phone", 390, 800]])
     for (const colorScheme of ["light", "dark"]) {
@@ -375,6 +415,13 @@ test("table: a value is changed in its own line, by keyboard, and is one step", 
   await field.fill("8");
   await cell("Emma", "title").focus(); // leaving it keeps it
   await becomes(dune, d.replace("Rating:  10", "Rating:  8"));
+  // Names with a comma keep their quotes, on one line and below each other.
+  await cell("Ulysses", "tags").click();
+  assert.equal(await field.inputValue(), 'long, "a, b"');
+  await field.press("End");
+  await page.keyboard.type(", new");
+  await page.keyboard.press("Enter");
+  await becomes(ulysses, u.replace("author: Joyce\n", 'author: Joyce\ntags: [long, "a, b", new]\n'));
   // Also by a press on something else, which is pressed.
   await cell("Dune", "rating").click();
   await field.fill("7");
@@ -396,7 +443,7 @@ test("table: a value is changed in its own line, by keyboard, and is one step", 
 });
 
 test("table: views are chosen on the page and kept in a file that others write too", async () => {
-  await table();
+  const { dune } = await table();
   await page.locator('.table [data-sort="author"]').click();
   await shows([["Emma", "Austen", "9", "love, old"], ["Dune", "Herbert", "10", ""], ["Ulysses", "Joyce", "", ""]]);
   assert.equal((await views())[0].sort, "author");
@@ -426,6 +473,18 @@ test("table: views are chosen on the page and kept in a file that others write t
   await agent(VIEWS, JSON.stringify({ views: [...(await views()), { name: "By rating", folder: "Books", columns: ["title", "rating"], filter: ["rating is not empty"], sort: "rating" }] }));
   await page.getByLabel("View", { exact: true }).selectOption("By rating");
   await shows([["Emma", "9"], ["Dune", "10"]]);
+  // Two with one name, one of them with more columns than anybody looks at, and a cell without a value beside one list and one text.
+  await agent(VIEWS, JSON.stringify({ views: [{ name: "Same", folder: "Books", columns: ["title", "tags"], sort: "title" }, { name: "Same", columns: ["title", ...Array.from({ length: 3000 }, (_, i) => `c${i}`)] }] }));
+  await page.getByLabel("View", { exact: true }).selectOption("Same (2)");
+  await page.getByText("The view has 3,001 columns, and the first 60 are shown.").waitFor();
+  await page.getByLabel("View", { exact: true }).selectOption("Same");
+  await until(() => document.querySelectorAll(".table thead th").length === 2);
+  await agent(dune, (await file(dune)).replace("author", "tags: heavy\nauthor"));
+  await shows([["Dune", "heavy"], ["Emma", "love, old"], ["Ulysses", ""]]);
+  await cell("Ulysses", "tags").click();
+  await page.locator(".table-field").fill("5");
+  await page.keyboard.press("Enter");
+  await until(() => minna.notes.all.some((n) => n.title === "Ulysses" && n.meta.tags === "5"));
   await agent(VIEWS, "{ nonsense");
   await page.getByText("views.json cannot be read").waitFor();
   await page.locator('.table [data-sort="title"]').click();

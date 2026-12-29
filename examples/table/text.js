@@ -26,6 +26,10 @@ function quoted(text, quote, inList) {
   return sign === '"' ? `"${text.replaceAll('"', '\\"')}"` : `'${text.replaceAll("'", "''")}'`;
 }
 
+/** Several values on one line, for a person to write in, and back again. Those with a comma or a quote in them have quotes around them. */
+export const join = (list) => list.map((v) => (!/^\[\[[^\]"']*\]\]$/.test(v) && /[,"'\\]|^\[|^\s|\s$/.test(v) ? quoted(v, "", true) : v)).join(", ");
+export const split = (text) => parts(text).map((s) => bare(s).text).filter(Boolean);
+
 /** Where a property is: `{ lines, end, at, to, value, items }`. `at` is -1 if there is none, `end` the line that ends the properties, or -1. */
 function seek(text, name) {
   const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
