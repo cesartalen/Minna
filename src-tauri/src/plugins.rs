@@ -299,6 +299,7 @@ pub fn all_shown(db: &Connection) -> R<BTreeSet<String>> {
             named
                 .iter()
                 .filter_map(|e| e.strip_prefix('.'))
+                .filter(|e| others::may_show(e))
                 .map(String::from),
         );
     }

@@ -19,9 +19,8 @@ fn look(core: &mut Core) {
 }
 
 fn show(core: &mut Core, endings: &[&str]) {
-    let all = endings.iter().map(|e| e.to_string()).collect();
     plugins::on_with(&core.db, endings);
-    core.show_endings(all).unwrap();
+    core.show_endings().unwrap();
     look(core);
 }
 
@@ -116,8 +115,7 @@ fn only_what_a_plugin_that_is_on_has_told_of_is_shown() {
     bench.write("a.canvas", "{}");
     let mut core = ready(&bench, &["canvas"]);
     let ask = |core: &mut Core| {
-        let all = vec!["env".into(), "canvas".into(), "pdf".into()];
-        core.show_endings(all).unwrap();
+        core.show_endings().unwrap();
         look(core);
         let seen = list(&core.db).unwrap();
         seen.into_iter().map(|f| f.id).collect::<Vec<_>>()
@@ -141,10 +139,10 @@ fn minnas_own_endings_are_not_for_plugins() {
     bench.write("a.png", "a picture");
     let mut core = ready(&bench, &["canvas"]);
     for bad in ["md", "png", "svg", "", ".canvas", "a/b", "Canvas", "a b"] {
-        let error = core.show_endings(vec![bad.into()]).unwrap_err();
-        assert_eq!(error.code, Code::Name, "{bad}");
+        plugins::on_with(&core.db, &["canvas", bad]);
+        core.show_endings().unwrap();
+        assert_eq!(core.pictures.endings.len(), 1, "{bad}");
     }
-    assert_eq!(core.pictures.endings.len(), 1, "as before");
     for bad in [
         "a.md",
         "a.png",

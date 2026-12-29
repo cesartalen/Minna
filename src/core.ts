@@ -399,7 +399,7 @@ export interface Core {
   /** Which other files to care for: ["canvas", "pdf"]. From then on they are in `others`, and what is done to them is told and can be
    *  undone, as with pictures. Those that are there already are met in a moment. Error `name`: "md" and pictures are Minna's own.
    *  Those that no plugin that is on names in its `plugin.json`, so that the person has not been told of them, are left out. */
-  showEndings(endings: string[]): Promise<void>;
+  showEndings(): Promise<void>;
   /** All that have been met, by name. */
   others(): Promise<File[]>;
   /** Its mark, a line end, and then its bytes. Errors: missing, big (100 MB). */
@@ -621,7 +621,7 @@ const tauri: Core = {
   pictures: (of) => call("pictures", { of }),
   // The bytes go as they are, since a list of numbers would take seconds.
   savePicture: (note, bytes) => call("save_picture", bytes, { note: encodeURIComponent(note) }),
-  showEndings: (endings) => call("show_endings", { endings }),
+  showEndings: () => call("show_endings"),
   others: () => call("others"),
   readOther: (id) => call("read_other", { id }).then((all) => new Uint8Array(all as ArrayBuffer)),
   writeOther: (id, base, bytes) => change("write_other", bytes, { id: encodeURIComponent(id), base, by: by() ?? "" }),

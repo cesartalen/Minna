@@ -610,7 +610,7 @@ mod tests {
                 .is_err()
         );
         crate::plugins::on_with(&core.db, &["canvas"]);
-        core.show_endings(vec!["canvas".into()]).unwrap();
+        core.show_endings().unwrap();
         assert!(core.write_file("OBSIDI~1/x.canvas", "", b"x").is_err());
         assert!(!root.join(".obsidian/new.md").exists());
         assert!(!root.join(".obsidian/x.canvas").exists());

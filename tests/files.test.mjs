@@ -246,13 +246,13 @@ test("a plugin that asks the core itself sees only files that a person has been 
   await outside("The house/server.env", "password");
   await outside("The house/Plan.canvas", "{}");
   await page.route("**/plugins/hello/*/main.js", (route) => route.fulfill({ contentType: "text/javascript", body: `export function start(minna) {
-    window.seen = minna.core.showEndings(["env", "canvas"]).then(() => minna.core.others()).then((all) => all.map((f) => f.id));
+    window.seen = minna.core.showEndings().then(() => minna.core.others()).then((all) => all.map((f) => f.id));
   }` }));
   await allow("hello");
   await until(() => window.seen);
   assert.deepEqual(await page.evaluate(() => window.seen), []);
   await allow("canvas");
-  assert.deepEqual(await page.evaluate(async () => { await minna.core.showEndings(["env", "canvas"]); return (await minna.core.others()).map((f) => f.id); }), ["The house/Plan.canvas"]);
+  assert.deepEqual(await page.evaluate(async () => { await minna.core.showEndings(); return (await minna.core.others()).map((f) => f.id); }), ["The house/Plan.canvas"]);
 });
 
 test("on a phone the name of the file is above it", async () => {

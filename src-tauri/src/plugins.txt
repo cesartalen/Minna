@@ -63,7 +63,7 @@ export function start(minna) {
 
 ## What can be added
 
-`minna.add(kind, entry)`. A new id adds, and an id that exists replaces. A person can choose between them in Settings.
+`minna.add(kind, entry)`. A new id adds, and an id that exists replaces. A person can choose between them in Settings. What an entry says (`title`, `key`, `at`, `least`, `sizes`, `vars` and so on) is read once, when you add it. To change it, take it away with what `add` gave back, and add it again. A title has at most 100 letters.
 
 - **form**: a way to show notes, in a sheet of any size on a page. `mount(el, { sheet, w, h, opened })`. `sheet.part` is the part to show, or nothing for all notes. Draw less when `w` and `h` are small, and scroll inside your own element. When `opened` is true, a person has just come here: take the focus once, when you have drawn, and at no other time. It can come in `update` too, when the form was open already. `update` is called often, so keep what somebody has written. Optional:
   - `title`: with it, the form is listed in the left column, under "Add" and in Find. Minna writes it above the form, so do not draw it again.

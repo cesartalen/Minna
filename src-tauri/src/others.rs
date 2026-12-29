@@ -12,7 +12,7 @@ use crate::{
     wait,
 };
 use rusqlite::Connection;
-use std::{collections::BTreeSet, fs, io::Read, path::Path};
+use std::{fs, io::Read, path::Path};
 
 /// Read when it is to be shown. Those that are changed here may be as large as a picture, since each change needs a copy.
 const LIMIT: u64 = 100 << 20;
@@ -95,20 +95,10 @@ pub fn may_show(ending: &str) -> bool {
 }
 
 impl Core {
-    /// What the plugins that are on show now. The next look meets their files. What none of them has told the person of is left out:
-    /// everything in the page can call this, also a plugin.
-    pub fn show_endings(&mut self, mut endings: Vec<String>) -> R<()> {
-        for one in &endings {
-            if !may_show(one) {
-                return Err(fail(
-                    Code::Name,
-                    format!("not an ending for a plugin: {one:?}"),
-                ));
-            }
-        }
-        let told = plugins::all_shown(&self.db)?;
-        endings.retain(|e| told.contains(e));
-        self.pictures.endings = BTreeSet::from_iter(endings);
+    /// What the plugins that are on have told the person that they show. The next look meets their files. The page only says when:
+    /// everything in it can call this, also a plugin.
+    pub fn show_endings(&mut self) -> R<()> {
+        self.pictures.endings = plugins::all_shown(&self.db)?;
         // When they are asked for again, what has come meanwhile is nobody's change of that moment.
         let asked = self.pictures.endings.clone();
         self.pictures.met.retain(|e| asked.contains(e));
