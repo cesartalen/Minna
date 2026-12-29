@@ -599,7 +599,8 @@ let last: Promise<unknown> = Promise.resolve();
 let doing: string | undefined;
 function change<T>(command: string, args: Record<string, unknown> | Uint8Array, headers?: Record<string, string>): Promise<T> {
   const plugin = who()?.id;
-  return inLine(32, () => inTurn<T>(plugin, command, args, headers));
+  // Few, since they go one at a time anyway, and the person's comes after those that are let in.
+  return inLine(2, () => inTurn<T>(plugin, command, args, headers));
 }
 function inTurn<T>(plugin: string | undefined, command: string, args: Record<string, unknown> | Uint8Array, headers?: Record<string, string>): Promise<T> {
   const next = last.then(async () => {
@@ -660,9 +661,9 @@ const tauri: Core = {
   logAppend: (owner, data) => change("log_append", { owner, data }),
   logRead: (owner, after) => call("log_read", { owner, after }),
   plugins: () => call("plugins"),
-  pluginAllow: (id, offer) => call("plugin_allow", { id, offer }),
+  pluginAllow: (id, offer) => call("plugin_allow", { id, offer, by: who()?.id }),
   pluginDeny: (id) => change("plugin_deny", { id }),
-  pluginMake: (id, on) => call("plugin_make", { id, on }),
+  pluginMake: (id, on) => call("plugin_make", { id, on, by: who()?.id }),
   pluginShot: (id) => call("plugin_shot", { id }),
   pluginReport: (text, which) => call("plugin_report", { text, which }),
   http: (ask, body) => call("http", body, { ask: encodeURIComponent(JSON.stringify({ ...ask, page }).toWellFormed()) }),

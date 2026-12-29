@@ -276,7 +276,7 @@ Keeping things:
 
 `minna.change` and `minna.remember` are for small things: all that one plugin puts there may be 100 kB. More than that, and they throw. What is larger belongs in files of your own in `.minna/data/my-id/`, written with `minna.core.write`, or in `minna.log`.
 
-All plugins and Minna share one page. The functions of arrays, texts, `JSON` and `Object` cannot be replaced there: an old library that tries fails to load, or goes on with those that are there. New names can be added.
+All plugins and Minna share one page. The functions of arrays, texts, `JSON` and `Object` cannot be replaced there: `Array.prototype.map = ...` does nothing. New names can be added, and a list or a class of your own can have a `map` of its own.
 
 `minna.core` has everything the app itself can do. All types are in the app's source, `src/types.ts` and `src/core.ts`.
 

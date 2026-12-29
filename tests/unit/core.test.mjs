@@ -27,7 +27,7 @@ test("what one plugin asks for in a flood, to read or to write, does not reach t
   as({ id: "a", listed: false }, () => { for (let i = 0; i < 100; i++) all.push(core.write("a", 0, `${i}`)); });
   const mine = core.write("mine", 0, "typed");
   await mine;
-  assert.ok(sent.filter(([, args]) => args.text && args.id === "a").length < 40);
+  assert.ok(sent.filter(([, args]) => args.text && args.id === "a").length < 5);
   await Promise.all(all);
   sent.length = 0;
 });
