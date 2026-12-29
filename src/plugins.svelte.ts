@@ -303,7 +303,7 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => {
         if (!signal.aborted || reads.has(key)) {
-          const answer: unknown = as({ id, listed: registry.has("hook", id) }, () => value.apply(from, args));
+          const answer: unknown = as({ id, listed: registry.has("hook", id), signal }, () => value.apply(from, args));
           // Given on with its error, so that the page still hears of one that the plugin does not catch.
           return answer instanceof Promise ? answer.catch((e) => {
             if (e && typeof e === "object") owners.set(e, id);
