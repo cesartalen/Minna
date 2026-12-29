@@ -555,6 +555,11 @@ test("table: views are chosen on the page and kept in a file that others write t
   await page.getByRole("button", { name: "Change the view" }).click();
   await page.getByLabel("Column to look at").fill("rating");
   await page.getByLabel("Condition").selectOption(">");
+  // A note that changes meanwhile takes nothing of it away.
+  await agent(dune, (await file(dune)).replace("author: Herbert", "author: Frank Herbert"));
+  await shows([["Emma", "Austen", "9", "love, old"], ["Dune", "Frank Herbert", "10", ""], ["Ulysses", "Joyce", "", ""]]);
+  await agent(dune, (await file(dune)).replace("author: Frank Herbert", "author: Herbert"));
+  await shows([["Emma", "Austen", "9", "love, old"], ["Dune", "Herbert", "10", ""], ["Ulysses", "Joyce", "", ""]]);
   await page.getByLabel("Value", { exact: true }).fill("9");
   await page.keyboard.press("Enter");
   await shows([["Dune", "Herbert", "10", ""]]);

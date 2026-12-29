@@ -23,7 +23,7 @@ function mount(el, props, minna) {
   let field; // the cell somebody writes in: { save }
   let at; // the cell that the keyboard is at: { note, column, group }
   let about = {}; // { search, ids }: the notes about some words
-  let last = "";
+  let last = "", headed;
   let pressing; // leaving a field changes something, and what is drawn anew under a press is not pressed
   let turn = Promise.resolve();
 
@@ -223,8 +223,13 @@ function mount(el, props, minna) {
     const [held, sorted, inHow] = [focus?.closest?.(".table-list td"), focus?.dataset?.sort, how.contains(focus) && [...how.querySelectorAll("input, select, button")].indexOf(focus)];
     const [x, y] = [list.scrollLeft, list.scrollTop];
 
-    drawHead(state);
-    if (!how.hidden) drawHow(state);
+    // Not for each note that changes: somebody may have written half of a condition there.
+    const about = JSON.stringify([state, how.hidden, props.sheet.part]);
+    if (about !== headed) {
+      headed = about;
+      drawHead(state);
+      if (!how.hidden) drawHow(state);
+    }
     known.replaceChildren(...[...new Set(["title", "folder", "date", "words", ...names(minna.notes.all)])].slice(0, 200).map((n) => new Option(n)));
     const parts = [];
     if (state.bad) parts.push(make("p", "table-none", `${FILE} cannot be read, so all notes are shown: ${state.bad}`));
@@ -241,7 +246,7 @@ function mount(el, props, minna) {
     if (cells.length) (same ?? cells[0]).tabIndex = 0;
     if (held) (same ?? cells[0] ?? head.firstChild).focus();
     else if (sorted) list.querySelector(`[data-sort="${CSS.escape(sorted)}"]`)?.focus();
-    else if (inHow >= 0 && inHow !== false) [...how.querySelectorAll("input, select, button")][inHow]?.focus();
+    else if (inHow >= 0 && inHow !== false && !focus.isConnected) [...how.querySelectorAll("input, select, button")][inHow]?.focus();
   }
   const again = () => {
     room = STEP;
