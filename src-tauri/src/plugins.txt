@@ -258,7 +258,7 @@ Everything here is plain data. Read it, and never edit it: an edit is lost, or m
 
 Changing notes:
 
-- `await minna.core.create("Diary", "# A walk\n\nIt snowed.")` makes a note in a folder and answers `{ ok, id }`. Its date is today. For another day, begin the text with `---\ndate: 2026-10-14\n---\n`. The first line names the file, or `title:` between the `---` lines. For a day in the diary, let the title be the date: `---\ntitle: 2026-10-14\n---\n`.
+- `await minna.notes.create("# A walk\n\nIt snowed.", "Diary")` makes a note in a folder and answers `{ ok, id }`. "" is the top, and without a folder it is the inbox. (`minna.core.create` does it without a step for Ctrl Z.) Its date is today. For another day, begin the text with `---\ndate: 2026-10-14\n---\n`. The first line names the file, or `title:` between the `---` lines. For a day in the diary, let the title be the date: `---\ntitle: 2026-10-14\n---\n`.
 - `const [now] = await minna.core.read([id])` gives the note as it is in this moment, `{ text, head }`, or nothing if it is gone. `await minna.notes.save(id, wholeText, now.head)` saves what you made of it. If the answer has `ok: false`, somebody else was first: read again and do it over. This also works while the person writes in the note: both are kept.
 - Change notes only when the person asked for it by pressing something, or in a hook. They can undo it with Ctrl Z, or for a plugin with a hook under "What changed".
 
