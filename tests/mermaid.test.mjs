@@ -85,6 +85,13 @@ test("nothing in a note becomes code or an address that runs", async () => {
   assert.deepEqual(await page.locator(".mermaid-box a[href]").evaluateAll((all) => all.map((a) => [a.getAttribute("href"), a.querySelector("title").textContent])), [["https://example.org/a", "https://example.org/a"]]);
 });
 
+test("a picture from outside is not fetched, and that is said", async () => {
+  await show(code(`flowchart TD\n  A@{ img: "https://example.org/a.png", label: "Boat", w: 60, h: 60 } --> B`));
+  await is("partly");
+  assert.match(await box().locator("p").innerText(), /not shown, since Minna gets nothing from outside/);
+  assert.equal(await box().locator("text", { hasText: "Boat" }).count(), 1);
+});
+
 test("a wrong text is shown with the reason, and while one writes the last drawing stays", async () => {
   await show(code(`${chart}\n  B -->`, "", chart));
   await is("wrong");

@@ -45,6 +45,7 @@ function made({ svg: text, width, diagramType }) {
     if (/^https?:/.test(to)) a.prepend(Object.assign(document.createElementNS(svg.namespaceURI, "title"), { textContent: to })); // seen before it is pressed
     else for (const name of ["href", "xlink:href"]) a.removeAttribute(name); // it would lead nowhere
   }
+  for (const image of svg.querySelectorAll("image")) if (!/^data:/.test(image.getAttribute("href"))) image.remove(); // the policy would stop it
   if (svg.querySelector("a[href]")) svg.setAttribute("role", "group"); // what is in an "img" cannot be reached
   return svg;
 }
@@ -61,13 +62,13 @@ export function start(minna) {
       const box = el.appendChild(document.createElement("div"));
       const [picture, text, wrong] = ["div", "pre", "p"].map((tag) => box.appendChild(document.createElement(tag)));
       box.className = "mermaid-box";
-      let now = block, turn = 0, near = false, timer, width, reason;
+      let now = block, turn = 0, near = false, timer, width, reason, right;
 
       function show() {
         text.textContent = now.text;
         wrong.textContent = reason ?? "";
         // While one writes the text is there already, and the last drawing that could be made stays.
-        box.dataset.is = reason === undefined ? "waiting" : now.open ? "open" : reason ? "wrong" : "drawn";
+        box.dataset.is = reason === undefined ? "waiting" : now.open ? "open" : !reason ? "drawn" : right ? "partly" : "wrong";
       }
       /** In a narrow gantt chart the dates would lie on each other. */
       function apart() {
@@ -91,11 +92,13 @@ export function start(minna) {
           const drawn = await mermaid.render(id, now.text, { config: { theme: minna.state.dark ? "redux-dark" : "redux", fontFamily, gantt: { useWidth: width }, xyChart: { width: Math.min(width, 700), height: Math.min(width, 700) * 0.65 } } });
           if (mine !== turn) return;
           picture.replaceChildren(made(drawn));
+          right = true;
           apart();
-          reason = "";
+          reason = /<image href="(?!data:)/.test(drawn.svg) ? "A picture in it is not shown, since Minna gets nothing from outside by itself." : "";
         } catch (e) {
           if (mine !== turn) return;
           reason = why(e);
+          right = false;
         }
         show();
       }

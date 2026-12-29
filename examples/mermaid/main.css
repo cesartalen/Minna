@@ -29,7 +29,7 @@
 .mermaid-box .mermaid-xychart [class^="line-plot"] path { stroke: var(--ink); }
 .mermaid-box pre { padding: 12px 16px; background: var(--col); border-radius: 5px; font: 15px/24px ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mermaid-box p { min-height: 22px; margin-top: 6px; font-size: 14px; line-height: 22px; color: var(--sub); }
-.mermaid-box:is([data-is="drawn"], [data-is="open"]) pre, .mermaid-box[data-is="wrong"] div, .mermaid-box:is([data-is="drawn"], [data-is="waiting"]) p { display: none; }
+.mermaid-box:is([data-is="drawn"], [data-is="partly"], [data-is="open"]) pre, .mermaid-box[data-is="wrong"] div, .mermaid-box:is([data-is="drawn"], [data-is="waiting"]) p { display: none; }
 /* Room for a reason in two lines, so that nothing moves when it comes and goes while one writes. */
 .mermaid-box[data-is="open"] p { min-height: 44px; }
 /* The text takes its room at once, and is only seen if the drawing is long in coming. */
