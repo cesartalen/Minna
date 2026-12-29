@@ -424,7 +424,7 @@ test("one thing in the front matter is changed while somebody writes in the note
   for (const x of ["a", "b", "c", "d"]) assert.ok(all.includes(`\n${x}: ${x}\n`), x);
   assert.equal(await page.evaluate(() => M.notes.set("Nowhere/None", "a", 1).catch((e) => e.code)), "missing");
   // The whole text, with a name of one's own for the step, and a file of one's own that is not there yet.
-  const other = "Kitchen/Lentil soup for busy days";
+  const other = "The house/Warranties and receipts";
   const words = await page.evaluate(async (id) => {
     await Promise.all(["one", "two", "three"].map((x) => M.notes.change(id, (text) => `${text}\n${x}\n`, `Adding ${x}`)));
     const steps = minna.app.steps.length;
