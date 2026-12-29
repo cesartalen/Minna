@@ -1,6 +1,9 @@
 // The guide for plugins and the examples it leads to do what they say.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { open } from "./browser.mjs";
 
@@ -557,4 +560,63 @@ test("agenda: addresses that lie in the notes folder are used, told of, and move
     assert.deepEqual(kept, ["https://a.test/one", "https://a.test/two"]);
   }
   assert.doesNotMatch(await page.evaluate(() => window.report ?? ""), /a\.test|Did nothing/);
+});
+
+test("git-backup: begun, backed up, sent, and what stands against each other is told and both kept", async () => {
+  // The Git of this computer, with folders and settings of the test's own.
+  const base = mkdtempSync(join(tmpdir(), "minna-page-git-")), at = join(base, "notes"), other = join(base, "other"), between = join(base, "between.git");
+  for (const folder of [at, other, between]) mkdirSync(folder);
+  writeFileSync(join(base, "settings"), "[user]\n\tname = Tove Test\n\temail = tove@a.test\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n");
+  const git = (folder, args, more = {}) => new Promise((done) => {
+    const env = Object.fromEntries(Object.entries({ ...process.env, ...more, GIT_CONFIG_GLOBAL: join(base, "settings"), GIT_CONFIG_NOSYSTEM: "1", GIT_CEILING_DIRECTORIES: base, HOME: base, USERPROFILE: base }).filter(([, value]) => value !== null));
+    execFile("git", args, { cwd: folder, env, encoding: "utf8" }, (error, out, err) => done({ code: error ? error.code ?? 1 : 0, out, err }));
+  });
+  try {
+    writeFileSync(join(at, "One.md"), "one\n");
+    mkdirSync(join(at, ".minna/data/x"), { recursive: true });
+    writeFileSync(join(at, ".minna/data/x/settings.json"), "private");
+    await git(between, ["init", "-q", "--bare"]);
+    await page.exposeFunction("runs", (file, args, env) => (assert.equal(file, "git"), git(at, args, env)));
+    await page.evaluate(() => (computer.run = runs));
+    await allow("git-backup");
+    await go("form:git-backup");
+    const box = page.locator("main .git-backup"), press = (name) => box.getByRole("button", { name, exact: true }).click(), says = (text) => box.getByText(text).first().waitFor();
+    await says("no Git history yet");
+    await press("Begin here");
+    await says("1 file not backed up yet.");
+    await says("is not backed up, since some of it may be private");
+    assert.deepEqual(await box.locator(".git-backup-files li").allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, " "))), ["new One.md"]);
+    await box.getByLabel("What this backup is called").fill("The first <b>");
+    await page.keyboard.press("Enter");
+    await says("Everything is backed up.");
+    await box.locator(".git-backup-last", { hasText: "The first <b>" }).waitFor();
+    // Another place, and another computer that has written in the same line.
+    await git(at, ["remote", "add", "origin", between]);
+    await press("Back up now");
+    await says("Here and in origin it is the same.");
+    await git(other, ["clone", "-q", between, "."]);
+    writeFileSync(join(other, "One.md"), "theirs\n");
+    await git(other, ["commit", "-qam", "theirs"]);
+    await git(other, ["push", "-q"]);
+    writeFileSync(join(at, "One.md"), "ours\n");
+    await press("Back up now");
+    await says("Changed in the same places here and in origin");
+    assert.equal(readFileSync(join(at, "One.md"), "utf8"), "ours\n");
+    await press("Keep both");
+    await says("Here and in origin it is the same.");
+    assert.equal(await box.locator(".git-backup-against").count(), 0);
+    const all = readdirSync(at).filter((name) => name.endsWith(".md")).sort();
+    assert.deepEqual([all.length, ...all.map((name) => readFileSync(join(at, name), "utf8")).sort()], [2, "ours\n", "theirs\n"]);
+    assert.doesNotMatch((await git(between, ["log", "--all", "--name-only", "--format="])).out, /data/);
+    // A folder that has history already, on a computer where nobody has said that it is to be used.
+    await page.evaluate(() => { minna.remember("git-backup/uses", false); minna.go("notes"); });
+    await go("form:git-backup");
+    await box.getByRole("button", { name: "Use it" }).waitFor();
+    // No Git at all.
+    await page.evaluate(() => { computer.run = undefined; minna.go("notes"); });
+    await go("form:git-backup");
+    await says("Git is not to be found on this computer");
+  } finally {
+    rmSync(base, { recursive: true, force: true, maxRetries: 5 });
+  }
 });

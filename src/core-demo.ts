@@ -360,6 +360,8 @@ const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwA
 /** What tests look at and press, in place of the computer's own: nothing here touches the real clipboard, keys or windows. */
 const outside = {
   site: undefined as ((url: string, headers: Record<string, string>) => { status?: number; headers?: Record<string, string>; body?: string } | undefined) | undefined,
+  /** What a test's own program does, instead of "echo". */
+  run: undefined as ((file: string, args: string[], env: Record<string, string | null>) => Promise<{ code: number; out: string; err: string }>) | undefined,
   /** As after an upgrade. */
   upgraded(id: string) {
     world.waits = id;
@@ -628,8 +630,13 @@ export const demo: Core = {
   },
   /** One program, "echo": writes its arguments and the folder, then all it is told, in capital letters to `err`. Told "exit 3" it does that.
    *  With the argument "leaves" something it started keeps its pipes when it has ended. */
-  async program(plugin, id, { file, args, folder }) {
+  async program(plugin, id, { file, args, folder, env }) {
     may(plugin, "programs");
+    if (outside.run) {
+      const { code, out, err } = await outside.run(file, args, env);
+      hold(id, { out: [letters(out), null], err: [letters(err), null] }).code = code;
+      return 1;
+    }
     if (file !== "echo") fail("missing", `there is no program ${file}`);
     hold(id, { out: [letters(`${JSON.stringify(args)} ${folder}\n`)], err: [] }).leaves = args.includes("leaves");
     return 1;
