@@ -134,7 +134,6 @@ test("Ctrl Z takes back what a hook did, then the person's own words, and the ho
   await page.keyboard.press("Control+z");
   await until(() => document.querySelector("section.beside .ed").textContent.startsWith("Zz "));
   assert.match(await ed.textContent(), /words © \(c\)/);
-  expected = undefined;
 });
 
 test("a hook cannot empty a note, and it is told when much of one goes", async () => {

@@ -163,7 +163,7 @@ minna.add("file", {
 - `await minna.files.save(path, textOrBytes, mark)` writes all of the file or nothing. `mark` is that of what you made it from. Leave it out for a new file. If the answer has `ok: false`, somebody else was first and nothing was written: read again and do your change over. The answer has the new `mark`. Each save is one step to undo, so save when a movement ends and not during it.
 - What is saved, and what agents and other programs do to these files, can be undone, like changes to pictures. A file over 10 MB cannot be saved from here, since there would be no way back, and what others do to one is listed but cannot be undone.
 - Files that run cannot be saved, also not with a power: `.bat`, `.cmd`, `.exe`, `.dll`, `.msi`, `.ps1`, `.vbs`, `.js`, `.py`, `.lnk`, `.url`, `.reg`, texts with macros and their like. They can be shown. The error has the code `name`.
-- You can read every file in the notes folder that has your ending, also one the person never thought of, such as `.env` with passwords. Hidden folders, such as `.git`, are not looked in. So name only what you show.
+- You can read every file in the notes folder that has your ending, also one the person never thought of, such as `server.env` with passwords. Files and folders whose own names begin with a dot are not seen, such as `.env` and `.git`. So name only what you show.
 - If two plugins want the same ending, the one that was turned on last shows it, and the person can choose in Settings. `.md` and pictures are Minna's own. When no plugin that is on shows a file, Minna says so, and the file is left as it was.
 - Keep what you do not know in a file. Say so when you cannot read one, and do not write over it then.
 
