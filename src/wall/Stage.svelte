@@ -921,7 +921,7 @@
   .whole i { flex: 1; min-height: 0; margin-right: 14%; opacity: .16; background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 7px); mask: linear-gradient(90deg, #000 72%, transparent 72%) 0 0 / 100% 21px, linear-gradient(#000 0 14px, transparent 14px) 0 0 / 100% 21px; }
   .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; content-visibility: hidden; }
   .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
-  .whole img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; background: var(--bg); }
+  .whole img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; background: var(--bg); }
   .ways { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; stroke: color-mix(in srgb, var(--ink) 38%, var(--wall)); stroke-width: 1.5; }
   .side { position: absolute; touch-action: none; }
   .top { top: 0; left: 0; right: 0; height: 5px; cursor: ns-resize; }

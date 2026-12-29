@@ -174,6 +174,7 @@ await view.show();
 - `view` has `go(url)`, `back()`, `forward()`, `reload()`, `stop()`, `picture()` (only while it is seen), `find(words, back)`, `focus()`, `leave()` (the keyboard to Minna), `rest()` (hidden, with little memory), `forget()` (all logins and cookies of your plugin) and `close()`. At most 25 views; keep few of them awake.
 - `on(what, more, view)`: `title`, `icon`, `address` `{ url, back, forward }`, `loading` `{ on, ok }`, `closed`, `crashed`, `wheel` `{ by, x, y }` (Ctrl and the wheel, or two fingers), `key` (one of `keys`), `focus`, `tabbed`, `found` `{ at, count }`, `download` `{ name, how }`, `refused` `{ what, which }`.
 - `new` `{ url, view }`: the page has opened another. It is hidden and yours: place it, or close it.
+- `links("beside")`: a link that is pressed in the page comes as `new`. `links("here")`: it opens in the view, also one that wants a window of its own. With Ctrl it does the other. Forms, logins and what a script opens are as the site has them.
 - After `crashed` ask for `reload()`. When that says `missing`, the browser itself went, and all your views with it: open them again.
 - Windows checks the addresses for known bad sites, and Microsoft is told those that are not well known. The person is told when they turn your plugin on.
 - Logins last, also when the plugin is off. The person can forget them in Settings.
