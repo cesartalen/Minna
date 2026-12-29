@@ -449,6 +449,9 @@ test("agenda: events beside the notes of their days, by hand and by key, and one
   assert.equal(await call(), far === "Asia/Tokyo" ? "19:00" : "05:00");
   await visit(home);
   await until((was) => [...document.querySelectorAll(".agenda-event")].some((e) => /Call/.test(e.textContent) && e.textContent.startsWith(was)), there);
+  // Another plugin asks what there is on a day, and hears when a calendar has come. It gets no address.
+  const lent = await page.evaluate(async () => [await minna.get("tool", "agenda").events("2026-12-23", "2026-12-23"), await minna.get("tool", "agenda").events("2026-12-25")]);
+  assert.deepEqual(lent, [[{ title: "Stand-up", time: "09:15" }, { title: "Too often ?", time: "16:00" }], [{ title: "Closed for the holidays", time: "" }]]);
   // By key: to the next day, down to its first event, and into it.
   await box.locator(".agenda-day[data-day='2026-12-22'] .agenda-date").focus();
   await page.keyboard.press("ArrowRight");
