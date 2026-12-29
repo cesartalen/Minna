@@ -1334,8 +1334,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   listen("dragstart", (e) => e.preventDefault());
   listen("dragover", (e) => root.isContentEditable && e.dataTransfer?.types.some((t) => /^(Files|text\/)/.test(t)) && e.preventDefault());
   listen("drop", (e) => {
+    if (!root.isContentEditable || !e.dataTransfer) return; // what lies around it may want it
     e.preventDefault();
-    if (!root.isContentEditable || !e.dataTransfer) return;
     sync();
     const at = document.caretPositionFromPoint(e.clientX, e.clientY);
     const to = at && place(at.offsetNode, at.offset);

@@ -65,11 +65,19 @@ async function show() {
 }
 /** Keeps a picture beside the note, and gives how it is written. */
 export async function addPicture(note: NoteId, picture: File) {
+  const kept = await keepPicture(note, picture);
+  return kept && `![${kept.title}](${encodeURI(kept.picture)})`;
+}
+/** Without a note it is kept at the top of the folder. One at a time, since each is in memory several times meanwhile. */
+export async function keepPicture(note: NoteId, picture: File) {
   try {
+    // Before any of it is read: it may be a film.
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(picture.type)) throw { code: "name" };
+    if (picture.size > 10 << 20) throw { code: "big" };
     const name = picture.name.replace(/\.\w+$/, "").replace(/[[\]\n]/g, " ");
-    return `![${name === "image" ? "" : name}](${encodeURI(await core.savePicture(note, new Uint8Array(await picture.arrayBuffer())))})`;
+    return { picture: await core.savePicture(note, new Uint8Array(await picture.arrayBuffer())), title: name === "image" ? "" : name };
   } catch (e) {
     const { code } = (e ?? {}) as Partial<CoreError>;
-    say(code === "big" ? "That picture is too large. The most is 10 MB." : code === "name" ? "Only png, jpg, gif and webp pictures can be put in a note." : "That picture could not be saved. Try again in a moment.");
+    say(code === "big" ? "That picture is too large. The most is 10 MB." : code === "name" ? "Only png, jpg, gif and webp pictures can be kept." : "That picture could not be saved. Try again in a moment.");
   }
 }

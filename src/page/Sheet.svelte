@@ -33,7 +33,10 @@
    * In the page it is `[data-leaf="<id>"]`, its heading `[data-drag="leaf:<id>"]`.
    * A form can put `data-panel` on its outermost element: then the whole sheet, with its heading, is a strong colour with white text.
    */
-  let { leaf, at, beside = false, unseen = false, inert = false, children }: { leaf: Leaf; at: Rect & { z?: number }; beside?: boolean; unseen?: boolean; inert?: boolean; children?: Snippet } = $props();
+  let { leaf, at: place, beside = false, unseen = false, inert = false, children }: { leaf: Leaf; at: Rect & { z?: number }; beside?: boolean; unseen?: boolean; inert?: boolean; children?: Snippet } = $props();
+  /** Where it was last, when it is off the page already and something here is still told of that. */
+  let had = untrack(() => place);
+  const at = $derived((had = place ?? had));
   const sheet = $derived(shown(leaf));
   const form = $derived(formOf(sheet));
   const open = $derived(opened());

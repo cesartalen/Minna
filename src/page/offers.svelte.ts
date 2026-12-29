@@ -3,20 +3,32 @@ import { notes } from "../notes.svelte.ts";
 import { get, watch } from "../registry.svelte.ts";
 import { allPages, answer, app, atEnd, change, go, type Offer, offers as asked, say } from "../state.svelte.ts";
 import type { Json, Leaf, Sheet } from "../types.ts";
-import { around, type Free, GAP, LEAST, put, spot } from "../wall/wall.ts";
-import { find } from "../write/links.ts";
-import { hash, lays, read, type Section, type Thing, WALL } from "./offers.ts";
+import { extent, frame, type Free, GAP, LEAST, put, spot } from "../wall/wall.ts";
+import { isPicture } from "../ui.ts";
+import { web } from "../write/html.ts";
+import { find, target } from "../write/links.ts";
+import { hash, lays, plain, read, type Section, type Thing, WALL, written } from "./offers.ts";
 import { undoing } from "./open.svelte.ts";
 import { fits, roomy } from "./sheets.ts";
 import { leaves } from "./tree.ts";
 
 const FILE = ".minna/pages";
 /** They are for writing and reading in, and mean nothing by themselves. */
-const EMPTY = ["note", "here"];
+const EMPTY = ["note", "here", "web", "picture"];
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** What a line stands for, or in words why it stands for nothing. */
 function sheetOf({ what, form }: Thing): Omit<Sheet, "id"> | string {
+  const [, sign, name = "", to] = /^(!?)\[(.*)\]\((\S+)\)$/.exec(what) ?? [];
+  const title = plain(name, 200);
+  if (sign || what.startsWith("![[")) {
+    const picture = target(to ? `![](${to})` : what);
+    return form || !isPicture(picture) || /^[a-z]+:/i.test(picture) ? "a picture is written ![[pictures/tram.png]], by its place in the folder" : { form: "picture", data: { picture, ...(title && { title }) } };
+  }
+  if (to || /^https?:/i.test(what)) {
+    const address = web(to ?? what);
+    return form || !address ? "this address cannot be opened. Write [its name](https://...)" : { form: "web", data: { address, ...(title && { title }) } };
+  }
   const link = /^\[\[(.+)\]\]$/.exec(what)?.[1];
   if (link !== undefined) {
     const note = find(link);
@@ -24,7 +36,7 @@ function sheetOf({ what, form }: Thing): Omit<Sheet, "id"> | string {
   }
   const [, kind, ref = ""] = /^(part|form):\s*(.+)$/.exec(what) ?? [];
   if (kind === "form") return form || EMPTY.includes(ref) || !get("form", ref)?.title ? `there is no form "${ref}"${form ? ` as "${form}"` : ""}` : { form: ref };
-  if (!kind) return "not understood. Write [[The house/Boiler service]], part:house or form:night";
+  if (!kind) return "not understood. Write [[The house/Boiler service]], part:house, form:night or [Tram 28](https://example.org)";
   const part = notes.part(ref) ?? notes.parts.find((p) => same(p.id, ref) || same(p.title, ref));
   if (!part) return `there is no part "${ref}". There are: ${notes.parts.map((p) => p.id).join(", ").slice(0, 300)}`;
   if (!form) return { part: part.id };
@@ -59,11 +71,15 @@ const all = $derived.by(() => {
     const id = `offer-${by}-${shown}`;
     const some: Leaf[] = [];
     const places: Record<string, NonNullable<Thing["at"]>> = {};
+    const frames: Thing[] = [];
     for (const [i, thing] of s.things.entries()) {
       const sheet = sheets[i]!;
-      const leaf = `${id}-${hash(JSON.stringify(sheet))}`;
+      let leaf = `${id}-${hash(JSON.stringify(sheet))}`;
+      // Twice in different places is meant so.
+      if (thing.at && s.lay === WALL && some.some((l) => l.id === leaf)) leaf += `-${i}`;
       const bad = (why: string) => void told.faults.push(`line ${thing.line}: ${why}`);
-      if (typeof sheet === "string") bad(sheet);
+      if (/^frame(\s|$)/.test(thing.what)) thing.at && s.lay === WALL ? frames.push(thing) : bad(`a frame needs a page with lay: ${WALL}, and a place, such as: - frame Hotels at 0 0 900 500`);
+      else if (typeof sheet === "string") bad(sheet);
       else if (some.some((l) => l.id === leaf)) bad("this is on the page already");
       else {
         some.push({ t: "leaf", id: leaf, on: 0, tabs: [{ id: leaf, ...sheet }] });
@@ -85,7 +101,7 @@ const all = $derived.by(() => {
       name: s.name,
       layout: s.lay === WALL ? "free" : "tidy",
       root: (lays[s.lay] ?? lays["one large"]!)(some),
-      ...(s.lay === WALL && { data: { free: walled(some, places) as unknown as Json } }),
+      ...(s.lay === WALL && { data: { free: walled(some, places, frames) as unknown as Json } }),
     } });
   }
   // The very same as before, unless something in it is another: this is asked with every change of a note.
@@ -93,16 +109,22 @@ const all = $derived.by(() => {
 });
 
 /** What has a place lies there. The others come where there is room. */
-function walled(some: Leaf[], places: Record<string, NonNullable<Thing["at"]>>): Free {
+function walled(some: Leaf[], places: Record<string, NonNullable<Thing["at"]>>, frames: Thing[]): Free {
   let free: Free = { at: {}, areas: [] };
   for (const l of some) if (places[l.id]) {
     const [x, y, w, h] = places[l.id]!;
     free = put(free, { [l.id]: { x, y, w: Math.max(LEAST[0], w), h: Math.max(LEAST[1], h) } });
   }
+  frames.forEach(({ what, form, at }, i) => {
+    const [x, y, w, h] = at!;
+    const id = `frame-${i}`;
+    free = frame(free, id, { x, y, w: Math.max(200, w), h: Math.max(140, h) });
+    free.areas.at(-1)!.name = plain(what.slice(5) + (form ? ` as ${form}` : ""), 60); // "Same as before" is a name
+  });
   for (const l of some) if (!free.at[l.id]) free = put(free, { [l.id]: spot(free, roomy(l), { x: 0, y: 0, w: 1200, h: 800 }) });
   // Begun in its upper left corner, where one looks first.
-  const { x, y } = around(Object.values(free.at))!;
-  for (const p of Object.values(free.at)) [p.x, p.y] = [p.x - x + GAP, p.y - y + GAP];
+  const { x, y } = extent(free)!;
+  for (const p of [...Object.values(free.at), ...free.areas]) [p.x, p.y] = [p.x - x + GAP, p.y - y + GAP];
   return free;
 }
 
@@ -163,7 +185,9 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let told: string | undefined;
 async function tell() {
   clearTimeout(timer);
-  const text = all.told.map(({ name, says, faults }) => [`${name}: ${says}.`, ...faults.slice(0, 20), ...(faults.length > 20 ? [`and ${faults.length - 20} more`] : [])].join("\n")).join("\n\n");
+  const says = all.told.map(({ name, says, faults }) => [`${name}: ${says}.`, ...faults.slice(0, 20), ...(faults.length > 20 ? [`and ${faults.length - 20} more`] : [])].join("\n")).join("\n\n");
+  const walls = says || notes.text(FILE) ? app.arrangement.pages.filter((p) => p.layout === "free" && !p.id.includes(":")).map(written) : [];
+  const text = [says, ...(walls.length ? [`The walls of the person, as they lie now, written as in pages.md:`, ...walls] : [])].filter(Boolean).join("\n\n");
   if (text === told) return;
   told = text;
   await core.pluginReport(text && `Written by Minna ${new Date().toLocaleString("sv")}, about pages.md\n\n${text}\n`, "pages").catch((e) => {
@@ -173,10 +197,10 @@ async function tell() {
 }
 export function start() {
   // Not before the notes are read, or it would say that they are missing.
-  watch(() => [all, notes.text(FILE), notes.status.phase], () => {
+  watch(() => [all, notes.text(FILE), notes.status.phase, app.arrangement.pages], () => {
     if (notes.text(FILE) === undefined || notes.status.phase !== "ready") return;
     clearTimeout(timer);
-    timer = setTimeout(tell, 300);
+    timer = setTimeout(tell, 1000);
   });
   core.on("changed", ({ files }) => void (files.includes(FILE) && (told = undefined))); // it may still be nothing that can be read
   atEnd(tell);

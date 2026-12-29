@@ -341,7 +341,7 @@ test("a pasted picture is kept beside the note and shown", async () => {
     data.items.add(new File(["no"], "x.tiff", { type: "image/tiff" }));
     document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   });
-  await say("Only png, jpg, gif and webp pictures can be put in a note.");
+  await say("Only png, jpg, gif and webp pictures can be kept.");
 });
 
 test("a picture that is slow to save is in the note, also when that is left at once", async () => {

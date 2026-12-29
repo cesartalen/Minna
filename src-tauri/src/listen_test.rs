@@ -70,6 +70,25 @@ fn whoever_has_no_key_keeps_nobody_out() {
 }
 
 #[test]
+fn a_program_that_asks_much_at_once_loses_nothing() {
+    let (powers, port) = (Arc::new(Powers::default()), free());
+    begin(&powers, "a", port).unwrap();
+    let plugin = answers(&powers, b"yes".to_vec());
+    let connect = |_| TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let mut all: Vec<_> = (0..200).map(connect).collect();
+    for line in &mut all {
+        line.write_all(head(port, "GET", "").as_bytes()).unwrap();
+    }
+    for line in &mut all {
+        let mut got = String::new();
+        line.read_to_string(&mut got).unwrap();
+        assert!(got.ends_with("yes"), "{got}");
+    }
+    powers.stop("a");
+    plugin.join().unwrap();
+}
+
+#[test]
 fn answers_that_nobody_reads_hold_nobody_up() {
     let (powers, port) = (Arc::new(Powers::default()), free());
     begin(&powers, "a", port).unwrap();

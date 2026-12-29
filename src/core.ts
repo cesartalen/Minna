@@ -403,7 +403,7 @@ export interface Core {
   read(ids: NoteId[]): Promise<(Text | null)[]>;
   /** Pictures as data: addresses, in the order asked for, null if missing or over 10 MB. Only png, jpg, gif, webp, avif and svg in the folder. */
   pictures(of: { note: NoteId; link: string }[]): Promise<(string | null)[]>;
-  /** Keeps a png, jpg, gif or webp of at most 10 MB in `pictures/` beside the note. Gives the link to write in the text. Errors: big, name (another kind), missing. */
+  /** Keeps a png, jpg, gif or webp of at most 10 MB in `pictures/` beside the note, or at the top of the folder for "". Gives the link to write in the text. Errors: big, name (another kind), missing. */
   savePicture(note: NoteId, bytes: Uint8Array): Promise<string>;
   /** Which other files to care for: ["canvas", "pdf"]. From then on they are in `others`, and what is done to them is told and can be
    *  undone, as with pictures. Those that are there already are met in a moment. Error `name`: "md" and pictures are Minna's own.

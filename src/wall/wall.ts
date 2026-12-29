@@ -20,7 +20,7 @@ export const MARGIN = 24;
 /** What a name needs above its frame. */
 export const TAB = 44;
 export const LEAST: Size = [180, 120];
-const ZOOM: Size = [0.15, 2];
+const ZOOM: Size = [0.05, 2];
 
 const middle = (r: Rect) => [r.x + r.w / 2, r.y + r.h / 2] as const;
 const inside = (r: Rect, [x, y]: readonly [number, number]) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h;
@@ -142,6 +142,19 @@ export function moveArea(free: Free, id: string, dx: number, dy: number): Free {
   const mine = area.has.flatMap((id) => (free.at[id] ? [[id, free.at[id]!] as const] : [])).sort(([, a], [, b]) => a.z - b.z);
   const moved = Object.fromEntries(mine.map(([id, p]) => [id, { ...p, x: p.x + dx, y: p.y + dy }]));
   return { at: raised({ ...free.at, ...moved }, Object.keys(moved)), areas: free.areas.map((a) => (a === area ? { ...a, x: a.x + dx, y: a.y + dy } : a)) };
+}
+/** Sheets and areas together. What is in one of these areas stays in it, and the other sheets are put down where they come. */
+export function moveAll(free: Free, ids: Set<string>, dx: number, dy: number): Free {
+  const some = free.areas.filter((a) => ids.has(a.id));
+  const inner = new Set(some.flatMap((a) => a.has));
+  for (const a of some) free = moveArea(free, a.id, dx, dy);
+  const loose = Object.entries(free.at).filter(([id]) => ids.has(id) && !inner.has(id));
+  return put(free, Object.fromEntries(loose.map(([id, p]) => [id, { ...p, x: p.x + dx, y: p.y + dy }])));
+}
+/** What a frame pulled around them chooses: the sheets it touches, and the areas that it is all around, with what is in them. */
+export function caught(free: Free, r: Rect): string[] {
+  const areas = free.areas.filter((a) => r.x <= a.x && r.y <= a.y && r.x + r.w >= a.x + a.w && r.y + r.h >= a.y + a.h);
+  return [...Object.entries(free.at).flatMap(([id, p]) => (apart(p, r, 0) ? [] : [id])), ...areas.map((a) => a.id)];
 }
 /** A frame can be made larger, and smaller as far as what is in it allows. */
 export const sizeArea = (free: Free, id: string, w: number, h: number): Free => ({

@@ -45,7 +45,8 @@ const TOGETHER: usize = 40 << 10;
 /// Questions at once, each on a line of its own.
 const LINES: usize = 100;
 /// Lines that have not shown the key yet. When there is one more, the oldest has to go, so that nobody without it keeps others out.
-const STRANGERS: usize = 32;
+/// More than a program with the key opens at once, since its lines are strangers too until they are read.
+const STRANGERS: usize = 256;
 /// How long it may take to show the key, to send what comes with the question, for a plugin to think, and to take the answer.
 const HEAD: Duration = Duration::from_secs(5);
 const SAYING: Duration = Duration::from_secs(30);

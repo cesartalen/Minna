@@ -1,5 +1,6 @@
 import "./app.css";
 import "./capture.css";
+import "./refuse.ts";
 
 /** The small window of the plugin `quick-capture`. Everything is done by the plugin, in Minna's own window. */
 const plugin = new BroadcastChannel("capture");

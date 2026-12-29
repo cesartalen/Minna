@@ -4,8 +4,9 @@ import test from "node:test";
 import { load } from "./load.mjs";
 
 globalThis.addEventListener ??= () => {};
-const { read, hash } = await load("page/offers.ts");
+const { read, hash, written } = await load("page/offers.ts");
 const { core } = await load("core.ts");
+const { leaves } = await load("page/tree.ts");
 const state = await load("state.svelte.ts");
 const { app, undo, redo, change, changePage, go, openPage } = state;
 const folder = await load("notes.svelte.ts");
@@ -211,6 +212,47 @@ test("what cannot be undone is no yes, and what is looked at stays as it is unti
   assert.equal(openPage().layout, "tidy");
   await suggest("");
   go("today");
+});
+
+test("addresses, pictures and frames are read, and only the lines that are wrong are told of", async () => {
+  await suggest("## Trip\nlay: wall\n- [Tram [28]](https://example.org/a_(b)) at 40 40 300 150\n- http://example.org\n- ![[pictures/tram.png]] at 360 40 300 150\n- ![A tram](pictures/two.png)\n- frame Same as before at 0 0 700 300\n- frame Nowhere\n- [x](javascript:alert(1))\n- https://a@evil.test\n- ![[Diary/Note]]\n- ![x](https://example.org/x.png)\n- form:web\n");
+  const { page } = offers.list[0];
+  const { free: { at, areas } } = page.data;
+  const sheets = leaves(page.root).map((l) => [l.id, l.tabs[0]]);
+  assert.deepEqual(sheets.map(([, { form, data }]) => [form, data]), [
+    ["web", { address: "https://example.org/a_(b)", title: "Tram [28]" }], ["web", { address: "http://example.org/" }],
+    ["picture", { picture: "pictures/tram.png" }], ["picture", { picture: "pictures/two.png", title: "A tram" }],
+  ]);
+  assert.deepEqual([areas.map((a) => [a.name, a.has]), Object.keys(at).length], [[["Same as before", [sheets[0][0], sheets[2][0]]]], 4]);
+  // As it lies, it can be read again, and is the same wall.
+  const lines = written(page);
+  assert.deepEqual(read(lines).faults, []);
+  await suggest(lines);
+  const same = offers.list[0].page;
+  assert.deepEqual(leaves(same.root).map((l) => l.tabs[0].data?.address), leaves(page.root).map((l) => l.tabs[0].data?.address));
+  assert.deepEqual(same.data.free.areas.map(({ name, x, y, w, h }) => [name, x, y, w, h]), areas.map(({ name, x, y, w, h }) => [name, x, y, w, h]));
+  assert.deepEqual(Object.values(same.data.free.at).map(({ x, y, w, h }) => [x, y, w, h]).toSorted(), Object.values(at).map(({ x, y, w, h }) => [x, y, w, h]).toSorted());
+  await suggest("");
+});
+
+test("titles, names and cards that are alike come back as they were", async () => {
+  const web = { form: "web", data: { address: "https://example.org/", title: "[28] a](b] tram" } };
+  const picture = { form: "picture", data: { picture: "pictures/a]b (1) 50%.png", title: "[Tram] 28" } };
+  const all = [web, web, picture, { form: "picture", data: { picture: "pictures/x.png" } }];
+  const kids = all.map((s, i) => ({ t: "leaf", id: `l${i}`, on: 0, tabs: [{ id: `s${i}`, ...s }] }));
+  const at = Object.fromEntries(kids.map((k, i) => [k.id, { x: 16 + i * 400, y: 16, w: 300, h: 150, z: i }]));
+  await suggest(written({ id: "w", name: "Same", layout: "free", root: { t: "row", size: [0.25, 0.25, 0.25, 0.25], kids }, data: { free: { at, areas: [] } } }));
+  const { page } = offers.list[0];
+  assert.deepEqual(leaves(page.root).map(({ tabs: [{ form, data }] }) => ({ form, data })), all);
+  assert.deepEqual(Object.values(page.data.free.at).map((r) => r.x), [16, 416, 816, 1216]);
+  await suggest("");
+});
+
+test("a wall holds a hundred things, and other pages what they did", () => {
+  const some = "- form:night\n".repeat(120);
+  const { list, faults } = read(`## A\nlay: wall\n${some}## B\n${some}`);
+  assert.deepEqual(list.map((s) => s.things.length), [100, 24]);
+  assert.match(faults[0].why, /at most 24 things on a page, and 100/);
 });
 
 test("the example in the text for agents is right", async () => {
