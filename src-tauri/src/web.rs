@@ -474,9 +474,8 @@ fn listen(of: &Of, view: &WebView, pressed: Rc<RefCell<VecDeque<bool>>>) -> Done
             let handler = $handler::create(Box::new(move |$sender, $args| {
                 if $of.told.too_much() {
                     $of.end("crashed", "it did too much at once");
-                    return Ok(());
                 }
-                $do
+                $do // also then, or what is refused here would be let through
             }));
             // SAFETY: as above.
             unsafe { $on.$add(&handler, token)? };

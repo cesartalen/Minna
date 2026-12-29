@@ -32,7 +32,7 @@ const serve = (id, body) => page.route(`**/plugins/${id}/*/main.js`, (route) => 
 
 test("every other piece of code in the guide runs, and every name in it is there", async () => {
   const [whole, pieces] = [true, false].map((is) => written("js").filter((code) => code.startsWith("export") === is));
-  assert.deepEqual([whole.length, pieces.length], [2, 11]);
+  assert.deepEqual([whole.length, pieces.length], [2, 12]);
   const run = (some) => `export function start(minna) {\n${some.map((code) => `(window.ran ??= []).push((async () => {\n${code}\n})());`).join("\n")}\nwindow.its = minna;\n}`;
   const file = (code) => code.includes('add("file"');
   await serve("bytes", run(pieces.filter(file)));
@@ -612,4 +612,35 @@ test("agenda: addresses that lie in the notes folder are used, told of, and move
     assert.deepEqual(kept, ["https://a.test/one", "https://a.test/two"]);
   }
   assert.doesNotMatch(await page.evaluate(() => window.report ?? ""), /a\.test|Did nothing/);
+});
+
+test("a web page: it is put where its place is, moves as a picture, and gives way to what Minna asks", async () => {
+  await allow("web-page");
+  await go("form:web-page");
+  const done = (what) => page.evaluate((what) => computer.web.filter(([w]) => w === what).map(([, arg]) => arg), what);
+  const address = page.getByLabel("Address");
+  await address.fill("a.test/one");
+  await address.press("Enter");
+  await until(() => computer.web.some(([what]) => what === "show"));
+  assert.deepEqual(await done("open"), ["https://a.test/one"]);
+  const spot = (await done("place")).at(-1)[0], place = await page.locator(".web-page-place").boundingBox();
+  for (const side of ["x", "y", "width", "height"]) assert.ok(Math.abs(spot[side] - place[side]) < 1, side);
+  const says = (...all) => page.evaluate((all) => computer.happens("https://a.test/one", ...all), all);
+  await says(["address", { url: "https://a.test/<b>two</b>", back: true, forward: false }], ["loading", { on: false, ok: false }]);
+  await until(() => document.querySelector(".web-page input").value === "https://a.test/<b>two</b>");
+  await page.getByText("The page could not be shown.").waitFor();
+  await page.getByRole("button", { name: "‹" }).click();
+  await until(() => computer.web.some(([what]) => what === "back"));
+  await says(["new", { id: "other", url: "https://a.test/three" }]);
+  await until(() => computer.web.some(([what, arg]) => what === "go" && arg === "https://a.test/three"));
+  // The window is made smaller: a picture meanwhile, and then the view again in its new place.
+  const { width, height } = page.viewportSize();
+  await page.setViewportSize({ width: width - 200, height });
+  await until(() => computer.web.filter(([what]) => what === "show").length === 2);
+  assert.equal((await done("hide")).length, 1);
+  assert.notDeepEqual((await done("place")).at(-1)[0], spot);
+  await page.evaluate(() => minna.run("settings"));
+  await until(() => computer.web.some(([what, on]) => what === "cover" && on));
+  await page.keyboard.press("Escape");
+  await until(() => computer.web.filter(([what]) => what === "cover").at(-1)[1] === false);
 });
