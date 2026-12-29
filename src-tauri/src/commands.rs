@@ -297,6 +297,10 @@ impl App {
         }
     }
 
+    pub(crate) fn is_painted(&self) -> bool {
+        self.events.shown.load(Ordering::SeqCst)
+    }
+
     /// What waited for the first frame can begin.
     pub(crate) fn painted(&self) {
         self.events.shown.store(true, Ordering::SeqCst);
