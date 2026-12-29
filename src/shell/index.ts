@@ -48,7 +48,14 @@ export default [
   ["piece", view("help", "How this works", Help)],
   ["piece", view("agent", "Let an agent help", Agent)],
   ["command", { id: "find", title: "Find, or say what you want", key: "/ or Ctrl f", run: (_) => void find() }],
-  ["command", { id: "settings", title: "Settings", key: "Ctrl ,", run: () => void (app.dialog = "settings") }],
+  ["command", { id: "settings", title: "Settings", key: "Ctrl ,", run: (plugin = "") => {
+    app.dialog = "settings";
+    void tick().then(() => {
+      const its = document.querySelector<HTMLDetailsElement>(`#plugin-${plugin} details`);
+      if (its) its.open = true;
+      its?.scrollIntoView({ block: "center" });
+    });
+  } }],
   ["command", { id: "help", title: "How this works", key: "?", run: () => void (app.dialog = "help") }],
   ["command", { id: "agent", title: "Let an agent help", run: (what = "tidy") => { shell.agent = what === "plugin" ? what : "tidy"; app.dialog = "agent"; } }],
   ["command", { id: "column", title: "Show or hide the left column", key: "Ctrl b", run: () => change("The left column", (draft) => void (draft.column = !draft.column)) }],
