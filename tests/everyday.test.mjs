@@ -7,10 +7,11 @@ const app = await open();
 after(() => app.close());
 
 let context, page, errors;
-async function start(options) {
+async function start({ clock, ...options } = {}) {
   await context?.close();
   context = await app.context(options);
   page = await context.newPage();
+  if (clock) await page.clock.install({ time: new Date(clock) });
   page.setDefaultTimeout(10_000);
   errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -511,5 +512,95 @@ test("templates: how it looks", { skip: !process.env.SHOTS }, async () => {
       await page.getByRole("option", { name: "Meeting" }).click();
       await typed("Who?").waitFor();
       await shot(`templates-${name}-${colorScheme}-ask`);
+    }
+});
+
+// ------------------------------------------------------------------ calendar, beside what examples.test.mjs looks at
+
+const weekNumbers = () => page.locator(".calendar-week").allInnerTexts();
+
+test("calendar: today's note is a key away, made once, from a template that asks", async () => {
+  await start({ viewport: { width: 1280, height: 800 }, locale: "sv-SE" });
+  await allow("templates");
+  await allow("calendar");
+  await page.keyboard.press("Control+Shift+d");
+  await page.keyboard.press("Control+Shift+d");
+  const id = `Diary/${day(0)}`;
+  await until((id) => minna.notes.get(id), id);
+  await until(() => document.activeElement?.closest(".ed[contenteditable=true]"));
+  assert.equal(await file(id), `---\ntitle: ${day(0)}\n---\n`);
+  assert.equal(await page.evaluate((day) => minna.notes.all.filter((n) => n.date === day && n.kind === "day").length, day(0)), 1);
+  await page.keyboard.press("Escape");
+  await run("undo");
+  await until((id) => !minna.notes.get(id), id);
+  // With a template, and first changing one's mind.
+  const template = await make("Templates", "---\ntemplate: Day\nmood: {{choose: Mood? | Good | Bad}}\n---\n# {{title}}\n\n{{ask: Weather?}} in week {{week}}\n");
+  await agent(".minna/data/calendar/settings.json", JSON.stringify({ day: template, week: template }));
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Control+Shift+d");
+  await typed("Weather?").waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  assert.equal(await file(id), undefined);
+  await page.keyboard.press("Control+Shift+d");
+  await typed("Weather?").fill("Snow");
+  await page.keyboard.press("Enter");
+  await becomes(id, `---\ntitle: ${day(0)}\nmood: Good\n---\n# ${day(0)}\n\nSnow in week ${await page.evaluate(async () => { const at = new Date(); at.setDate(at.getDate() + 3 - ((at.getDay() + 6) % 7)); return Math.ceil(((at - new Date(at.getFullYear(), 0, 1)) / 864e5 + 1) / 7); })}\n`);
+  // The week, from the calendar.
+  await page.evaluate(() => { minna.remember("calendar/day", "2026-10-06"); minna.go("form:calendar"); });
+  await page.getByRole("button", { name: "Write about week 41" }).click();
+  await typed("Weather?").fill("Rain");
+  await page.keyboard.press("Enter");
+  await becomes("Diary/2026-W41", "---\ntitle: 2026-W41\ndate: 2026-10-05\nmood: Good\n---\n# 2026-W41\n\nRain in week 41\n");
+  await page.getByRole("button", { name: "Open week 41" }).waitFor();
+});
+
+test("calendar: weeks as in the language, midnight, travelling, and events from another plugin", async () => {
+  await start({ viewport: { width: 1280, height: 800 }, locale: "en-US" });
+  await allow("calendar");
+  await page.evaluate(() => { minna.remember("calendar/day", "2026-12-06"); minna.go("form:calendar"); });
+  await page.locator(".calendar-week").first().waitFor();
+  assert.deepEqual(await weekNumbers(), ["49", "50", "51", "52", "1"]);
+  assert.equal(await page.locator(".calendar-name").nth(1).innerText(), "Sun");
+  await start({ viewport: { width: 1280, height: 800 }, locale: "sv-SE", timezoneId: "Europe/Stockholm" });
+  await allow("calendar");
+  await page.evaluate(() => { minna.remember("calendar/day", "2026-12-06"); minna.go("form:calendar"); });
+  await page.locator(".calendar-week").first().waitFor();
+  assert.deepEqual(await weekNumbers(), ["49", "50", "51", "52", "53"]);
+  assert.equal(await page.locator(".calendar-name").nth(1).innerText(), "Mon");
+  assert.equal(await page.locator(".calendar-event").count(), 0);
+  await allow("plans");
+  await until(() => document.querySelectorAll(".calendar-event").length === 2);
+  assert.deepEqual(await page.locator(".calendar-event").allInnerTexts(), ["09:30 Dentist <b>", "Holiday"]);
+  // Midnight on the night that summer time begins, and then a flight to where it is still the day before.
+  await start({ viewport: { width: 1280, height: 800 }, locale: "sv-SE", clock: "2026-03-28T22:59:30Z" });
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Stockholm" });
+  await allow("calendar");
+  await page.evaluate(() => minna.go("form:calendar"));
+  const now = () => page.locator(".calendar-day[aria-current]").getAttribute("data-day");
+  await page.locator(".calendar-day[aria-current]").waitFor();
+  assert.equal(await now(), "2026-03-28");
+  await page.clock.runFor(60_000);
+  assert.equal(await now(), "2026-03-29");
+  assert.equal(await page.locator(".calendar-day[aria-pressed=true]").getAttribute("data-day"), "2026-03-29", "the chosen day goes on too");
+  await page.clock.fastForward(24 * 3600_000 - 3600_000 - 60_000);
+  await page.clock.runFor(60_000);
+  assert.equal(await now(), "2026-03-30", "a day of 23 hours");
+  await cdp.send("Emulation.setTimezoneOverride", { timezoneId: "America/Los_Angeles" });
+  await page.clock.runFor(30_000);
+  assert.equal(await now(), "2026-03-29");
+});
+
+test("calendar: how it looks", { skip: !process.env.SHOTS }, async () => {
+  for (const [name, width, height] of [["desk", 1280, 800], ["phone", 390, 800]])
+    for (const colorScheme of ["light", "dark"]) {
+      await start({ viewport: { width, height }, colorScheme });
+      await make("Diary", "---\ntitle: 2026-W49\ndate: 2026-11-30\n---\nA week\n");
+      await allow("calendar");
+      await allow("plans");
+      await page.evaluate(() => { minna.remember("calendar/day", "2026-12-06"); minna.go("form:calendar"); });
+      await page.locator(".calendar-event").first().waitFor();
+      await shot(`calendar-${name}-${colorScheme}`);
     }
 });
