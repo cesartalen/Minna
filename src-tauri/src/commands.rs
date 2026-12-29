@@ -5,7 +5,7 @@ use crate::{
     desktop::{self, How, Small},
     edit,
     elsewhere::{Closed, Listed},
-    files, folder, format, names, others, pictures, plugins,
+    fallen, files, folder, format, names, others, pictures, plugins,
     powers::{self, Answer, Ask, News, Powers, Thing},
     programs::{Program, What},
     search, secrets, shot,
@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     borrow::Cow,
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -25,7 +26,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{
     Manager, State, WebviewWindow,
@@ -91,6 +92,29 @@ pub struct Kept {
     pub ink: String,
     /// `start` was called and `started` not yet.
     pub starting: bool,
+    /// When the page has gone down, in seconds, and whether the one after it has not begun yet.
+    pub falls: Vec<u64>,
+    pub fell: bool,
+    /// What was typed and not saved when the whole browser went, which had perhaps not come to its own storage. By the page's
+    /// key for it, until a page has begun with it.
+    pub drafts: BTreeMap<String, String>,
+    /// Somebody was typing just then.
+    pub typing: bool,
+}
+
+/// Windows that go down in the same moment have one cause, which counts once.
+#[derive(Default)]
+struct Blow {
+    at: u64,
+    windows: Vec<String>,
+}
+const BLOW: u64 = 5;
+
+/// What is typed and not saved yet, as the page tells it, and when it last did.
+#[derive(Default)]
+struct Drafts {
+    all: BTreeMap<String, String>,
+    told: Option<Instant>,
 }
 
 pub struct App {
@@ -110,6 +134,8 @@ pub struct App {
     choosing: tokio::sync::Mutex<()>,
     /// A thread is waiting for the folder to come back.
     waiting: AtomicBool,
+    blow: Mutex<Blow>,
+    drafts: Mutex<Drafts>,
 }
 
 impl App {
@@ -133,6 +159,8 @@ impl App {
             asked: Default::default(),
             choosing: Default::default(),
             waiting: AtomicBool::new(false),
+            blow: Mutex::default(),
+            drafts: Mutex::default(),
         }
     }
 
@@ -234,6 +262,70 @@ impl App {
         }
     }
 
+    /// The page in this window has gone down. "": the browser has, and all windows with it.
+    pub(crate) fn fell(&self, window: &str) -> fallen::Then {
+        let now = SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default();
+        self.fell_at(window, now.as_secs())
+    }
+
+    pub(crate) fn fell_at(&self, window: &str, now: u64) -> fallen::Then {
+        let mut blow = lock(&self.blow);
+        // The same one again is another fall, however soon.
+        let counted = now.abs_diff(blow.at) < BLOW && !blow.windows.iter().any(|w| w == window);
+        if !counted {
+            *blow = Blow {
+                at: now,
+                ..Blow::default()
+            };
+        }
+        blow.windows.push(window.into());
+        let mut then = fallen::Then::Again;
+        let _ = self.keep(|k| {
+            if !counted {
+                then = fallen::then(&mut k.falls, now, k.starting);
+                k.starting = then != fallen::Then::Again;
+            }
+            // Nobody needs to be told of a small window that is there again.
+            k.fell |= matches!(window, "" | "main") || then != fallen::Then::Again;
+            if window.is_empty() {
+                let drafts = lock(&self.drafts);
+                k.drafts = drafts.all.clone();
+                // The page tells five times a second.
+                let just = |told: Instant| told.elapsed() < Duration::from_millis(1500);
+                k.typing = !drafts.all.is_empty() && drafts.told.is_some_and(just);
+            }
+        });
+        then
+    }
+
+    /// The next Minna is not to think that this one still shows a window, and give way to it.
+    pub(crate) fn no_window(&self) {
+        let _ = fs::write(self.data.join("window"), "");
+    }
+
+    /// The page has begun, and has what was kept for it.
+    pub(crate) fn begun(&self) -> R<()> {
+        let kept = self.kept();
+        if !kept.starting && kept.drafts.is_empty() {
+            return Ok(());
+        }
+        self.keep(|k| {
+            k.starting = false;
+            k.drafts.clear();
+        })
+    }
+
+    pub(crate) fn draft(&self, key: String, text: Option<String>) {
+        let mut drafts = lock(&self.drafts);
+        match text {
+            Some(text) => {
+                drafts.told = Some(Instant::now());
+                drafts.all.insert(key, text)
+            }
+            None => drafts.all.remove(&key),
+        };
+    }
+
     /// What waited for the first frame can begin.
     pub(crate) fn painted(&self) {
         self.events.shown.store(true, Ordering::SeqCst);
@@ -247,7 +339,21 @@ impl App {
         let number = self.powers.new_page();
         // First the number, then the notes: what happens in between is told again, which does no harm.
         let seq = self.events.listen(page);
-        let safe = |on: bool| match (self.safe, on) {
+        let Kept {
+            fell,
+            starting,
+            drafts,
+            typing,
+            ..
+        } = self.kept();
+        if fell {
+            self.keep(|k| (k.fell, k.typing) = (false, false))?;
+        }
+        let why = match self.safe {
+            "" if fell && starting => "failed",
+            safe => safe,
+        };
+        let safe = |on: bool| match (why, on) {
             ("failed", false) => "", // then it was no plugin's fault
             (safe, _) => safe,
         };
@@ -255,6 +361,9 @@ impl App {
             seq,
             page: number,
             safe: safe(false).into(),
+            fell,
+            typing,
+            drafts,
             ..Start::default()
         };
         let folder = match self.folder() {
@@ -628,10 +737,13 @@ pub fn start(app: Now, events: Channel<Event>) -> R<Start> {
 
 #[tauri::command(async)]
 pub fn started(app: Now) -> R<()> {
-    if app.kept().starting {
-        app.keep(|k| k.starting = false)?;
-    }
-    Ok(())
+    app.begun()
+}
+
+/// Not on the disk, only in here: should the browser go down, this has what it had not written yet.
+#[tauri::command(async)]
+pub fn draft(app: Now, key: String, text: Option<String>) {
+    app.draft(key, text);
 }
 
 /// The page's first frame is ready, so the window never flashes white.

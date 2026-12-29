@@ -90,17 +90,12 @@ export function start(minna) {
     if (run.putting) return;
     run.putting = true;
     try {
-      for (let i = 0; i < 5; i++) {
-        const id = notes.get(note)?.id ?? note, [now] = await minna.core.read([id]);
-        if (!now) return minna.say("The note is not there any more.");
-        if (!(await notes.save(id, added(now.text, run.text + run.line), now.head)).ok) continue;
-        run.put = true;
-        tell(id);
-        return minna.say("The answer is at the end of the note.");
-      }
-      minna.say("Something else writes in the note all the time. Try again.");
+      const { id } = await notes.change(note, (text) => added(text, run.text + run.line), "Your agent's answer");
+      run.put = true;
+      tell(id);
+      minna.say("The answer is at the end of the note.");
     } catch (error) {
-      minna.say(`The answer could not be put in the note: ${error.message}`);
+      minna.say(error.code === "missing" ? "The note is not there any more." : `The answer could not be put in the note: ${error.message}`);
     } finally {
       run.putting = false;
     }

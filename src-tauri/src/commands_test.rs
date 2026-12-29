@@ -320,7 +320,7 @@ fn the_last_folder_is_opened_again_and_another_can_be_chosen() {
     assert_eq!(ids(&page.app), ["b"]);
     // The first one was let go.
     let other = store::open(&one.data(), &one.root()).unwrap();
-    assert_eq!(other.files.len(), 4, "a, and the three for agents");
+    assert_eq!(other.files.len(), 5, "a, and the four for agents");
 }
 
 #[test]
@@ -339,6 +339,96 @@ fn a_folder_that_is_away_at_the_start_comes_back() {
         heard.last().unwrap()["value"]["parts"]["list"][0]["title"],
         "k"
     );
+}
+
+#[test]
+fn a_page_that_went_down_is_told_of_once_and_loses_its_plugins_only_if_it_goes_on() {
+    use crate::fallen::Then;
+    let bench = Bench::new("fell");
+    bench.write(
+        ".minna/plugins/lamp/plugin.json",
+        r#"{"name":"Lamp","api":1}"#,
+    );
+    bench.write(".minna/plugins/lamp/main.js", "");
+    let app = App::new(bench.data(), false);
+    app.open(&bench.root()).unwrap();
+    let (page, start) = Page::new(app);
+    assert!(!start.fell);
+    Person(Default::default())
+        .allow(&page, "lamp", false)
+        .unwrap();
+    let app = page.app.clone();
+    let start = || {
+        let start = app.start(Channel::new(|_| Ok(()))).unwrap();
+        (start.fell, start.safe)
+    };
+    let now = std::cell::Cell::new(1000);
+    let fell = || {
+        now.set(now.get() + 20);
+        app.fell_at("main", now.get())
+    };
+    let started = || app.keep(|k| k.starting = false).unwrap();
+    for _ in 0..2 {
+        started();
+        assert_eq!(fell(), Then::Again);
+        assert_eq!(start(), (true, "".into()));
+        assert_eq!(start(), (false, "".into()), "loaded again by hand");
+    }
+    started();
+    assert_eq!(fell(), Then::Safe);
+    assert_eq!(start(), (true, "failed".into()));
+    // Also when all of Minna had to be started again.
+    assert_eq!(fell(), Then::Safe);
+    assert_eq!(App::new(bench.data(), false).safe, "failed");
+    assert_eq!(fell(), Then::Stop);
+}
+
+#[test]
+fn windows_that_go_down_together_are_one_fall() {
+    use crate::fallen::Then;
+    let app = App::new(Bench::new("blow").data(), false);
+    let small = ["lamp-1", "lamp-2", "lamp-3", "lamp-4"];
+    for window in small {
+        assert_eq!(app.fell_at(window, 1000), Then::Again);
+    }
+    assert!(!app.kept().fell, "nothing to tell the next page");
+    assert_eq!(app.fell_at("main", 1001), Then::Again);
+    assert_eq!(app.fell_at("", 1001), Then::Again, "and the browser itself");
+    assert_eq!(app.kept().falls, [1000]);
+    assert!(app.kept().fell);
+    // One that goes on by itself is counted each time.
+    let one = [1002, 1003, 1004].map(|now| app.fell_at("lamp-1", now));
+    assert_eq!(one, [Then::Again, Then::Safe, Then::Safe]);
+    assert_eq!(app.fell_at("lamp-1", 1005), Then::Stop);
+}
+
+#[test]
+fn what_was_typed_when_the_browser_went_down_is_given_to_the_next_page() {
+    let bench = Bench::new("typed");
+    let app = App::new(bench.data(), false);
+    let start = |app: &Arc<App>| app.start(Channel::new(|_| Ok(()))).unwrap();
+    app.draft("a".into(), Some("saved since".into()));
+    app.draft("a".into(), None);
+    app.draft("b".into(), Some("one".into()));
+    app.draft("b".into(), Some("one two".into()));
+    app.fell_at("main", 1000);
+    let page = start(&Arc::new(app));
+    assert!(
+        page.drafts.is_empty() && !page.typing,
+        "the browser has them"
+    );
+
+    let app = App::new(bench.data(), false);
+    app.draft("b".into(), Some("one two".into()));
+    app.fell_at("", 2000);
+    let (page, first) = Page::new(App::new(bench.data(), false));
+    assert_eq!(first.drafts, [("b".into(), "one two".into())].into());
+    assert!(first.typing);
+    // Also if that page goes down before it has begun.
+    let again = start(&page.app);
+    assert_eq!((again.drafts, again.typing), (first.drafts, false));
+    page.app.begun().unwrap();
+    assert!(start(&page.app).drafts.is_empty());
 }
 
 #[test]
@@ -1148,4 +1238,21 @@ fn a_new_file_is_written_though_empty_headers_do_not_come_through() {
     assert!(new.ok);
     assert!(!write(&base, b"two").ok, "it is there now");
     assert!(write(&new.mark, b"two").ok);
+}
+
+#[test]
+fn one_that_starts_itself_again_waits_for_the_one_before_it() {
+    let data = Bench::new("again").data();
+    let before = crate::first(&data).unwrap();
+    // The number of a window that still shows would make the next one give way.
+    std::fs::write(data.join("window"), "65552").unwrap();
+    App::new(data.clone(), false).no_window();
+    assert_eq!(std::fs::read_to_string(data.join("window")).unwrap(), "");
+    let ending = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(before);
+    });
+    assert!(!ending.is_finished());
+    assert!(crate::first(&data).is_some());
+    ending.join().unwrap();
 }

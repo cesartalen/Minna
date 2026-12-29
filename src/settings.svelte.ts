@@ -103,20 +103,17 @@ export function write(plugin: string, f: Field, to: Json | undefined | ((now: an
   if (f.type === "secret") return Promise.reject(new Error(`"${f.id}" is a secret: use minna.secrets.set`));
   const [by, at] = [who(), where()];
   const run = async () => {
-    const id = fileOf(plugin);
-    for (let tries = 3; tries--; ) {
-      const [now] = await core.read([id]); // others may have written since
+    const edit = (text: string) => {
       let all: Record<string, Json> = {};
       try {
-        all = parse(now?.text);
+        all = parse(text);
       } catch { /* it was no use to anybody, and the core keeps the old text */ }
       const { [f.id]: had, ...others } = all;
       const value = typeof to === "function" ? to(had !== undefined && fits(f, had) ? had : f.value) : to;
       if (value !== undefined && !fits(f, value)) throw new Error(`"${f.id}" takes ${takes(f)}`);
-      const saved = await as(by, () => notes.save(id, `${JSON.stringify(value === undefined ? others : { ...all, [f.id]: value }, null, 2)}\n`, now?.head ?? 0, "", at, `${f.title ?? f.id}`));
-      if (saved.ok) return;
-    }
-    throw new Error("The settings are being changed by somebody else. Try again.");
+      return `${JSON.stringify(value === undefined ? others : { ...all, [f.id]: value }, null, 2)}\n`;
+    };
+    await as(by, () => notes.change(fileOf(plugin), edit, `${f.title ?? f.id}`, at));
   };
   const mine = turn.then(run);
   turn = mine.catch(() => {});

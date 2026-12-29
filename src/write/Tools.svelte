@@ -160,6 +160,8 @@
   }
   function keys(e: KeyboardEvent) {
     if (!/^(Shift|Control|Alt|AltGraph|Meta|CapsLock)$/.test(e.key)) hand.typed = !/^(Arrow|Home|End|Page|Escape|Enter|Tab|F\d)/.test(e.key) && !((e.ctrlKey || e.metaKey) && !e.altKey);
+    // Put away, they come again with what is begun anew. Of what somebody fast writes between two pictures, no letter may be missed.
+    if (quiet !== undefined && ed.about()?.before !== before) look();
     // Written on since they were offered, by somebody fast.
     if (offered.length && word === undefined && ed.about()?.before !== before) forget();
     if ((word === undefined && !offered.length) || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;

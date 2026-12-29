@@ -181,6 +181,12 @@ export interface Start {
   unsaved: Unsaved[];
   /** Start without plugins from the folder. failed: `started` was never called last time. asked: --safe or the key. */
   safe: "" | "failed" | "asked";
+  /** The page before this one went down. */
+  fell: boolean;
+  /** Somebody was typing just then, so the last letters may be missing. */
+  typing: boolean;
+  /** What `draft` had been told, if the browser had perhaps not written it down. */
+  drafts: Record<string, string>;
   /** backup: the database was damaged, and yesterday's copy is in use. empty: history and logs begin again, because it was damaged
    *  or because the last history from this path has too little in common with the folder. What was there is kept. */
   repaired: "" | "backup" | "empty";
@@ -433,6 +439,8 @@ export interface Core {
   setParts(base: number, list: Part[]): Promise<Saved>; // its `change` can be undone, though `changes` lists only notes
   /** The person does not want this unsaved text. */
   forget(key: string): Promise<void>;
+  /** What is typed and not saved yet, which the core only remembers: `start` gives it back if the whole browser goes down. null: it is saved. */
+  draft(key: string, text: string | null): Promise<void>;
 
   /** Newest first, about 500, but a run from outside is always whole when `by` is "outside"; `more` if there are older ones. */
   changes(since: Time, by?: "app" | "outside"): Promise<Changes>;
@@ -636,6 +644,7 @@ const tauri: Core = {
   remove: (id, base) => change("remove", { id, base, by: by() }),
   setParts: (base, list) => change("set_parts", { base, list }),
   forget: (key) => change("forget", { key }),
+  draft: (key, text) => call("draft", { key, text }),
   changes: (since, by) => call("changes", { since, by }),
   pictureSides: (change) => call("picture_sides", { change }),
   undo: (changes) => change("undo", { changes }),

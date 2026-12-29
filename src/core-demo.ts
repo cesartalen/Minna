@@ -408,6 +408,9 @@ const start = (): Start => ({
   parts: { head: world.partsHead, list: world.folder ? world.parts : [], bad: [] },
   unsaved: [],
   safe: "",
+  fell: false,
+  typing: false,
+  drafts: {},
   repaired: "",
   ...(away && { status: { phase: "away", done: 0, total: 0 }, notes: [], parts: { head: 0, list: [], bad: [] }, unsaved: [] }),
 });
@@ -587,6 +590,7 @@ export const demo: Core = {
     }
     return answer;
   },
+  draft: async () => {},
   history: async (id) =>
     world.changes.filter((c) => c.note === id).map((c) => ({ version: Number(c.id), at: c.at, by: c.by, id, gone: c.kind === "removed", size: world.sides[c.id]![1]?.text.length ?? 0 })),
   versionText: async (version) => world.sides[version]?.[1]?.text ?? "",

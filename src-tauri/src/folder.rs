@@ -15,6 +15,7 @@ use std::{
 const AGENTS: &str = include_str!("agents.txt");
 /// And to make a plugin.
 const PLUGINS: &str = include_str!("plugins.txt");
+const MORE: &str = include_str!("plugins-more.txt");
 /// For `AGENTS.md` at the top, where agents look first. The person's own if there is one.
 pub const POINTER: &str =
     "These are notes for the app Minna. Read `.minna/AGENTS.md` before you change anything here.\n";
@@ -158,9 +159,13 @@ pub fn show(path: &Path) -> R<()> {
 }
 
 /// Called with the folder's real path when a folder is opened, before the database. `.minna` and `.minna/id` exist by then.
-/// Writes `.minna/AGENTS.md` and `.minna/PLUGINS.md`, and `AGENTS.md` at the top if there is none.
+/// Writes the app's own texts in `.minna`, and `AGENTS.md` at the top if there is none.
 pub fn welcome(root: &Path) -> R<()> {
-    for (name, text) in [(".minna/AGENTS.md", AGENTS), (".minna/PLUGINS.md", PLUGINS)] {
+    for (name, text) in [
+        (".minna/AGENTS.md", AGENTS),
+        (".minna/PLUGINS.md", PLUGINS),
+        (".minna/PLUGINS-MORE.md", MORE),
+    ] {
         let ours = names::inside(root, name)?;
         if fs::read(&ours).ok().as_deref() != Some(text.as_bytes()) {
             fs::write(&ours, text)?;
@@ -271,6 +276,7 @@ mod tests {
         assert_eq!(bench.read("AGENTS.md").unwrap(), POINTER);
         assert_eq!(bench.read(".minna/AGENTS.md").unwrap(), AGENTS);
         assert_eq!(bench.read(".minna/PLUGINS.md").unwrap(), PLUGINS);
+        assert_eq!(bench.read(".minna/PLUGINS-MORE.md").unwrap(), MORE);
         bench.write("AGENTS.md", "my own");
         bench.write(".minna/AGENTS.md", "an older one");
         welcome(&root).unwrap();

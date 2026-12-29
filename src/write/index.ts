@@ -26,10 +26,10 @@ export default [
       title: "Write a note",
       key: "n",
       /** With the first line, or the id of a part to write in. Else in the part that is open. */
-      async run(about) {
-        const part = notes.part(String(about ?? openPart()?.id ?? ""));
+      async run(about = "") {
+        const part = notes.part(String(about || openPart()?.id || ""));
         const folder = part?.folders.find((f) => f !== "*");
-        await drafts.begin(part ? part.about : String(about ?? ""), folder, !!part);
+        await drafts.begin(part ? part.about : String(about), folder, !!part);
         go(PAGE);
         between(drafts.current()); // what is typed before the page is there
       },

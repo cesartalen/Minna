@@ -330,6 +330,17 @@ test("on a phone the fields are as wide as the page, and each is told by its nam
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-phone.png` });
 });
 
+test("a plugin opens its own settings for the person", async () => {
+  await start();
+  await allow("hello", FIELDS);
+  await page.evaluate(() => minna.run("settings", "hello"));
+  const its = page.locator("#plugin-hello details");
+  await until(() => document.querySelector("#plugin-hello details")?.open);
+  await page.waitForTimeout(100);
+  const box = await its.locator("summary").boundingBox();
+  assert.ok(box.y > 0 && box.y < 800, `${box.y}`);
+});
+
 test("a secret: Windows keeps it, and it is neither shown, nor in the file, nor in what is said", async () => {
   await allow("outside", `minna.add("settings", { id: "outside", fields: [{ id: "key", title: "Key", type: "secret" }, { id: "place", type: "text", value: "" }] });
     minna.watch(() => minna.settings.get("key"), (mark) => (window.marks ??= []).push(mark));`);
