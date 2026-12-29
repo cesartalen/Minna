@@ -317,9 +317,28 @@ const KINDS: Kind[] = ["form", "command", "look", "piece", "layout", "extra", "m
 const PLACES: Partial<Record<Kind, string[]>> = { command: ["bar", "page", "sheet", "note", "words", "line"], extra: ["note", "bar"] };
 /** As App.svelte puts together what is pressed. */
 const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
-/** What Minna draws of an entry, and what it finds it by. Said to whoever made it, instead of where it would be drawn. */
+/** What an entry says about itself, and what it does. */
+const SAYS = ["id", "title", "key", "at", "least", "sizes", "vars", "dark", "values", "every"];
+const DOES = ["mount", "run", "fits", "panel", "waits", "find", "offer", "before", "after", "tick"];
+/** An entry as it is kept: what it says is read here, once, as plain data, and never from the plugin again. So nothing that the plugin
+ *  does with it later can stop Minna where it is drawn. */
+function plain(entry: any) {
+  if (!entry || typeof entry !== "object") throw new Error("there is nothing to add");
+  const one = { ...entry };
+  for (const x of SAYS) {
+    const data = JSON.stringify(entry[x]);
+    if (data) one[x] = JSON.parse(data);
+    else delete one[x];
+  }
+  if (typeof one.title === "string") one.title = one.title.slice(0, 100);
+  for (const x of DOES) {
+    const run = entry[x];
+    if (typeof run === "function") one[x] = (...args: unknown[]) => run.apply(entry, args);
+  }
+  return one;
+}
+/** Said to whoever made it, instead of where it would be drawn. */
 function odd(kind: Kind, entry: any): string | undefined {
-  if (!entry || typeof entry !== "object") return "there is nothing to add";
   if (typeof entry.id !== "string" || !entry.id) return '"id" must be a text';
   const wrong = ["title", "key"].find((x) => entry[x] !== undefined && typeof entry[x] !== "string");
   if (wrong) return `"${entry.id}": "${wrong}" must be a text`;
@@ -397,7 +416,12 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
     url: (file) => url + file,
     add(kind, entry) {
       if (!KINDS.includes(kind)) nothing(`add("${kind}"): there is no such kind, only ${KINDS.join(", ")}`);
-      const not = odd(kind, entry);
+      let not;
+      try {
+        not = odd(kind, (entry = plain(entry)));
+      } catch (e) {
+        not = `${(e as Error)?.message ?? e}`;
+      }
       if (not) {
         nothing(`add("${kind}"): ${not}`);
         return () => {};
@@ -429,7 +453,7 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
         own(registry.watch(() => settings.faults(id, good), (all) => all.forEach((what) => note(id, what))));
       }
       const cut = new AbortController();
-      if (kind === "tool") cuts.set((entry = { ...entry }), cut.signal);
+      if (kind === "tool") cuts.set(entry, cut.signal);
       const out = registry.add(kind, entry, id);
       const end = own(() => {
         out();
@@ -478,7 +502,7 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
       return app;
     },
     get writing() { return (!hand.hooks?.some((h) => h.id === id) && hand.now?.()) || null; },
-    change,
+    change: (what, edit) => change(`${what || ""}`, edit),
     undo,
     redo,
     go(page, data) {
@@ -489,7 +513,7 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
     },
     choose,
     remember,
-    say,
+    say: (text, ...actions) => say(`${text}`, ...actions.map(({ title, run }) => ({ title: `${title}`, run }))),
     notes,
     files,
     questions: {

@@ -163,6 +163,7 @@
   li > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 36px; }
   li span { flex: 1; }
   li b, .choice b { font-weight: 620; }
+  .choice b { min-width: 0; overflow-wrap: anywhere; }
   .own { font-size: 14px; line-height: 20px; color: var(--sub); }
   .btn { height: 36px; padding: 0 14px; }
   .box { margin-top: 10px; padding: 14px 16px; border-radius: 6px; background: var(--soft); }

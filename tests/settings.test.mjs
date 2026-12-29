@@ -249,6 +249,40 @@ test("whatever is wrong with what a plugin says, Settings opens and it can be tu
   await page.getByRole("button", { name: "Turn on Hook A" }).waitFor();
 });
 
+test("what an entry says is taken when it is added: nothing it does later stops the page where it is drawn", async () => {
+  const kinds = {
+    command: `{ at: ["bar", "page", "sheet", "note", "words", "line"], run() {} }`, form: `{ least: [100, 100], sizes: [["Small", 0, 0]], mount() {} }`, look: `{ vars: { "--x": "1" }, dark: { "--x": "2" } }`, piece: `{ mount() {} }`,
+    layout: `{ mount() {} }`, extra: `{ at: "bar", mount() {} }`, tool: `{ f() {} }`, file: `{ mount() {} }`, hook: `{ every: 60, after() {}, tick() {} }`, suggest: `{ offer() {} }`, mark: `{ find: () => [] }`, drawing: `{ fits: () => false, mount() {} }`,
+  };
+  const add = `const late = (e) => { for (const k of Object.keys(e)) { const v = e[k]; Object.defineProperty(e, k, { enumerable: true, get() { if (window.boom) throw new Error("late " + k); return v; } }); } return e; };
+    for (const [kind, e] of Object.entries({ ${Object.entries(kinds).map(([k, v]) => `${k}: ${v}`)} })) {
+      const title = "Two " + kind + "W".repeat(200000);
+      if (kind !== "file") minna.add(kind, late({ ...e, id: "late", title }));
+      if (kind !== "file") { const o = { ...e, id: "changed", title }; minna.add(kind, o); Object.assign(o, { title: Object.create(null), key: 5, at: 7, least: "x", sizes: 5, vars: 1, id: null }); }
+    }`;
+  await allow("hello", add);
+  await allow("hook-a", add);
+  await page.evaluate(() => (window.boom = true));
+  await page.evaluate(() => minna.run("settings"));
+  const own = page.locator("#plugin-hello");
+  await own.waitFor();
+  assert.equal(await page.locator(".choice").count(), 22, "two of each kind but files");
+  assert.match(await page.locator("[id='use-form:late']").innerText(), /^Two formW{92}$/);
+  assert.equal(await own.evaluate((e) => { const d = e.closest("dialog, [role=dialog]"); return d.scrollWidth > d.clientWidth; }), false);
+  await page.keyboard.press("Escape");
+  // All other places that draw them.
+  await page.getByRole("button", { name: /^Two command/ }).first().waitFor({ state: "attached" });
+  for (const one of ["yours", "help", "find"]) {
+    await page.evaluate((one) => minna.run(one), one);
+    await page.waitForTimeout(200);
+    await page.keyboard.press("Escape");
+  }
+  await page.evaluate(() => minna.run("settings"));
+  for (const name of ["Hello", "Hook A"]) await page.getByRole("button", { name: `Turn off ${name}` }).click();
+  await page.getByRole("button", { name: "Turn on Hook A" }).waitFor();
+  assert.doesNotMatch(await page.evaluate(() => window.report), /late |has a problem/);
+});
+
 test("fields named as what every object has are settings like others", async () => {
   await allow("hello", `minna.add("settings", { id: "hello", fields: ["constructor", "toString", "__proto__"].map((id) => ({ id, title: id, type: "text", value: "standard" })) });`);
   assert.deepEqual(await page.evaluate(() => ["constructor", "toString", "__proto__"].map((id) => M.hello.settings.get(id))), ["standard", "standard", "standard"]);

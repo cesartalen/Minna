@@ -36,7 +36,7 @@ export function plain(field: Field): Field {
   if (!isText(type) || !Object.hasOwn(TYPES, type)) not(`has the type "${String(type)}", but there is only ${Object.keys(TYPES).join(", ")}`);
   if (!text(title) || !text(more)) not("has a title that is not a text");
   if ([min, max, step].some((n) => n !== undefined && !Number.isFinite(n))) not("has a limit that is not a number");
-  const f: Field = { id, title, more, type, value: Array.isArray(value) ? [...value] : value, min, max, step };
+  const f: Field = { id, title: title?.slice(0, 100), more: more?.slice(0, 1000), type, value: Array.isArray(value) ? [...value] : value, min, max, step };
   if (type === "choice") {
     if (!Array.isArray(options) || !options.length || !options.every((o) => [o].flat().length && [o].flat().every(isText))) not('has options that are not like ["small", "large"] or [["s", "Small"], ["l", "Large"]]');
     f.options = options!.map((o) => (isText(o) ? o : [...o])) as Field["options"];
