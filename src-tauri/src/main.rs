@@ -4,6 +4,7 @@ mod ask;
 mod changes;
 mod commands;
 mod desktop;
+mod drafts;
 mod edit;
 mod elsewhere;
 mod encoding;

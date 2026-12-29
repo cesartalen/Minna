@@ -3,6 +3,7 @@
 use crate::{
     ask, changes,
     desktop::{self, How, Small},
+    drafts::{Draft, Drafts},
     edit,
     elsewhere::{Closed, Listed},
     fallen, files, folder, format, names, others, pictures, plugins,
@@ -18,7 +19,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     borrow::Cow,
-    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -95,9 +95,6 @@ pub struct Kept {
     /// When the page has gone down, in seconds, and whether the one after it has not begun yet.
     pub falls: Vec<u64>,
     pub fell: bool,
-    /// What was typed and not saved when the whole browser went, which had perhaps not come to its own storage. By the page's
-    /// key for it, until a page has begun with it.
-    pub drafts: BTreeMap<String, String>,
     /// Somebody was typing just then.
     pub typing: bool,
 }
@@ -109,13 +106,6 @@ struct Blow {
     windows: Vec<String>,
 }
 const BLOW: u64 = 5;
-
-/// What is typed and not saved yet, as the page tells it, and when it last did.
-#[derive(Default)]
-struct Drafts {
-    all: BTreeMap<String, String>,
-    told: Option<Instant>,
-}
 
 pub struct App {
     data: PathBuf,
@@ -135,7 +125,7 @@ pub struct App {
     /// A thread is waiting for the folder to come back.
     waiting: AtomicBool,
     blow: Mutex<Blow>,
-    drafts: Mutex<Drafts>,
+    pub(crate) drafts: Drafts,
 }
 
 impl App {
@@ -150,6 +140,7 @@ impl App {
                 (_, true) => "failed",
                 _ => "",
             },
+            drafts: Drafts::new(&data),
             data,
             kept: Mutex::new(kept),
             picked: Mutex::default(),
@@ -160,7 +151,6 @@ impl App {
             choosing: Default::default(),
             waiting: AtomicBool::new(false),
             blow: Mutex::default(),
-            drafts: Mutex::default(),
         }
     }
 
@@ -288,11 +278,7 @@ impl App {
             // Nobody needs to be told of a small window that is there again.
             k.fell |= matches!(window, "" | "main") || then != fallen::Then::Again;
             if window.is_empty() {
-                let drafts = lock(&self.drafts);
-                k.drafts = drafts.all.clone();
-                // The page tells five times a second.
-                let just = |told: Instant| told.elapsed() < Duration::from_millis(1500);
-                k.typing = !drafts.all.is_empty() && drafts.told.is_some_and(just);
+                k.typing |= self.drafts.typing();
             }
         });
         then
@@ -303,27 +289,12 @@ impl App {
         let _ = fs::write(self.data.join("window"), "");
     }
 
-    /// The page has begun, and has what was kept for it.
+    /// The page has begun.
     pub(crate) fn begun(&self) -> R<()> {
-        let kept = self.kept();
-        if !kept.starting && kept.drafts.is_empty() {
-            return Ok(());
+        match self.kept().starting {
+            true => self.keep(|k| k.starting = false),
+            false => Ok(()),
         }
-        self.keep(|k| {
-            k.starting = false;
-            k.drafts.clear();
-        })
-    }
-
-    pub(crate) fn draft(&self, key: String, text: Option<String>) {
-        let mut drafts = lock(&self.drafts);
-        match text {
-            Some(text) => {
-                drafts.told = Some(Instant::now());
-                drafts.all.insert(key, text)
-            }
-            None => drafts.all.remove(&key),
-        };
     }
 
     /// What waited for the first frame can begin.
@@ -342,7 +313,6 @@ impl App {
         let Kept {
             fell,
             starting,
-            drafts,
             typing,
             ..
         } = self.kept();
@@ -363,7 +333,7 @@ impl App {
             safe: safe(false).into(),
             fell,
             typing,
-            drafts,
+            drafts: self.drafts.all(),
             ..Start::default()
         };
         let folder = match self.folder() {
@@ -450,6 +420,7 @@ impl App {
     pub fn end(self: &Arc<App>) {
         wait::hurry();
         self.powers.stop_all();
+        self.drafts.end();
         let folder = self.now.try_lock().ok().and_then(|now| now.clone());
         let app = self.clone();
         let stopping = thread::spawn(move || app.stop());
@@ -578,6 +549,16 @@ impl App {
             }
             saved
         })
+    }
+
+    /// The draft with this key is from now on only about what was typed after `text`.
+    fn has(&self, draft: Option<String>, saved: R<Saved>, text: &str, is_new: bool) -> R<Saved> {
+        if let (Some(key), Ok(saved)) = (draft, &saved)
+            && saved.ok
+        {
+            self.drafts.saved(key, &saved.id, saved.head, text, is_new);
+        }
+        saved
     }
 
     /// A person says yes to an offer. The page's word is enough for most of them, but not for a new power: any plugin can call this
@@ -740,10 +721,10 @@ pub fn started(app: Now) -> R<()> {
     app.begun()
 }
 
-/// Not on the disk, only in here: should the browser go down, this has what it had not written yet.
+/// What is typed and not saved yet, see `drafts.rs`.
 #[tauri::command(async)]
-pub fn draft(app: Now, key: String, text: Option<String>) {
-    app.draft(key, text);
+pub fn draft(app: Now, key: String, draft: Option<Draft>) {
+    app.drafts.tell(key, draft);
 }
 
 /// The page's first frame is ready, so the window never flashes white.
@@ -945,20 +926,31 @@ pub fn write(
     text: String,
     on: Option<String>,
     by: Option<String>,
+    draft: Option<String>,
 ) -> R<Saved> {
-    if by.is_some() {
-        return app.save(|c| c.as_plugin(by, |c| c.write(&id, base, &text)));
-    }
-    let on = on.and_then(|c| c.parse().ok());
-    app.typed(Some(&id), &text, |c| c.write_on(&id, base, &text, on))
+    let saved = match by {
+        Some(_) => app.save(|c| c.as_plugin(by, |c| c.write(&id, base, &text))),
+        None => {
+            let on = on.and_then(|c| c.parse().ok());
+            app.typed(Some(&id), &text, |c| c.write_on(&id, base, &text, on))
+        }
+    };
+    app.has(draft, saved, &text, false)
 }
 
 #[tauri::command(async)]
-pub fn create(app: Now, folder: String, text: String, by: Option<String>) -> R<Saved> {
-    if by.is_some() {
-        return app.save(|c| c.as_plugin(by, |c| c.create(&folder, &text)));
-    }
-    app.typed(None, &text, |c| c.create(&folder, &text))
+pub fn create(
+    app: Now,
+    folder: String,
+    text: String,
+    by: Option<String>,
+    draft: Option<String>,
+) -> R<Saved> {
+    let saved = match by {
+        Some(_) => app.save(|c| c.as_plugin(by, |c| c.create(&folder, &text))),
+        None => app.typed(None, &text, |c| c.create(&folder, &text)),
+    };
+    app.has(draft, saved, &text, true)
 }
 
 #[tauri::command(async)]

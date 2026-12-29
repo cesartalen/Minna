@@ -185,8 +185,8 @@ export interface Start {
   fell: boolean;
   /** Somebody was typing just then, so the last letters may be missing. */
   typing: boolean;
-  /** What `draft` had been told, if the browser had perhaps not written it down. */
-  drafts: Record<string, string>;
+  /** What `draft` had been told and nobody has saved since. */
+  drafts: Record<string, Draft>;
   /** backup: the database was damaged, and yesterday's copy is in use. empty: history and logs begin again, because it was damaged
    *  or because the last history from this path has too little in common with the folder. What was there is kept. */
   repaired: "" | "backup" | "empty";
@@ -196,6 +196,8 @@ export interface Look { path: string; notes: number; /** Counting stops at 20,00
 
 // ------------------------------------------------------------------ changing
 
+/** What somebody has typed and is not saved. `base`: what the folder had when they began, with its `head`. */
+export interface Draft { id: NoteId | null; base: string; text: string; folder: string; head: number }
 /** Every changing call resolves with the `seq` of its event. */
 export interface Done { seq: number }
 export type Saved =
@@ -427,9 +429,10 @@ export interface Core {
    *  where a missing file is made when `base` is 0. Errors: missing, busy, readonly, full, big (4 MB). */
   /** `on`: the change this may go on with, so that both are undone as one. Only the note's last change, and at most ten minutes of
    *  writing. Give it only while nothing else has been done since. Otherwise it is a change of its own. */
-  write(id: NoteId, base: number, text: string, on?: string): Promise<Saved>;
+  /** `draft`: the key of what is kept of the same text, which from then on is only about what was typed after it. */
+  write(id: NoteId, base: number, text: string, on?: string, draft?: string): Promise<Saved>;
   /** The name comes from the first line, with " 2" and so on if taken. The core adds `date:` unless the name begins with one. */
-  create(folder: string, text: string): Promise<Saved>;
+  create(folder: string, text: string, draft?: string): Promise<Saved>;
   /** To another name or folder, which is made if needed. References in other notes, the index and parts follow, all as one change.
    *  Only capital letters may differ. Errors: taken, name, missing, busy. */
   rename(id: NoteId, to: NoteId): Promise<Renamed>;
@@ -439,8 +442,8 @@ export interface Core {
   setParts(base: number, list: Part[]): Promise<Saved>; // its `change` can be undone, though `changes` lists only notes
   /** The person does not want this unsaved text. */
   forget(key: string): Promise<void>;
-  /** What is typed and not saved yet, which the core only remembers: `start` gives it back if the whole browser goes down. null: it is saved. */
-  draft(key: string, text: string | null): Promise<void>;
+  /** What is typed and not saved yet. `start` gives it back until it is told that it is saved, with null. */
+  draft(key: string, draft: Draft | null): Promise<void>;
 
   /** Newest first, about 500, but a run from outside is always whole when `by` is "outside"; `more` if there are older ones. */
   changes(since: Time, by?: "app" | "outside"): Promise<Changes>;
@@ -638,13 +641,13 @@ const tauri: Core = {
   gather: (about) => call("gather", { about }),
   search: (query) => call("search", { query }),
   related: (text, count, except) => call("related", { text, count, except }),
-  write: (id, base, text, on) => change("write", { id, base, text, on, by: by() }),
-  create: (folder, text) => change("create", { folder, text, by: by() }),
+  write: (id, base, text, on, draft) => change("write", { id, base, text, on, draft, by: by() }),
+  create: (folder, text, draft) => change("create", { folder, text, draft, by: by() }),
   rename: (id, to) => change("rename", { id, to, by: by() }),
   remove: (id, base) => change("remove", { id, base, by: by() }),
   setParts: (base, list) => change("set_parts", { base, list }),
   forget: (key) => change("forget", { key }),
-  draft: (key, text) => call("draft", { key, text }),
+  draft: (key, draft) => call("draft", { key, draft }),
   changes: (since, by) => call("changes", { since, by }),
   pictureSides: (change) => call("picture_sides", { change }),
   undo: (changes) => change("undo", { changes }),

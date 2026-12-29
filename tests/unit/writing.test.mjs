@@ -281,56 +281,101 @@ test("closed in the middle of a sentence: a note and a new note come back, once"
   assert.equal(kept().length, 0);
 });
 
-test("a text from before the last save never comes back, also not its odd letters, but what is newer does", async () => {
-  const where = "minna writing Documents/Minna ";
-  const count = notes.all.length;
-  const [w, f] = await opened(boiler);
-  const base = f.text();
-  const keep = (key, more) => box.set(where + key, JSON.stringify({ id: boiler, base, folder: "inbox", ...more }));
-  const old = Date.now() - 9000;
-  f.type(`${base}\nOne two three`);
-  await w.done();
-  f.type(`${base}\nOne two three four, and more words`);
-  await w.done();
+const where = "minna writing Documents/Minna ";
+/** The page goes down while `id` is open, and a new one begins with what the core keeps. */
+const fall = (drafts) => {
+  box.clear();
+  notes.drafts = drafts;
+};
+const closed = async (w) => {
   w.fields.clear();
   w.close();
-  const now = await inFolder();
-  // Typed between two saves, with letters that were taken away again.
-  keep("d", { text: `${base}\nOne two thrx`, at: old });
+};
+
+test("a note that is shown before the words are taken up has them, and what is typed next goes on from them", async () => {
+  await closed(writing(boiler));
+  for (const early of [false, true]) {
+    const base = await inFolder();
+    const text = `${base}\nTWO ${early}`;
+    // The sheet had it open already, or asks for it as the first of all.
+    const [w, f] = early ? await opened(boiler) : [];
+    fall({ [`${where}s${early}`]: { id: boiler, base, text, folder: "inbox", head: notes.get(boiler).head } });
+    const shown = writing(boiler);
+    if (w) {
+      assert.equal(shown, w);
+      await recover();
+      assert.equal(f.text(), text, "the field does not hear of it");
+    }
+    assert.equal(shown.text, text, "the old text is shown");
+    const g = f ?? field(shown);
+    await recover();
+    assert.equal(writing(boiler), shown, "there are two of them");
+    g.type(`${shown.text} THREE`);
+    await shown.done();
+    assert.equal(await inFolder(), `${text} THREE`);
+    assert.deepEqual(shown.clashes, []);
+    assert.equal(kept().length, 0);
+    await closed(shown);
+  }
+});
+
+test("typed while a save was on its way: it goes on from what was saved, whatever the clock says", async () => {
+  const base = await inFolder();
+  const [w, f] = await opened(boiler);
+  let drafts;
+  const back = instead("write", async (real, ...args) => {
+    const saved = await real(...args);
+    // The word is replaced, the save is done, and the page goes down before it has heard.
+    drafts = Object.fromEntries(kept().map((key) => [key, { ...JSON.parse(box.get(key)), text: `${base}\nOne three` }]));
+    return saved;
+  });
+  f.type(`${base}\nOne two`);
+  await w.done();
+  back();
+  await closed(w);
+  await elsewhere(boiler, (t) => t.replace("# Boiler service\n", "# Boiler service\n\nAn agent, just after.\n"));
+  fall(drafts);
   await recover();
-  await wait(50);
-  assert.equal(await inFolder(), now);
-  assert.equal(kept().length, 0);
-  // Words that were taken away since do not come back either.
-  keep("e", { text: `${now} that were taken away`, at: old });
-  await recover();
-  await wait(50);
-  assert.equal(await inFolder(), now);
-  // Typed while the save was on its way: the browser never heard that it was done.
-  keep("f", { text: `${now} and the last`, at: Date.now() });
-  await recover();
-  await until(async () => (await inFolder()) === `${now} and the last`, "it was lost");
-  // The core has newer letters than the browser had written down.
-  keep("g", { base: `${now} and the last`, text: `${now} and the last w`, at: Date.now() });
-  notes.drafts = { [`${where}g`]: JSON.stringify({ id: boiler, base: `${now} and the last`, text: `${now} and the last words`, folder: "inbox", at: Date.now() }) };
-  await recover();
-  await until(async () => (await inFolder()) === `${now} and the last words`, "it was lost");
-  // And the browser has newer ones, if the page was loaded again since.
-  const done = `${now} and the last words`;
-  notes.drafts = { [`${where}g`]: JSON.stringify({ id: boiler, base: done, text: `${done} o`, folder: "inbox", at: Date.now() }) };
-  keep("g", { base: done, text: `${done} of all`, at: Date.now() + 5 });
-  await recover();
-  await until(async () => (await inFolder()) === `${done} of all`, "it was lost");
-  notes.drafts = {};
+  await writing(boiler).done();
+  assert.equal(await inFolder(), `${base.replace("# Boiler service\n", "# Boiler service\n\nAn agent, just after.\n")}\nOne three`);
   assert.deepEqual(writing(boiler).clashes, []);
-  // A new note that was made and written on since is not made twice.
-  const { id } = await notes.create("# A thought about bread\n\nIt needs time.", "inbox");
-  box.set(`${where}h`, JSON.stringify({ id: null, base: "", text: "# A thought ab", folder: "inbox", at: Date.now() - 1000 }));
-  await recover();
-  await wait(50);
+});
+
+test("a new note is only taken for one that is there when all of it is the same", async () => {
+  const { id } = await notes.create("Meeting with the landlord\n\nAsk Alice about keys.", "inbox");
+  const count = notes.all.length;
+  const keep = (text) => ({ [`${where}n`]: { id: null, base: "", text, folder: "inbox", head: 0 } });
+  fall(keep("Meeting with the landlord\n\nAsk Al"));
+  const [w] = await recover();
+  await w.done();
+  assert.equal(notes.all.length, count + 1, "it was dropped");
+  assert.match(await inFolder(w.id), /Ask Al$/);
+  fall(keep("Meeting with the landlord\n\nAsk Alice about keys."));
+  const [same] = await recover();
+  assert.equal(same.id, id);
+  assert.equal(notes.all.length, count + 1, "it is there twice");
+  // Known by the core to have become a note, with more typed after that.
+  fall({ [`${where}m`]: { id, base: "Meeting with the landlord\n\nAsk Alice about keys.", text: "Meeting with the landlord\n\nAsk Alice about keys. Soon", folder: "inbox", head: 0 } });
+  await (await recover())[0].done();
   assert.equal(notes.all.length, count + 1);
-  assert.match(await inFolder(id), /It needs time/);
+  assert.match(await inFolder(id), /^---\ndate: [^]*keys\. Soon$/);
+  assert.deepEqual(writing(id).clashes, []);
+  await notes.remove(w.id);
   await notes.remove(id);
+  drafts.now = null;
+});
+
+test("words for two notes that were open are both there, and those of another folder wait", async () => {
+  const other = "How things work/Compound interest";
+  const [a, b] = [await inFolder(), await inFolder(other)];
+  fall({
+    [`${where}x`]: { id: boiler, base: a, text: `${a}\nin one`, folder: "inbox", head: 0 },
+    [`${where}y`]: { id: other, base: b, text: `${b}\nin the other`, folder: "inbox", head: 0 },
+    "minna writing D:/Else z": { id: boiler, base: a, text: "of another folder", folder: "inbox", head: 0 },
+  });
+  await Promise.all((await recover()).map((w) => w.done()));
+  assert.ok((await inFolder()).endsWith("in one") && (await inFolder(other)).endsWith("in the other"));
+  assert.doesNotMatch(await inFolder(), /another folder/);
 });
 
 test("the core is told of what is typed, a few times a second, and that it is saved", async () => {
@@ -341,7 +386,7 @@ test("the core is told of what is typed, a few times a second, and that it is sa
     if (now?.id === id) mine = key;
     if (key === mine) told.push(now && now.text);
   };
-  const back = instead("draft", async (_, key, text) => hear(key, JSON.parse(text)), Infinity);
+  const back = instead("draft", async (_, key, text) => hear(key, text), Infinity);
   const [w, f] = await opened(id);
   const was = f.text();
   for (const c of "quick") f.type(f.text() + c);
