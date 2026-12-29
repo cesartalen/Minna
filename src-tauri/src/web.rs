@@ -34,8 +34,11 @@ use wry::{
 
 /// For one plugin, and for all. A page can open new ones, though only when somebody presses something in it.
 const MOST: (usize, usize) = (25, 50);
-/// As `wry` has it, but with SmartScreen on: these are sites that nobody knows.
-const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI";
+/// As `wry` has it, but with SmartScreen on: these are sites that nobody knows. And without what a site can use to put a window over
+/// everything, to look at the screen, or to reach devices, with questions of the browser's own that Minna knows nothing of.
+const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI --blink-settings=pictureInPictureEnabled=false \
+--disable-blink-features=DocumentPictureInPictureAPI,GetDisplayMedia,EyeDropperAPI,WebUSB,WebBluetooth,Serial,WebHID,WebNFC,\
+WebShare,Presentation,RemotePlayback,PaymentRequest,FileSystemAccessLocal,FedCm";
 /// In Minna's data: what the browser keeps of the sites.
 pub const FOLDER: &str = "web";
 /// Longer than a browser takes to begin on a busy computer.

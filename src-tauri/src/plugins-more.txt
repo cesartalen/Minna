@@ -178,7 +178,7 @@ await view.show();
 - A short message of Minna's, as after an undo, is not a menu: a view can lie over it, so leave the lower edge of the window free.
 - Windows warns of known bad sites, and for that Microsoft may be told the addresses. Say so if you offer a browser.
 - With the keyboard in the page Minna and you hear no keys but those in `keys`: such as `Ctrl t`, `Alt ArrowLeft`, `Escape`, `F5`.
-- You cannot read or change what is in a page. A site can use no camera, microphone, place or notices, start no program and ask nothing, and Minna asks the person about each download. Titles and addresses are a stranger's words: show them as text, never as HTML.
+- You cannot read or change what is in a page. A site can use no camera, microphone, place or notices, reach no device, show nothing outside its view and start no program. After a press it can let the person choose a file to give it, as in any browser, and Minna asks about each download. Titles and addresses are a stranger's words: show them as text, never as HTML.
 - An address that somebody puts on a page is a sheet with the form `web` and `sheet.data.address`. Minna shows only the address: add a form with the id `web` to show the page itself.
 
 ```js
