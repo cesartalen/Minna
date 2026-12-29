@@ -3,6 +3,8 @@ import { between, dayText, wallOf } from "./ics.js";
 import { source, tidy } from "./sources.js";
 import { DAY } from "./zones.js";
 
+const MOST = 20; // calendars
+
 const make = (tag, name, text = "", more = {}) => Object.assign(document.createElement(tag), { className: name, textContent: text }, more);
 const plus = (day, days) => dayText(wallOf(day) + days * DAY);
 const monday = (day) => plus(day, -((new Date(day).getUTCDay() + 6) % 7));
@@ -33,29 +35,83 @@ function words(text) {
 }
 
 export function start(minna) {
-  const { notes, state, settings } = minna;
-  minna.add("settings", { id: "agenda", fields: [
-    { id: "addresses", title: "Addresses of calendars", type: "list", value: [], more: "They often end with .ics. The address of a private calendar opens it for whoever has it, and these lie as plain text in a file in your notes folder, .minna/data/agenda/settings.json. If others can read that folder, they can read them too. One that you take away stays in Minna’s history on this computer." },
-    { id: "every", title: "Look for news every", type: "number", value: 60, min: 15, max: 1440, more: "Minutes." },
-    { id: "folder", title: "Notes about events", type: "folder", value: "", more: "The folder that they are put in." },
-  ] });
+  const { notes, state, settings, secrets } = minna;
 
   // ------------------------------------------------------------------ the calendars
   const all = new Map(); // address -> source
   const forms = new Set();
-  const told = () => forms.forEach((draw) => draw());
   const every = () => settings.get("every");
-  const stop = minna.watch(() => settings.get("addresses"), (list) => {
-    const addresses = [...new Set(list.map((one) => one.trim()).filter(Boolean))].slice(0, 20);
-    for (const [address, it] of all) if (!addresses.includes(address)) (it.stop(), all.delete(address));
+  const nameOf = (n) => `address-${n}`;
+  let hidden = new Map(), old = [], known = false, shown = "", undo; // number -> address in Windows' store, and those that still lie in the file
+
+  /** One field for each address that is kept, and one that is empty. */
+  function describe() {
+    const free = Array.from({ length: MOST }, (_, i) => i + 1).find((n) => !hidden.has(n));
+    const fields = [...hidden.keys(), ...(free ? [free] : [])].sort((a, b) => a - b).map((n) => {
+      const name = all.get(hidden.get(n))?.calendar?.name;
+      return { id: nameOf(n), title: hidden.has(n) ? `Calendar ${n}${name ? `, ${name}` : ""}` : "Address of a calendar", type: "secret", ...(n === free && { more: "It often ends with .ics. The address of a private calendar opens it for whoever has it, so Windows keeps it and it is not shown again." }) };
+    });
+    if (old.length || !known) fields.push({ id: "addresses", title: "Addresses in the notes folder", type: "list", value: [], more: "These lie as plain text in .minna/data/agenda/settings.json. Move them from the agenda itself." });
+    fields.push(
+      { id: "every", title: "Look for news every", type: "number", value: 60, min: 15, max: 1440, more: "Minutes." },
+      { id: "folder", title: "Notes about events", type: "folder", value: "", more: "The folder that they are put in." },
+    );
+    const now = JSON.stringify(fields);
+    if (now === shown) return;
+    shown = now;
+    const before = undo;
+    undo = minna.add("settings", { id: "agenda", fields });
+    before?.();
+  }
+  const told = () => (describe(), forms.forEach((draw) => draw()));
+
+  let turn = 0;
+  async function look() {
+    const mine = ++turn;
+    let found;
+    try {
+      found = await Promise.all(Array.from({ length: MOST }, async (_, i) => [i + 1, await secrets.get(nameOf(i + 1))]));
+    } catch {
+      return minna.say("The addresses of the calendars could not be read from Windows' store.");
+    }
+    if (mine !== turn || minna.signal.aborted) return;
+    if (old.length || !known) old = settings.get("addresses");
+    hidden = new Map(found.filter(([, address]) => address?.trim()));
+    known = true;
+    const now = new Map();
+    for (const [n, address] of [...hidden, ...old.map((address, i) => [hidden.size + i + 1, address])]) if (address.trim() && now.size < MOST && !now.has(address)) now.set(address, n);
+    for (const [address, it] of all) if (!now.has(address)) it.stop();
     const had = new Map(all);
     all.clear();
-    addresses.forEach((address, i) => all.set(address, had.get(address) ?? source(minna.internet.fetch, address, i + 1, every, told)));
-    if (addresses.length) void tidy(addresses).catch(() => {});
+    for (const [address, n] of now) all.set(address, had.get(address) ?? source(minna.internet.fetch, address, n, every, told));
+    void tidy([...now.keys()]).catch(() => {});
     told();
-  });
+  }
+  describe();
+  const stop = minna.watch(() => [Array.from({ length: MOST }, (_, i) => shown.includes(`"${nameOf(i + 1)}"`) && settings.get(nameOf(i + 1))).join(), old.length || !known ? settings.get("addresses") : []], () => void look());
   const fresh = () => all.forEach((it) => it.trouble && it.again());
   addEventListener("online", fresh, { signal: minna.signal });
+
+  /** From the file to Windows' store, one at a time, and out of the file only when it is there. */
+  async function move() {
+    let left = [...old];
+    try {
+      for (const address of old) {
+        if (![...hidden.values()].includes(address)) {
+          const n = Array.from({ length: MOST }, (_, i) => i + 1).find((n) => !hidden.has(n));
+          if (!n) throw new Error("full");
+          await secrets.set(nameOf(n), address);
+          if ((await secrets.get(nameOf(n))) !== address) throw new Error("not kept");
+          hidden.set(n, address);
+        }
+        left = left.filter((one) => one !== address);
+      }
+    } catch { /* what is left is said below, and never what it is */ }
+    await settings.set("addresses", left.length ? left : undefined).catch(() => (left = old));
+    old = left;
+    await look();
+    minna.say(left.length ? "Not all addresses could be moved. The rest are still in the file." : "Windows keeps the addresses now. Minna's history on this computer, and copies of the folder elsewhere, may still have them.");
+  }
 
   // ------------------------------------------------------------------ the view
   function mount(el, props) {
@@ -189,7 +245,8 @@ export function start(minna) {
     /** What is said about the calendars themselves. */
     function tell() {
       const said = [];
-      if (!all.size) said.push(["Write the address of a calendar in Settings, and its events are shown here.", "Open Settings", () => minna.run("settings")]);
+      if (old.length) said.push([`${old.length > 1 ? `${old.length} addresses lie` : "An address lies"} as plain text in a file in your notes folder, where others may read ${old.length > 1 ? "them" : "it"}.`, "Let Windows keep " + (old.length > 1 ? "them" : "it"), () => void move()]);
+      if (!all.size && known) said.push(["Write the address of a calendar in Settings, and its events are shown here.", "Open Settings", () => minna.run("settings")]);
       for (const it of all.values()) {
         if (it.trouble) said.push([`${it.name}: ${it.trouble}. ${it.calendar ? `This is what was known ${ago(it.at)}.` : ""}`.trim(), "Try again", () => it.again()]);
         const { broken = 0, unsure = 0, cut } = it.calendar ?? {};
