@@ -11,6 +11,7 @@ mod files;
 mod folder;
 mod format;
 mod look;
+mod meant;
 mod names;
 mod notes;
 mod others;
@@ -24,6 +25,7 @@ mod search;
 mod secrets;
 mod shot;
 mod store;
+mod terminal;
 mod types;
 mod underway;
 mod wait;
@@ -202,12 +204,16 @@ impl Assets<Wry> for Files {
     }
 }
 
+/// A page may be busy with something long. What was typed last is saved only if it is waited for.
+const CLOSING: Duration = Duration::from_secs(10);
+
 /// One running app for each place where data is kept. None: another one has it, and has been brought to the front.
 fn first(data: &Path) -> Option<fs::File> {
     fs::create_dir_all(data).ok()?;
     let lock = fs::File::create(data.join("app.lock")).ok()?;
     // Without a window to be seen it is on its way in, or out: whoever closes Minna and opens it again gets it again.
-    for _ in 0..100 {
+    // Longer than `CLOSING`.
+    for _ in 0..150 {
         if lock.try_lock().is_ok() {
             return Some(lock);
         }
@@ -267,6 +273,16 @@ fn data_folder(identifier: &str) -> Option<PathBuf> {
 fn main() {
     let mut context = tauri::generate_context!();
     let data = data_folder(&context.config().identifier).expect("no place to keep data");
+    let words: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|w| w.to_string_lossy().into())
+        .collect();
+    if meant::is_meant(&words) {
+        use std::io::Write;
+        let answer = terminal::run(&data, words, std::env::current_dir().unwrap_or_default());
+        let _ = std::io::stdout().write_all(answer.text.as_bytes());
+        std::process::exit(answer.code);
+    }
     let Some(only) = first(&data) else {
         return;
     };
@@ -369,6 +385,15 @@ fn main() {
             desktop::links(&window);
             #[cfg(windows)]
             fs::write(data.join("window"), (window.hwnd()?.0 as isize).to_string())?;
+            let (seen, told) = (window.clone(), window.clone());
+            let take = move || shot::take(&seen);
+            let tell = move |what: &str| {
+                let done = told.eval(format!("dispatchEvent(new Event('{what}'))"));
+                done.map_err(store::odd)
+            };
+            if let Err(e) = terminal::listen(&data, kept.clone(), take, tell) {
+                eprintln!("nothing can be asked from a terminal: {}", e.message);
+            }
             // Never leave the user without a window if the page fails.
             thread::spawn(move || {
                 thread::sleep(Duration::from_secs(3));
@@ -408,9 +433,10 @@ fn main() {
                     api.prevent_close();
                     wait::hurry();
                     let _ = window.hide();
+                    window.state::<Arc<App>>().closing();
                     let _ = window.eval("dispatchEvent(new Event('closing'))");
                     thread::spawn(move || {
-                        thread::sleep(Duration::from_secs(5));
+                        thread::sleep(CLOSING);
                         let _ = window.destroy();
                     });
                 }

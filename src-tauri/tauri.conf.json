@@ -36,7 +36,7 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
-      "nsis": { "installMode": "currentUser", "compression": "lzma" }
+      "nsis": { "installMode": "currentUser", "compression": "lzma", "installerHooks": "installer.nsh" }
     }
   }
 }

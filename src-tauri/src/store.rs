@@ -461,6 +461,13 @@ pub fn day(db: &Connection, seconds: i64) -> R<String> {
 
 // ---- settings and the log. Owner "core" is for ourselves.
 
+/// "2026-12-29 14:02", where the person is.
+pub fn minute(db: &Connection, ms: i64) -> R<String> {
+    Ok(db
+        .prepare_cached("SELECT strftime('%Y-%m-%d %H:%M', ?, 'unixepoch', 'localtime')")?
+        .query_row([ms / 1000], |r| r.get(0))?)
+}
+
 pub fn get(db: &Connection, owner: &str, key: &str) -> R<Option<String>> {
     let value = db
         .prepare_cached("SELECT value FROM setting WHERE owner=? AND key=?")?

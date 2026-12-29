@@ -3,7 +3,7 @@
 
 use crate::{
     encoding, files,
-    format::cut,
+    format::{cut, turns},
     names, others, secrets,
     store::clock,
     types::{Code, PluginInfo, R, fail},
@@ -364,8 +364,7 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
             let runs = copy.get("plugin.json");
             let runs = runs.and_then(|a| serde_json::from_slice::<About>(a).ok());
             let about = runs.unwrap_or(about);
-            // Letters that turn the writing direction could make it look like another name.
-            let turns = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            // It could look like another name.
             let name = about.name.unwrap_or_default().replace(turns, "");
             let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
             if !name.is_empty() {
