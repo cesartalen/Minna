@@ -71,6 +71,7 @@
   [role]::before { content: ""; position: absolute; left: 3px; top: 3px; width: 15px; height: 15px; border-radius: 50%; background: var(--sub); transition: translate .15s; }
   [role]:checked { background: var(--blue); border-color: var(--blue); }
   [role]:checked::before { background: var(--bg); translate: 16px; }
+  button { margin-left: auto; }
   @media (max-width: 760px) {
     summary { padding: 11px 0; }
     input:not([role]), select, textarea { width: 100%; min-height: 44px; }
