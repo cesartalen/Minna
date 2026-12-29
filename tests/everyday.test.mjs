@@ -150,7 +150,7 @@ test("board: cards are moved by keyboard and mouse, ticked and written, each as 
   await card("Mend").click();
   await until(() => document.querySelector(".board-field")?.value === "Mend the fence");
   await now(steps.at(-1).replace("|soil]] too", "|soil]] too now"));
-  assert.equal(await page.locator(".board-field").count(), 1);
+  await until(() => document.querySelectorAll(".board-field").length === 1);
   await page.keyboard.press("Escape");
   await page.getByLabel("The name of a new column").fill("Later");
   await page.keyboard.press("Enter");
@@ -261,6 +261,75 @@ test("board: columns with one name, quick presses, and a note that is removed", 
   await page.getByRole("button", { name: "New board" }).waitFor();
   await page.evaluate((note) => minna.go("form:board", { note }), other);
   await card("else").waitFor();
+});
+
+/** As on a busy computer: what is asked for later comes after the presses and the letters, and the core takes its time. */
+const busy = (timers, core) => page.evaluate(([timers, core]) => {
+  const later = window.setTimeout.bind(window);
+  if (timers) window.setTimeout = (run, ms = 0, ...more) => later(run, Math.max(ms, timers), ...more);
+  for (const name of core ? ["read", "write"] : []) {
+    const was = minna.core[name];
+    minna.core[name] = async (...all) => { await new Promise((ok) => later(ok, core)); return was(...all); };
+  }
+}, [timers, core]);
+const press = async (it, during) => {
+  const { x, y, width, height } = await it.boundingBox();
+  await page.mouse.move(x + width / 2, y + Math.min(height / 2, 12));
+  await page.mouse.down();
+  await during?.();
+  await page.mouse.up();
+};
+
+test("board: on a busy computer no letter and no press is lost", async () => {
+  let id = await board();
+  await busy(150, 0);
+  // Drawn anew in the first press, which is asked for late: in the midst of the second one.
+  await press(card("Order"), () => agent(id, BOARD.replace("Words above", "Theirs")));
+  await page.keyboard.type(" too");
+  await press(card("Mend").getByRole("checkbox"), () => page.waitForTimeout(400));
+  let now = BOARD.replace("Words above", "Theirs").replace("|soil]]", "|soil]] too").replace("[ ] Mend", "[x] Mend");
+  await becomes(id, now);
+  // Every change takes half a second, and nobody waits for it.
+  await start();
+  id = await board();
+  await busy(50, 250);
+  await page.getByRole("button", { name: "Add a card in Doing" }).click();
+  await page.keyboard.type("Rake\nShovel\nSpade");
+  await press(card("Order"));
+  await page.keyboard.type(" too");
+  await press(card("Buy"));
+  await page.keyboard.type(" and bulbs");
+  await press(card("Order")); // the one that is on its way to the note
+  await page.keyboard.type("!");
+  await press(card("Dig").getByRole("checkbox"));
+  now = BOARD.replace("## Doing\n", "## Doing\n- [ ] Rake\n- [ ] Shovel\n- [ ] Spade\n").replace("|soil]]", "|soil]] too!").replace("**seeds**", "**seeds** and bulbs").replace("[ ] Dig", "[x] Dig");
+  for (let i = 0; i < 100 && (await file(id)) !== now; i++) await page.waitForTimeout(100);
+  assert.equal(await file(id), now);
+  await laid([["To do", "Dig  the bed", "Buy seeds and bulbs", "Mend the fence"], ["Doing", "Rake", "Shovel", "Spade"], ["Done", "Order soil too!"]]);
+});
+
+test("table and templates: on a busy computer no letter is lost", async () => {
+  const { dune } = await table();
+  const before = await file(dune);
+  await busy(50, 250);
+  await press(cell("Dune", "author"));
+  await page.keyboard.type("Frank");
+  await press(cell("Ulysses", "author"));
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await press(cell("Dune", "title"));
+  await becomes(dune, before.replace(/^author:.*$/m, "author: Frank"));
+  await until(() => minna.notes.all.some((n) => n.title === "Ulysses" && n.meta.author === "Joyce!"));
+  await start();
+  await allow("templates");
+  await make("Templates", "---\ntemplate: Letter\n---\nDear {{ask: Who?}}\n");
+  await busy(50, 250);
+  await page.keyboard.press("Control+Shift+t");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Ada");
+  await typed("Who?").waitFor();
+  assert.equal(await typed("Who?").inputValue(), "Ada");
 });
 
 test("board: how it looks", { skip: !process.env.SHOTS }, async () => {

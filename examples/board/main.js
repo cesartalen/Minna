@@ -13,7 +13,7 @@ const plain = (text) => text
 function mount(el, props, minna) {
   const box = el.appendChild(make("div", "board"));
   const said = make("p", "board-said", "", { ariaLive: "polite" });
-  let field; // what somebody writes in: { key, column, text, save }
+  const fields = new Set(); // what somebody writes in, and those that are on their way to the note: { save }
   let held = false; // a card is being pulled
   let pressing; // leaving a field changes something, and what is drawn anew under a press is not pressed: { asked, focus }
   let on; // the card that the keyboard is at, by its key
@@ -23,6 +23,8 @@ function mount(el, props, minna) {
   const latest = (key) => newer.get(key) ?? key;
   let newKey; // [from, to]: another key that a change will have given, once it is saved
   let waiting = 0; // changes that are on their way
+  let written; // the note as it was last written here, until it is drawn
+  let back = false; // the keyboard goes back to the card when all is drawn
   const asked = () => props.sheet.note ?? props.sheet.data?.note ?? "";
   let shownNote = asked(); // the note that is shown, as the props may be the same object with something else in it
   const note = () => minna.notes.get(asked());
@@ -39,16 +41,21 @@ function mount(el, props, minna) {
         const text = edit(now.text);
         if (text === now.text) return true;
         if (!(await minna.notes.save(id, text, now.head)).ok) continue;
-        if (newKey) {
-          const [from, to] = newKey;
-          for (const [old, key] of newer) if (key === from) newer.set(old, to);
-          if (!newer.has(from)) newer.set(from, to);
-        }
+        const renamed = newKey ? new Map([newKey]) : pairs(now.text, text);
+        const had = new Set(newer.values());
+        for (const [old, key] of newer) if (renamed.has(key)) newer.set(old, renamed.get(key));
+        for (const [from, to] of renamed) if (!had.has(from) && !newer.has(from)) newer.set(from, to);
+        written = text;
         return true;
       }
       throw new Error("somebody else changes it all the time");
     }).catch((e) => void minna.say(`The note was not changed: ${e.message}`)).finally(() => waiting--);
     return turn;
+  };
+  /** Cards that have another key, though they are where they were: the one that was written in, and its equals. */
+  const pairs = (a, b) => {
+    const [was, now] = [a, b].map((text) => read(text).columns.flatMap((c) => c.cards));
+    return new Map(was.length === now.length ? was.map((c, i) => [c.key, now[i].key]).filter(([x, y]) => x !== y) : []);
   };
   const there = (text, key) => {
     if (!find(read(text), key)) throw new Error("somebody else has changed that card");
@@ -96,7 +103,7 @@ function mount(el, props, minna) {
   }
 
   function pull(e, card, key) {
-    if (e.button || !e.isPrimary || field || e.target.closest("button, textarea")) return;
+    if (e.button || !e.isPrimary || fields.size || e.target.closest("button, textarea")) return;
     e.preventDefault(); // or Minna would pull it, or the browser choose text
     const [x, y] = [e.clientX, e.clientY];
     const touch = e.pointerType === "touch";
@@ -179,11 +186,12 @@ function mount(el, props, minna) {
     const text = make("textarea", "board-field", "", { value: card?.text ?? "", rows: 1, ariaLabel: card ? "The words of the card" : `A new card in ${column.title || "the list"}` });
     const form = make("div", "board-write");
     form.append(text);
-    let done = false;
-    const save = async () => {
-      if (done) return true;
-      done = true;
+    let saving;
+    /** Answers whether the words are safe. Asked again meanwhile it is the same answer, and no words are changed until then. */
+    const save = () => (saving ??= keep().then((ok) => (ok || (saving = undefined), (text.readOnly = !!ok), ok)));
+    const keep = async () => {
       const words = text.value;
+      text.readOnly = true;
       const { title } = column;
       if (!note()) {
         // The note is gone, and the words are not.
@@ -194,7 +202,7 @@ function mount(el, props, minna) {
         return true;
       }
       if (words === (card?.text ?? "") || (!card && !words.trim())) return true;
-      const ok = await change((now) => {
+      return change((now) => {
         const { columns } = read(now);
         const to = Math.max(0, where(columns, at, title));
         if (card && find({ columns }, latest(card.key))) return write(now, latest(card.key), words);
@@ -203,18 +211,24 @@ function mount(el, props, minna) {
         if (card) minna.say("Somebody else changed that card too, so what you wrote is a card of its own.");
         return add(now, to, words);
       });
-      done = !!ok;
-      return ok;
     };
     const close = async (then) => {
       const at = [...box.querySelectorAll(".board-column")].findIndex((c) => c.contains(form));
       const k = [...(form.closest(".board-cards")?.querySelectorAll(".board-card, .board-write") ?? [])].indexOf(form);
       if (!(await save())) return void text.focus(); // the words stay where they are
-      if (field?.form === form) field = undefined;
-      const { columns } = read(minna.notes.text(note()?.id ?? "") ?? "");
+      if (!fields.delete(mine)) return;
+      const { columns } = read(written ?? minna.notes.text(note()?.id ?? "") ?? "");
+      back = then === "card";
+      if (fields.size || pressing) {
+        // Somebody writes in another, or is about to, and that stays as it is. All is drawn anew after it, and until then this is a card.
+        const its = columns[at]?.cards ?? [];
+        const i = card ? its.findIndex((c) => c.key === latest(card.key)) : text.value.trim() ? its.length - 1 : -1;
+        if (its[i]) form.parentElement.replaceWith(one(its[i], columns, at, i));
+        else form.parentElement.remove();
+      }
+      if (fields.size) return;
       on = columns[at]?.cards[Math.min(k, columns[at].cards.length - 1)]?.key;
-      draw(then === "card");
-      if (then === "new") box.querySelectorAll(".board-column")[at]?.querySelector(".board-add")?.click();
+      draw(back);
     };
     if (card) {
       // For whoever cannot pull it.
@@ -233,10 +247,13 @@ function mount(el, props, minna) {
       else if (e.key !== "Enter" || e.shiftKey) return;
       e.preventDefault();
       e.stopPropagation();
-      void close(!card && e.key === "Enter" && text.value.trim() ? "new" : "card");
+      // The next one is there at once, so that nobody has to wait before they write on.
+      if (!card && e.key === "Enter" && text.value.trim()) form.closest(".board-column").querySelector(".board-add:last-child").click();
+      else void close("card");
     };
     form.addEventListener("focusout", (e) => !form.contains(e.relatedTarget) && form.isConnected && document.hasFocus() && void close());
-    field = { form, save };
+    const mine = { save };
+    fields.add(mine);
     place.replaceWith(form);
     text.focus();
     text.setSelectionRange(text.value.length, text.value.length);
@@ -274,7 +291,6 @@ function mount(el, props, minna) {
       done = card.done;
       const after = tick(text, key);
       on = read(after).columns.find((c) => c.at === column.at).cards[column.cards.indexOf(card)].key;
-      newKey = [key, on];
       return after;
     });
     if (ok) said.textContent = done ? "Not done" : "Done";
@@ -300,14 +316,10 @@ function mount(el, props, minna) {
     };
     let from;
     it.onpointerdown = (e) => ((from = [e.clientX, e.clientY]), pull(e, it, card.key));
-    it.onclick = async (e) => {
+    it.onclick = (e) => {
       if (e.target.closest("button") || !from || Math.hypot(e.clientX - from[0], e.clientY - from[1]) >= 6) return;
-      // What was written in another card is saved first, and then all is drawn anew.
-      await turn;
-      await new Promise((ok) => setTimeout(ok));
-      if (!field) box.querySelector(`[data-key="${CSS.escape(card.key)}"]`)?.write();
+      open(it, columns[at], at, card); // at once, or the first letters are lost on a busy computer
     };
-    it.write = () => open(it, columns[at], at, card);
     li.append(it);
     return li;
   }
@@ -333,13 +345,15 @@ function mount(el, props, minna) {
     return part;
   }
   function draw(focus = false) {
-    if (field || held) return;
-    if (pressing) return void (pressing = { asked: true, focus: pressing.focus || focus });
+    if (fields.size || held) return;
+    if (pressing) return void Object.assign(pressing, { asked: true, focus: pressing.focus || focus });
     const now = note();
     if (!now) return void choose();
     const text = minna.notes.text(now.id);
     if (text === undefined) return;
     if (!waiting) newer.clear();
+    written = undefined;
+    back = false;
     const { columns } = read(text);
     const all = columns.flatMap((c) => c.cards);
     if (!all.some((c) => c.key === on)) on = all[0]?.key;
@@ -371,11 +385,12 @@ function mount(el, props, minna) {
       if (await change((text) => addColumn(text, title))) return true;
       name.value = title;
     };
-    name.onfocus = () => (field = { form: name, save });
+    const mine = { save };
+    name.onfocus = () => fields.add(mine);
     name.onblur = async () => {
       if (!document.hasFocus()) return;
       await save();
-      if (field?.form === name) field = undefined;
+      fields.delete(mine);
       draw();
     };
     name.onkeydown = (e) => {
@@ -410,25 +425,29 @@ function mount(el, props, minna) {
     box.replaceChildren(list, said);
   }
 
-  const release = () => setTimeout(() => {
-    const { asked, focus } = pressing ?? {};
-    pressing = undefined;
-    if (asked) draw(focus);
-  });
-  box.addEventListener("pointerdown", () => (pressing = {}), true);
+  const release = () => {
+    const mine = pressing;
+    // On a busy computer the next press may have begun before this comes, and then it is that one which draws.
+    if (mine) setTimeout(() => {
+      if (pressing !== mine) return;
+      pressing = undefined;
+      if (mine.asked) draw(mine.focus);
+    });
+  };
+  box.addEventListener("pointerdown", () => (pressing = { ...pressing }), true);
   addEventListener("pointerup", release);
   addEventListener("pointercancel", release);
 
   const follow = () => minna.watch(() => { const n = note(); return [n, n ? minna.notes.text(n.id) : minna.notes.all]; }, () => draw());
   let stop = follow();
-  const staying = minna.leaving(() => field?.save());
+  const staying = minna.leaving(() => Promise.all([...fields].map((f) => f.save())));
   if (props.opened) requestAnimationFrame(() => requestAnimationFrame(() => box.contains(document.activeElement) || box.querySelector('.board-card[tabindex="0"], .row, .btn')?.focus({ preventScroll: true })));
   return {
     update(next) {
       const now = next.sheet.note ?? next.sheet.data?.note ?? "";
       const other = now !== shownNote;
-      if (other) void field?.save();
-      if (other) field = undefined;
+      if (other) for (const f of fields) void f.save();
+      if (other) fields.clear();
       props = next;
       shownNote = now;
       if (!other) return;
@@ -441,8 +460,8 @@ function mount(el, props, minna) {
       gone();
       removeEventListener("pointerup", release);
       removeEventListener("pointercancel", release);
-      void field?.save();
-      field = { save() {} }; // nothing is drawn any more
+      for (const f of fields) void f.save();
+      fields.add({ save() {} }); // nothing is drawn any more
       box.remove();
     },
   };
