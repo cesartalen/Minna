@@ -125,8 +125,29 @@ export interface Entries {
    *  text that is given back within a second is saved in their place, unless somebody has written on meanwhile. Then it is asked again.
    *  `after`: it is done, by anybody, also outside Minna. `tick`: every so many seconds, at least 10. */
   hook: Hook;
+  /** Functions for other plugins, which find them with `minna.get("tool", id)`. There each gives a promise, whatever it gives here. It fails
+   *  if the function throws, or when either of the two plugins stops before the answer is here. */
+  tool: { id: string; title?: string; [name: string]: any };
+  /** What a person can choose about the plugin, drawn by Minna in Settings. `id` is the plugin's own. Read them with `minna.settings`. */
+  settings: { id: string; fields: Field[] };
   /** What may come next while somebody writes. `before` is what stands before the caret in its paragraph. */
   suggest: { id: string; offer(before: string, note?: NoteId): Offer | null | undefined | Promise<Offer | null | undefined> };
+}
+export interface Field {
+  id: string;
+  title?: string;
+  /** A sentence below the title. */
+  more?: string;
+  /** `switch` is true or false, `list` some texts, `note` the id of a note, and `folder` one such as "The house/Papers". The last two may be "". */
+  type: "text" | "number" | "switch" | "choice" | "list" | "note" | "folder";
+  /** The standard value: until a person has chosen, and when what is kept does not fit. */
+  value: string | number | boolean | string[];
+  /** For a choice: ["small", "large"], or with what a person sees [["s", "Small"], ["l", "Large"]]. */
+  options?: (string | [value: string, title: string])[];
+  /** For a number. */
+  min?: number;
+  max?: number;
+  step?: number;
 }
 export interface Hook {
   id: string;
@@ -201,6 +222,13 @@ export interface State {
 export interface Minna extends Powers {
   readonly api: 1;
   readonly id: string;
+  /** The fields that it has added with the kind `settings`. */
+  readonly settings: {
+    /** Always a value of the right type. `watch` follows it. */
+    get(id: string): any;
+    /** One undo step. undefined: the standard value again. */
+    set(id: string, value: Json | undefined): Promise<void>;
+  };
   /** Aborted when the plugin has stopped. From then on it can still read, and everything else below does nothing and gives a promise that fails. */
   readonly signal: AbortSignal;
   /** The address of a file in the plugin's own folder. */

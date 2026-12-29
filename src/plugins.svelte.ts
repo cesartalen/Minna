@@ -4,6 +4,7 @@ import { files } from "./files/files.svelte.ts";
 import { changes, notes, questions } from "./notes.svelte.ts";
 import { powers } from "./powers.ts";
 import * as registry from "./registry.svelte.ts";
+import * as settings from "./settings.svelte.ts";
 import Slot from "./Slot.svelte";
 import { app, atEnd, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
 import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
@@ -21,6 +22,8 @@ class Plugins {
   errors = $state.raw<Record<string, string>>({});
   /** The ids of those that run. */
   running = $state.raw<string[]>([]);
+  /** Whose tools each of them has asked for. */
+  uses = $state.raw<Record<string, string[]>>({});
   /** Those from the folder were left out this time. */
   safe = $state.raw(false);
 }
@@ -171,6 +174,7 @@ const css = (href: string) =>
 
 async function load(p: PluginInfo) {
   if (p.api !== 1) throw new Error(`it is made for another version of Minna (${p.api})`);
+  await settings.ready(p.id);
   const inside = bundled[`./plugins/${p.id}/main.ts`];
   if (inside) return { code: inside };
   const link = p.css ? css(`${p.url}main.css`) : undefined;
@@ -280,7 +284,7 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
   });
 }
 
-const KINDS: Kind[] = ["form", "command", "look", "piece", "layout", "extra", "mark", "drawing", "suggest", "file", "hook"];
+const KINDS: Kind[] = ["form", "command", "look", "piece", "layout", "extra", "mark", "drawing", "suggest", "file", "hook", "tool", "settings"];
 const PLACES: Partial<Record<Kind, string[]>> = { command: ["bar", "page", "sheet", "note", "words", "line"], extra: ["note", "bar"] };
 /** As App.svelte puts together what is pressed. */
 const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
@@ -293,7 +297,10 @@ function checkKey(id: string, { id: command, key }: Entries["command"]) {
   }
 }
 
-function run({ id, url, shows }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
+/** Ends when a tool is taken away. */
+const cuts = new WeakMap<object, AbortSignal>();
+
+function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
   stop(id);
   // What the last version said, also when it stopped.
   wrong.delete(id);
@@ -301,6 +308,7 @@ function run({ id, url, shows }: PluginInfo, code: Plugin, link?: HTMLLinkElemen
   old.delete(id);
   failing.delete(id);
   since.set(id, now());
+  plugins.uses = { ...plugins.uses, [id]: [] };
   const abort = new AbortController();
   const ends = new Set<() => void>();
   const own = (end: () => void) => {
@@ -313,6 +321,32 @@ function run({ id, url, shows }: PluginInfo, code: Plugin, link?: HTMLLinkElemen
   /** Names that do not exist do nothing, without a word. So it is written down. */
   const nothing = (message: string) => note(id, shown({ name: "Did nothing", message, stack: new Error().stack }, id));
   const needs = (kind: Kind, name: string, how: string) => registry.get(kind, name) || away.get(id)?.has(`${kind} "${name}"`) || nothing(`${how}: there is no ${kind} "${name}"`);
+  const lent = new WeakMap<object, Entries["tool"]>();
+  /** Another plugin's tool, as this one has it: nothing that happens in one of them is left hanging in the other. */
+  function lend(tool: Entries["tool"]) {
+    const by = registry.ownerOf(tool);
+    if (by && by !== id) queueMicrotask(() => plugins.uses[id]?.includes(by) || (plugins.uses = { ...plugins.uses, [id]: [...(plugins.uses[id] ?? []), by] }));
+    if (lent.has(tool)) return lent.get(tool)!;
+    const signal = AbortSignal.any([cuts.get(tool)!, abort.signal]);
+    const one = Object.fromEntries(Object.entries(tool).map(([key, value]) => [key, typeof value !== "function" ? value : (...args: unknown[]) => {
+      let end = () => {};
+      const answer = new Promise((ok, no) => {
+        signal.throwIfAborted();
+        signal.addEventListener("abort", (end = () => no(signal.reason)));
+        Promise.resolve(value.apply(tool, args)).then(ok, no); // not ok(...), which nothing could end if this never comes
+      });
+      const over = () => signal.removeEventListener("abort", end);
+      answer.then(over, over);
+      return answer;
+    }])) as Entries["tool"];
+    lent.set(tool, one);
+    return one;
+  }
+  const field = (key: string) => {
+    const f = registry.get("settings", id)?.fields.find((f) => f.id === key);
+    if (!f) nothing(`settings: there is no "${key}" in the fields it has added`);
+    return f;
+  };
   let bye: (() => void) | void;
   const minna = guarded<Minna>({
     api: 1,
@@ -332,13 +366,45 @@ function run({ id, url, shows }: PluginInfo, code: Plugin, link?: HTMLLinkElemen
         nothing(`add("file"): "${entry.id}" is not in "files" in plugin.json, so the person has not been told of it`);
         return () => {};
       }
-      const end = own(registry.add(kind, entry, id));
+      if (kind === "settings") {
+        const { fields } = entry as Entries["settings"];
+        const good = fields.filter((f, i) => {
+          const what = settings.odd(f) || (fields.findIndex((x) => x?.id === f.id) < i && `"${f.id}" is there twice`);
+          if (what) nothing(`add("settings"): ${what}`);
+          return !what;
+        });
+        entry = { id, fields: good } as unknown as typeof entry;
+        own(registry.watch(() => settings.faults(id, good), (all) => all.forEach((what) => note(id, what))));
+      }
+      const cut = new AbortController();
+      if (kind === "tool") cuts.set((entry = { ...entry }), cut.signal);
+      const out = registry.add(kind, entry, id);
+      const end = own(() => {
+        out();
+        cut.abort(new Error(`the plugin ${name} is not on any more, or has taken "${entry.id}" away`));
+      });
       if (away.get(id)?.delete(`${kind} "${entry.id}"`)) tell();
       if (kind === "command") checkKey(id, entry as Entries["command"]);
       return end;
     },
-    get: registry.get,
-    list: registry.list,
+    get(kind, one) {
+      const entry = registry.get(kind, one);
+      return entry && kind === "tool" ? (lend(entry as Entries["tool"]) as typeof entry) : entry;
+    },
+    list(kind) {
+      const all = registry.list(kind);
+      return kind === "tool" ? (all.map((x) => lend(x as Entries["tool"])) as typeof all) : all;
+    },
+    settings: {
+      get(key) {
+        const f = field(key);
+        return f && settings.read(id, f);
+      },
+      async set(key, value) {
+        const f = field(key);
+        if (f) await settings.write(id, f, value);
+      },
+    },
     show(kind, view, el, props = {}) {
       needs(kind, view, "show");
       // Made here and not at the top, since Slot imports this file too.

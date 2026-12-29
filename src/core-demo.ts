@@ -441,8 +441,22 @@ export const demo: Core = {
     if (id.startsWith(".minna/")) {
       const now = world.files[id];
       if ((now?.head ?? 0) !== base) return { ok: false, id, head: now?.head ?? 0, text: now?.text ?? null };
-      world.files[id] = { id, head: base + 1, text };
-      return { ok: true, id, head: base + 1, change: "", seq: emit({ files: [id] }) };
+      if (now?.text === text) return { ok: true, id, head: base, change: "", seq };
+      const put = (text: string | undefined) => {
+        const head = (world.files[id]?.head ?? 0) + 1;
+        if (text === undefined) delete world.files[id];
+        else world.files[id] = { id, head, text };
+        return emit({ files: [id] });
+      };
+      // Undoing it is a change too, with the next number, and has the way back again.
+      const swap = (text: string | undefined): number => {
+        const was = world.files[id]?.text;
+        fileUndo.set(String(count + 1), () => swap(was));
+        return put(text);
+      };
+      const at = swap(text);
+      const change = String(++count);
+      return { ok: true, id, head: base + 1, change, seq: at };
     }
     const before = sideOf(id) ?? fail("missing", id);
     const { note } = before!;

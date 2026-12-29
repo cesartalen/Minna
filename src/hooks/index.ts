@@ -72,7 +72,7 @@ const sum = (id: NoteId, text: string) => {
 
 /** A text is saved. What a hook makes of it is saved too, unless somebody has written on: then it is asked again soon. */
 async function saved(kind: "save" | "make", id: NoteId, text: string, head: number, by?: string) {
-  if (by && quiet()) return;
+  if ((by && quiet()) || id.startsWith(".minna/")) return;
   for (const hook of asked(by)) {
     const answer = await before(hook, { kind, note: id, text, by: by ?? "app" }, WAIT, `${title(id)} was saved as it was written`);
     if (typeof answer !== "string" || answer === text) continue;

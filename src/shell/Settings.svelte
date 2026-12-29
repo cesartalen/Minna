@@ -6,9 +6,10 @@
   import { notes } from "../notes.svelte.ts";
   import { undoing } from "../page/open.svelte.ts";
   import { allow, allowed, deny, plugins, refresh } from "../plugins.svelte.ts";
-  import { rivals, run, titleOf } from "../registry.svelte.ts";
+  import { get, rivals, run, titleOf } from "../registry.svelte.ts";
   import { app, change, first, go, say, trouble } from "../state.svelte.ts";
   import type { PluginInfo } from "../types.ts";
+  import Fields from "./Fields.svelte";
   import Folder from "./Folder.svelte";
   import { shell } from "./shell.svelte.ts";
   import { and } from "../ui.ts";
@@ -86,15 +87,18 @@
   <ul>
     {#each plugins.list as p (p.id)}
       {const on = $derived(allowed(p))}
+      {const uses = $derived(plugins.running.includes(p.id) ? (plugins.uses[p.id] ?? []) : [])}
+      {const fields = $derived(get("settings", p.id)?.fields)}
       {const wrong = $derived(plugins.errors[p.id] ?? p.error)}
       <li id="plugin-{p.id}">
         <div>
           <b>{p.name}</b>
-          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? "Comes with Minna" : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On, with its files as they were ${new Date(p.since!).toLocaleString("sv").slice(0, 16)}. It can ${can(p.had)}.` : "On"}{on && p.shows.length ? `${p.had.length ? "" : "."} It shows ${and(p.shows)} files.` : ""}</span>
+          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? "Comes with Minna" : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On, with its files as they were ${new Date(p.since!).toLocaleString("sv").slice(0, 16)}. It can ${can(p.had)}.` : on && (p.shows.length || uses.length) ? "On." : "On"}{on && p.shows.length ? ` It shows ${and(p.shows)} files.` : ""}{uses.length ? ` It uses ${and(uses.map(who))}.` : ""}</span>
           {#if p.state === "changed"}<button class="btn alt" disabled={!!busy} onclick={() => (asking = p)}>Use the new one</button>{/if}
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken" && asking?.id !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, p.offer) : (asking = p))}>Turn on</button>{/if}
         </div>
+        {#if fields?.length}<Fields plugin={p.id} {fields} />{/if}
         {#if on && !p.bundled}
           <p class="own">{p.making ? `It is being made: what is saved in its folder runs at once${plugins.safe ? " when plugins are on again" : ""}.` : "Making it yourself, or with an agent?"}
             <button class="link" disabled={!!busy} onclick={async () => { busy = p.id; await making.set(p.id, !p.making); busy = ""; }}>{p.making ? "Stop that" : "Run each save at once"}</button></p>

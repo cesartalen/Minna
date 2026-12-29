@@ -1,0 +1,228 @@
+// What plugins lend each other, and what a person can choose about them.
+import assert from "node:assert/strict";
+import { after, afterEach, beforeEach, test } from "node:test";
+import { open } from "./browser.mjs";
+
+const app = await open();
+after(() => app.close());
+
+let context, page, errors, expected;
+beforeEach(() => start());
+async function start(options) {
+  await context?.close();
+  context = await app.context(options);
+  page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  [errors, expected] = [[], undefined];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await page.goto(app.url, { timeout: 30_000 });
+  await page.waitForFunction(() => window.minna?.notes.all.length && document.querySelector("[data-leaf]"));
+}
+afterEach(() => assert.deepEqual(errors.filter((e) => !expected?.test(e)), []));
+
+const until = (what, arg) => page.waitForFunction(what, arg);
+const deny = (id) => page.evaluate((id) => minna.deny(id), id);
+/** Turns it on with this in `start`. */
+async function allow(id, code) {
+  await page.unroute(`**/plugins/${id}/*/main.js`);
+  await page.route(`**/plugins/${id}/*/main.js`, (route) => route.fulfill({ contentType: "text/javascript", body: `export function start(minna) { (window.M ??= {})["${id}"] = minna;\n${code}\n}` }));
+  await page.evaluate((id) => minna.allow(id, "1"), id);
+}
+/** Runs the code of a function in the page, and tells what came of it, or why not. */
+const tried = (run) => page.evaluate(run).then((x) => x, (e) => e.message);
+
+const LENDS = `minna.add("tool", { id: "tides", version: window.version ?? 2,
+  next: (place) => place + " at noon",
+  later: async (n) => n + 1,
+  throws() { throw new Error("no such place"); },
+  hangs: () => new Promise(() => {}),
+  writes: () => minna.core.create("Diary", "# Made by a tool"),
+  put: (text) => minna.writing.put(text),
+});`;
+const BORROWS = `if (!window.alone) minna.watch(() => minna.get("tool", "tides"), (tides) => { (window.seen ??= []).push(tides ? tides.version : null); window.tides = tides; });`;
+
+for (const order of [["hello", "hook-b"], ["hook-b", "hello"]])
+  test(`one plugin uses another, ${order.join(" before ")}, and nothing hangs when that one goes`, async () => {
+    for (const id of order) await allow(id, id === "hello" ? LENDS : BORROWS);
+    await until(() => window.tides);
+    assert.deepEqual(await page.evaluate(() => seen), order[0] === "hello" ? [2] : [null, 2]);
+    assert.equal(await tried(() => tides.next("Lisbon")), "Lisbon at noon");
+    assert.equal(await tried(() => tides.later(1)), 2);
+    assert.match(await tried(() => tides.throws()), /no such place/);
+    // It goes in the middle of an answer.
+    await page.evaluate(() => { window.old = tides; window.answer = tides.hangs().then(() => "came", (e) => e.message); });
+    await deny("hello");
+    assert.equal(await page.evaluate(() => answer), 'the plugin Hello is not on any more, or has taken "tides" away');
+    assert.match(await tried(() => old.next("Lisbon")), /not on any more/);
+    assert.equal(await page.evaluate(() => tides), undefined);
+    // It comes back as another version.
+    await page.evaluate(() => (window.version = 3));
+    await allow("hello", LENDS);
+    await until(() => window.tides?.version === 3);
+    assert.equal(await tried(() => tides.next("Porto")), "Porto at noon");
+    assert.match(await tried(() => old.next("Porto")), /not on any more/);
+    // And the one that asked goes.
+    await page.evaluate(() => { window.answer = tides.hangs().then(() => "came", () => "ended"); });
+    await deny("hook-b");
+    assert.equal(await page.evaluate(() => answer), "ended");
+    assert.equal(await tried(() => tides.next("Porto").then(() => "went on", () => "ended")), "ended");
+  });
+
+test("who uses whom is told in Settings, and what a tool does is done by the one that has it", async () => {
+  await allow("hello", LENDS);
+  await allow("hook-b", BORROWS);
+  await page.evaluate(() => minna.run("settings"));
+  await page.locator("#plugin-hook-b").getByText("On. It uses Hello.").waitFor();
+  await page.evaluate(() => minna.core.on("changed", (c) => c.notes.length && (window.by = c.plugin)));
+  await page.evaluate(() => tides.writes());
+  await until(() => window.by === "hello");
+  await deny("hello");
+  await page.evaluate(() => (window.alone = true));
+  await allow("hook-b", BORROWS);
+  await page.locator("#plugin-hook-b").getByText(/^On$/).waitFor();
+});
+
+test("two that lend the same thing: the last one does, and the person can choose", async () => {
+  await allow("hello", LENDS);
+  await allow("hook-a", LENDS.replace("at noon", "at night"));
+  await allow("hook-b", BORROWS);
+  assert.equal(await tried(() => tides.next("Porto")), "Porto at night");
+  await page.evaluate(() => minna.run("settings"));
+  await page.getByRole("radiogroup", { name: "The tool tides" }).getByRole("radio", { name: "Hello" }).click();
+  await until(() => seen.length > 1);
+  assert.equal(await tried(() => tides.next("Porto")), "Porto at noon");
+});
+
+const FIELDS = `minna.add("settings", { id: minna.id, fields: [
+  { id: "place", title: "Place", more: "Where you look at the sea.", type: "text", value: "Lisbon" },
+  { id: "glasses", title: "Glasses a day", type: "number", value: 8, min: 1, max: 20 },
+  { id: "loud", title: "Say it aloud", type: "switch", value: false },
+  { id: "size", title: "Size", type: "choice", value: "s", options: [["s", "Small"], ["l", "Large"]] },
+  { id: "days", title: "Days", type: "list", value: ["Monday"] },
+  { id: "note", title: "Put it in", type: "note", value: "" },
+  { id: "folder", title: "New ones go to", type: "folder", value: "" },
+] });
+const all = () => Object.fromEntries(["place", "glasses", "loud", "size", "days", "note", "folder"].map((id) => [id, minna.settings.get(id)]));
+window.begun = all();
+minna.watch(all, (now) => { window.now = now; });`;
+const STANDARD = { place: "Lisbon", glasses: 8, loud: false, size: "s", days: ["Monday"], note: "", folder: "" };
+const FILE = ".minna/data/hello/settings.json";
+const inFile = () => page.evaluate(async (id) => (await minna.core.read([id]))[0]?.text ?? null, FILE);
+const put = (text) => page.evaluate(async ([id, text]) => { const [now] = await minna.core.read([id]); await minna.core.write(id, now?.head ?? 0, text, "outside"); }, [FILE, text]);
+const now = (key, value) => until(([key, value]) => JSON.stringify(window.now[key]) === JSON.stringify(value), [key, value]);
+async function opened() {
+  await page.evaluate(() => minna.run("settings"));
+  const own = page.locator("#plugin-hello");
+  await own.locator("summary").click();
+  return own;
+}
+
+test("every kind of setting: the plugin hears of it, it is kept in a file, and it can be undone", async () => {
+  await allow("hello", FIELDS);
+  assert.deepEqual(await page.evaluate(() => begun), STANDARD);
+  assert.equal(await inFile(), null, "nothing is written before somebody has chosen");
+  const own = await opened();
+  await own.getByLabel("Place").fill("Porto");
+  await page.keyboard.press("Tab");
+  await now("place", "Porto");
+  await page.keyboard.type("12");
+  await page.keyboard.press("Tab");
+  await now("glasses", 12);
+  await page.keyboard.press("Space");
+  await now("loud", true);
+  await own.getByRole("combobox", { name: "Size" }).selectOption({ label: "Large" });
+  await now("size", "l");
+  await own.getByLabel("Days").fill("Monday\n\n Friday ");
+  await own.getByLabel("Put it in").fill("Boiler service");
+  await own.getByLabel("New ones go to").fill("the house");
+  await page.keyboard.press("Tab");
+  await now("folder", "The house");
+  assert.deepEqual(await page.evaluate(() => window.now), { place: "Porto", glasses: 12, loud: true, size: "l", days: ["Monday", "Friday"], note: "The house/Boiler service", folder: "The house" });
+  assert.deepEqual(JSON.parse(await inFile()), await page.evaluate(() => window.now));
+  assert.equal(await own.getByLabel("New ones go to").inputValue(), "The house", "as it is called");
+  await page.evaluate(() => minna.undo());
+  await now("folder", "");
+  await until(() => [...document.querySelectorAll("#plugin-hello input")].at(-1).value === "");
+  for (let i = 0; i < 6; i++) await page.evaluate(() => minna.undo());
+  await until((s) => JSON.stringify(window.now) === s, JSON.stringify(STANDARD));
+  await page.evaluate(() => minna.redo());
+  await now("place", "Porto");
+  // It begins with what was chosen, and not with the standard.
+  await deny("hello");
+  await page.locator("#plugin-hello details").waitFor({ state: "detached" });
+  await allow("hello", FIELDS);
+  assert.equal(await page.evaluate(() => begun.place), "Porto");
+});
+
+test("what is wrong is not kept, and an empty number is the standard one", async () => {
+  await allow("hello", FIELDS);
+  const own = await opened();
+  const says = (text) => page.getByText(text).waitFor();
+  for (const [label, wrong, said, back] of [["Glasses a day", "21", "“Glasses a day” takes a number from 1 to 20, so it is as it was.", "8"], ["Put it in", "No such note", "“Put it in” takes a note that exists, so it is as it was.", ""], ["New ones go to", "Nowhere", "“New ones go to” takes a folder that exists, so it is as it was.", ""]]) {
+    await own.getByLabel(label).fill(wrong);
+    await page.keyboard.press("Tab");
+    await says(said);
+    assert.equal(await own.getByLabel(label).inputValue(), back);
+  }
+  assert.equal(await inFile(), null);
+  await own.getByLabel("Glasses a day").fill("5");
+  await page.keyboard.press("Tab");
+  await now("glasses", 5);
+  await own.getByLabel("Glasses a day").fill("");
+  await page.keyboard.press("Tab");
+  await now("glasses", 8);
+  assert.deepEqual(JSON.parse(await inFile()), {});
+  assert.equal(await own.getByLabel("Glasses a day").inputValue(), "8");
+});
+
+test("others change the file: what fits is taken at once, the rest is the standard, and nothing is lost from it", async () => {
+  await put(`{ "place": "Faro", "glasses": "many", "loud": 1, "size": "xl", "days": "Monday", "old": { "kept": true } }`);
+  await allow("hello", FIELDS);
+  assert.deepEqual(await page.evaluate(() => begun), { ...STANDARD, place: "Faro" });
+  await until(() => window.report?.includes('"glasses" takes a number from 1 to 20, so it has its standard value'));
+  assert.match(await page.evaluate(() => report), /"size" takes one of s and l/);
+  await opened();
+  await page.locator("#plugin-hello").getByRole("switch", { name: "Say it aloud" }).check();
+  await now("loud", true);
+  assert.deepEqual(JSON.parse(await inFile()), { place: "Faro", glasses: "many", loud: true, size: "xl", days: "Monday", old: { kept: true } });
+  await put(`{ "place": "Sines", "glasses": 3 }`);
+  await now("glasses", 3);
+  await until(() => document.querySelector("#plugin-hello input").value === "Sines");
+  for (const broken of ["{ oh", "[1]", "null", "7"]) {
+    await put(broken);
+    await until((s) => JSON.stringify(window.now) === s, JSON.stringify(STANDARD));
+    await put(`{ "place": "Sines" }`);
+    await now("place", "Sines");
+  }
+  await until(() => window.report?.includes("settings.json: it cannot be read, so all have their standard values"));
+});
+
+test("a plugin sets its own, many at once, and what it describes wrongly is said and left out", async () => {
+  await allow("hello", `minna.add("settings", { id: "hello", fields: [
+    { id: "a", type: "number", value: 0 }, { id: "b", type: "number", value: 0 }, { id: "a", type: "text", value: "" },
+    { type: "text", value: "" }, null, { id: "c", type: "colour", value: "red" }, { id: "d", type: "choice", value: "x", options: ["y"] }, { id: "e", type: "number", value: "8" },
+  ] });`);
+  const own = await opened();
+  assert.equal(await own.locator("details > div").count(), 2);
+  for (const what of ['"a" is there twice', "a field has no id", '"c" has the type "colour", but there is only text', '"d" takes one of y, but not its own', '"e" takes a number, but not its own']) await until((what) => window.report?.includes(what), what);
+  await page.evaluate(() => Promise.all([1, 2, 3].flatMap((n) => [M.hello.settings.set("a", n), M.hello.settings.set("b", n * 10)])));
+  assert.deepEqual(JSON.parse(await inFile()), { a: 3, b: 30 });
+  assert.match(await tried(() => M.hello.settings.set("a", "x").then(() => "kept")), /"a" takes a number/);
+  assert.equal(await tried(() => M.hello.settings.get("zz") ?? "none"), "none");
+  await deny("hello");
+  assert.equal(await tried(() => M.hello.settings.set("a", 9).then(() => "kept", () => "refused")), "refused");
+  assert.equal(await page.evaluate(() => M.hello.settings.get("a") ?? "none"), "none");
+});
+
+test("on a phone the fields are as wide as the page, and each is told by its name", async () => {
+  await start({ viewport: { width: 390, height: 800 } });
+  await allow("hello", FIELDS);
+  const own = await opened();
+  await own.getByLabel("Days").scrollIntoViewIfNeeded();
+  assert.equal(await page.evaluate(() => { const d = document.querySelector("#plugin-hello").closest("dialog, [role=dialog]"); return d.scrollWidth > d.clientWidth; }), false);
+  const sizes = await own.locator("details > div").evaluateAll((all) => all.map((d) => { const e = d.lastElementChild.matches("datalist") ? d.children[d.children.length - 2] : d.lastElementChild; const r = e.getBoundingClientRect(); return [e.type, Math.round(r.width), Math.round(r.height), Math.round(d.getBoundingClientRect().width)]; }));
+  for (const [type, w, h, all] of sizes) assert.ok(type === "checkbox" ? h >= 24 : w === all && h >= 44, JSON.stringify(sizes));
+  assert.equal(await own.getByRole("textbox", { name: "Place" }).evaluate((e) => document.getElementById(e.getAttribute("aria-describedby")).textContent), "Where you look at the sea.");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-phone.png` });
+});
