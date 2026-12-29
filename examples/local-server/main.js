@@ -45,7 +45,7 @@ export function start(minna) {
     const show = button("", () => { shown = !shown; tell(); }, "link"), renew = button("Make a new key", () => void set(true), "link");
     const key = make("code", "local-server-key"), address = make("code", ""), asked = make("p", "local-server-more");
     const row = (name, ...what) => { const p = make("p", "local-server-row"); p.append(make("span", "", name), ...what); return p; };
-    const help = make("details", ""), first = make("p", "local-server-more", "Whoever has the key can read all your notes here, so give it only to programs that you trust. With a new key those that have the old one are refused.");
+    const help = make("details", ""), first = make("p", "local-server-more", "Whoever has the key can read all your notes here, so give it only to programs that you trust. It is the same key in all your folders. With a new key those that have the old one are refused.");
     help.append(make("summary", "", "What a program can ask"), make("pre", "", HELP));
     rest.append(row("Address", address), row("Key", key, show, renew), first, writes, asked, help);
     box.append(says, go, rest);

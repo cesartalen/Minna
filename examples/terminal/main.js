@@ -160,6 +160,8 @@ export function start(minna) {
       linkHandler: { activate: (_, url) => /^https?:\/\//i.test(url) && URL.canParse(url) && tell(new URL(url).href, button("Open", () => { tell(""); open(new URL(url).href); }, "link"), button("No", () => tell(""), "link")) },
     });
     const mine = term;
+    // A link that would not be opened is only its words: the terminal would underline it.
+    mine.parser.registerOscHandler(8, (said) => { const to = said.slice(said.indexOf(";") + 1); return !!to && !/^https?:\/\//i.test(to); });
     screen.hidden = false;
     begin.hidden = true;
     screen.replaceChildren();

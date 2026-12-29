@@ -9,6 +9,130 @@ use tauri::async_runtime::block_on;
 
 const KEY: &str = "a-made-up-key-of-the-test-0123456789";
 
+/// The plugin: answers each question with this, until it is stopped.
+fn answers(powers: &Arc<Powers>, body: Vec<u8>) -> thread::JoinHandle<usize> {
+    let powers = powers.clone();
+    thread::spawn(move || {
+        let mut most = 0;
+        while let Ok(piece) = block_on(powers.read("a", "", 0)) {
+            let length = u32::from_le_bytes(piece[..4].try_into().unwrap()) as usize;
+            let head: serde_json::Value = serde_json::from_slice(&piece[4..4 + length]).unwrap();
+            most = most.max(piece.len() - 4 - length);
+            let told =
+                serde_json::json!({ "number": head["number"], "status": 200, "headers": [] });
+            block_on(powers.write("a", "bytes", framed(&told, &body).unwrap())).unwrap();
+        }
+        most
+    })
+}
+fn head(port: u16, what: &str, more: &str) -> String {
+    format!(
+        "{what} / HTTP/1.1\r\nHost: localhost:{port}\r\nAuthorization: Bearer {KEY}\r\n{more}\r\n"
+    )
+}
+
+#[test]
+fn whoever_has_no_key_keeps_nobody_out() {
+    let (powers, port) = (Arc::new(Powers::default()), free());
+    begin(&powers, "a", port).unwrap();
+    let plugin = answers(&powers, b"yes".to_vec());
+    let begun = std::time::Instant::now();
+    // Nothing is said on some, half a question on others.
+    let mut strangers: Vec<_> = (0..1000)
+        .filter_map(|i| {
+            let mut line = TcpStream::connect(("127.0.0.1", port)).ok()?;
+            let _ = line.write_all(["", "GET / HTTP/1.1\r\nHost: "][i % 2].as_bytes());
+            Some(line)
+        })
+        .collect();
+    assert!(strangers.len() > 500, "{}", strangers.len());
+    let asked = std::time::Instant::now();
+    for _ in 0..20 {
+        let got = ask(port, &head(port, "GET", ""));
+        assert!(got.ends_with("yes"), "{got}");
+    }
+    assert!(
+        asked.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        asked.elapsed()
+    );
+    // The last ones too are gone soon.
+    let last = strangers.last_mut().unwrap();
+    last.set_read_timeout(Some(HEAD * 3)).unwrap();
+    let left = last.read(&mut [0; 9]);
+    let over = |e: &std::io::Error| {
+        e.kind() == ErrorKind::ConnectionReset || e.kind() == ErrorKind::ConnectionAborted
+    };
+    assert!(left.as_ref().map_or_else(over, |n| *n == 0), "{left:?}");
+    assert!(begun.elapsed() >= HEAD);
+    powers.stop("a");
+    plugin.join().unwrap();
+}
+
+#[test]
+fn answers_that_nobody_reads_hold_nobody_up() {
+    let (powers, port) = (Arc::new(Powers::default()), free());
+    begin(&powers, "a", port).unwrap();
+    let plugin = answers(&powers, vec![b'y'; 3 << 20]);
+    let _unread: Vec<_> = (0..LINES + 10)
+        .map(|_| {
+            let mut line = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(line, "{}", head(port, "GET", "")).unwrap();
+            line
+        })
+        .collect();
+    let got = ask(port, &head(port, "GET", ""));
+    assert!(got.starts_with("HTTP/1.1 200") && got.ends_with("yyy"));
+    powers.stop("a");
+    plugin.join().unwrap();
+}
+
+#[test]
+fn many_large_ones_come_a_few_at_a_time() {
+    let (powers, port) = (Arc::new(Powers::default()), free());
+    begin(&powers, "a", port).unwrap();
+    // Nobody reads what is asked yet: only as much as there is room for has been taken in.
+    let size = 10 << 20;
+    let all: Vec<_> = (0..12)
+        .map(|_| {
+            thread::spawn(move || {
+                let mut line = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                line.set_write_timeout(Some(Duration::from_secs(20)))
+                    .unwrap();
+                write!(
+                    line,
+                    "{}",
+                    head(port, "POST", &format!("Content-Length: {size}\r\n"))
+                )
+                .unwrap();
+                line.write_all(&vec![7; size]).unwrap();
+                let mut all = String::new();
+                line.read_to_string(&mut all).unwrap();
+                all
+            })
+        })
+        .collect();
+    let mut come = vec![];
+    while let Ok(Ok(piece)) =
+        block_on(async { timeout(Duration::from_secs(3), powers.read("a", "", 0)).await })
+    {
+        let length = u32::from_le_bytes(piece[..4].try_into().unwrap()) as usize;
+        let head: serde_json::Value = serde_json::from_slice(&piece[4..4 + length]).unwrap();
+        come.push(head["number"].clone());
+    }
+    assert_eq!(come.len(), TOGETHER * 1024 / size);
+    for number in come {
+        let told = serde_json::json!({ "number": number, "status": 200, "headers": [] });
+        block_on(powers.write("a", "bytes", framed(&told, b"yes").unwrap())).unwrap();
+    }
+    let plugin = answers(&powers, b"yes".to_vec());
+    for one in all {
+        assert!(one.join().unwrap().ends_with("yes"));
+    }
+    powers.stop("a");
+    assert_eq!(plugin.join().unwrap(), size);
+}
+
 /// What comes back on one line, whole. The line is closed for writing, so that it ends.
 fn ask(port: u16, text: &str) -> String {
     let mut line = TcpStream::connect(("127.0.0.1", port)).unwrap();

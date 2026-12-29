@@ -328,6 +328,9 @@ fn what_a_plugin_does_by_itself_has_its_name_and_can_be_undone() {
     let one = write(&mut core, head, "a [[a]]\n\nhis\n");
     assert!(one.ok);
     let two = write(&mut core, one.head, "a [[a]]\n\nhis own\n");
+    // What is refused is nothing that the person has typed.
+    assert!(!write(&mut core, one.head, "too late").ok);
+    assert!(crate::underway::unsaved(&core.db).unwrap().is_empty());
     assert_eq!(one.change, two.change, "one after the other is one");
     let b = core.head_of("b");
     core.as_plugin(who(), |c| c.remove("b", b))
