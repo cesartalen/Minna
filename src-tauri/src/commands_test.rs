@@ -79,7 +79,7 @@ fn every_call_in_the_contract_exists_and_is_allowed() {
     let page = include_str!("../../src/core.ts");
     let page = &page[page.find("over Tauri").unwrap()..];
     let mut called = BTreeSet::new();
-    for call in ["call(\"", "change(\"", "begin(\""] {
+    for call in ["call(\"", "first(\"", "change(\"", "begin(\""] {
         called.extend(
             page.split(call)
                 .skip(1)
@@ -725,13 +725,16 @@ fn powers_are_refused_without_a_yes_and_end_with_the_page() {
 struct Person(std::cell::RefCell<Vec<String>>);
 impl Person {
     fn allow(&self, page: &Page, id: &str, yes: bool) -> R<PluginInfo> {
+        self.allow_by("", page, id, yes)
+    }
+    fn allow_by(&self, by: &str, page: &Page, id: &str, yes: bool) -> R<PluginInfo> {
         let list = page.app.ask(|f, r| plugins::list(&r.db, &f.root)).unwrap();
         let offer = list.into_iter().find(|p| p.id == id).unwrap().offer;
         let ask = async |text| {
             self.0.borrow_mut().push(text);
             Some(yes)
         };
-        block_on(page.app.allow(id.into(), offer, ask))
+        block_on(page.app.allow(id.into(), offer, by.into(), ask))
     }
     fn asked(&self) -> usize {
         self.0.borrow().len()
@@ -786,7 +789,7 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
     assert!(refused("plain") && title() == "Turn on a plugin?");
     assert_eq!((state("plain").0, person.asked()), ("off".into(), 4));
     person.0.borrow_mut().clear();
-    *page.app.asked.try_lock().unwrap() = 0;
+    page.app.asked.try_lock().unwrap().clear();
     person.allow(&page, "flashcards", false).unwrap();
     assert_eq!(person.asked(), 0);
 
@@ -876,21 +879,53 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
         );
         // One that asks for something else cannot read them, so it says nothing of them.
         lamp(&own.0, "Old", "internet");
-        page.app.asked.try_lock().map(|mut n| *n = 0).unwrap();
+        page.app.asked.try_lock().map(|mut n| n.clear()).unwrap();
         assert!(person.allow(&page, &own.0, false).is_err());
         let text = person.0.borrow().last().unwrap().clone();
         assert!(!text.contains("before"), "{text}");
-        page.app.asked.try_lock().map(|mut n| *n = 0).unwrap();
+        page.app.asked.try_lock().map(|mut n| n.clear()).unwrap();
     }
 
     // An offer that nobody has been shown asks nothing.
     let asked = person.asked();
     let ask = async |_| panic!("nobody is asked");
-    let unknown = block_on(page.app.allow("lamp".into(), "1".into(), ask));
+    let unknown = block_on(
+        page.app
+            .allow("lamp".into(), "1".into(), String::new(), ask),
+    );
     assert_eq!(
         (unknown.unwrap_err().code, person.asked()),
         (Code::Changed, asked)
     );
+}
+
+#[test]
+fn a_plugin_that_nags_uses_up_its_own_questions_and_not_the_persons() {
+    let bench = Bench::new("nags");
+    for id in ["nag", "lamp"] {
+        let about = json!({ "name": id, "api": 1 }).to_string();
+        bench.write(&format!(".minna/plugins/{id}/plugin.json"), about);
+        bench.write(&format!(".minna/plugins/{id}/main.js"), "");
+    }
+    let page = Page::open(&bench);
+    let person = Person(Default::default());
+    for _ in 0..5 {
+        assert!(person.allow_by("nag", &page, "lamp", false).is_err());
+    }
+    assert_eq!(person.asked(), 3);
+    assert!(person.allow_by("other", &page, "lamp", false).is_err());
+    assert_eq!(person.asked(), 4);
+    // What the person presses is asked about, also after a few noes, but then not at once.
+    for _ in 0..5 {
+        assert!(person.allow(&page, "lamp", false).is_err());
+    }
+    assert_eq!(person.asked(), 7);
+    let minute = Duration::from_secs(60);
+    let ago = |a: &mut (u8, Instant)| a.1 = a.1.checked_sub(minute).unwrap();
+    (page.app.asked.try_lock().unwrap().values_mut()).for_each(ago);
+    assert!(person.allow_by("nag", &page, "lamp", true).is_err());
+    person.allow(&page, "lamp", true).unwrap();
+    assert_eq!(person.asked(), 8);
 }
 
 #[test]
@@ -907,7 +942,7 @@ fn a_page_that_was_loaded_again_while_the_question_was_open_is_told_of_the_yes()
         page.app.start(to.clone()).unwrap();
         Some(true)
     };
-    block_on(page.app.allow("lamp".into(), offer, ask)).unwrap();
+    block_on(page.app.allow("lamp".into(), offer, String::new(), ask)).unwrap();
     let told = std::iter::from_fn(|| heard.try_recv().ok())
         .any(|e| e["value"]["stale"]["plugins"] == true);
     assert!(told);
@@ -929,7 +964,11 @@ fn what_was_on_before_it_had_to_be_asked_about_waits_for_the_person() {
             assert!(text.contains("turned it on before"), "{text}");
             said
         };
-        block_on(page.app.allow(capture.into(), String::new(), ask)).is_ok()
+        block_on(
+            page.app
+                .allow(capture.into(), String::new(), String::new(), ask),
+        )
+        .is_ok()
     };
     // As a Minna from before the powers left it.
     let old = |page: &Page| {
@@ -989,7 +1028,7 @@ fn only_a_person_can_say_that_a_plugin_is_being_made() {
             person.0.borrow_mut().push(text);
             Some(yes)
         };
-        block_on(page.app.make("lamp".into(), on, ask)).map(|p| p.making)
+        block_on(page.app.make("lamp".into(), on, String::new(), ask)).map(|p| p.making)
     };
     let nobody = make(true, true).unwrap_err().code;
     assert_eq!((nobody, person.asked()), (Code::Missing, 0), "it is off");
@@ -1057,11 +1096,20 @@ fn nobody_is_flooded_with_questions_and_a_name_cannot_change_what_they_say() {
     let offer = list.iter().find(|p| p.id == "calc").unwrap().offer.clone();
     let ask = async |_| {
         let never = async |_| panic!("two at once");
-        let second = page.app.allow("calc".into(), offer.clone(), never).await;
+        let second = page
+            .app
+            .allow("calc".into(), offer.clone(), String::new(), never)
+            .await;
         assert_eq!(second.unwrap_err().code, Code::Power);
         Some(false)
     };
-    assert!(block_on(page.app.allow("calc".into(), offer.clone(), ask)).is_err());
+    assert!(
+        block_on(
+            page.app
+                .allow("calc".into(), offer.clone(), String::new(), ask)
+        )
+        .is_err()
+    );
     for _ in 0..5 {
         assert_eq!(
             person.allow(&page, "calc", false).unwrap_err().code,
