@@ -26,8 +26,66 @@ const allow = (id) => page.evaluate((id) => minna.allow(id, "1"), id);
 const go = (to) => page.evaluate((to) => minna.go(to), to);
 const until = (what, arg) => page.waitForFunction(what, arg);
 
-test("the plugin in the guide works as it is written there", async () => {
-  const [code, css] = ["js", "css"].map((kind) => new RegExp("```" + kind + "\\r?\\n([^]*?)```").exec(readFileSync("src-tauri/src/plugins.txt", "utf8"))[1]);
+const guide = readFileSync("src-tauri/src/plugins.txt", "utf8");
+const written = (kind) => [...guide.matchAll(new RegExp("```" + kind + "\\r?\\n([^]*?)```", "g"))].map((m) => m[1]);
+const serve = (id, body) => page.route(`**/plugins/${id}/*/main.js`, (route) => route.fulfill({ contentType: "text/javascript", body }));
+
+test("every other piece of code in the guide runs, and every name in it is there", async () => {
+  const [whole, pieces] = [true, false].map((is) => written("js").filter((code) => code.startsWith("export") === is));
+  assert.deepEqual([whole.length, pieces.length], [2, 10]);
+  const run = (some) => `export function start(minna) {\n${some.map((code) => `(window.ran ??= []).push((async () => {\n${code}\n})());`).join("\n")}\nwindow.its = minna;\n}`;
+  const file = (code) => code.includes('add("file"');
+  await serve("bytes", run(pieces.filter(file)));
+  await serve("outside", run(pieces.filter((code) => !file(code))).replace(/"(git|node)"/g, '"echo"')); // the one program there is here
+  await serve("hello", whole[0]);
+  for (const id of ["bytes", "outside", "hello"]) await allow(id);
+  await page.evaluate(() => Promise.all(window.ran));
+  await page.keyboard.press("Control+Alt+m");
+  await page.getByText(/^You have \d+ notes$/).waitFor();
+  await until(() => /Hello \(hello\): runs/.test(window.report));
+  assert.deepEqual((await page.evaluate(() => window.report)).split("\n").slice(2).filter((line) => line && !/: (runs|waits for the person to turn it on)\.$/.test(line)), []);
+  const names = [...new Set(guide.match(/\bminna(\.[a-z]\w*)+/gi))].filter((name) => !/minna\.exe/.test(name));
+  const missing = await page.evaluate((names) => names.filter((name) => {
+    let at = window.its;
+    for (const key of name.split(".").slice(1)) {
+      if (Array.isArray(at) || typeof at === "string" || at === null || at === window.its.state.remembered) return false; // what is in it is another matter
+      if (at === undefined || !(key in at)) return true;
+      at = at[key];
+    }
+  }), names);
+  assert.ok(names.length > 50);
+  assert.deepEqual(missing, []);
+});
+
+test("notes that a plugin makes, saves, moves and removes are one step each to undo", async () => {
+  await allow("outside");
+  const ran = await page.evaluate(async () => {
+    const { notes, core, undo, state } = window.outside;
+    const settle = () => new Promise((ok) => setTimeout(ok, 300));
+    const all = [];
+    const does = async (what, there) => {
+      const steps = state.steps.length;
+      const done = await what();
+      all.push([state.steps.length - steps, !!there()]);
+      undo();
+      await settle();
+      all.push([state.steps.length - steps, !!there()]);
+      return done;
+    };
+    await does(() => notes.create("# A walk\n\nIt snowed.", "Diary"), () => notes.all.some((n) => n.id === "Diary/A walk"));
+    const { id } = await notes.create("# Kept\n\nIt snowed.", "Diary");
+    const [now] = await core.read([id]);
+    await does(() => notes.save(id, now.text + "More.", now.head), () => notes.get(id).start.includes("More"));
+    const late = await notes.save(id, "# Mine", 1e6);
+    await does(() => notes.rename(id, "The house/Kept"), () => notes.all.some((n) => n.id === "The house/Kept"));
+    await does(() => notes.remove(id), () => !notes.all.some((n) => n.id === id));
+    return [id, late.ok, "text" in late && "head" in late, all];
+  });
+  assert.deepEqual(ran, ["Diary/Kept", false, true, Array.from({ length: 4 }, () => [[1, true], [0, false]]).flat()]);
+});
+
+test("the form in the guide works as it is written there", async () => {
+  const [code, css] = [written("js").find((code) => code.includes("titles")), written("css")[0]];
   await page.route("**/plugins/hello/*/main.*", (route) => {
     const js = route.request().url().endsWith("js");
     return route.fulfill({ contentType: js ? "text/javascript" : "text/css", body: js ? code : css });
