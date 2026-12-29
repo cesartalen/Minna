@@ -39,7 +39,8 @@ export function start(minna) {
   const stop = minna.watch(own, () => {
     if (notes.all.length && morning()?.day !== today()) minna.remember("word-count/morning", { day: today(), words: own() });
   });
-  const goal = () => state.arrangement.plugins["word-count"]?.goal ?? 250;
+  minna.add("settings", { id: "word-count", fields: [{ id: "goal", title: "Goal for a day", more: "How many words you mean to write.", type: "number", value: 250, min: 1, max: 99999, step: 50 }] });
+  const goal = () => minna.settings.get("goal");
 
   minna.add("form", {
     id: "word-count",
@@ -59,7 +60,7 @@ export function start(minna) {
       input.onchange = () => {
         typing = false;
         const goal = Math.round(input.valueAsNumber);
-        if (goal >= 1 && goal <= 99999) minna.change(`A goal of ${words(goal)} a day`, (draft) => { draft.plugins["word-count"] = { goal }; });
+        if (goal >= 1 && goal <= 99999) minna.settings.set("goal", goal);
         else draw();
       };
 

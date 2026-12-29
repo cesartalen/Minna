@@ -113,6 +113,83 @@ test("an agent changes the canvas while the person has it open, and neither lose
   await card("Buy flour").waitFor();
 });
 
+test("words written in a card are never lost, whatever an agent does to that card meanwhile", async () => {
+  await canvas();
+  const name = "The house/Kitchen plan.canvas";
+  await run("open", name);
+  const texts = async () => JSON.parse(await read(name)).nodes.map((n) => n.text ?? n.file);
+  const saved = async (all) => {
+    for (let i = 0; i < 50 && `${await texts()}` !== `${all}`; i++) await page.waitForTimeout(100);
+    assert.deepEqual(await texts(), all);
+  };
+  const boiler = plan.nodes[1].file;
+  const write = async (old, words) => {
+    await card(old).dblclick();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type(words);
+  };
+  const theirs = structuredClone(plan);
+  // The card goes.
+  await write("Buy flour", "Buy rye");
+  theirs.nodes.splice(0, 1);
+  await outside(name, JSON.stringify(theirs));
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator(".canvas-field").inputValue(), "Buy rye");
+  await page.keyboard.press("Escape");
+  await saved([boiler, "Buy rye"]);
+  await card("Buy rye").waitFor();
+  // Both change it.
+  await write("Buy rye", "Buy oats");
+  await outside(name, JSON.stringify({ ...plan, nodes: [plan.nodes[1], { ...plan.nodes[0], text: "Buy corn" }] }));
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Escape");
+  await saved([boiler, "Buy corn", "Buy oats"]);
+  await page.getByText("Somebody else changed that card too").waitFor();
+  await card("Buy oats").waitFor();
+  // The file is broken for a while: the words wait in their field.
+  await write("Buy oats", "Buy salt");
+  await outside(name, '{"nodes": 7');
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Escape");
+  await page.getByText("The canvas was not saved").waitFor();
+  assert.equal(await page.locator(".canvas-field").inputValue(), "Buy salt");
+  await outside(name, JSON.stringify(plan));
+  await page.locator(".canvas-field").focus();
+  await page.keyboard.press("Escape");
+  await until(() => document.querySelectorAll(".canvas-card").length === 3 && !document.querySelector(".canvas-field"));
+  assert.deepEqual(await texts(), ["Buy flour", boiler, "Buy salt"]);
+  // It is broken for good, and the canvas is left.
+  await write("Buy salt", "Buy pepper");
+  await outside(name, '{"nodes": 7');
+  await page.waitForTimeout(400);
+  await run("open", "The house/Boiler service");
+  await until(() => minna.notes.all.some((n) => n.title === "Words for Kitchen plan.canvas"));
+  assert.match(await page.evaluate(async () => (await minna.core.read([minna.notes.all.find((n) => /^Words for/.test(n.title)).id]))[0].text), /Buy pepper/);
+  assert.equal(await read(name), '{"nodes": 7');
+  await outside(name, JSON.stringify({ ...plan, nodes: [...plan.nodes, { ...plan.nodes[0], id: "s", x: 600, text: "Buy salt" }] }));
+  await run("open", name);
+  await card("Buy salt").waitFor();
+  // The window closes, or the plugin is turned off, in the middle of it. Neither leaves the field.
+  await write("Buy salt", "Buy honey");
+  await page.evaluate(() => dispatchEvent(new Event("closing")));
+  await saved(["Buy flour", boiler, "Buy honey"]);
+  await page.keyboard.type(" and salt");
+  await deny("canvas");
+  await saved(["Buy flour", boiler, "Buy honey and salt"]);
+  await allow("canvas");
+  await card("Buy honey and salt").waitFor();
+  await write("Buy honey and salt", "Buy salt");
+  await page.keyboard.press("Control+,");
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  await saved(["Buy flour", boiler, "Buy salt"]);
+  await card("Buy salt").waitFor();
+  // Something else is opened in the middle of it.
+  await write("Buy salt", "Buy sugar");
+  await run("open", "The house/Boiler service");
+  await saved(["Buy flour", boiler, "Buy sugar"]);
+});
+
 test("a link in a note leads to a file, on the wall it is a sheet, and without its plugin it says so", async () => {
   await canvas();
   const id = "The house/Boiler service";
@@ -163,6 +240,19 @@ test("two plugins want the same ending: the last wins, the person can choose, an
   await deny("bytes");
   await page.getByText("No plugin that is on shows .canvas files.").waitFor();
   assert.equal(await page.evaluate(() => minna.core.others().then((x) => x.length)), 0, "the core has been told");
+});
+
+test("a plugin that asks the core itself sees only files that a person has been told of", async () => {
+  await outside("The house/server.env", "password");
+  await outside("The house/Plan.canvas", "{}");
+  await page.route("**/plugins/hello/*/main.js", (route) => route.fulfill({ contentType: "text/javascript", body: `export function start(minna) {
+    window.seen = minna.core.showEndings(["env", "canvas"]).then(() => minna.core.others()).then((all) => all.map((f) => f.id));
+  }` }));
+  await allow("hello");
+  await until(() => window.seen);
+  assert.deepEqual(await page.evaluate(() => window.seen), []);
+  await allow("canvas");
+  assert.deepEqual(await page.evaluate(async () => { await minna.core.showEndings(["env", "canvas"]); return (await minna.core.others()).map((f) => f.id); }), ["The house/Plan.canvas"]);
 });
 
 test("on a phone the name of the file is above it", async () => {

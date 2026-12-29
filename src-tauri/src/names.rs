@@ -609,6 +609,7 @@ mod tests {
             core.save_picture("OBSIDI~1/kept", b"\x89PNG\r\n\x1a\n")
                 .is_err()
         );
+        crate::plugins::on_with(&core.db, &["canvas"]);
         core.show_endings(vec!["canvas".into()]).unwrap();
         assert!(core.write_file("OBSIDI~1/x.canvas", "", b"x").is_err());
         assert!(!root.join(".obsidian/new.md").exists());

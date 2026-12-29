@@ -137,10 +137,21 @@ test("Ctrl Z takes back what a hook did, then the person's own words, and the ho
   await has("long words (c)");
   await page.waitForTimeout(1500);
   assert.match(await text(), /long words \(c\)/, "it was taken back, so it stays so");
-  for (let i = 0; i < 6 && (await ed.textContent()).includes("long"); i++) await page.keyboard.press("Control+z");
+  // Not when they write on in that paragraph either, before it or after it, but in another one it does what it does.
+  await page.keyboard.type(" more");
+  await page.keyboard.press("Home");
+  await page.keyboard.type("Very ");
+  await has("Very long words (c) more");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("And (c)");
+  await has("And ©");
+  assert.match(await text(), /Very long words \(c\) more/);
+  for (let i = 0; i < 14 && !(await ed.textContent()).endsWith("twice a year."); i++) await page.keyboard.press("Control+z");
   await page.waitForTimeout(1500);
   assert.equal(await text(), was, "and the words before it go too");
-  for (let i = 0; i < 8; i++) await page.keyboard.press("Control+y");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("\nlong words (c)");
   await has("long words ©");
   // In two paragraphs at once it is one step.
   await page.keyboard.type(" (c)");
@@ -151,6 +162,39 @@ test("Ctrl Z takes back what a hook did, then the person's own words, and the ho
   await page.keyboard.press("Control+z");
   await until(() => document.querySelector("section.beside .ed").textContent.startsWith("Zz "));
   assert.match(await ed.textContent(), /words © \(c\)/);
+});
+
+test("a hook that makes other paragraphs is not asked to do it again either when it was taken back", async () => {
+  await hook("hook-a", `{ before: (d) => d.text?.replace("one / two", "one\\n\\ntwo") }`);
+  await write("\none / two");
+  await has("one\n\ntwo");
+  await page.keyboard.press("Control+z");
+  await has("one / two");
+  await page.waitForTimeout(1500);
+  assert.match(await text(), /one \/ two/);
+});
+
+test("an agent's words and the person's in one paragraph are asked about, also when a plugin saves right after the agent", async () => {
+  await hook("hook-a", `{ after: (_, minna) => { window.own = minna; } }`);
+  await write("\nMine and");
+  await has("Mine and");
+  await until(() => window.own);
+  await page.evaluate(async (id) => {
+    const { read } = minna.core;
+    const [{ head, text }] = await read([id]);
+    const theirs = text.replace("Mine and", "Theirs and");
+    window.both = () => {
+      void minna.core.write(id, head, theirs, "outside");
+      void own.core.write(id, head + 1, theirs.replace("The boiler showed", "Tidied: the boiler showed"));
+    };
+    // The page does not read the note before both have written.
+    minna.core.read = async (ids) => (await new Promise((ok) => setTimeout(ok, 1500)), read(ids));
+  }, boiler);
+  await page.evaluate(() => both());
+  await page.keyboard.type(" more");
+  await until(() => document.querySelector("section.beside .ed").textContent.includes("Tidied:"));
+  assert.match(await page.locator("section.beside .ed").textContent(), /Mine and more/);
+  await page.locator(".clash").getByText(/Theirs and/).waitFor();
 });
 
 test("a hook cannot empty a note, and it is told when much of one goes", async () => {

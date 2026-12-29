@@ -20,6 +20,7 @@ fn look(core: &mut Core) {
 
 fn show(core: &mut Core, endings: &[&str]) {
     let all = endings.iter().map(|e| e.to_string()).collect();
+    plugins::on_with(&core.db, endings);
     core.show_endings(all).unwrap();
     look(core);
 }
@@ -106,6 +107,31 @@ fn only_what_is_asked_for_is_met_and_nobody_is_said_to_have_made_it() {
             .any(|c| c.1 == "quiet.canvas" || c.1 == "d.pdf" || c.0 == Did::Removed),
         "{now:?}"
     );
+}
+
+#[test]
+fn only_what_a_plugin_that_is_on_has_told_of_is_shown() {
+    let bench = Bench::new("others-told");
+    bench.write("server.env", "password");
+    bench.write("a.canvas", "{}");
+    let mut core = ready(&bench, &["canvas"]);
+    let ask = |core: &mut Core| {
+        let all = vec!["env".into(), "canvas".into(), "pdf".into()];
+        core.show_endings(all).unwrap();
+        look(core);
+        let seen = list(&core.db).unwrap();
+        seen.into_iter().map(|f| f.id).collect::<Vec<_>>()
+    };
+    assert_eq!(ask(&mut core), ["a.canvas"]);
+    assert!(may_read(&core.db, "server.env").is_err());
+    assert!(core.write_file("new.pdf", "", b"x").is_err());
+    assert!(core.write_file("new.canvas", "", b"x").unwrap().ok);
+    // Turned off, it has told of nothing.
+    core.db
+        .execute("UPDATE plugin SET state='off' WHERE id='shows'", [])
+        .unwrap();
+    ask(&mut core);
+    assert!(core.write_file("more.canvas", "", b"x").is_err());
 }
 
 #[test]

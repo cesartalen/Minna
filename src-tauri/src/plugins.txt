@@ -59,6 +59,8 @@ export function start(minna) {
 
 `start` must not be async, and everything it adds must be added before it returns. What you add goes away by itself when the plugin is turned off. For work now and then there is `hook`. If you start something else, such as a listener on `window`, end it in a function that `start` returns, or give `minna.signal` to `addEventListener`.
 
+`minna.leaving(run)` calls `run` before the plugin stops: when the window closes, when another folder is opened, and when the plugin is turned off or gets new files. Save there what somebody is writing. A promise from it is waited for, at most two seconds, and until then you can save as usual. It gives a function that takes it back, for the `stop` of a view.
+
 ## What can be added
 
 `minna.add(kind, entry)`. A new id adds, and an id that exists replaces. A person can choose between them in Settings.
@@ -123,7 +125,7 @@ minna.add("command", { id: "todo-line", title: "To do", key: "Alt t", at: "line"
 ```
 
 - **mark**: `find(text, type, note)` gives pairs `[from, to]`. It is asked for each paragraph, heading, item and cell, as one reads it, without the signs of Markdown. `type` is `p`, `h`, `li`, `quote`, `code`, `raw` or `cell`. It must be quick, and answer at once: not `async`. Only what is in sight is asked about, and the rest when one gets there. CSS can set colour, background and underline there, not size or weight. If the answer changes because of something that is not in the text, such as an answer from a program, take the entry away (`add` gives a function for that) and add it again.
-- **drawing**: `fits(block)` (true or false at once: not `async`) and `mount(el, block)`, where `block` is `{ type, name, text, note }`. `type` is `code` (`name` is the language and `text` what is in it), `embed` (a paragraph that is only `![[plan.board]]` or `![](plan.board)`; `name` is where it leads), or `quote`, `table` and `raw` ($$ and HTML), where `text` is the Markdown. The text of the block shows again while the caret is in it, and then `update(block)` comes for every letter, so give it. Pressing the drawing puts the caret there, unless it is a button, a link or a field, or you called `preventDefault`. It has the width of the text and takes the height it needs. Say in it what is wrong with a text you cannot draw, rather than throw. Give it a `title`: a screen reader says it, or else the `name`. `examples/flow` is a whole one.
+- **drawing**: `fits(block)` (true or false at once: not `async`) and `mount(el, block)`, where `block` is `{ type, name, text, note, open }`. `type` is `code` (`name` is the language and `text` what is in it), `embed` (a paragraph that is only `![[plan.board]]` or `![](plan.board)`; `name` is where it leads), or `quote`, `table` and `raw` ($$ and HTML), where `text` is the Markdown. The text of the block shows again while the caret is in it, and `open` is true for as long. `update(block)` comes when that changes, and for every letter, so give it, and wait with what is slow until the letters pause. Pressing the drawing puts the caret there, unless it is a button, a link or a field, or you called `preventDefault`. It has the width of the text and takes the height it needs. Say in it what is wrong with a text you cannot draw, rather than throw, and show the text too when it is not `open`. All drawings in a note are mounted at once, so leave what is slow until an `IntersectionObserver` says that they are near (with `scrollMargin: "600px"`, a little before they are seen). Give it a `title`: a screen reader says it, or else the `name`. `examples/flow` is a whole one, and `examples/mermaid` one that uses a large library.
 - **suggest**: `offer(before, note)` gives `{ instead, options: [{ title, more, text, run }] }`, or nothing. `before` is what stands before the caret in the paragraph, and `instead` must be the end of it. `text` is Markdown that takes its place; leave it out to only take it away. `run()` comes after. It may answer with a promise. At most 8 are shown, and the first is chosen with Enter, so offer nothing after ordinary words. There are none in code.
 - **minna.writing** is the text somebody writes in, or null: `{ note, before, chosen, put(markdown) }`. `chosen` is Markdown (in code the letters as they are), "" if nothing is chosen. Read it once, when you begin: it belongs to that place, and stays with it.
   - `put` writes instead of just those words, or at just that place, also when the caret has moved and the text has changed around it since. So keep the object while you wait for an answer: `const at = minna.writing; at.put(await answer(at.chosen))`.
@@ -160,11 +162,12 @@ minna.add("file", {
 - As long as the plugin is on, such files are found by name, opened from a link (`[[Plan.canvas]]`) and with `minna.run("open", path)`, and can be put on a page. They are not in the lists of notes. What is written in them is not searched.
 - `minna.files.all` is a list of `{ id, size, mark }`, where `id` is the path. `mark` is another one when the bytes are. `minna.files.get(path)` also takes the name alone.
 - `await minna.files.read(path)` gives `{ mark, bytes }`, at most 100 MB. More fails with the code `big`.
-- `await minna.files.save(path, textOrBytes, mark)` writes all of the file or nothing. `mark` is that of what you made it from. Leave it out for a new file. If the answer has `ok: false`, somebody else was first and nothing was written: read again and do your change over. The answer has the new `mark`. Each save is one step to undo, so save when a movement ends and not during it.
+- `await minna.files.save(path, textOrBytes, mark)` writes all of the file or nothing. `mark` is that of what you made it from. Leave it out for a new file. If the answer has `ok: false`, somebody else was first and nothing was written: read again and do your change over. The answer has the new `mark`. Each save is one step to undo with Ctrl Z, so save when a movement ends and not during it. It is not in `minna.core.changes`, unless your plugin has a hook: then it is undone under "What changed" instead.
 - What is saved, and what agents and other programs do to these files, can be undone, like changes to pictures. A file over 10 MB cannot be saved from here, since there would be no way back, and what others do to one is listed but cannot be undone.
 - Files that run cannot be saved here, whatever powers the plugin has: `.bat`, `.cmd`, `.exe`, `.dll`, `.msi`, `.ps1`, `.vbs`, `.js`, `.py`, `.lnk`, `.url`, `.reg`, texts with macros and their like. They can be shown. The error has the code `name`.
 - You can read every file in the notes folder that has your ending, also one the person never thought of, such as `server.env` with passwords. Files and folders whose own names begin with a dot are not seen, such as `.env` and `.git`. So name only what you show.
 - If two plugins want the same ending, the one that was turned on last shows it, and the person can choose in Settings. `.md` and pictures are Minna's own. When no plugin that is on shows a file, Minna says so, and the file is left as it was.
+- An agent may change the file while the person is in the middle of something. Hold what they have not saved yet, compare with what they began from, and keep both if both have changed. Save what is written also in `stop`, and in `minna.leaving`, since `stop` is not called when the window closes.
 - Keep what you do not know in a file. Say so when you cannot read one, and do not write over it then.
 
 `examples/canvas` is a whole one.
@@ -189,8 +192,40 @@ All are optional. Leave out `every` if you have no `tick`.
 - **after** comes when it is done, whoever did it. `minna.notes` may still have the older text, so read with `const [now] = await minna.core.read([note])` and save with `minna.notes.save(note, text, now.head)`. It can come for thousands of notes at once, when a folder is moved.
 - **tick** comes every so many seconds while Minna is open. If the computer has slept it comes once and not for each time missed. It is not begun again before it is done.
 - Your hook hears nothing of what your own plugin does. If two plugins go on changing notes because of each other, both are left without news for a minute, and it is in the errors.
-- When a plugin has a hook, whatever it changes in notes and files is listed under "What changed" with its name, and undone there. While the person writes in the note, Ctrl Z also takes back what you changed, as a step of its own. You are not asked about that same text again, so it stays as they want it.
+- When a plugin has a hook, whatever it changes in notes and files is listed under "What changed" with its name, and undone there. While the person writes in the note, Ctrl Z also takes back what you changed, as a step of its own. Where they have taken it back, that paragraph is left alone from then on, also when they write on in it.
 - It throws, or is late, three times in a row? Then the hook is taken away until the plugin is turned on again. `minna.writing` is null in a hook, for as long as it works and at most 30 seconds.
+
+## Settings
+
+```js
+minna.add("settings", { id: "tide-table", fields: [          // the plugin's own id
+  { id: "place", title: "Harbour", more: "Where the tide is told for.", type: "text", value: "Lisbon" },
+  { id: "days", title: "Days ahead", type: "number", value: 3, min: 1, max: 14 },
+  { id: "unit", title: "Height in", type: "choice", value: "m", options: [["m", "Metres"], ["ft", "Feet"]] },
+] });
+minna.watch(() => minna.settings.get("place"), (place) => draw(place));   // at once, and at every change
+```
+
+- Minna draws them in Settings, below your plugin, so make no page of your own for them. `value` is the standard value and is needed. The types are `text`, `number` (`min`, `max`, `step`), `switch` (true or false), `choice` (`options`), `list` (some texts), `note` (its id) and `folder` (`"The house/Papers"`). The last two may be "".
+- `minna.settings.get(id)` always gives a value that fits the field. If what is kept is wrong, or from an older version of yours, it gives the standard value, and it is said in the errors. A note may have been removed since, so look whether `minna.notes.get` finds it. Add the fields in `start`, before you read them. What was chosen is there from the beginning.
+- `await minna.settings.set(id, value)` when the person chooses it somewhere else, such as in your form. It is one step to undo, like what they choose in Settings. `undefined` is the standard value again.
+- They are kept in the notes folder, in `.minna/data/tide-table/settings.json`: `{ "place": "Porto" }`, only what differs from the standard. You can read and write that file when the person asks you to set something, and it is heard at once. What you write there is not listed under "What changed". Never put keys or passwords there.
+
+## Let other plugins use yours
+
+```js
+minna.add("tool", { id: "tides", next: async (place) => ({ at: "14:20", height: 3.1 }) });     // in one plugin
+
+const { at } = await minna.get("tool", "tides").next("Lisbon");                                // in another, when it is needed
+minna.watch(() => minna.get("tool", "tides"), (tides) => { button.hidden = !tides; });         // when it comes and goes
+```
+
+- `minna.get("tool", id)` is undefined when no plugin that is on has it. Do not ask once in `start`: the other may start later. Ask when you need it, or in `watch`. Then no order matters. Say to the person which plugin is missing, or do without it.
+- Each function gives a promise, whatever it gives where it was made. It fails if the function throws, and also when the other plugin is turned off or gets new files before it has answered. An object you have kept from before fails as well, so do not keep it. There is no limit of time: if it matters, `Promise.race` with one of your own.
+- What is not a function comes as it is, such as `version: 2`. When you change what a function takes or gives, give the tool a new id (`tides-2`) and offer both for a while. If two plugins offer the same id, the last one is used, and the person can choose in Settings.
+- Take and give plain data. What a function changes in notes is done by the plugin that has the function, and told under its name.
+- Two tools that use each other must have an end: if each asks the other for its answer, they go on for ever, and Minna stands still.
+- **There is no wall between plugins.** Whoever uses your function does it with your powers. The person is told that when they turn a plugin on, and Settings says which plugins yours has asked for tools. So offer what is narrow, such as `next(place)`, never something like `fetch(url)` or `run(program)`, and look at what you are given.
 
 ## Show something of Minna's inside your own
 
@@ -215,7 +250,7 @@ Everything here is plain data. Read it, and never edit it: an edit is lost, or m
 - `minna.notes.text(id)`: the whole text of the file. It is undefined while it is fetched, so ask inside `watch`.
 - `await minna.notes.search("boiler")`: `{ hits: [{ note, text }], total }`. `note` is an id, so its title is `minna.notes.get(hit.note).title`. `text` is the sentence that matched.
 - `minna.questions.all`: `{ id, note, front, back, when }`. `minna.questions.known[id]` is 0 to 1.
-- `minna.state`: `page` (the open page's id), `pick` (what is chosen), `arrangement`, `remembered`. The note that is open beside the page: `const beside = minna.state.remembered.open?.beside; const id = beside?.tabs[beside.on].note;`, as long as `remembered.open.page` is still `minna.state.page`.
+- `minna.state`: `page` (the open page's id), `dark` (whether the window is dark now), `pick` (what is chosen), `arrangement`, `remembered`. The note that is open beside the page: `const beside = minna.state.remembered.open?.beside; const id = beside?.tabs[beside.on].note;`, as long as `remembered.open.page` is still `minna.state.page`.
 - `minna.watch(read, run)`: runs once at the start, and again when any of the above that was read in `read` changes. So read there all that `run` uses, such as `[minna.notes.all, minna.state.remembered["my-id/year"]]`. It gives a function that stops it. Inside `mount` the first run comes just after `mount` has returned. Your own variables are not followed.
 - `minna.choose({ label: "Lisbon", notes: [ids] })` marks these notes everywhere. `null` ends it.
 - `minna.go(page)`, `minna.run(command, arg)`, `minna.say("Kept.")`.
@@ -231,7 +266,8 @@ Keeping things:
 
 | For | Use | Read it |
 |---|---|---|
-| what the person decided, with undo | `minna.change("Six glasses", (draft) => { draft.plugins["my-id"] = { goal: 6 }; })` | `minna.state.arrangement.plugins["my-id"] ?? { goal: 8 }` |
+| what the person chooses | `settings`, above | `minna.settings.get("goal")` |
+| something else they decided, with undo | `minna.change("Six glasses", (draft) => { draft.plugins["my-id"] = { goal: 6 }; })` | `minna.state.arrangement.plugins["my-id"] ?? { goal: 8 }` |
 | where they were | `minna.remember("my-id/open", value)` | `minna.state.remembered["my-id/open"]` |
 | what happened, never changed | `await minna.log.append(data)` | `await minna.log.read()`: `[{ id, at, data }]`, oldest first, where `at` is milliseconds and `data` is what you gave |
 
@@ -317,7 +353,7 @@ const key = await minna.secrets.get("key"); // null if there is none
 
 At most 250 things go on at once for one plugin, and 50 of them programs. More than that fails with the code `big`. A few programs start at a time, and the others wait for their turn.
 
-A web link needs no power: show an ordinary `<a href="https://...">`, and Minna opens it in the person's browser when they press it with the mouse, or with Enter while the keyboard is on it. Other keys do not count, `window.open` and `click()` open nothing, and an address has at most 2,000 letters. Lay it where they see it and say where it leads: any plugin that is on could send something from the notes along with a press on its link.
+A web link needs no power: show an ordinary `<a href="https://...">`, also one in an SVG, and Minna opens it in the person's browser when they press it with the mouse, or with Enter while the keyboard is on it. One without a host, such as `/x`, leads nowhere: use a button and `minna.run("open", note.id)`. Other keys do not count, `window.open` and `click()` open nothing, and an address has at most 2,000 letters. Lay it where they see it and say where it leads: any plugin that is on could send something from the notes along with a press on its link.
 
 Everything you have going stops when the plugin stops, also what your programs have started. For both, `catch` the errors and tell the person with `minna.say`. The codes are `power`, `outside` (no connection, cut off, could not be started), `late` (no answer in time), `missing` (no such program or folder, or it has been stopped) and `name` (a wrong address or header). Work that `signal` stopped fails with its reason.
 
@@ -328,13 +364,15 @@ Use these and the plugin follows every look, light and dark, by itself:
 - **Colours:** `--bg` paper, `--ink` text, `--sub` quieter text, `--line` thin lines, `--hover`, `--blue` the accent, `--soft` a light accent behind things, `--pen` a marking pen, `--del` for removing.
 - **Letters:** `font-family: var(--face)` in sheets, `var(--read)` in notes. `--p` is the room at the sides. Text is 15px on 22px. The person chooses its size: put `zoom: var(--tz)` on your outermost element (`height: 100%` still fills the sheet), and then measure with `clientWidth` and `clientHeight` instead of `w` and `h`.
 - **Classes:** `.btn`, `.btn.alt`, `.link`, `.tool` (a small button), `.tool.sq` (a square one), `.row` (a line in a list: a `<b>`, a `<time>` and a `<span>` below).
+- **Drawings:** an `<svg>` has no fill, and lines in the colour of the text, as Minna's signs do. If yours is made for the standard, write `fill: var(--ink); stroke: none` for it.
 - **What is chosen:** a `.row` with `data-lit` is marked by Minna. For other elements write a rule of your own, such as `.titles [data-lit] { background: var(--pen); }`.
 
 Begin your own class names with the plugin's id. Your CSS wins over Minna's, so a rule for `button` or `h1` alone would change the whole app: do that only if you mean to.
 
 ## What does not work
 
-- `style="..."` in HTML and `<style>` elements are blocked. Put it in `main.css`, or set `element.style.color = ...` from code.
+- `style="..."` in HTML and `<style>` elements are blocked. Put it in `main.css`, or set `element.style.color = ...` from code. If a library gives you HTML or SVG as text with `style` in it: `const { documentElement: svg } = new DOMParser().parseFromString(text, "image/svg+xml")`, and then for each element that has it, `const style = el.getAttribute("style"); el.removeAttribute("style"); el.style.cssText = style`, before you put it in the page.
+- A large library lies beside `main.js` as a file of its own, and comes with `import("./library.js")` first when it is needed. It must be ready to run as it is: names such as `import "d3"` are not found, and files that end with `.mjs` are not loaded, so call them `.js`.
 - `eval`, scripts and fonts from the web, the browser's own `fetch` and `WebSocket`, and web addresses in `<img>` are blocked. Put what you need in the folder, and use `minna.internet` for the rest. Write your own data as a `.js` module, not as JSON to fetch.
 - Do not use `innerHTML` with text from notes. Use `textContent`.
 - Do not use `alert`, `confirm` or `prompt`. Use `minna.say`.
