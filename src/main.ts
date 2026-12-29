@@ -59,7 +59,8 @@ if (start) {
     await ready;
     if (start.repaired === "backup") state.say("Minna's own memory was damaged, so yesterday's copy of it is used. Your notes are untouched.");
     if (start.repaired === "empty") state.say("Minna begins with an empty history for this folder, so undo and your answers start again. Your notes are untouched.");
-    if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
+    if (start.fell) state.say(`Minna's window went down and was started again${start.safe ? ", without your plugins in case one of them did it" : ""}.`);
+    else if (start.safe === "failed") state.say("Minna did not start properly last time, so your plugins are off for now.");
   } catch (e) {
     state.trouble(e);
   }

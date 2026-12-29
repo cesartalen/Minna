@@ -272,6 +272,8 @@ pub struct Start {
     pub unsaved: Vec<Unsaved>,
     /// "", "failed" or "asked"
     pub safe: String,
+    /// The page before this one went down.
+    pub fell: bool,
     pub repaired: Repaired,
 }
 

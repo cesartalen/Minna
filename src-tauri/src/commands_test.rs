@@ -342,6 +342,43 @@ fn a_folder_that_is_away_at_the_start_comes_back() {
 }
 
 #[test]
+fn a_page_that_went_down_is_told_of_once_and_loses_its_plugins_only_if_it_goes_on() {
+    use crate::fallen::Then;
+    let bench = Bench::new("fell");
+    bench.write(
+        ".minna/plugins/lamp/plugin.json",
+        r#"{"name":"Lamp","api":1}"#,
+    );
+    bench.write(".minna/plugins/lamp/main.js", "");
+    let app = App::new(bench.data(), false);
+    app.open(&bench.root()).unwrap();
+    let (page, start) = Page::new(app);
+    assert!(!start.fell);
+    Person(Default::default())
+        .allow(&page, "lamp", false)
+        .unwrap();
+    let app = page.app.clone();
+    let start = || {
+        let start = app.start(Channel::new(|_| Ok(()))).unwrap();
+        (start.fell, start.safe)
+    };
+    let started = || app.keep(|k| k.starting = false).unwrap();
+    for _ in 0..2 {
+        started();
+        assert_eq!(app.fell(), Then::Again);
+        assert_eq!(start(), (true, "".into()));
+        assert_eq!(start(), (false, "".into()), "loaded again by hand");
+    }
+    started();
+    assert_eq!(app.fell(), Then::Safe);
+    assert_eq!(start(), (true, "failed".into()));
+    // Also when all of Minna had to be started again.
+    assert_eq!(app.fell(), Then::Safe);
+    assert_eq!(App::new(bench.data(), false).safe, "failed");
+    assert_eq!(app.fell(), Then::Stop);
+}
+
+#[test]
 fn a_start_that_never_finished_is_followed_by_a_safe_one() {
     let bench = Bench::new("safe");
     let app = App::new(bench.data(), false);

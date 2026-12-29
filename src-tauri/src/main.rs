@@ -7,6 +7,7 @@ mod desktop;
 mod edit;
 mod elsewhere;
 mod encoding;
+mod fallen;
 mod files;
 mod folder;
 mod format;
@@ -383,6 +384,7 @@ fn main() {
                 .build()?;
             paint_as_kept(&window, &kept, window.theme()?);
             desktop::links(&window);
+            fallen::watch(&window);
             #[cfg(windows)]
             fs::write(data.join("window"), (window.hwnd()?.0 as isize).to_string())?;
             let (seen, told) = (window.clone(), window.clone());

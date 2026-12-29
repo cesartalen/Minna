@@ -181,6 +181,8 @@ export interface Start {
   unsaved: Unsaved[];
   /** Start without plugins from the folder. failed: `started` was never called last time. asked: --safe or the key. */
   safe: "" | "failed" | "asked";
+  /** The page before this one went down. */
+  fell: boolean;
   /** backup: the database was damaged, and yesterday's copy is in use. empty: history and logs begin again, because it was damaged
    *  or because the last history from this path has too little in common with the folder. What was there is kept. */
   repaired: "" | "backup" | "empty";

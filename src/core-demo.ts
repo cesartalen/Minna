@@ -391,6 +391,7 @@ const start = (): Start => ({
   parts: { head: world.partsHead, list: world.folder ? world.parts : [], bad: [] },
   unsaved: [],
   safe: "",
+  fell: false,
   repaired: "",
   ...(away && { status: { phase: "away", done: 0, total: 0 }, notes: [], parts: { head: 0, list: [], bad: [] }, unsaved: [] }),
 });

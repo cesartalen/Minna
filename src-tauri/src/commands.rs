@@ -5,7 +5,7 @@ use crate::{
     desktop::{self, How, Small},
     edit,
     elsewhere::{Closed, Listed},
-    files, folder, format, names, others, pictures, plugins,
+    fallen, files, folder, format, names, others, pictures, plugins,
     powers::{self, Answer, Ask, News, Powers, Thing},
     programs::{Program, What},
     search, secrets, shot,
@@ -25,7 +25,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{
     Manager, State, WebviewWindow,
@@ -91,6 +91,9 @@ pub struct Kept {
     pub ink: String,
     /// `start` was called and `started` not yet.
     pub starting: bool,
+    /// When the page has gone down, in seconds, and whether the one after it has not begun yet.
+    pub falls: Vec<u64>,
+    pub fell: bool,
 }
 
 pub struct App {
@@ -234,6 +237,18 @@ impl App {
         }
     }
 
+    /// The page has gone down.
+    pub(crate) fn fell(&self) -> fallen::Then {
+        let now = SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default();
+        let mut then = fallen::Then::Stop;
+        let _ = self.keep(|k| {
+            then = fallen::then(&mut k.falls, now.as_secs(), k.starting);
+            k.starting = then != fallen::Then::Again;
+            k.fell = true;
+        });
+        then
+    }
+
     /// What waited for the first frame can begin.
     pub(crate) fn painted(&self) {
         self.events.shown.store(true, Ordering::SeqCst);
@@ -247,7 +262,15 @@ impl App {
         let number = self.powers.new_page();
         // First the number, then the notes: what happens in between is told again, which does no harm.
         let seq = self.events.listen(page);
-        let safe = |on: bool| match (self.safe, on) {
+        let Kept { fell, starting, .. } = self.kept();
+        if fell {
+            self.keep(|k| k.fell = false)?;
+        }
+        let why = match self.safe {
+            "" if fell && starting => "failed",
+            safe => safe,
+        };
+        let safe = |on: bool| match (why, on) {
             ("failed", false) => "", // then it was no plugin's fault
             (safe, _) => safe,
         };
@@ -255,6 +278,7 @@ impl App {
             seq,
             page: number,
             safe: safe(false).into(),
+            fell,
             ..Start::default()
         };
         let folder = match self.folder() {
