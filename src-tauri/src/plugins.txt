@@ -136,7 +136,7 @@ minna.add("command", { id: "todo-line", title: "To do", key: "Alt t", at: "line"
 
 ## Show files of your own kind
 
-A plugin can show files that are no notes, such as `.canvas` or `.pdf`. They lie in the notes folder like everything else.
+A plugin can show files that are no notes, such as `.canvas` or `.pdf`. They lie in the notes folder like everything else, and this needs no power. Files anywhere else on the computer are another thing: `minna.disk`, with the power `disk`, see below.
 
 Name the endings in `plugin.json`: `"files": [".canvas"]`. The person is told of them when they turn the plugin on. An ending that is not there cannot be added.
 
@@ -162,7 +162,7 @@ minna.add("file", {
 - `await minna.files.read(path)` gives `{ mark, bytes }`, at most 100 MB. More fails with the code `big`.
 - `await minna.files.save(path, textOrBytes, mark)` writes all of the file or nothing. `mark` is that of what you made it from. Leave it out for a new file. If the answer has `ok: false`, somebody else was first and nothing was written: read again and do your change over. The answer has the new `mark`. Each save is one step to undo, so save when a movement ends and not during it.
 - What is saved, and what agents and other programs do to these files, can be undone, like changes to pictures. A file over 10 MB cannot be saved from here, since there would be no way back, and what others do to one is listed but cannot be undone.
-- Files that run cannot be saved, also not with a power: `.bat`, `.cmd`, `.exe`, `.dll`, `.msi`, `.ps1`, `.vbs`, `.js`, `.py`, `.lnk`, `.url`, `.reg`, texts with macros and their like. They can be shown. The error has the code `name`.
+- Files that run cannot be saved here, whatever powers the plugin has: `.bat`, `.cmd`, `.exe`, `.dll`, `.msi`, `.ps1`, `.vbs`, `.js`, `.py`, `.lnk`, `.url`, `.reg`, texts with macros and their like. They can be shown. The error has the code `name`.
 - You can read every file in the notes folder that has your ending, also one the person never thought of, such as `server.env` with passwords. Files and folders whose own names begin with a dot are not seen, such as `.env` and `.git`. So name only what you show.
 - If two plugins want the same ending, the one that was turned on last shows it, and the person can choose in Settings. `.md` and pictures are Minna's own. When no plugin that is on shows a file, Minna says so, and the file is left as it was.
 - Keep what you do not know in a file. Say so when you cannot read one, and do not write over it then.
@@ -237,9 +237,9 @@ Keeping things:
 
 `minna.core` has everything the app itself can do. All types are in the app's source, `src/types.ts` and `src/core.ts`.
 
-## The internet and programs
+## Outside Minna: the internet, programs, the disk, the desktop and secrets
 
-These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]` or both. The person is told what each one means when they turn the plugin on, and then Minna asks them once more in a window of its own, which no plugin can answer. The same happens when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
+These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]`, `["disk"]`, `["desktop"]`, `["secrets"]` or several. The person is told what each one means when they turn the plugin on, and then Minna asks them once more in a window of its own, which no plugin can answer. The same happens when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
 
 ```js
 // "internet"
@@ -248,10 +248,13 @@ if (!answer.ok) throw new Error(`The site said ${answer.status}`);
 const tides = await answer.json();
 ```
 
-- `fetch(url, { method, headers, body, signal, timeout, redirect })` gives an ordinary `Response`: `ok`, `status`, `headers`, `json()`, `text()`, `arrayBuffer()`, `blob()`, `body`. No site can refuse it because of where it comes from, and any header may be sent. No cookies are kept: those that the answer sets are in `answer.cookies`, and you send your own in the header `Cookie`. `redirect` is `"follow"` or `"manual"`.
+- `fetch(url, { method, headers, body, signal, timeout, redirect })` gives an ordinary `Response`: `ok`, `status`, `headers`, `json()`, `text()`, `arrayBuffer()`, `blob()`, `body`. No site can refuse it because of where it comes from, and any header may be sent. No cookies are kept: those that the answer sets are in `answer.cookies`, and you send your own in the header `Cookie`. `redirect` is `"follow"` or `"manual"`. When a site sends you on to another site, only these of your headers go along: `Accept`, `Accept-Language`, `Cache-Control`, `Content-Type`, `Content-Encoding`, `Content-Language`, `Range` and `User-Agent`, so no key or cookie of yours. What you send in the body does go there if the site asks for it (307 and 308): with `"manual"` you decide yourself, from the header `Location`.
 - `timeout` is the longest silence in milliseconds: 60000 unless you say, and 0 or `Infinity` for as long as it takes. `signal: AbortSignal.timeout(5000)` limits the whole.
 - An answer that comes little by little: `for await (const text of answer.body.pipeThrough(new TextDecoderStream())) { ... }`. A piece can end in the middle of a line. `break` ends the request. When you stop a request that is sending something, the rest of it is not sent, but what has gone cannot be taken back.
-- To show a picture from the internet, make it data first: `const file = new FileReader(); file.onload = () => { img.src = file.result; }; file.readAsDataURL(await answer.blob());`
+- `img.src = await minna.internet.picture("https://...")` shows a picture. An address straight in `<img>` is blocked. What you get has the picture in it, at most 10 MB, so keep it while you need it rather than ask again.
+- A font: `const face = new FontFace("Tide", await answer.arrayBuffer()); await face.load(); document.fonts.add(face);`, and `document.fonts.delete(face)` in the function that `start` returns.
+- There are no workers (`Worker`, `SharedWorker`, service workers), and no page or file of yours reaches the internet by itself. Do heavy work in pieces, with `await new Promise(requestAnimationFrame)` between them.
+- A page from the internet cannot be shown inside Minna. Show what you need of it yourself, as text.
 - `const socket = await minna.internet.socket("wss://...", { protocols, headers })`. Then `socket.send(textOrBytes)`, in the order you call it, also without `await`. `for await (const message of socket.messages) { ... }`, `socket.close(code, reason)`, where the code is 1000 or from 3000 to 4999, and `await socket.closed` gives `{ code, reason }`. Read `messages`, or the end is not heard either. If you stop reading them the socket is closed, and one that does not answer `close()` is cut off after five seconds, with the code 1006.
 
 ```js
@@ -268,7 +271,48 @@ for await (const text of program.out.pipeThrough(new TextDecoderStream())) show(
 - It works in the notes folder unless you give another `folder`. A program that writes there changes notes as any other program does: it is listed under "What changed" and can be undone.
 - The program may not be installed. Then the code is `missing`: say so to the person in plain words.
 
+```js
+// "disk"
+const path = await minna.disk.choose(); // or { folder: true }, or { save: "list.txt" } for a new one. null: they chose nothing
+const text = await minna.disk.text(path);
+await minna.disk.write("C:/Users/me/Documents/list.txt", text.trim());
+const stop = await minna.disk.watch("C:/Users/me/Documents", (paths) => show(paths), { deep: true });
+```
+
+- These are for files outside the notes folder, by their whole path. The notes, the plugins beside them and Minna's own data are refused with `name`, however the path is written: use `minna.notes` for notes and `minna.files` for files of a kind that you show, so that they have their history.
+- `read(path)` gives a `Uint8Array` and `text(path)` the same as text, at most 100 MB. `list(path)` gives `{ name, path, folder, size, changed }` for each thing in a folder.
+- `write(path, textOrBytes)` replaces the whole file and makes the folders that are missing. It is the old file or the new one, never half, also if the computer stops. But there is no history and no undo, and it does not look whether somebody else has changed the file: read it again just before.
+- `watch` tells the paths that have changed, a moment after, also when you changed them yourself. If too much changes at once it tells only the folder, so look through it again. If the folder itself is renamed it is still told of under its old name, so when `list` fails, stop and choose it again.
+- `bin(path)` moves a file or a folder to the system's bin. There is no way to delete for good. It fails where there is no bin, as on a network drive.
+- Ask the person with `choose` rather than guess where things are, and keep what they chose with `minna.remember`. The codes are also `readonly`, `full` (the disk) and `busy` (another program holds the file).
+
+```js
+// "desktop"
+const free = await minna.desktop.key("Alt Shift T", () => small.toggle());
+const small = await minna.desktop.window("small.html", { width: 400, height: 300 });
+if (await minna.desktop.notify("High tide", "At nine")) minna.go("form:tide");
+await minna.desktop.copy("a line");
+```
+
+- `key(name, then)` takes a key from every program on the computer: two or more of `Ctrl`, `Alt`, `Shift` and `Win`, and one of the letters A to Z, a digit, `F1` to `F24`, `Space` or `ArrowUp` and the other three. The code is `taken` if another program has it: say so. Avoid `Ctrl Alt` with a digit or a letter alone, since many keyboards write signs with them.
+- `window(page, { width, height, title, frame, top, stay })` makes a small window that shows an HTML file of yours. It is hidden until `show()`, and there are `hide()`, `toggle()` and `close()`. It goes away when the person goes on with something else, unless you say `stay: true`, and what is in it is as it was the next time. It has no `minna`: let the page and the plugin talk over a `BroadcastChannel` with your id as its name. Its scripts and CSS are files of yours too, `<script type="module" src="small.js">`. It can only show your own pages.
+- `notify(title, text)` shows a message from the system, also when Minna is behind other windows. It answers `true` when the person presses it, and `false` when it has gone. The system may be told to show none. Use `minna.say` for what only matters in Minna.
+- `copy(text)` and `copied()` are the clipboard, only text. Read it only when the person asks for it.
+- `open(what)` opens an address (`https:`), or a document, picture, sound or film, with its usual program. A folder, and a file of any other kind, is shown in Explorer. The two old kinds `.doc` and `.xls`, `.svg` and `.html` are among the others.
+- While the system asks the person about a plugin, small windows are hidden and `show` fails with the code `busy`.
+
+```js
+// "secrets"
+await minna.secrets.set("key", typed); // null takes it away
+const key = await minna.secrets.get("key"); // null if there is none
+```
+
+- Keys, passwords and tokens belong here and nowhere else: not in notes, not in `minna.remember` or `minna.log`, and not in the plugin's files. Windows keeps them for this person on this computer, at most 2,560 bytes each, and shows them in Credential Manager as `Minna/<your id>/<name>`. Capital letters make no difference in a name.
+- They stay when the plugin is turned off or removed, so offer the person a way to take them away. Never show one, and never put one in an error.
+
 At most 250 things go on at once for one plugin, and 50 of them programs. More than that fails with the code `big`. A few programs start at a time, and the others wait for their turn.
+
+A web link needs no power: show an ordinary `<a href="https://...">`, and Minna opens it in the person's browser when they press it with the mouse, or with Enter while the keyboard is on it. Other keys do not count, `window.open` and `click()` open nothing, and an address has at most 2,000 letters. Lay it where they see it and say where it leads: any plugin that is on could send something from the notes along with a press on its link.
 
 Everything you have going stops when the plugin stops, also what your programs have started. For both, `catch` the errors and tell the person with `minna.say`. The codes are `power`, `outside` (no connection, cut off, could not be started), `late` (no answer in time), `missing` (no such program or folder, or it has been stopped) and `name` (a wrong address or header). Work that `signal` stopped fails with its reason.
 

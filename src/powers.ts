@@ -1,4 +1,4 @@
-import { core, type CoreError } from "./core.ts";
+import { core, type CoreError, type Listed, type Shape } from "./core.ts";
 
 /**
  * What reaches outside Minna. A plugin names each one it wants in plugin.json, `"powers": ["internet"]`, the person is told when they
@@ -12,6 +12,8 @@ export interface Powers {
      *  on for long work. Fails with a `CoreError` "outside" when nobody answers and "late" when it takes too long.
      *  Say `response.body.cancel()` if you do not want the rest. */
     fetch(url: string | URL, ask?: Ask & { method?: string; body?: BodyInit | null; redirect?: "follow" | "manual" }): Promise<Response & { cookies: string[] }>;
+    /** A picture as an address for `<img src>`, or for `url("...")` in CSS. It has the bytes in it, so it is fetched only now, and at most 10 MB. */
+    picture(url: string | URL, ask?: Ask): Promise<string>;
     /** A WebSocket: "wss://..." It is open when the promise resolves. */
     socket(url: string | URL, ask?: Ask & { protocols?: string[] }): Promise<Socket>;
   };
@@ -21,6 +23,57 @@ export interface Powers {
     /** The same for one that does its work and ends. Gives all it wrote, as text. What it has started and left behind is ended. */
     run(file: string, args?: string[], how?: How & { input?: string | Uint8Array }): Promise<{ code: number | null; out: string; err: string }>;
   };
+  /** Files outside the notes folder, by their whole path: "C:/Users/me/list.txt". They have no history and no undo. The notes themselves cannot
+   *  be reached this way, only with `minna.notes`. */
+  readonly disk: {
+    /** At most 100 MB. */
+    read(path: string): Promise<Uint8Array<ArrayBuffer>>;
+    /** The same as text, in UTF-8. */
+    text(path: string): Promise<string>;
+    /** Puts it in the place of what was there, all of it or nothing, and makes the folders that are missing. */
+    write(path: string, what: string | Uint8Array): Promise<void>;
+    /** What is in a folder, in the order people sort. */
+    list(path: string): Promise<Listed[]>;
+    /** Calls `then` with the paths of what has changed, soon after, for a file or a folder. `deep`: also in the folders below. Gives a function that ends it. */
+    watch(path: string, then: (paths: string[]) => void, how?: { deep?: boolean }): Promise<() => void>;
+    /** To the system's bin, from where the person can take it back. There is no way to delete for good. */
+    bin(path: string): Promise<void>;
+    /** Lets the person choose. With `save` a place for a new file, called this unless they say. null: they chose nothing. */
+    choose(how?: { folder?: boolean; save?: string }): Promise<string | null>;
+  };
+  readonly desktop: {
+    /** Puts a text on the clipboard. */
+    copy(text: string): Promise<void>;
+    /** The text on the clipboard, "" when there is none. */
+    copied(): Promise<string>;
+    /** A message from the system, seen also when Minna is not. True if the person pressed it, and then Minna comes forward. False when it has gone. */
+    notify(title: string, text?: string): Promise<boolean>;
+    /** Calls `then` when the key is pressed in any program: "Alt Shift N", with two or more of Ctrl, Alt, Shift and Win. Gives a function that lets
+     *  go of it. Error "taken" if another program has it. */
+    key(key: string, then: () => void): Promise<() => void>;
+    /** A small window of its own that shows a page of the plugin's, "window.html". It is hidden until `show`. The page is not in Minna: it has no
+     *  `minna`, and talks with the plugin over a `BroadcastChannel`. */
+    window(page: string, how?: Shape): Promise<Small>;
+    /** Opens an address (https:), or a document, picture, sound or film, with its usual program. A folder, and any other file, is shown in Explorer. */
+    open(what: string): Promise<void>;
+  };
+  /** Keys and passwords, in Windows' own store for them and never in the notes folder. Each plugin has its own names. */
+  readonly secrets: {
+    /** null: there is none. */
+    get(name: string): Promise<string | null>;
+    /** At most 2,560 bytes. null takes it away. */
+    set(name: string, value: string | null): Promise<void>;
+  };
+}
+export interface Small {
+  /** On the screen where the mouse is, with the keyboard in it. Error "busy" while the system asks the person about a plugin. */
+  show(): Promise<void>;
+  /** What is in it stays as it was. It also hides when the person closes it, and unless it has `stay` when they go on with something else. */
+  hide(): Promise<void>;
+  /** Whichever it is not. */
+  toggle(): Promise<void>;
+  /** For good. */
+  close(): void;
 }
 export interface Ask {
   headers?: HeadersInit;
@@ -160,6 +213,28 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
       const cookies = got.filter(([name]) => name === "set-cookie").map(([, value]) => value);
       return dressed(answer, begun, { status, url: at, cookies });
     },
+    async picture(url, ask) {
+      const answer = await internet.fetch(url, ask);
+      const type = answer.headers.get("content-type")?.split(";")[0]!.trim().toLowerCase() || "application/octet-stream";
+      const not = (code: CoreError["code"], message: string) => Object.assign(new Error(message), { code });
+      // Some sites do not say what it is, and then the browser sees it itself.
+      const right = answer.ok && (type.startsWith("image/") || type.endsWith("/octet-stream"));
+      if (!right) {
+        void answer.body?.cancel();
+        throw not("outside", answer.ok ? `it is no picture but ${type}` : `the site said ${answer.status}`);
+      }
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      let size = 0;
+      for await (const part of answer.body ?? []) {
+        if ((size += part.length) > 10 << 20) throw not("big", "the picture is larger than 10 MB");
+        parts.push(part);
+      }
+      const file = new FileReader();
+      const read = new Promise((done) => (file.onload = done));
+      file.readAsDataURL(new Blob(parts, { type }));
+      await read;
+      return file.result as string;
+    },
     async socket(url, { protocols = [], headers, signal: stop, timeout: most = 60_000 } = {}) {
       const timeout = silence(most);
       const all = pairs(headers);
@@ -213,6 +288,23 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
     },
   };
 
+  /** Something that only tells. `then` hears it until what this gives is called. Its errors are the plugin's own. */
+  async function told<T>(start: (id: string) => Promise<unknown>, then: (what: T) => void) {
+    const { id, end } = await begin(null, start);
+    void (async () => {
+      for (;;) {
+        const news = JSON.parse(new TextDecoder().decode(await core.powerRead(id, "", 0)));
+        if (signal.aborted) return;
+        try {
+          then(news);
+        } catch (e) {
+          reportError(e);
+        }
+      }
+    })().catch((e) => e.code === "missing" || console.error(e)); // it was stopped
+    return end;
+  }
+
   /** `after`: how long its silence may be when it has ended, before that is the end of what it says. 0: until all that it started has ended. */
   async function launch(after: number, file: string, args: string[] = [], { folder = "", env = {}, signal: stop }: How = {}): Promise<Program> {
     const begun = await begin(stop, (id) => core.program(plugin, id, { file, args, folder, env }));
@@ -235,6 +327,36 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
 
   return {
     internet,
+    secrets: {
+      get: (name) => core.secretGet(plugin, name),
+      set: (name, value) => core.secretSet(plugin, name, value),
+    },
+    desktop: {
+      copy: (text) => core.desktopCopy(plugin, text),
+      copied: () => core.desktopCopied(plugin),
+      notify: (title, text = "") =>
+        new Promise((done, no) => {
+          const ended = told<string[]>((id) => core.desktopNotify(plugin, id, title, text), ([how]) => (done(how === "pressed"), void ended.then((end) => end())));
+          ended.catch(no);
+          signal.addEventListener("abort", () => done(false));
+        }),
+      key: (key, then) => told((id) => core.desktopKey(plugin, id, key), then),
+      async window(page, how = {}) {
+        const { id, end } = await begin(null, (id) => core.desktopWindow(plugin, id, page, how));
+        const turn = (how: string) => () => core.powerWrite(id, how, new Uint8Array(1));
+        return { show: turn("show"), hide: turn("hide"), toggle: turn("toggle"), close: end };
+      },
+      open: (what) => core.desktopOpen(plugin, what),
+    },
+    disk: {
+      read: (path) => core.fileRead(plugin, path),
+      text: async (path) => new TextDecoder().decode(await core.fileRead(plugin, path)),
+      write: (path, what) => core.fileWrite(plugin, path, bytesOf(what)),
+      list: (path) => core.fileList(plugin, path),
+      watch: (path, then, { deep = false } = {}) => told((id) => core.fileWatch(plugin, id, path, deep), then),
+      bin: (path) => core.fileBin(plugin, path),
+      choose: ({ folder, save } = {}) => core.fileChoose(plugin, folder ? "folder" : save === undefined ? "file" : "save", save ?? ""),
+    },
     programs: {
       start: (file, args, how) => launch(0, file, args, how),
       async run(file, args, { input, ...how } = {}) {

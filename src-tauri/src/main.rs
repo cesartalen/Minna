@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod capture;
+mod ask;
 mod changes;
 mod commands;
+mod desktop;
 mod edit;
+mod elsewhere;
 mod encoding;
 mod files;
 mod folder;
@@ -20,6 +22,7 @@ mod programs;
 mod repair;
 mod save;
 mod search;
+mod secrets;
 mod shot;
 mod store;
 mod terminal;
@@ -40,7 +43,8 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    Assets, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry,
+    Assets, Manager, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry,
+    http::header::{CONTENT_SECURITY_POLICY, HeaderValue},
     utils::assets::{AssetKey, AssetsIter, CspHash},
     window::Color,
 };
@@ -113,6 +117,59 @@ fn paint_as_kept(window: &WebviewWindow, app: &App, theme: Theme) {
 fn show(window: &WebviewWindow) {
     let _ = window.show();
     let _ = window.set_focus();
+}
+
+/// The page has nothing to do on the internet: all that goes there goes through the core. The content policy says so too, but does not
+/// stop a page that sends itself elsewhere, nor WebRTC. So no name leads anywhere, and all else goes to a proxy that is not there. The
+/// first part is what `wry` has when nothing is said. The last: a page that is hidden or covered would else get the lowest priority. When
+/// the computer is busy it then stands still for seconds, with a small window half made, or with what was just written not saved.
+const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --host-resolver-rules=\"MAP * ~NOTFOUND\" --proxy-server=socks5://127.0.0.1:9 --proxy-bypass-list=<-loopback> \
+    --webrtc-ip-handling-policy=disable_non_proxied_udp --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
+    --disable-renderer-backgrounding";
+
+/// Is it the one page of a window? The same name with another port, or with https, is somebody else's server.
+fn is_page(to: &Url, page: &str, developing: Option<&Url>) -> bool {
+    let own = match cfg!(any(windows, target_os = "android")) {
+        true => "http://tauri.localhost/",
+        false => "tauri://localhost/",
+    };
+    let mut to = to.clone();
+    to.set_query(None);
+    to.set_fragment(None);
+    let own = Url::parse(own).ok();
+    own.iter().chain(developing).any(|own| {
+        let first = page == "index.html" && to == *own;
+        first || own.join(page).is_ok_and(|own| to == own)
+    })
+}
+
+/// A window with a page of Minna's own in it, or of a plugin's, which it never leaves. Not shown yet.
+fn own_window<'a, M: Manager<Wry>>(
+    app: &'a M,
+    label: &str,
+    page: &str,
+    data: &Path,
+) -> WebviewWindowBuilder<'a, Wry, M> {
+    let developing = app.config().build.dev_url.clone();
+    let developing = developing.filter(|_| cfg!(debug_assertions));
+    let own = page.to_string();
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        .visible(false)
+        .data_directory(data.into())
+        .on_navigation(move |to| is_page(to, &own, developing.as_ref()))
+        // Only pages have the policy from Tauri. Without one a script that is started as a worker would have none.
+        .on_web_resource_request(|_, answer| {
+            let none = HeaderValue::from_static("default-src 'none'");
+            answer
+                .headers_mut()
+                .entry(CONTENT_SECURITY_POLICY)
+                .or_insert(none);
+        });
+    match cfg!(debug_assertions) {
+        true => window, // the page is on a server while one develops
+        false => window.additional_browser_args(BROWSER),
+    }
 }
 
 /// Plugins' files come from the app's own address, so the content policy needs no exception.
@@ -296,24 +353,36 @@ fn main() {
             commands::plugin_make,
             commands::plugin_shot,
             commands::plugin_report,
-            commands::capture,
             commands::http,
             commands::socket,
             commands::program,
+            commands::file_read,
+            commands::file_write,
+            commands::file_list,
+            commands::file_bin,
+            commands::file_watch,
+            commands::file_choose,
+            commands::desktop_window,
+            commands::desktop_key,
+            commands::desktop_notify,
+            commands::desktop_copy,
+            commands::desktop_copied,
+            commands::desktop_open,
+            commands::secret_get,
+            commands::secret_set,
             commands::power_read,
             commands::power_write,
             commands::power_wait,
             commands::power_stop,
         ])
         .setup(move |tauri| {
-            let window = WebviewWindowBuilder::new(tauri, "main", WebviewUrl::default())
+            let window = own_window(tauri, "main", "index.html", &data)
                 .title("Minna")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(360.0, 480.0)
-                .visible(false)
-                .data_directory(data.clone())
                 .build()?;
             paint_as_kept(&window, &kept, window.theme()?);
+            desktop::links(&window);
             #[cfg(windows)]
             fs::write(data.join("window"), (window.hwnd()?.0 as isize).to_string())?;
             let (seen, told) = (window.clone(), window.clone());
@@ -335,18 +404,20 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == capture::WINDOW {
-                // It goes away when one goes on with something else, and what is written stays in it.
+            if window.label() != "main" {
+                // A small one of a plugin's. What is written in it stays, until the plugin has done with it.
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                 }
                 let left = matches!(event, tauri::WindowEvent::Focused(false));
-                if left || matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                if left && window.label().starts_with(desktop::LEAVES)
+                    || matches!(event, tauri::WindowEvent::CloseRequested { .. })
+                {
                     let _ = window.hide();
                 }
                 return;
             }
-            // Its small window would keep the program going.
+            // Small windows would keep the program going.
             if let tauri::WindowEvent::Destroyed = event {
                 window.app_handle().exit(0);
             }
@@ -380,4 +451,50 @@ fn main() {
                 let _ = only.unlock();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_stays_on_its_one_page() {
+        let url = |u: &str| Url::parse(u).unwrap();
+        let own = match cfg!(windows) {
+            true => "http://tauri.localhost",
+            false => "tauri://localhost",
+        };
+        let stays = |to: &str, page: &str| is_page(&url(to), page, None);
+        for to in ["", "/", "/index.html", "/?a#b"] {
+            assert!(stays(&format!("{own}{to}"), "index.html"), "{to}");
+        }
+        assert!(stays(&format!("{own}/capture.html"), "capture.html"));
+        let small = "plugins/a/1/a b/\u{e5}.html";
+        assert!(stays(&format!("{own}/{small}"), small));
+        for to in [
+            "http://tauri.localhost:8080/",
+            "https://tauri.localhost/",
+            "http://me@tauri.localhost/",
+            "http://tauri.localhost./",
+            "http://tauri.localhost.minna.test/",
+            "http://localhost:5199/",
+            "http://minna.test/",
+            "about:blank",
+            "data:text/html,x",
+            &format!("{own}/capture.html"),
+            &format!("{own}/{small}"),
+        ] {
+            assert!(!stays(to, "index.html"), "{to}");
+        }
+        assert!(!stays(&format!("{own}/"), "capture.html"));
+        let server = url("http://localhost:5199");
+        for (to, page, may) in [
+            ("http://localhost:5199/", "index.html", true),
+            ("http://localhost:5199/capture.html", "capture.html", true),
+            ("http://localhost:5199/capture.html", "index.html", false),
+            ("http://localhost:5200/", "index.html", false),
+        ] {
+            assert_eq!(is_page(&url(to), page, Some(&server)), may, "{to}");
+        }
+    }
 }

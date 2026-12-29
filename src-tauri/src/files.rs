@@ -377,6 +377,19 @@ mod system {
         Ok(all)
     }
 
+    /// A file, and not what a link leads to.
+    pub fn remove_unless_open(path: &Path) {
+        const DELETE: u32 = 0x1_0000;
+        const GOES_WHEN_CLOSED: u32 = 0x400_0000;
+        const THE_LINK_ITSELF: u32 = 0x20_0000;
+        // With nobody else: it cannot be opened so while another has it.
+        let mut alone = File::options();
+        alone.access_mode(DELETE).share_mode(0);
+        let _ = alone
+            .custom_flags(GOES_WHEN_CLOSED | THE_LINK_ITSELF)
+            .open(path);
+    }
+
     /// Gives `new` what belongs to the file and not to its text: permissions, attributes and the day it was made.
     pub fn carry_over(file: &File, path: &Path, new: &Path) -> io::Result<()> {
         // Hidden, system, archive, not indexed, always kept here, only in the cloud when possible.
@@ -423,6 +436,7 @@ mod system {
         move_new(from, to)
     }
 
+    pub fn remove_unless_open(_: &Path) {}
     pub fn carry_over(file: &File, _: &Path, new: &Path) -> io::Result<()> {
         fs::set_permissions(new, file.metadata()?.permissions())
     }
@@ -478,6 +492,75 @@ pub fn swap(
         Err(_) if is_there(to) => Ok(false),
         Err(e) => Err(e),
     }
+}
+
+/// The file that `replace` writes first. The end is made of the rest, so that nobody else's file has such a name.
+pub fn half_name(program: u32, count: usize) -> String {
+    let start = format!("minna-{program}-{count}");
+    let sum = |sum: u32, b: u8| (sum ^ u32::from(b)).wrapping_mul(0x0100_0193);
+    let end = start.bytes().fold(0x811c_9dc5, sum);
+    format!("{start}-{end:08x}.tmp")
+}
+
+/// Is it such a file?
+pub fn half_written(name: &str) -> bool {
+    let mut parts = name.split('-').skip(1);
+    let mut number = || parts.next()?.parse::<usize>().ok();
+    let (Some(program), Some(count)) = (number(), number()) else {
+        return false;
+    };
+    u32::try_from(program).is_ok_and(|p| half_name(p, count) == name)
+}
+
+/// Takes away what a program that ended in the middle has left in a folder. One that is still being written is open there.
+fn clear_half_written(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if half_written(&entry.file_name().to_string_lossy()) {
+            system::remove_unless_open(&entry.path());
+        }
+    }
+}
+
+/// Puts a file where another may be, all of it or nothing: the old one is there until the new one is on the disk. For files that are
+/// not notes. What others write in the same moment is lost, as with most programs.
+pub fn replace(to: &Path, bytes: &[u8]) -> io::Result<()> {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let old = match fs::metadata(to) {
+        Ok(old) if old.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
+        Ok(old) if old.permissions().readonly() => {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        old => old.is_ok(),
+    };
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+        clear_half_written(folder);
+    }
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let new = to.with_file_name(half_name(std::process::id(), count));
+    // Another may be putting one there too, and then it cannot be opened just now, or is away for a moment.
+    let carry = || patiently(|| system::carry_over(&File::open(to)?, to, &new));
+    let gone = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
+    // It is open from its first moment until it is in its place, see `clear_half_written`.
+    let mut open = File::create(&new)?;
+    let done = write_flushed(&new, bytes)
+        .and_then(|_| {
+            // Not for writing any more, or others could not read it when it is there.
+            open = File::open(&new)?;
+            Ok(())
+        })
+        .and_then(|()| match old {
+            true => carry()
+                .or_else(|e| if gone(&e) { carry() } else { Err(e) })
+                .or_else(|e| if gone(&e) { Ok(()) } else { Err(e) }),
+            false => Ok(()),
+        })
+        .and_then(|()| patiently(|| fs::rename(&new, to)));
+    drop(open);
+    if done.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    done
 }
 
 /// Tries for 2 seconds while another program holds the file.

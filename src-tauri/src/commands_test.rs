@@ -112,7 +112,7 @@ fn every_call_in_the_contract_exists_and_is_allowed() {
     called.retain(|c| {
         !matches!(
             &**c,
-            "save_picture" | "http" | "power_write" | "write_other"
+            "save_picture" | "http" | "file_write" | "power_write" | "write_other"
         )
     });
 
@@ -729,7 +729,7 @@ impl Person {
         let offer = list.into_iter().find(|p| p.id == id).unwrap().offer;
         let ask = async |text| {
             self.0.borrow_mut().push(text);
-            yes
+            Some(yes)
         };
         block_on(page.app.allow(id.into(), offer, ask))
     }
@@ -758,7 +758,7 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
         let p = list.into_iter().find(|p| p.id == id).unwrap();
         (p.state, p.had.join(" "))
     };
-    // What has no power, and what comes with Minna, is as before.
+    // What has no power is as before.
     page.heard();
     person.allow(&page, "plain", false).unwrap();
     // Told to the page, whoever asked. The look at the folder can still come to tell of the files, but that is "outside".
@@ -767,6 +767,16 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
     });
     person.allow(&page, "flashcards", false).unwrap();
     assert_eq!(person.asked(), 0);
+
+    // What comes with Minna is asked about too, or any plugin could turn it on and act in its name. Once is enough.
+    let own = "quick-capture";
+    assert!(person.allow(&page, own, false).is_err() && person.asked() == 1);
+    assert!(page.app.may(own, "desktop").is_err());
+    person.allow(&page, own, true).unwrap();
+    page.app.may(own, "desktop").unwrap();
+    person.allow(&page, own, false).unwrap();
+    assert_eq!(person.asked(), 2);
+    person.0.borrow_mut().clear();
 
     assert_eq!(
         person.allow(&page, "lamp", false).unwrap_err().code,
@@ -808,6 +818,37 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
     let text = person.0.borrow().last().unwrap().clone();
     assert!(text.contains("Let a plugin use the internet and start programs on this computer?"));
 
+    // Old secrets under the same name are told of. Made up, and gone again when this ends.
+    #[cfg(windows)]
+    {
+        struct Gone(String);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = secrets::set(&self.0, "key", None);
+            }
+        }
+        let id = format!("minna-test-{}-old", std::process::id());
+        lamp(&id, "Old", "secrets");
+        assert!(person.allow(&page, &id, false).is_err());
+        let text = person.0.borrow().last().unwrap().clone();
+        assert!(!text.contains("before"), "{text}");
+        let own = Gone(id);
+        secrets::set(&own.0, "key", Some("made up")).unwrap();
+        assert!(person.allow(&page, &own.0, false).is_err());
+        let text = person.0.borrow().last().unwrap().clone();
+        assert!(
+            text.contains("has kept passwords or keys here before"),
+            "{text}"
+        );
+        // One that asks for something else cannot read them, so it says nothing of them.
+        lamp(&own.0, "Old", "internet");
+        page.app.asked.try_lock().map(|mut n| *n = 0).unwrap();
+        assert!(person.allow(&page, &own.0, false).is_err());
+        let text = person.0.borrow().last().unwrap().clone();
+        assert!(!text.contains("before"), "{text}");
+        page.app.asked.try_lock().map(|mut n| *n = 0).unwrap();
+    }
+
     // An offer that nobody has been shown asks nothing.
     let asked = person.asked();
     let ask = async |_| panic!("nobody is asked");
@@ -816,6 +857,89 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
         (unknown.unwrap_err().code, person.asked()),
         (Code::Changed, asked)
     );
+}
+
+#[test]
+fn a_page_that_was_loaded_again_while_the_question_was_open_is_told_of_the_yes() {
+    let bench = Bench::new("again");
+    let about = r#"{"name":"Lamp","api":1,"powers":["internet"]}"#;
+    bench.write(".minna/plugins/lamp/plugin.json", about);
+    bench.write(".minna/plugins/lamp/main.js", "");
+    let page = Page::open(&bench);
+    let list = page.app.ask(|f, r| plugins::list(&r.db, &f.root)).unwrap();
+    let offer = list.iter().find(|p| p.id == "lamp").unwrap().offer.clone();
+    let (to, heard) = channel();
+    let ask = async |_| {
+        page.app.start(to.clone()).unwrap();
+        Some(true)
+    };
+    block_on(page.app.allow("lamp".into(), offer, ask)).unwrap();
+    let told = std::iter::from_fn(|| heard.try_recv().ok())
+        .any(|e| e["value"]["stale"]["plugins"] == true);
+    assert!(told);
+}
+
+#[test]
+fn what_was_on_before_it_had_to_be_asked_about_waits_for_the_person() {
+    let bench = Bench::new("upgrade");
+    let capture = "quick-capture";
+    // Does it wait, and may it?
+    let now = |page: &Page| {
+        let list = page.app.ask(|f, r| plugins::list(&r.db, &f.root)).unwrap();
+        let p = list.into_iter().find(|p| p.id == capture).unwrap();
+        assert_eq!(p.state == "on", page.app.may(capture, "desktop").is_ok());
+        (p.waits, p.state == "on")
+    };
+    let answer = |page: &Page, said: Option<bool>| {
+        let ask = async |text: String| {
+            assert!(text.contains("turned it on before"), "{text}");
+            said
+        };
+        block_on(page.app.allow(capture.into(), String::new(), ask)).is_ok()
+    };
+    // As a Minna from before the powers left it.
+    let old = |page: &Page| {
+        let old = "INSERT INTO plugin VALUES('quick-capture','on',1,5) ON CONFLICT(id) DO UPDATE SET state='on'";
+        let old = |c: &mut Core| {
+            c.db.execute("DELETE FROM plugin_file WHERE id=?", [capture])?;
+            c.db.execute(old, [])?;
+            Ok(((), By::App))
+        };
+        page.app.change(old).unwrap();
+    };
+    let told = |page: &Page| {
+        std::iter::from_fn(|| page.heard.try_recv().ok())
+            .any(|e| e["value"]["stale"]["plugins"] == true)
+    };
+    let page = Page::open(&bench);
+    assert_eq!(now(&page), (false, false), "it is off as it comes");
+    old(&page);
+    drop(page);
+    let page = Page::open(&bench);
+    assert_eq!(now(&page), (true, false), "closed until there is a yes");
+
+    // The question went away, or could not be asked: it waits, also after a new start.
+    assert!(!answer(&page, None));
+    let other = page.app.asked.try_lock().unwrap();
+    assert!(!answer(&page, Some(true)));
+    drop(other);
+    drop(page);
+    let page = Page::open(&bench);
+    assert_eq!(now(&page), (true, false));
+
+    // A no is kept, and it is not told of any more.
+    told(&page);
+    assert!(!answer(&page, Some(false)) && told(&page));
+    drop(page);
+    let page = Page::open(&bench);
+    assert_eq!(now(&page), (false, false));
+
+    // And a yes.
+    old(&page);
+    told(&page);
+    assert!(answer(&page, Some(true)) && told(&page));
+    drop(page);
+    assert_eq!(now(&Page::open(&bench)), (false, true));
 }
 
 #[test]
@@ -829,7 +953,7 @@ fn only_a_person_can_say_that_a_plugin_is_being_made() {
     let make = |on, yes| {
         let ask = async |text| {
             person.0.borrow_mut().push(text);
-            yes
+            Some(yes)
         };
         block_on(page.app.make("lamp".into(), on, ask)).map(|p| p.making)
     };
@@ -839,9 +963,14 @@ fn only_a_person_can_say_that_a_plugin_is_being_made() {
     // It hangs the page before `started` is called: the next start is a safe one.
     assert!(page.app.kept().starting);
     assert_eq!(make(true, false).unwrap_err().code, Code::Power);
+    page.heard();
     let on = |yes| (make(true, yes).ok(), person.asked());
     assert_eq!(on(true), (Some(true), 2));
     assert!(person.0.borrow()[0].contains("without asking you?"));
+    // The page shows the line with Stop, also when a plugin has asked by itself.
+    page.until("changed", |v| {
+        v["stale"]["plugins"] == true && v["by"] == "app"
+    });
     // The next save runs without a question. To stop needs none either.
     bench.write(".minna/plugins/lamp/main.js", "// two");
     assert!(person.allow(&page, "lamp", false).unwrap().making);
@@ -895,7 +1024,7 @@ fn nobody_is_flooded_with_questions_and_a_name_cannot_change_what_they_say() {
         let never = async |_| panic!("two at once");
         let second = page.app.allow("calc".into(), offer.clone(), never).await;
         assert_eq!(second.unwrap_err().code, Code::Power);
-        false
+        Some(false)
     };
     assert!(block_on(page.app.allow("calc".into(), offer.clone(), ask)).is_err());
     for _ in 0..5 {
@@ -926,6 +1055,9 @@ fn only_the_page_of_minna_itself_may_call() {
     let allowed: Value = serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
     // By the view and not the window: a page from the internet that is shown inside the window may call nothing.
     assert_eq!(allowed["webviews"], json!(["main"]));
+    // A worker is not bound by the page's policy.
+    let app: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert_eq!(app["app"]["security"]["csp"]["worker-src"], json!("'none'"));
     assert!(allowed.get("windows").is_none() && allowed.get("remote").is_none());
     let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
     let rules = &conf["app"]["security"]["csp"];

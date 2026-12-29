@@ -1,14 +1,17 @@
 <script lang="ts">
-  import { core, type Unsaved } from "../core.ts";
+  import { core, type CoreError, type Unsaved } from "../core.ts";
   import { notes } from "../notes.svelte.ts";
+  import { allow, plugins } from "../plugins.svelte.ts";
   import { run } from "../registry.svelte.ts";
-  import { app, go, offers, trouble } from "../state.svelte.ts";
+  import { app, go, offers, remember, say, trouble } from "../state.svelte.ts";
   import { offers as suggested } from "../page/offers.svelte.ts";
   import { count } from "./wishes.ts";
 
   const left = $derived(notes.status.total - notes.status.done);
   const reading = $derived(["names", "reading"].includes(notes.status.phase) && left > 100);
   const lost = $derived(notes.unsaved[0]);
+  /** Put away once, it is only in the settings. If it can do more one day it is told of again. */
+  const waits = $derived(plugins.list.find((p) => p.waits && app.remembered.later !== `${p.id} ${p.powers}`));
 
   const offer = $derived(offers.get(app.page));
 
@@ -22,6 +25,11 @@
   async function forget(text: Unsaved) {
     await core.forget(text.key);
     notes.unsaved = notes.unsaved.filter((u) => u !== text);
+  }
+  async function ask(id: string) {
+    busy = true;
+    await allow(id, "").catch((e: CoreError) => (e.code === "power" ? say(e.message) : trouble(e)));
+    busy = false;
   }
   async function rescue(text: Unsaved) {
     const saved = await notes.create(text.text);
@@ -43,6 +51,10 @@
   {:else if reading}
     <p class="reading"><b>Reading your notes.</b> <span>{count(left, "note")} left, newest first. You can begin already.</span>
       <progress max={notes.status.total} value={notes.status.done} aria-label="Notes read"></progress></p>
+  {:else if waits}
+    <p class="waits"><b>{waits.name}</b> <span>is off until you say what it may do.</span>
+      <button class="tool" disabled={busy} onclick={() => ask(waits.id)}>See what it asks</button>
+      <button class="tool" onclick={() => remember("later", `${waits.id} ${waits.powers}`)}>Not now</button></p>
   {/if}
   {#if offer}
     <p><b>An agent suggests this page.</b> <span>{#if offer.why}<q>{offer.why}</q>{" "}{/if}It is yours if you keep it or change anything on it.</span>

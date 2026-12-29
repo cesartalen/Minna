@@ -129,7 +129,7 @@ pub fn make(documents: &Path) -> R<Made> {
     })
 }
 
-/// In the system's file manager.
+/// In the system's file manager: a folder, or a file in its folder.
 pub fn show(path: &Path) -> R<()> {
     #[cfg(windows)]
     {
@@ -137,7 +137,10 @@ pub fn show(path: &Path) -> R<()> {
         let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
         // In quotation marks, or a comma in the path would end it.
         std::process::Command::new(Path::new(&system).join("explorer.exe"))
-            .raw_arg(format!("\"{}\"", shown(path)))
+            .raw_arg(match path.is_dir() {
+                true => format!("\"{}\"", shown(path)),
+                false => format!("/select,\"{}\"", shown(path)),
+            })
             .spawn()?;
     }
     #[cfg(not(windows))]
@@ -147,7 +150,9 @@ pub fn show(path: &Path) -> R<()> {
         } else {
             "xdg-open"
         };
-        std::process::Command::new(program).arg(path).spawn()?;
+        let folder = path.parent().filter(|_| !path.is_dir());
+        let folder = folder.unwrap_or(path);
+        std::process::Command::new(program).arg(folder).spawn()?;
     }
     Ok(())
 }

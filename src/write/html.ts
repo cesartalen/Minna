@@ -8,6 +8,16 @@ export function safe(address: string) {
     return "";
   }
 }
+/** The address in what is written after a link's name, without the signs that Markdown needs. */
+export function leads(as: string) {
+  const [, angle, bare = ""] = /^\((?:<([^<>\n]*)>|(\S*?))(?:\s.*)?\)$/.exec(as) ?? [];
+  return (angle ?? bare).replace(/\\([!-/:-@[-`{-~])|&#?\w+;/g, (all, sign?: string) => {
+    if (sign) return sign;
+    const box = document.createElement("textarea");
+    box.innerHTML = all;
+    return box.value;
+  });
+}
 /** An address as it is written after a link's name. */
 export const address = (url: string) => `(${url.replace(/\s/g, encodeURIComponent).replace(/\(/g, "%28").replace(/\)/g, "%29")})`;
 

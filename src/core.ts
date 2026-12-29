@@ -321,6 +321,8 @@ export interface PluginInfo {
   powers: string[];
   /** What the approved copy that runs has. With `state` changed it may differ from what the new one asks for. */
   had: string[];
+  /** It comes with Minna and was turned on before it had to be asked about: off until the person has said what it may do. */
+  waits: boolean;
   /** The endings in "files" in plugin.json, such as ".canvas", as `powers` and `had`. */
   files: string[];
   shows: string[];
@@ -465,8 +467,6 @@ export interface Core {
   /** For agents to read. How the plugins are doing: `.minna/errors.txt`. "" when there are none. Or what has become of the pages they
    *  have suggested: `.minna/pages.txt`. "" when there are none, and then the core says so if it is because the file cannot be read. */
   pluginReport(text: string, which?: "pages"): Promise<void>;
-  /** The small window over any program and its key, for the plugin `quick-capture`. Error "taken" if another program has the key. */
-  capture(how: "on" | "off" | "hide"): Promise<void>;
 
   // What `powers.ts` makes into something to use. Each beginning is refused with "power" unless the approved copy of `plugin` has it. `id` is
   // chosen by the page, so that it can be stopped before it has begun: "<this run of the plugin>/<number>". All is stopped by `start`,
@@ -477,6 +477,33 @@ export interface Core {
   socket(ask: Outside): Promise<string>;
   /** Gives its number in the system. Errors: missing (the program or the folder), outside. */
   program(plugin: string, id: string, what: { file: string; args: string[]; folder: string; env: Record<string, string | null> }): Promise<number>;
+  // Files outside the notes, for plugins with the power "disk". A path is whole: "C:/Users/me/list.txt". What is in the notes folder or in Minna's own
+  // data is refused with "name".
+  /** At most 100 MB. */
+  fileRead(plugin: string, path: string): Promise<Uint8Array<ArrayBuffer>>;
+  /** All of it or nothing, also if the computer stops. Makes the folders that are missing. */
+  fileWrite(plugin: string, path: string, bytes: Uint8Array): Promise<void>;
+  fileList(plugin: string, path: string): Promise<Listed[]>;
+  /** To the system's bin. */
+  fileBin(plugin: string, path: string): Promise<void>;
+  /** `powerRead` then gives the paths that have changed, as JSON, and waits when there are none. */
+  fileWatch(plugin: string, id: string, path: string, deep: boolean): Promise<void>;
+  /** In the system's own dialog. "save" only gives a path. null: they chose nothing. */
+  fileChoose(plugin: string, what: "file" | "folder" | "save", name: string): Promise<string | null>;
+  // For plugins with "desktop".
+  /** Made hidden. `file`: a page of the plugin's own. `powerWrite` with "show", "hide" or "toggle". */
+  desktopWindow(plugin: string, id: string, file: string, how: Shape): Promise<void>;
+  /** `powerRead` gives ["pressed"] each time. Error "taken" if another program has the key. */
+  desktopKey(plugin: string, id: string, key: string): Promise<void>;
+  /** `powerRead` gives ["pressed"], and Minna comes forward, or ["gone"]. */
+  desktopNotify(plugin: string, id: string, title: string, text: string): Promise<void>;
+  desktopCopy(plugin: string, text: string): Promise<void>;
+  desktopCopied(plugin: string): Promise<string>;
+  desktopOpen(plugin: string, what: string): Promise<void>;
+  /** In Windows' own store of secrets, for each plugin its own. null: there is none. */
+  secretGet(plugin: string, name: string): Promise<string | null>;
+  /** At most 2,560 bytes. null takes it away. */
+  secretSet(plugin: string, name: string, value: string | null): Promise<void>;
   /** The next piece, empty at the end. `which`: "out" or "err" of a program. A socket's begins with 1 for text, 2 for bytes and 0 for its end.
    *  `timeout`: the longest silence, 0 for any. For a program it counts only after its end, and then it is no error. */
   powerRead(id: string, which: string, timeout: number): Promise<Uint8Array<ArrayBuffer>>;
@@ -486,6 +513,19 @@ export interface Core {
   /** One thing, or a whole run. */
   powerStop(id: string): Promise<void>;
 }
+export interface Shape {
+  /** In the units of CSS. 400 and 300 unless you say. */
+  width?: number;
+  height?: number;
+  title?: string;
+  /** With the system's bar and border, so that the person can move it, make it larger and close it. */
+  frame?: boolean;
+  /** Over all other windows, unless you say false. */
+  top?: boolean;
+  /** It stays when the person goes on with something else. */
+  stay?: boolean;
+}
+export interface Listed { name: string; path: string; folder: boolean; size: number; changed: Time }
 export interface Outside { plugin: string; id: string; url: string; headers: [string, string][]; timeout: number }
 
 // ------------------------------------------------------------------ the real one, over Tauri
@@ -536,7 +576,8 @@ async function begin(command: string, args = {}) {
   const events = new Channel<Told>();
   events.onmessage = tell;
   const start = await call<Start>(command, { ...args, events });
-  page = start.page;
+  // One that asks more than once at a time may hear the first answer last.
+  page = Math.max(page, start.page);
   hear(start.seq);
   return start;
 }
@@ -609,10 +650,23 @@ const tauri: Core = {
   pluginMake: (id, on) => call("plugin_make", { id, on }),
   pluginShot: (id) => call("plugin_shot", { id }),
   pluginReport: (text, which) => call("plugin_report", { text, which }),
-  capture: (how) => call("capture", { how }),
   http: (ask, body) => call("http", body, { ask: encodeURIComponent(JSON.stringify({ ...ask, page }).toWellFormed()) }),
   socket: (ask) => call("socket", { ask, page }),
   program: (plugin, id, what) => call("program", { page, plugin, id, what }),
+  fileRead: async (plugin, path) => new Uint8Array((await call("file_read", { plugin, path })) as ArrayBuffer),
+  fileWrite: (plugin, path, bytes) => call("file_write", bytes, { plugin, path: encodeURIComponent(path.toWellFormed()) }),
+  fileList: (plugin, path) => call("file_list", { plugin, path }),
+  fileBin: (plugin, path) => call("file_bin", { plugin, path }),
+  fileWatch: (plugin, id, path, deep) => call("file_watch", { page, plugin, id, path, deep }),
+  fileChoose: (plugin, what, name) => call("file_choose", { plugin, what, name }),
+  desktopWindow: (plugin, id, file, how) => call("desktop_window", { page, plugin, id, file, how }),
+  desktopKey: (plugin, id, key) => call("desktop_key", { page, plugin, id, key }),
+  desktopNotify: (plugin, id, title, text) => call("desktop_notify", { page, plugin, id, title, text }),
+  desktopCopy: (plugin, text) => call("desktop_copy", { plugin, text }),
+  desktopCopied: (plugin) => call("desktop_copied", { plugin }),
+  desktopOpen: (plugin, what) => call("desktop_open", { plugin, what }),
+  secretGet: (plugin, name) => call("secret_get", { plugin, name }),
+  secretSet: (plugin, name, value) => call("secret_set", { plugin, name, value }),
   powerRead: async (id, which, timeout) => new Uint8Array((await call("power_read", { id, which, timeout })) as ArrayBuffer),
   powerWrite: (id, how, bytes) => call("power_write", bytes, { id, how }),
   powerWait: (id) => call("power_wait", { id }),

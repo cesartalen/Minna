@@ -1,10 +1,11 @@
 import type { Minna } from "../../types.ts";
 
-/** A small field over any program, for one line to the inbox. The core has the key and the window. What is
- *  in the window is `src/capture.ts`, which only talks to this and may ask the core for nothing. */
-export function start(minna: Minna) {
+/** A small field over any program, for one line to the inbox. What is in its window is `src/capture.ts`, which only talks to this and
+ *  may ask the core for nothing. */
+export function start({ desktop, notes }: Minna) {
   const field = new BroadcastChannel("capture");
-  const { capture } = minna.core;
+  // Made now, so that it is there at once when it is wanted.
+  const small = desktop.window("capture.html", { width: 620, height: 96, title: "Quick capture" });
   field.onmessage = async ({ data }: MessageEvent<"look" | "away" | { text: string }>) => {
     if (data === "look") {
       const { dataset, style } = document.documentElement;
@@ -12,17 +13,15 @@ export function start(minna: Minna) {
     }
     try {
       if (data !== "away") {
-        await minna.notes.create(data.text);
+        await notes.create(data.text);
         field.postMessage({ kept: true });
       }
-      await capture("hide");
+      await (await small).hide();
     } catch (e) {
       field.postMessage({ failed: (e as Error).message });
     }
   };
-  void capture("on");
-  return () => {
-    field.close();
-    void capture("off");
-  };
+  // The key closes it again too.
+  void small.then(({ toggle }) => desktop.key("Alt Shift N", () => void toggle().catch(() => {}))); // not while the system asks something
+  return () => field.close();
 }

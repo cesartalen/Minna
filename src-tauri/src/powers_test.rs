@@ -43,9 +43,14 @@ fn serve(mut to: TcpStream, tell: mpsc::Sender<String>) {
             break;
         }
     }
+    let path = head.split(' ').nth(1).unwrap().to_string();
+    if path == "/deaf" {
+        tell.send(path).unwrap();
+        thread::sleep(Duration::from_secs(60));
+        return;
+    }
     let mut body = vec![0; length];
     from.read_exact(&mut body).unwrap();
-    let path = head.split(' ').nth(1).unwrap().to_string();
     let say = |to: &mut TcpStream, text: &str| to.write_all(text.as_bytes()).unwrap();
     let until_gone = |mut from: BufReader<TcpStream>| {
         let _ = from.read(&mut [0; 1]);
@@ -54,7 +59,7 @@ fn serve(mut to: TcpStream, tell: mpsc::Sender<String>) {
     match &*path {
         "/json" => say(
             &mut to,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 14\r\n\r\n{\"tide\":\"h\u{f6}\"}",
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 14\r\n\r\n{\"tide\":\"h\u{f6}\"}",
         ),
         "/picture" => {
             say(&mut to, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
@@ -64,13 +69,15 @@ fn serve(mut to: TcpStream, tell: mpsc::Sender<String>) {
             let length = head.len() + body.len();
             say(
                 &mut to,
-                &format!("HTTP/1.1 418 I'm a teapot\r\nContent-Length: {length}\r\n\r\n{head}"),
+                &format!(
+                    "HTTP/1.1 418 I'm a teapot\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n{head}"
+                ),
             );
             to.write_all(&body).unwrap();
         }
         "/away" => say(
             &mut to,
-            "HTTP/1.1 302 Found\r\nLocation: /json\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: /json\r\nContent-Length: 0\r\n\r\n",
         ),
         "/cut" => say(&mut to, "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nhalf"),
         "/slow" => {
@@ -89,13 +96,26 @@ fn serve(mut to: TcpStream, tell: mpsc::Sender<String>) {
             );
             until_gone(from);
         }
+        // "/go/303", or "/go/303/another:80" to go to another site.
+        go if go.starts_with("/go/") => {
+            let (status, site) = go[4..].split_at(3);
+            let site = site
+                .strip_prefix('/')
+                .map_or(String::new(), |s| format!("http://{s}"));
+            say(
+                &mut to,
+                &format!(
+                    "HTTP/1.1 {status} On\r\nConnection: close\r\nLocation: {site}/echo\r\nContent-Length: 0\r\n\r\n"
+                ),
+            );
+        }
         "/on" => say(
             &mut to,
-            "HTTP/1.1 307 Temporary Redirect\r\nLocation: /echo\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 307 Temporary Redirect\r\nConnection: close\r\nLocation: /echo\r\nContent-Length: 0\r\n\r\n",
         ),
         "/round" => say(
             &mut to,
-            "HTTP/1.1 308 Permanent Redirect\r\nLocation: /round\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 308 Permanent Redirect\r\nConnection: close\r\nLocation: /round\r\nContent-Length: 0\r\n\r\n",
         ),
         _ => say(
             &mut to,
@@ -203,6 +223,106 @@ fn json_a_picture_and_what_is_sent_come_through_whole() {
     });
     powers.stop("d");
     assert_eq!(powers.count(), 0, "nothing is left when all is read");
+}
+
+#[test]
+fn where_a_site_sends_us_is_gone_to_as_a_browser_does_it() {
+    let (here, _) = site();
+    let (another, _) = site();
+    let powers = Powers::default();
+    let sent = async |method: &str, path: String, size: usize| {
+        let mut ask = ask("a", format!("http://{here}{path}"));
+        ask.method = method.into();
+        let headers = [
+            ("X-Api-Key", "mine"),
+            ("Authorization", "mine"),
+            ("Accept", "text/x"),
+            ("Content-Type", "a/b"),
+        ];
+        ask.headers = headers.map(|(a, b)| (a.into(), b.into())).into();
+        let body = &picture()[..size];
+        let answer = powers.http(ask, body.into(), yes).await.unwrap();
+        assert_eq!(answer.status, 418, "{method} {path}");
+        let back = all(&powers, "a", "").await.unwrap();
+        let end = back.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        assert!([0, size].contains(&(back.len() - end)));
+        let head = String::from_utf8_lossy(&back[..end]).to_lowercase();
+        (head, back.len() - end)
+    };
+    block_on(async {
+        // Short and long go the same way.
+        for size in [9, 300_000] {
+            for (method, status, then, kept) in [
+                ("PUT", 301, "put", true),
+                ("PUT", 302, "put", true),
+                ("PUT", 303, "get", false),
+                ("POST", 301, "get", false),
+                ("POST", 302, "get", false),
+                ("POST", 307, "post", true),
+                ("PATCH", 308, "patch", true),
+            ] {
+                let (head, got) = sent(method, format!("/go/{status}"), size).await;
+                let what = format!("{method} {status} {size}: {head}");
+                assert!(head.starts_with(&format!("{then} /echo ")), "{what}");
+                assert_eq!(got == size, kept, "{what}");
+                assert_eq!(head.contains("content-type: a/b"), kept, "{what}");
+                assert!(head.contains("x-api-key: mine"), "the same site: {what}");
+            }
+            let (head, got) = sent("POST", format!("/go/307/{another}"), size).await;
+            assert!(head.contains(&format!("host: {another}")) && got == size);
+            assert!(head.contains("accept: text/x") && head.contains("content-type: a/b"));
+            assert!(!head.contains("mine"), "no key of another site: {head}");
+        }
+        let mut head = ask("b", format!("http://{here}/go/303"));
+        head.method = "HEAD".into();
+        let head = powers.http(head, vec![], yes).await.unwrap();
+        assert!(head.url.ends_with("/echo"));
+        let still = all(&powers, "b", "").await.unwrap();
+        assert!(still.is_empty(), "still HEAD, which is given no body");
+        for method in ["POST", "PUT", "PATCH"] {
+            let (head, _) = sent(method, "/echo".into(), 0).await;
+            assert_eq!(head.matches("content-length: 0\r\n").count(), 1, "{head}");
+        }
+        assert!(
+            !sent("GET", "/echo".into(), 0)
+                .await
+                .0
+                .contains("content-length")
+        );
+    });
+}
+
+/// How the system sees our ends of the connections to a site.
+#[cfg(windows)]
+fn lines(site: &str) -> Vec<String> {
+    let all = Command::new("netstat").args(["-n", "-p", "TCP"]).output();
+    let all = String::from_utf8_lossy(&all.unwrap().stdout).to_string();
+    let ours = |l: &&str| l.split_whitespace().nth(2) == Some(site);
+    all.lines().filter(ours).map(|l| l.trim().into()).collect()
+}
+
+#[test]
+#[cfg(windows)]
+fn an_upload_that_is_stopped_lets_go_of_a_site_that_never_reads() {
+    let (site, came) = site();
+    let powers = Arc::new(Powers::default());
+    let sending = {
+        let (powers, ask) = (powers.clone(), ask("a", format!("http://{site}/deaf")));
+        let ask = Ask {
+            method: "POST".into(),
+            ..ask
+        };
+        thread::spawn(move || block_on(powers.http(ask, vec![7; 20 << 20], yes)))
+    };
+    came.recv_timeout(Duration::from_secs(20)).unwrap();
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(lines(&site).len(), 1);
+    powers.stop("a");
+    assert_eq!(sending.join().unwrap().unwrap_err().code, Code::Missing);
+    // What the system has taken over it still offers the site, but nobody holds on to it.
+    soon("nobody holds the connection", || {
+        !lines(&site).iter().any(|l| l.contains("ESTABLISHED"))
+    });
 }
 
 #[test]

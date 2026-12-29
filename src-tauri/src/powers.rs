@@ -4,6 +4,7 @@
 //! The page asks for each piece, so nothing is ever read faster than the plugin takes it.
 
 use crate::{
+    desktop::Small,
     programs::Program,
     types::{Code, R, fail},
     watch::lock,
@@ -16,14 +17,14 @@ use futures_util::{
 };
 use http_body::{Body, Frame, SizeHint};
 use reqwest::{
-    Client, Response, StatusCode, Upgraded, Url,
+    Client, Method, Response, StatusCode, Upgraded, Url,
     dns::{Addrs, Name, Resolve, Resolving},
     header,
     redirect::Policy,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     error::Error,
     io,
     net::ToSocketAddrs,
@@ -32,7 +33,10 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::sync::{Mutex as Turn, Semaphore, watch};
+use tokio::{
+    runtime::Runtime,
+    sync::{Mutex as Turn, Notify, Semaphore, watch},
+};
 use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{
@@ -52,13 +56,52 @@ static LOOKING_UP: Semaphore = Semaphore::const_new(64);
 /// What is sent goes in pieces of this size, so that it can be stopped between two.
 const PIECE: usize = 1 << 16;
 
+/// The headers that go along when a site sends us on to another one.
+const PLAIN: [&str; 8] = [
+    "accept",
+    "accept-language",
+    "cache-control",
+    "content-encoding",
+    "content-language",
+    "content-type",
+    "range",
+    "user-agent",
+];
+
 type Line = WebSocketStream<Upgraded>;
-enum Thing {
+pub enum Thing {
     /// Asked for, and not there yet.
     Coming,
-    Answer(Box<Turn<Response>>),
+    Answer(Box<Turn<(Response, Option<Alone>)>>),
     Socket(Turn<SplitSink<Line, Message>>, Turn<SplitStream<Line>>),
     Program(Program),
+    /// Something that only tells, and what does the telling.
+    Teller(Arc<News>, #[expect(dead_code)] Box<dyn Send + Sync>),
+    Window(Box<Small>),
+}
+
+/// What there is to tell that has not been read. The same thing twice is told once.
+#[derive(Default)]
+pub struct News(Mutex<BTreeSet<String>>, Notify, Duration);
+impl News {
+    /// Waits a little after the first, when one thing is told as many.
+    pub fn settled() -> News {
+        News(Mutex::default(), Notify::new(), Duration::from_millis(50))
+    }
+    pub fn tell(&self, what: String) {
+        lock(&self.0).insert(what);
+        self.1.notify_one();
+    }
+    pub async fn read(&self) -> Vec<String> {
+        loop {
+            self.1.notified().await;
+            tokio::time::sleep(self.2).await;
+            let all = std::mem::take(&mut *lock(&self.0));
+            if !all.is_empty() {
+                return all.into_iter().collect();
+            }
+        }
+    }
 }
 
 struct Held {
@@ -149,23 +192,41 @@ fn outside(what: &str, e: &dyn Error) -> crate::types::CoreError {
     fail(Code::Outside, format!("{what}: {inner}"))
 }
 
-fn client(follow: bool) -> R<&'static Client> {
-    static CLIENTS: [OnceLock<Client>; 2] = [const { OnceLock::new() }; 2];
-    let at = &CLIENTS[usize::from(follow)];
-    if let Some(made) = at.get() {
+/// The one that all share, with its open connections.
+fn client() -> R<&'static Client> {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    if let Some(made) = CLIENT.get() {
         return Ok(made);
     }
-    let made = Client::builder()
+    let made = new_client()?;
+    Ok(CLIENT.get_or_init(|| made))
+}
+fn new_client() -> R<Client> {
+    Client::builder()
         .user_agent(concat!("Minna/", env!("CARGO_PKG_VERSION")))
         .dns_resolver(Names)
-        .redirect(if follow {
-            Policy::default()
-        } else {
-            Policy::none()
-        })
+        .redirect(Policy::none()) // see `Ask::go_on`
         .build()
-        .map_err(|e| outside("the internet cannot be used", &e))?;
-    Ok(at.get_or_init(|| made))
+        .map_err(|e| outside("the internet cannot be used", &e))
+}
+
+/// Where something long is sent from. `hyper` keeps a connection until the other side has taken what is on its way, which one that
+/// never reads does not do. So this has a thread and a connection of its own, which are gone in the moment this is dropped.
+pub struct Alone(Client, Option<Runtime>);
+impl Alone {
+    fn new() -> R<Alone> {
+        let mut threads = tokio::runtime::Builder::new_multi_thread();
+        let threads = threads.worker_threads(1).enable_all().build();
+        let threads = threads.map_err(|e| fail(Code::Inside, e.to_string()))?;
+        Ok(Alone(new_client()?, Some(threads)))
+    }
+}
+impl Drop for Alone {
+    fn drop(&mut self) {
+        if let Some(threads) = self.1.take() {
+            threads.shutdown_background();
+        }
+    }
 }
 
 struct Names;
@@ -189,11 +250,8 @@ async fn look_up<T: Send + 'static>(
     found.await.map_err(io::Error::other)?
 }
 
-/// What is sent, until it is stopped. Then the connection is closed too, so the other side gets no more of it.
-struct Sent {
-    left: Bytes,
-    here: watch::Receiver<()>,
-}
+/// What is sent, a piece at a time, since the system would take all of it at once.
+struct Sent(Bytes);
 impl Body for Sent {
     type Data = Bytes;
     type Error = io::Error;
@@ -201,42 +259,44 @@ impl Body for Sent {
         mut self: Pin<&mut Self>,
         _: &mut Context,
     ) -> Poll<Option<io::Result<Frame<Bytes>>>> {
-        if self.here.has_changed().is_err() {
-            return Poll::Ready(Some(Err(io::ErrorKind::Interrupted.into())));
-        }
-        let next = self.left.len().min(PIECE);
-        Poll::Ready((next > 0).then(|| Ok(Frame::data(self.left.split_to(next)))))
+        let next = self.0.len().min(PIECE);
+        Poll::Ready((next > 0).then(|| Ok(Frame::data(self.0.split_to(next)))))
     }
     fn is_end_stream(&self) -> bool {
-        self.left.is_empty()
+        self.0.is_empty()
     }
     fn size_hint(&self) -> SizeHint {
-        SizeHint::with_exact(self.left.len() as u64)
+        SizeHint::with_exact(self.0.len() as u64)
     }
 }
 
 impl Ask {
-    /// Where a long body has to be sent once more. The client does it itself with a short one.
-    fn go_on(&mut self, answer: &Response) -> bool {
-        let again = [
-            StatusCode::TEMPORARY_REDIRECT,
-            StatusCode::PERMANENT_REDIRECT,
-        ];
+    /// To where a site sends us, as a browser does it. False: this is the answer.
+    fn go_on(&mut self, answer: &Response, body: &mut Bytes) -> bool {
+        let status = answer.status().as_u16();
         let to = answer.headers().get(header::LOCATION);
-        let to = to.and_then(|to| answer.url().join(to.to_str().ok()?).ok());
-        let Some(to) = to.filter(|_| self.follow && again.contains(&answer.status())) else {
+        let to = to.and_then(|to| to.to_str().ok());
+        let to = to.and_then(|to| Url::parse(&self.url).ok()?.join(to).ok());
+        let Some(to) = to.filter(|_| self.follow && matches!(status, 301..=303 | 307 | 308)) else {
             return false;
         };
+        let is = |name: &str| self.method.eq_ignore_ascii_case(name);
+        if (status == 303 && !is("HEAD")) || (status < 303 && is("POST")) {
+            self.method = "GET".into();
+            body.clear();
+            let about = |name: &str| name.to_ascii_lowercase().starts_with("content-");
+            self.headers.retain(|(name, _)| !about(name));
+        }
+        // A key can have any name, so another site gets only what is known to be none.
         if to.origin() != answer.url().origin() {
-            let secret = ["authorization", "cookie", "proxy-authorization"];
             self.headers
-                .retain(|(name, _)| !secret.contains(&&*name.to_ascii_lowercase()));
+                .retain(|(name, _)| PLAIN.contains(&&*name.to_ascii_lowercase()));
         }
         self.url = to.into();
         true
     }
 
-    fn request(&self, body: Bytes, here: &watch::Receiver<()>) -> R<reqwest::RequestBuilder> {
+    fn request(&self, client: &Client, body: Bytes) -> R<reqwest::RequestBuilder> {
         let wrong = |what: String| fail(Code::Name, what);
         let url = Url::parse(&self.url).map_err(|e| wrong(format!("{}: {e}", self.url)))?;
         if !matches!(url.scheme(), "http" | "https") {
@@ -246,7 +306,7 @@ impl Ask {
             "" => "GET",
             method => method,
         };
-        let method = method
+        let method: Method = method
             .parse()
             .map_err(|_| wrong(format!("no such method: {method}")))?;
         let mut headers = header::HeaderMap::new();
@@ -257,14 +317,15 @@ impl Ask {
                 .map_err(|_| wrong(format!("the header {name} has letters it cannot have")))?;
             headers.append(name, value);
         }
-        let ask = client(self.follow)?.request(method, url);
+        // Some sites wait for ever when they are not told that there is nothing.
+        if body.is_empty() && matches!(method, Method::POST | Method::PUT | Method::PATCH) {
+            headers.insert(header::CONTENT_LENGTH, 0.into());
+        }
+        let ask = client.request(method, url);
         let ask = match body.len() {
             0 => ask,
             1..=PIECE => ask.body(body),
-            _ => ask.body(reqwest::Body::wrap(Sent {
-                left: body,
-                here: here.clone(),
-            })),
+            _ => ask.body(reqwest::Body::wrap(Sent(body))),
         };
         Ok(ask.headers(headers))
     }
@@ -387,34 +448,46 @@ impl Powers {
         may: impl FnOnce() -> R<()>,
     ) -> R<Answer> {
         let here = self.hold((ask.page, &ask.plugin, &ask.id), false, may)?;
-        let (id, timeout, body) = (ask.id.clone(), ask.timeout, Bytes::from(body));
-        let held = here.clone();
+        let (id, timeout, mut body) = (ask.id.clone(), ask.timeout, Bytes::from(body));
         let work = async {
+            let mut alone = None;
             for _ in 0..10 {
-                let sent = ask.request(body.clone(), &held)?.send().await;
+                if body.len() <= PIECE {
+                    alone = None;
+                } else if alone.is_none() {
+                    alone = Some(Alone::new()?);
+                }
+                let sent = match &alone {
+                    Some(Alone(client, Some(threads))) => {
+                        let sent = threads.spawn(ask.request(client, body.clone())?.send());
+                        sent.await.map_err(|e| fail(Code::Inside, e.to_string()))?
+                    }
+                    _ => ask.request(client()?, body.clone())?.send().await,
+                };
                 let answer = sent.map_err(|e| outside("no answer", &e.without_url()))?;
                 if answer.status() == StatusCode::SWITCHING_PROTOCOLS {
                     let why = "it wants to go on as something else than a web page";
                     return Err(fail(Code::Outside, why));
                 }
-                if !ask.go_on(&answer) {
-                    return Ok(answer);
+                if !ask.go_on(&answer, &mut body) {
+                    return Ok((answer, alone));
                 }
             }
             Err(fail(Code::Outside, "it only sends us on and on"))
         };
-        let done = until(here, timeout, work).await.and_then(|answer| {
-            let told = told(&answer);
-            self.came(&id, Thing::Answer(Box::new(Turn::new(answer))))?;
-            Ok(told)
-        });
+        let done = until(here, timeout, work)
+            .await
+            .and_then(|(answer, alone)| {
+                let told = told(&answer);
+                self.came(&id, Thing::Answer(Box::new(Turn::new((answer, alone)))))?;
+                Ok(told)
+            });
         self.or_stop(&id, done)
     }
 
     /// Gives which protocol the other side chose, or "".
     pub async fn socket(&self, mut ask: Ask, may: impl FnOnce() -> R<()>) -> R<String> {
         let here = self.hold((ask.page, &ask.plugin, &ask.id), false, may)?;
-        let held = here.clone();
         // "ws:" and "wss:" are the same road as "http:" and "https:".
         if let Some((ws, rest)) = ask.url.trim_start().split_at_checked(2)
             && ws.eq_ignore_ascii_case("ws")
@@ -423,7 +496,7 @@ impl Powers {
         }
         let work = async {
             let key = generate_key();
-            let ask = ask.request(Bytes::new(), &held)?;
+            let ask = ask.request(client()?, Bytes::new())?;
             let ask = ask.header(header::CONNECTION, "Upgrade");
             let ask = ask.header(header::UPGRADE, "websocket");
             let ask = ask.header(header::SEC_WEBSOCKET_VERSION, "13");
@@ -479,18 +552,31 @@ impl Powers {
         self.or_stop(id, done)
     }
 
+    /// Anything that is there as soon as it is made. `make` runs where it may wait.
+    pub async fn begin(
+        &self,
+        (page, plugin, id): (u64, &str, &str),
+        may: impl FnOnce() -> R<()>,
+        make: impl FnOnce() -> R<Thing> + Send + 'static,
+    ) -> R<()> {
+        let here = self.hold((page, plugin, id), false, may)?;
+        let made = until(here, 0, off(make)).await;
+        self.or_stop(id, made.and_then(|it| self.came(id, it)))
+    }
+
     /// The next piece, empty at the end. `which`: "out" or "err" of a program. From a socket the first byte says what it is:
-    /// 1 text, 2 bytes, 0 the end with its number and reason as JSON. `timeout` is the longest silence, 0 for any. For a program it
-    /// counts only when the program has ended, since what it started may hold on to the pipe for ever: then it is the end.
+    /// 1 text, 2 bytes, 0 the end with its number and reason as JSON. What only tells gives a list of texts as JSON. `timeout` is the
+    /// longest silence, 0 for any. For a program it counts only when the program has ended, since what it started may hold on to the pipe for ever: then it is the end.
     pub async fn read(&self, id: &str, which: &str, timeout: u64) -> R<Vec<u8>> {
         let (thing, here) = self.get(id)?;
         match &*thing {
             Thing::Coming => Err(fail(Code::Busy, "it has not begun")),
+            Thing::Window(_) => Err(fail(Code::Name, "a window has nothing to read")),
             Thing::Answer(answer) => {
                 let work = async {
                     let mut answer = answer.lock().await;
                     loop {
-                        let piece = answer.chunk().await;
+                        let piece = answer.0.chunk().await;
                         let piece = piece
                             .map_err(|e| outside("the answer was cut off", &e.without_url()))?;
                         match piece {
@@ -534,6 +620,10 @@ impl Powers {
                 }
                 done
             }
+            Thing::Teller(news, _) => {
+                let work = async { Ok(serde_json::to_vec(&news.read().await)?) };
+                until(here, timeout, work).await
+            }
             Thing::Program(program) => {
                 let err = which == "err";
                 if timeout > 0 && program.has_told(err) {
@@ -560,7 +650,8 @@ impl Powers {
         }
     }
 
-    /// `how`: "text" or "bytes", or "end" when there is no more. A socket's end has its number and reason as JSON.
+    /// `how`: "text" or "bytes", or "end" when there is no more. A socket's end has its number and reason as JSON. A window is told
+    /// "show", "hide" or "toggle".
     pub async fn write(&self, id: &str, how: &str, bytes: Vec<u8>) -> R<()> {
         let (thing, here) = self.get(id)?;
         match &*thing {
@@ -592,6 +683,7 @@ impl Powers {
                 })
                 .await
             }
+            Thing::Window(small) => small.turn(how),
             _ => Err(fail(Code::Name, "nothing can be written to it")),
         }
     }

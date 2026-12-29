@@ -3,7 +3,7 @@ import {
   type Block, type Kind, type Mark, type Plan, type Run, type Type,
 } from "./md.ts";
 import type { Block as Drawn } from "../types.ts";
-import { address, fromHtml, safe } from "./html.ts";
+import { address, fromHtml, leads, safe } from "./html.ts";
 import { back as backwards, both, doubtful, explains, mover, whole as wholeSign, type Splice } from "./places.ts";
 import { differences } from "./versions.ts";
 
@@ -196,7 +196,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         if (id) e.dataset.note = id;
         else e.className = "nowhere";
       }
-      const url = mark === "a" ? safe(/^\((\S*?)(\s.*)?\)$/.exec(as)?.[1] ?? "") : "";
+      const url = mark === "a" ? safe(leads(as)) : "";
       if (url) Object.assign(e, { href: url, title: url });
       marks.set(e, { mark, as });
       n = e;
