@@ -118,7 +118,8 @@ export interface Entries {
   drawing: View<Block & { open: boolean }> & { fits(block: Block): boolean };
   /** Shows files that are no notes, such as ".canvas". `id` is the ending, in small letters. Of several with one ending the last wins, as with
    *  everything else, and the person can choose. ".md" and pictures are Minna's own. `update` comes when the size is another. */
-  file: View<{ file: string; w: number; h: number }>;
+  /** `at`: the link that opened it led to a place in it, `[[Manual.pdf#page=3]]`. Another object at each press, so compare with ===. */
+  file: View<{ file: string; w: number; h: number; at?: { place: string } }>;
   /** Something done when something happens to a note, or now and then. Whatever it changes is told in "What changed", by the plugin's name, and
    *  so is all else that a plugin with a hook does to notes and files. None is asked about what its own plugin does.
    *  `before`: a note is about to be moved or removed, which waits for at most 300 ms, or was written. The words are in the file by then, and a

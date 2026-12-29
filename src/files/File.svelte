@@ -15,7 +15,7 @@
 {#if !get("file", end)}
   <p>No plugin that is on shows {end} files. Turn one on in Settings, with Ctrl and comma. The file is as it was.</p>
 {:else if there}
-  {#key id}<Slot kind="file" id={end} props={{ file: id, w, h }} />{/key}
+  {#key id}<Slot kind="file" id={end} props={{ file: id, w, h, at: sheet.data }} />{/key}
 {:else if files.ready}
   <p>This file is not in your folder now.</p>
 {/if}

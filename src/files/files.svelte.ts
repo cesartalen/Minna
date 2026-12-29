@@ -7,6 +7,8 @@ import { as, who } from "../who.ts";
 
 /** Files that are neither notes nor pictures. A plugin that is on shows them, by their ending. */
 const met = new Fetched<File[]>(async () => [await core.others()]);
+/** What is after the "#", which the one that shows the file understands. */
+export const place = (link: string) => /#([^#/]+)$/.exec(link)?.[1];
 const last = (id: string) => id.slice(id.lastIndexOf("/") + 1).toLowerCase();
 
 export const files = {
@@ -18,10 +20,11 @@ export const files = {
   get ready() {
     return !!met.get("");
   },
-  /** By its path, or its name alone. */
+  /** By its path, or its name alone, also with a place in it: "Manual.pdf#page=3". */
   get(link: string): File | undefined {
     const id = link.toLowerCase();
-    return files.all.find((f) => f.id.toLowerCase() === id) ?? files.all.find((f) => last(f.id) === last(id));
+    const found = files.all.find((f) => f.id.toLowerCase() === id) ?? files.all.find((f) => last(f.id) === last(id));
+    return found || !place(id) ? found : files.get(link.slice(0, link.lastIndexOf("#")));
   },
   async read(id: NoteId) {
     const all = await core.readOther(id);
