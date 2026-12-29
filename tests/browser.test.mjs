@@ -316,3 +316,25 @@ test("what goes wrong in a plugin is written down for whoever makes it", async (
   assert.ok((await page.evaluate(() => window.report.length)) < 6000);
   errors.length = 0;
 });
+
+test("what was not saved is told once in any window, also in one that lies around Minna's own", async () => {
+  await page.evaluate(() => { minna.notes.unsaved = [{ key: "a", id: null, text: "Bought a red kite", at: 1 }]; });
+  const told = page.getByText("Something you wrote was not saved");
+  await told.waitFor();
+  assert.equal(await told.count(), 1);
+  await allow("atlas");
+  await page.locator(".atlas").waitFor();
+  await settled();
+  assert.equal(await told.count(), 1);
+  assert.ok(await told.isVisible());
+  await page.evaluate(() => {
+    const was = minna.get("piece", "shell");
+    window.gone = minna.add("piece", { id: "shell", mount: (el) => was.mount(el, {}) }, "around");
+  });
+  await settled();
+  assert.equal(await told.count(), 1);
+  await stop("atlas");
+  await page.evaluate(() => window.gone());
+  await page.locator(".shell").waitFor();
+  assert.equal(await told.count(), 1);
+});

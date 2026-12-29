@@ -10,6 +10,10 @@
   import { shell, toPage } from "./shell.svelte.ts";
 
   const page = $derived(openPage());
+  $effect.pre(() => {
+    shell.here = true;
+    return () => void (shell.here = false);
+  });
   let stage = $state<HTMLElement>();
   /** The sheet that had the keyboard last, on each page. */
   const left = new Map<string, string>();

@@ -62,8 +62,8 @@
 body { background: var(--col); color: var(--ink); font: 15px/22px Mona, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
 #app { height: 100dvh; overflow: hidden; }
 /* A line at the foot. The shell ends above it, whatever it is, and nothing in it can scroll the line away. */
-#app:has(> .making) { overflow: clip; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
-#app:has(> .making) > .slot { contain: layout paint; }
+#app:has(> .making, > .notice) { overflow: clip; display: grid; grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr); }
+#app:has(> .making, > .notice) > .slot { contain: layout paint; }
 button, input, textarea { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; border-radius: 5px; text-align: start; }
 button { cursor: pointer; touch-action: manipulation; }
 button:disabled { cursor: default; }
