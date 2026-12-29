@@ -222,3 +222,103 @@ test("ask my agent: nothing runs before a program is chosen, the note goes in by
   await press("Close Ask my agent");
   await box.waitFor({ state: "hidden" });
 });
+
+test("map: nothing is fetched before a server is chosen, places are found by hand and by key, and a note is given one", async () => {
+  await page.evaluate(async () => {
+    window.asked = [];
+    const { http } = minna.core;
+    minna.core.http = (ask, body) => (asked.push(ask), window.offline ? Promise.reject(Object.assign(new Error("no"), { code: "outside" })) : http(ask, body));
+    for (const [title, place] of [["Harbour", "57.6352, 18.2801"], ["Bakery", "57.6409, 18.2960"], ["Lisbon stop", "38.7139, -9.1334"]]) await minna.core.create("Trips", `---\nlocation: ${place}\n---\n# ${title}\n`);
+  });
+  await allow("places");
+  await go("form:places");
+  const fill = (label, value) => page.getByLabel(label).fill(value), button = (name) => page.getByRole("button", { name, exact: true });
+  await page.locator(".places-form").waitFor();
+  assert.equal(await page.evaluate(() => asked.length), 0);
+  await fill("Address of the pictures", "https://a.test/{z}/{x}.png");
+  await fill("Who made the map", "Invented map");
+  await button("Use this map").click();
+  assert.ok(await page.locator(".places-form").isVisible(), "there is no {y}");
+  await page.locator(".places-form input").first().fill("https://a.test/{z}/{x}/{y}.png");
+  await button("Use this map").click();
+  await page.locator(".places-ground img").first().waitFor();
+  assert.equal(await page.locator(".places-credit").textContent(), "Invented map");
+  const names = () => page.locator(".places-pins button").evaluateAll((all) => all.map((b) => b.title).sort().join());
+  await until(() => document.querySelectorAll(".places-pins button").length === 2);
+  assert.equal(await names(), "2 places,Lisbon stop");
+  const still = async () => { let was; do { was = await page.locator(".places-pins").innerHTML(); await page.waitForTimeout(150); } while (was !== (await page.locator(".places-pins").innerHTML())); };
+  // By key: into the two, and to a note.
+  await page.locator(".places-many").focus();
+  await page.keyboard.press("Enter");
+  await until(() => document.querySelectorAll(".places-pin").length === 2);
+  await still();
+  await page.getByRole("button", { name: "Harbour" }).focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.evaluate(() => document.activeElement.title), "Bakery");
+  await page.keyboard.press("Enter");
+  await page.locator("section.beside", { hasText: "Bakery" }).waitFor();
+  await page.evaluate(() => minna.run("close-note"));
+  // Two fingers.
+  await page.locator(".places-map").focus();
+  await page.keyboard.press("Home");
+  await still();
+  const wide = () => page.locator(".places-pin, .places-many").evaluateAll((all) => { const xs = all.map((b) => new DOMMatrix(b.style.transform).e); return Math.max(...xs) - Math.min(...xs); });
+  const before = await wide(), box = await page.locator(".places-map").boundingBox(), cdp = await context.newCDPSession(page);
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2], fingers = (type, by) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: by ? [{ x: x - by, y, id: 0 }, { x: x + by, y, id: 1 }] : [] });
+  await fingers("touchStart", 200);
+  for (let by = 190; by >= 100; by -= 10) await fingers("touchMove", by);
+  await fingers("touchEnd");
+  await still();
+  const after = await wide();
+  assert.ok(Math.abs(after / before - 0.5) < 0.05, `half as wide: ${before} ${after}`);
+  // Without internet: said, few tries, and the places are there.
+  await page.evaluate(() => { window.offline = true; asked.length = 0; });
+  await page.locator(".places-map").focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowUp");
+  await page.getByText("The map cannot be reached. Is there internet?").waitFor();
+  assert.ok((await page.evaluate(() => asked.length)) <= 2);
+  await page.keyboard.press("Home");
+  await until(() => document.querySelectorAll(".places-pins button").length === 2);
+  await page.evaluate(() => (window.offline = false));
+  await button("Try again").click();
+  await page.locator(".places-line").waitFor({ state: "hidden" });
+  // A note is put on it, and it is one step to undo.
+  const id = "The house/Boiler service";
+  await page.evaluate((id) => minna.run("open", id), id);
+  await page.locator("section.beside").getByRole("button", { name: "Put on the map" }).click();
+  await button("Put it here").click();
+  const place = () => page.evaluate((id) => minna.core.read([id]).then(([n]) => /^location: .*$/m.exec(n.text)?.[0]), id);
+  await until((id) => minna.core.read([id]).then(([n]) => /^location: -?\d+\.\d{5}, /m.test(n.text)), id);
+  await page.evaluate(() => minna.undo());
+  await until((id) => minna.core.read([id]).then(([n]) => !/^location:/m.test(n.text)), id);
+  assert.equal(await place(), undefined);
+});
+
+test("map: five thousand places are drawn as a few, and it moves", async () => {
+  await page.evaluate(() => { minna.change("A map", (d) => { d.plugins.places = { url: "https://a.test/{z}/{x}/{y}.png", credit: "Invented", link: "", name: "notes-map/1", most: 18 }; }); });
+  await page.evaluate(() => {
+    // Not saved one by one: the list is what a map reads.
+    const { all } = minna.notes;
+    const many = Array.from({ length: 5000 }, (_, i) => ({ ...all[0], id: `Far/${i}`, title: `Place ${i}`, meta: { location: `${((i * 7919) % 14000) / 100 - 70}, ${((i * 104729) % 35000) / 100 - 175}` } }));
+    Object.defineProperty(minna.notes, "all", { get: () => many, configurable: true });
+  });
+  await allow("places");
+  await go("form:places");
+  await page.locator(".places-many").first().waitFor();
+  const count = () => page.locator(".places-pins button").count();
+  assert.ok((await count()) < 400, `${await count()}`);
+  await page.locator(".places-map").focus();
+  const slow = await page.evaluate(async () => {
+    const times = [];
+    let was = performance.now();
+    for (let i = 0; i < 60; i++) {
+      if (i % 12 === 0) document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: i % 24 ? "-" : "+", bubbles: true, cancelable: true }));
+      await new Promise(requestAnimationFrame);
+      times.push(performance.now() - was);
+      was = performance.now();
+    }
+    return times.sort((a, b) => a - b)[30];
+  });
+  assert.ok(slow < 50, `median ${slow} ms`);
+  assert.ok((await count()) < 400);
+});
