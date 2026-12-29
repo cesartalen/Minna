@@ -595,7 +595,8 @@ let last: Promise<unknown> = Promise.resolve();
 let doing: string | undefined;
 function change<T>(command: string, args: Record<string, unknown> | Uint8Array, headers?: Record<string, string>): Promise<T> {
   const plugin = who()?.id;
-  return inLine(32, () => inTurn<T>(plugin, command, args, headers));
+  // Few, since they go one at a time anyway, and the person's comes after those that are let in.
+  return inLine(2, () => inTurn<T>(plugin, command, args, headers));
 }
 function inTurn<T>(plugin: string | undefined, command: string, args: Record<string, unknown> | Uint8Array, headers?: Record<string, string>): Promise<T> {
   const next = last.then(async () => {
