@@ -39,7 +39,7 @@ const make = async (folder, text) => {
   await until((id) => minna.notes.get(id), id);
   return id;
 };
-const agent = (id, text) => page.evaluate(async ([id, text]) => minna.core.write(id, (await minna.core.read([id]))[0].head, text), [id, text]);
+const agent = (id, text) => page.evaluate(async ([id, text]) => minna.core.write(id, (await minna.core.read([id]))[0]?.head ?? 0, text), [id, text]);
 const shot = async (name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
 
 // ------------------------------------------------------------------ board
@@ -309,6 +309,126 @@ test("tasks: how it looks", { skip: !process.env.SHOTS }, async () => {
       await box("Pay").click();
       await page.waitForTimeout(200);
       await shot(`tasks-${name}-${colorScheme}`);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    }
+});
+
+// ------------------------------------------------------------------ table
+
+const VIEWS = ".minna/data/table/views.json";
+const BOOK = (title, more) => `---\ndate: 2026-12-01\n${more}---\n# ${title}\n\nrating: 1\n`;
+const cells = () => page.locator(".table tbody tr:has(td)").evaluateAll((all) => all.map((r) => [...r.cells].map((c) => c.textContent)));
+async function shows(want) {
+  for (let i = 0; i < 40 && JSON.stringify(await cells()) !== JSON.stringify(want); i++) await page.waitForTimeout(100);
+  assert.deepEqual(await cells(), want);
+}
+const cell = (title, column) => page.locator(".table tr", { has: page.getByRole("button", { name: title, exact: true }) }).locator(`td[data-column="${column}"]`);
+async function table(view = { name: "Books", folder: "Books", columns: ["title", "author", "rating", "tags"], sort: "-rating" }) {
+  const ids = {
+    emma: await make("Books", BOOK("Emma", "author: Austen\nrating: 9\ntags: [love, old]\n")),
+    dune: await make("Books", BOOK("Dune", "author: Herbert\nRating:  10\n")),
+    ulysses: await make("Books", BOOK("Ulysses", "author: Joyce\n")),
+  };
+  await agent(VIEWS, JSON.stringify({ mine: 1, views: [view] }));
+  await allow("table");
+  await page.evaluate(() => minna.go("form:table"));
+  await page.locator(".table td").first().waitFor();
+  return ids;
+}
+const views = async () => JSON.parse(await file(VIEWS)).views;
+
+test("table: a value is changed in its own line, by keyboard, and is one step", async () => {
+  const { emma, dune, ulysses } = await table();
+  await shows([["Dune", "Herbert", "10", ""], ["Emma", "Austen", "9", "love, old"], ["Ulysses", "Joyce", "", ""]]);
+  const [e, d, u] = [await file(emma), await file(dune), await file(ulysses)];
+  await page.locator(".table td").first().focus();
+  for (const key of ["ArrowDown", "ArrowRight", "ArrowRight", "Enter"]) await page.keyboard.press(key);
+  const field = page.locator(".table-field");
+  assert.equal(await field.getAttribute("aria-label"), "rating of Emma");
+  await field.fill("11");
+  await page.keyboard.press("Enter");
+  await becomes(emma, e.replace("rating: 9", "rating: 11"));
+  await shows([["Emma", "Austen", "11", "love, old"], ["Dune", "Herbert", "10", ""], ["Ulysses", "Joyce", "", ""]]);
+  await until(() => document.activeElement?.dataset.column === "rating" && document.activeElement.textContent === "11");
+  await run("undo");
+  await becomes(emma, e);
+  // One that is missing, one with a name in large letters, and several in one.
+  await cell("Ulysses", "tags").click();
+  await field.fill('long, "a, b"');
+  await page.keyboard.press("Enter");
+  await becomes(ulysses, u.replace("author: Joyce\n", 'author: Joyce\ntags: [long, "a, b"]\n'));
+  await cell("Dune", "rating").click();
+  await field.fill("8");
+  await cell("Emma", "title").focus(); // leaving it keeps it
+  await becomes(dune, d.replace("Rating:  10", "Rating:  8"));
+  // Also by a press on something else, which is pressed.
+  await cell("Dune", "rating").click();
+  await field.fill("7");
+  await page.getByRole("button", { name: "Change the view" }).click();
+  await page.getByLabel("Another column").waitFor();
+  await becomes(dune, d.replace("Rating:  10", "Rating:  7"));
+  await page.getByRole("button", { name: "Change the view" }).click();
+  // Escape keeps what was, and what somebody else has written there is not lost.
+  await cell("Emma", "author").click();
+  await field.fill("Nobody");
+  await page.keyboard.press("Escape");
+  assert.equal(await file(emma), e);
+  await cell("Emma", "author").click();
+  await field.fill("Me");
+  await agent(emma, e.replace("Austen", "Jane Austen"));
+  await page.keyboard.press("Enter");
+  await page.getByText("author was not changed to “Me”: somebody else has set it to “Jane Austen”").waitFor();
+  assert.equal(await file(emma), e.replace("Austen", "Jane Austen"));
+});
+
+test("table: views are chosen on the page and kept in a file that others write too", async () => {
+  await table();
+  await page.locator('.table [data-sort="author"]').click();
+  await shows([["Emma", "Austen", "9", "love, old"], ["Dune", "Herbert", "10", ""], ["Ulysses", "Joyce", "", ""]]);
+  assert.equal((await views())[0].sort, "author");
+  assert.equal(JSON.parse(await file(VIEWS)).mine, 1, "what is not known here stays");
+  await page.getByRole("button", { name: "Change the view" }).click();
+  await page.getByLabel("Column to look at").fill("rating");
+  await page.getByLabel("Condition").selectOption(">");
+  await page.getByLabel("Value", { exact: true }).fill("9");
+  await page.keyboard.press("Enter");
+  await shows([["Dune", "Herbert", "10", ""]]);
+  assert.deepEqual((await views())[0].filter, ["rating > 9"]);
+  await page.getByRole("button", { name: "Take away rating > 9" }).click();
+  await page.getByLabel("Another column").fill("words");
+  await page.keyboard.press("Enter");
+  await until(() => document.querySelectorAll(".table thead th").length === 5);
+  await page.getByRole("button", { name: "Move words earlier" }).click();
+  await until(() => document.querySelectorAll(".table thead th")[3].textContent === "words");
+  await page.getByLabel("Group by").fill("author");
+  await page.keyboard.press("Enter");
+  await until(() => document.querySelectorAll(".table-group").length === 3);
+  await page.getByLabel("About the words").fill("Emma");
+  await page.keyboard.press("Enter");
+  await until(() => document.querySelectorAll(".table tbody td[data-column=title]").length === 1);
+  await run("undo");
+  await until(() => document.querySelectorAll(".table tbody td[data-column=title]").length === 3);
+  // An agent adds a view, and then writes nonsense.
+  await agent(VIEWS, JSON.stringify({ views: [...(await views()), { name: "By rating", folder: "Books", columns: ["title", "rating"], filter: ["rating is not empty"], sort: "rating" }] }));
+  await page.getByLabel("View", { exact: true }).selectOption("By rating");
+  await shows([["Emma", "9"], ["Dune", "10"]]);
+  await agent(VIEWS, "{ nonsense");
+  await page.getByText("views.json cannot be read").waitFor();
+  await page.locator('.table [data-sort="title"]').click();
+  await page.getByText("The view was not changed").waitFor();
+  assert.equal(await file(VIEWS), "{ nonsense");
+});
+
+test("table: how it looks", { skip: !process.env.SHOTS }, async () => {
+  for (const [name, width, height] of [["desk", 1280, 800], ["phone", 390, 800]])
+    for (const colorScheme of ["light", "dark"]) {
+      await start({ viewport: { width, height }, colorScheme });
+      await table({ name: "Books", columns: ["title", "author", "rating", "folder", "tags", "date"], group: "folder", sort: "-rating", filter: ["words > 1"] });
+      await shot(`table-${name}-${colorScheme}`);
+      await cell("Emma", "author").click();
+      await page.getByRole("button", { name: "Change the view" }).click();
+      await page.waitForTimeout(200);
+      await shot(`table-${name}-${colorScheme}-how`);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     }
 });
