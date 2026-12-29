@@ -24,7 +24,7 @@ function mount(el, props, minna) {
   let at; // the cell that the keyboard is at: { note, column, group }
   let about = {}; // { search, ids }: the notes about some words
   let last = "";
-  let pressing = false; // leaving a field changes something, and what is drawn anew under a press is not pressed
+  let pressing; // leaving a field changes something, and what is drawn anew under a press is not pressed
   let turn = Promise.resolve();
 
   // ------------------------------------------------------------------ the file with views
@@ -252,27 +252,39 @@ function mount(el, props, minna) {
 
   // ------------------------------------------------------------------ a value
 
-  async function open(td) {
+  function open(td) {
     const { id, column } = td.dataset;
-    if (field || isFixed(column)) return;
-    const mine = (field = { save: async () => {} });
-    const [from] = await minna.core.read([id]);
-    if (!from || field !== mine || !td.isConnected) return void (field === mine && (field = undefined));
+    if (field || isFixed(column) || !minna.notes.get(id)) return;
+    const mine = (field = {});
     const all = minna.notes.all.map((n) => valueOf(n, column)).filter((v) => v.length);
-    const was = read(from.text, column) ?? "";
-    // A cell without a value gets a list when most of the others have one.
-    const many = Array.isArray(was) || (!was && all.filter(Array.isArray).length > all.length / 2);
-    const start = Array.isArray(was) ? join(was) : was;
     values.replaceChildren(...[...new Set(all.flat())].slice(0, 50).map((v) => new Option(v)));
-    const it = make("input", "table-field", "", { value: start, ariaLabel: `${column} of ${minna.notes.get(id)?.title}` });
-    if (many) it.title = "Several, with a comma between them";
-    else it.setAttribute("list", values.id);
+    // One can write at once. What is in the file comes a moment later, and is the same but for signs that a table does not show.
+    const told = valueOf(minna.notes.get(id), column);
+    let start = Array.isArray(told) ? join(told) : told;
+    let [was, many] = [];
+    const it = make("input", "table-field", "", { value: start, ariaLabel: `${column} of ${minna.notes.get(id).title}` });
+    const ready = minna.core.read([id]).then(([from]) => {
+      was = read(from?.text ?? "", column) ?? "";
+      // A cell without a value gets a list when most of the others have one.
+      many = Array.isArray(was) || (!was && all.filter(Array.isArray).length > all.length / 2);
+      if (many) it.title = "Several, with a comma between them";
+      else it.setAttribute("list", values.id);
+      const real = Array.isArray(was) ? join(was) : was;
+      if (real === start) return;
+      const untouched = it.value === start;
+      it.value = start ? it.value.replace(start, () => real) : it.value || real;
+      if (untouched && field === mine) it.select();
+      start = real;
+    });
+    ready.catch(() => {}); // it is told when something is saved
     let done = false;
     mine.save = () => {
-      if (done || it.value === start) return turn;
+      if (done) return turn;
       done = true;
-      const value = many ? split(it.value) : it.value;
       turn = turn.then(async () => {
+        await ready;
+        if (it.value === start) return;
+        const value = many ? split(it.value) : it.value;
         for (let i = 0; i < 5; i++) {
           const [note] = await minna.core.read([id]);
           if (!note) throw new Error("the note is gone");
@@ -334,8 +346,8 @@ function mount(el, props, minna) {
     e.preventDefault();
   };
 
-  const release = () => setTimeout(() => pressing && ((pressing = false), draw()));
-  box.addEventListener("pointerdown", () => (pressing = true), true);
+  const release = () => { const mine = pressing; if (mine) setTimeout(() => pressing === mine && ((pressing = undefined), draw())); }; // the next press may have begun
+  box.addEventListener("pointerdown", () => (pressing = {}), true);
   addEventListener("pointerup", release);
   addEventListener("pointercancel", release);
 
