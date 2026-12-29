@@ -355,7 +355,7 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   });
   const box = page.getByRole("group", { name: "Turn on Outside?" });
   await button("Turn on Outside").click();
-  assert.match(await box.innerText(), /asks to start programs on this computer, use the internet, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer\. There is no wall[^]*A program that a plugin starts can do anything you can do[^]*With files a plugin can read all[^]*What you copy can be passwords/);
+  assert.match(await box.innerText(), /asks to start programs on this computer, use the internet, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer\. There is no wall[^]*A program that a plugin starts can do anything you can do[^]*A plugin that can use any file can read all[^]*What you copy can be passwords/);
   assert.equal(await page.evaluate(() => typeof window.outside), "undefined");
   await button("I trust it, turn it on").click();
   await until(() => window.outside);
