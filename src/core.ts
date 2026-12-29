@@ -478,6 +478,10 @@ export interface Core {
   socket(ask: Outside): Promise<string>;
   /** `size`: columns and rows, in a terminal. Then `powerWrite(id, "size", "[80,24]")` changes it. `folder`: whole, or from the notes folder, and "" is an empty one outside it. Gives its number in the system. Errors: missing (the program or the folder), outside. */
   program(plugin: string, id: string, what: { file: string; args: string[]; folder: string; env: Record<string, string | null>; size?: [number, number] }): Promise<number>;
+  /** Other programs on this computer can ask, at 127.0.0.1 and the port, with the key that this gives. `powerRead(id, "", 0)` gives each question:
+   *  four bytes with the length of { number, method, path, headers } as JSON, that, and what came with it. `powerWrite(id, "bytes", …)` takes the
+   *  answer in the same way, { number, status, headers }. `fresh`: a new key. Errors: taken (the port), name, outside. */
+  listen(plugin: string, id: string, port: number, fresh: boolean): Promise<string>;
   // Files outside the notes, for plugins with the power "disk". A path is whole: "C:/Users/me/list.txt". What is in the notes folder or in Minna's own
   // data is refused with "name".
   /** At most 100 MB. */
@@ -654,6 +658,7 @@ const tauri: Core = {
   http: (ask, body) => call("http", body, { ask: encodeURIComponent(JSON.stringify({ ...ask, page }).toWellFormed()) }),
   socket: (ask) => call("socket", { ask, page }),
   program: (plugin, id, what) => call("program", { page, plugin, id, what }),
+  listen: (plugin, id, port, fresh) => call("listen", { page, plugin, id, port, fresh }),
   fileRead: async (plugin, path) => new Uint8Array((await call("file_read", { plugin, path })) as ArrayBuffer),
   fileWrite: (plugin, path, bytes) => call("file_write", bytes, { plugin, path: encodeURIComponent(path.toWellFormed()) }),
   fileList: (plugin, path) => call("file_list", { plugin, path }),

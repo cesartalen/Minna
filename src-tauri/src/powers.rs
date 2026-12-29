@@ -5,6 +5,7 @@
 
 use crate::{
     desktop::Small,
+    listen::Listener,
     programs::Program,
     types::{Code, R, fail},
     watch::lock,
@@ -78,6 +79,7 @@ pub enum Thing {
     /// Something that only tells, and what does the telling.
     Teller(Arc<News>, #[expect(dead_code)] Box<dyn Send + Sync>),
     Window(Box<Small>),
+    Listener(Box<Listener>),
 }
 
 /// What there is to tell that has not been read. The same thing twice is told once.
@@ -673,6 +675,7 @@ impl Powers {
                 }
                 done
             }
+            Thing::Listener(listener) => until(here, timeout, listener.read()).await,
             Thing::Teller(news, _) => {
                 let work = async { Ok(serde_json::to_vec(&news.read().await)?) };
                 until(here, timeout, work).await
@@ -740,6 +743,7 @@ impl Powers {
                 .await
             }
             Thing::Window(small) => small.turn(how),
+            Thing::Listener(listener) => listener.write(&bytes),
             _ => Err(fail(Code::Name, "nothing can be written to it")),
         }
     }

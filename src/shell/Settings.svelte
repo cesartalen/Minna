@@ -19,12 +19,13 @@
   let asking = $state.raw<{ id: string; offer: string; again?: boolean } | null>(null);
   let busy = $state("");
   /** What each power lets a plugin do, after "It can" and "It asks to". */
-  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer", disk: "read and write any file on this computer", desktop: "read what you copy and show windows over other programs", secrets: "keep passwords and keys on this computer" };
+  const CAN: Record<string, string> = { internet: "use the internet", programs: "start programs on this computer", disk: "read and write any file on this computer", desktop: "read what you copy and show windows over other programs", secrets: "keep passwords and keys on this computer", listen: "answer other programs on this computer" };
   /** What a person may not think of. */
   const MEANS: [power: string, text: string][] = [
     ["programs", "A program that a plugin starts can do anything you can do on this computer: read, change and delete any file, and install things."],
     ["disk", "A plugin that can use any file can read all that you have saved and change it, and there is no undo for that. A file in the right place is also a program that starts by itself."],
     ["desktop", "What you copy can be passwords. And a window that a plugin shows can look like another program's."],
+    ["listen", "Every program on this computer that has the key can ask it, and gets what the plugin gives, which may be all your notes. Pages in a browser are refused."],
   ];
   const can = (powers: string[]) => and(powers.map((x) => CAN[x] ?? x));
   /** The other plugins that are on and can do what `p` does not ask for itself. They all share one page, so it can do that through them. */

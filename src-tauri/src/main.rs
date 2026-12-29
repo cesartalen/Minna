@@ -12,6 +12,7 @@ mod encoding;
 mod files;
 mod folder;
 mod format;
+mod listen;
 mod look;
 mod meant;
 mod names;
@@ -362,6 +363,7 @@ fn main() {
             commands::http,
             commands::socket,
             commands::program,
+            commands::listen,
             commands::file_read,
             commands::file_write,
             commands::file_list,

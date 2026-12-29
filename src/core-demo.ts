@@ -362,6 +362,8 @@ const outside = {
   site: undefined as ((url: string, headers: Record<string, string>) => { status?: number; headers?: Record<string, string>; body?: string } | undefined) | undefined,
   /** What a test's own program does, instead of "echo". */
   run: undefined as ((file: string, args: string[], env: Record<string, string | null>) => Promise<{ code: number; out: string; err: string }>) | undefined,
+  ask: undefined as ((path: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status: number; headers: Record<string, string>; text: string }>) | undefined,
+  told: {} as Record<number, { status: number; headers: Record<string, string>; text: string }>,
   /** As after an upgrade. */
   upgraded(id: string) {
     world.waits = id;
@@ -641,6 +643,22 @@ export const demo: Core = {
     hold(id, { out: [letters(`${JSON.stringify(args)} ${folder}\n`)], err: [] }).leaves = args.includes("leaves");
     return 1;
   },
+  /** `computer.ask(path, init)` asks the one that began last, as a program with the key would. */
+  async listen(plugin, id, port, fresh) {
+    may(plugin, "listen");
+    if (port === 1) fail("taken", "another program has the port");
+    const g = hold(id, { "": [] });
+    let count = 0;
+    outside.told = {};
+    outside.ask = async (path, { method = "GET", headers = {}, body = "" } = {}) => {
+      const [number, head, more] = [++count, new Uint8Array(4), letters(body)], text = letters(JSON.stringify({ number, method, path, headers: Object.entries(headers) }));
+      new DataView(head.buffer).setUint32(0, text.length, true);
+      g.pieces[""]!.push(new Uint8Array([...head, ...text, ...more]));
+      woken(g);
+      return next(id, () => outside.told[number]);
+    };
+    return fresh ? "new-key" : "made-up-key";
+  },
   fileRead: async (plugin, path) => (disk.get(place(plugin, path)) ?? fail("missing", path)) as Uint8Array<ArrayBuffer>,
   async fileWrite(plugin, path, bytes) {
     disk.set(place(plugin, path), bytes);
@@ -690,6 +708,11 @@ export const demo: Core = {
   async powerWrite(id, how, bytes) {
     const g = going.get(id) ?? gone();
     if (g.small) return void (outside.windows[g.small] = how === "toggle" ? (outside.windows[g.small] === "show" ? "hide" : "show") : how);
+    if (how === "bytes" && bytes[3] === 0 && bytes[4] === 123) {
+      const to = 4 + new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true), { number, status, headers } = JSON.parse(new TextDecoder().decode(bytes.subarray(4, to)));
+      outside.told[number] = { status, headers: Object.fromEntries(headers), text: new TextDecoder().decode(bytes.subarray(to)) };
+      return woken(g);
+    }
     const text = new TextDecoder().decode(bytes);
     if (g.pieces[""]) how === "end" && g.url?.endsWith("/deaf") || g.pieces[""].push(new Uint8Array([["end", "text", "bytes"].indexOf(how), ...bytes]));
     else if (g.code !== undefined) fail("outside", "the program does not listen any more");

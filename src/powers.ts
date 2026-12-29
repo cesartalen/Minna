@@ -23,6 +23,10 @@ export interface Powers {
     /** The same for one that does its work and ends. Gives all it wrote, as text. What it has started and left behind is ended. */
     run(file: string, args?: string[], how?: How & { input?: string | Uint8Array }): Promise<{ code: number | null; out: string; err: string }>;
   };
+  /** Lets other programs on this computer ask, over HTTP at `url`. Each question comes as a `Request`, and `answer` gives a `Response`. Minna refuses
+   *  whoever does not send `Authorization: Bearer <key>`, and every page in a browser, before you hear of it. The key is the same each time, and
+   *  only for the person to give to a program. A question has at most 10 MB, and an answer takes at most two minutes. Error "taken": the port is. */
+  listen(answer: (question: Request) => Response | Promise<Response>, how: { port: number; newKey?: boolean }): Promise<{ url: string; key: string; stop(): void }>;
   /** Files outside the notes folder, by their whole path: "C:/Users/me/list.txt". They have no history and no undo. The notes themselves cannot
    *  be reached this way, only with `minna.notes`. */
   readonly disk: {
@@ -330,8 +334,38 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
     return { pid: begun.got, out: pipe("out"), err: pipe("err"), exit, stop: end, write: (text) => write("bytes", bytesOf(text)), end: () => write("end", new Uint8Array(1)), resize: (...to) => write("size", bytesOf(JSON.stringify(to))) };
   }
 
+  /** Its length, a head as JSON, and what comes after it. */
+  function framed(head: object, body: Uint8Array) {
+    const text = utf8.encode(JSON.stringify(head)), all = new Uint8Array(4 + text.length + body.length);
+    new DataView(all.buffer).setUint32(0, text.length, true);
+    all.set(text, 4);
+    all.set(body, 4 + text.length);
+    return all;
+  }
+  async function listen(answer: (question: Request) => Response | Promise<Response>, { port, newKey = false }: { port: number; newKey?: boolean }) {
+    const { id, got: key, end } = await begin(null, (id) => core.listen(plugin, id, port, newKey));
+    const url = `http://127.0.0.1:${port}`;
+    const one = async (piece: Uint8Array<ArrayBuffer>) => {
+      const to = 4 + new DataView(piece.buffer, piece.byteOffset).getUint32(0, true);
+      const { number, method, path, headers } = JSON.parse(new TextDecoder().decode(piece.subarray(4, to)));
+      let said: Response;
+      try {
+        said = await answer(new Request(url + path, { method, headers, ...(method !== "GET" && method !== "HEAD" && { body: piece.subarray(to) }) }));
+      } catch (e) {
+        reportError(e);
+        said = new Response("It could not be answered.\n", { status: 500 });
+      }
+      await core.powerWrite(id, "bytes", framed({ number, status: said.status, headers: [...said.headers] }, new Uint8Array(await said.arrayBuffer())));
+    };
+    void (async () => {
+      for (;;) void one(await core.powerRead(id, "", 0)).catch((e) => e?.code === "missing" || reportError(e));
+    })().catch((e) => e.code === "missing" || console.error(e)); // it was stopped
+    return { url, key, stop: end };
+  }
+
   return {
     internet,
+    listen,
     secrets: {
       get: (name) => core.secretGet(plugin, name),
       set: (name, value) => core.secretSet(plugin, name, value),
