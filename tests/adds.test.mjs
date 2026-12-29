@@ -453,7 +453,7 @@ test("what is dragged can be let go of in a form of a plugin's, which says what 
   const b = await pull(".hello-b");
   assert.match(await page.locator(".card").innerText(), /to shelf B/);
   await page.waitForTimeout(200);
-  const slot = await page.locator(".slot").boundingBox();
+  const slot = await page.locator("body > .slot").boundingBox();
   assert.ok(Math.abs(slot.y - b.y) < 2 && Math.abs(slot.height - b.height) < 2, JSON.stringify([slot, b]));
   await page.mouse.up();
   const first = await page.evaluate(() => minna.notes.all[0].id);
