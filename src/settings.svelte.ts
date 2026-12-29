@@ -71,7 +71,8 @@ export function faults(plugin: string, fields: Field[]) {
     const all = parse(text);
     return fields.filter((f) => Object.hasOwn(all, f.id) && !fits(f, all[f.id])).map((f) => says(`"${f.id}" takes ${takes(f)}, so it has its standard value`));
   } catch (e) {
-    return [says(`it cannot be read, so all have their standard values: ${(e as Error).message}`)];
+    // The browser quotes a piece of the file, which may be somebody's private address.
+    return [says(`it cannot be read, so all have their standard values: ${(e as Error).message.replace(/, (\.\.\.)?"[^]*/, "")}`)];
   }
 }
 /** Until what was chosen is here, so that no plugin begins with something else. It does not wait for long. */

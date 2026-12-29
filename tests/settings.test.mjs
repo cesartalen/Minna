@@ -199,6 +199,14 @@ test("others change the file: what fits is taken at once, the rest is the standa
     await now("place", "Sines");
   }
   await until(() => window.report?.includes("settings.json: it cannot be read, so all have their standard values"));
+  // Whatever the browser says is wrong, nothing of what is written there is told on.
+  for (const broken of ['{ "place": https://a.test/private-1 }', '{ "place": "https://a.test/private-1', 'private-1']) {
+    await page.evaluate(() => (window.report = ""));
+    await put(`{ "place": "Sines" }`);
+    await put(broken);
+    await until(() => window.report?.includes("it cannot be read"));
+    assert.ok(!(await page.evaluate(() => report)).includes("private"));
+  }
 });
 
 test("a plugin sets its own, many at once, and what it describes wrongly is said and left out", async () => {
