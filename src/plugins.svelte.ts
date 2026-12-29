@@ -607,7 +607,16 @@ export async function refresh() {
 
 /** A person has said yes to it, also when its files have changed since. */
 export const allowed = (p: PluginInfo) => p.state === "on" || (p.state === "changed" && !!p.url);
+/** What all in the page share stays as it is: one old library with a "map" of its own, and nothing that anybody writes is saved any more.
+ *  Whoever tries fails, by name, or is not heard. What is not there yet can be added, but no `toJSON`, which changes what is saved too. */
+function firm() {
+  for (const it of [Array.prototype, String.prototype, JSON, Object])
+    for (const [key, { value }] of Object.entries(Object.getOwnPropertyDescriptors(it)))
+      if (typeof value === "function" && !/^(constructor|toString)$/.test(key)) Object.defineProperty(it, key, { writable: false, configurable: false });
+  for (const it of [Array.prototype, String.prototype]) Object.defineProperty(it, "toJSON", { value: undefined });
+}
 export async function open(safe: boolean) {
+  if (!import.meta.env.DEV) firm(); // while one develops Svelte has some of its own
   plugins.safe = safe;
   await refresh();
   if (!safe) begin();

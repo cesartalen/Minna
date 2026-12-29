@@ -1387,3 +1387,33 @@ test("one press opens the one link it went down on, however the browser passes i
   await page.waitForTimeout(400);
   assert.equal(await opened(), "");
 });
+
+test("a plugin that puts its own in the place of what all share stops no words from being saved", async () => {
+  await show(boiler);
+  await edit();
+  const tried = await page.evaluate(() => {
+    "use strict"; // as a plugin is
+    const ways = [() => (Array.prototype.map = () => { throw Error("no map"); }), () => (JSON.stringify = () => "{}"), () => (String.prototype.slice = () => ""), () => (Object.entries = () => []), () => Object.defineProperty(Array.prototype, "map", { value: () => [] })];
+    (0, eval)("Array.prototype.toJSON = String.prototype.toJSON = () => 'odd'"); // not strict, as an old library
+    Array.prototype.last = function () { return this.at(-1); };
+    const all = ways.map((way) => { try { way(); return "changed"; } catch (e) { return e.name; } });
+    all.push(JSON.stringify([["a"], [1].last()]));
+    delete Array.prototype.last;
+    return all;
+  });
+  assert.deepEqual(tried, [...Array(5).fill("TypeError"), '[["a"],1]']);
+  await page.keyboard.type(" and more");
+  await folderHas(boiler, "1.5 bar and more");
+  assert.ok((await inFolder()).startsWith("---"));
+});
+
+test("what is not kept on this device is not said to be", async () => {
+  await show(boiler);
+  await page.evaluate(() => { minna.core.write = async () => { throw { code: "busy", message: "" }; }; });
+  await edit();
+  await page.keyboard.type(" one");
+  await say("What you wrote is kept on this device, and saved as soon as it can be.");
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); }; });
+  await page.keyboard.type(" two");
+  await say("What you wrote is only in this window. Copy it somewhere safe.");
+});
