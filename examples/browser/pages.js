@@ -56,6 +56,16 @@ export function start(minna, { told, there, keys }) {
     clearTimeout(p.keeps);
     p.keeps = setTimeout(() => keepNow(p), 1500);
   }
+  /** Ctrl and the wheel in a page. The wall waits for a new picture, or the page would lie still over a wall that moves. */
+  async function turned(p, more, turn) {
+    if (p.turns) return void (p.turns.by += more.by);
+    p.turns = more;
+    p.fresh = false;
+    if (p.place === "front") await shoot(p);
+    p.fresh = true;
+    p.turns = undefined;
+    turn(more);
+  }
   async function keepNow(p) {
     p.small = await smaller(p.picture).catch(() => undefined);
     seen();
@@ -262,20 +272,21 @@ export function start(minna, { told, there, keys }) {
     page,
     kept,
     adopt,
+    turned,
     soon,
     /** For the wall from afar. */
     small: (id) => (void minna.state.remembered["browser/seen"], pages.get(id)?.small ?? pictures.get(id)?.small),
     /** Somebody wants to be in it. */
-    touch(p) {
-      Object.assign(p, { used: performance.now(), touched: true, asks: true, broken: undefined });
-      if (p.place === "front") enter(p);
+    touch(p, asks = true) {
+      Object.assign(p, { used: performance.now(), touched: true, asks, broken: undefined });
+      if (asks && p.place === "front") enter(p);
       soon();
     },
-    go(p, address) {
+    go(p, address, asks = true) {
       Object.assign(p.at, { address });
       p.broken = undefined;
       p.view?.go(address).catch(console.log);
-      this.touch(p);
+      this.touch(p, asks);
     },
     /** Its card is gone. It rests, if the sheet is on another page or its page was only left. */
     leave(p) {

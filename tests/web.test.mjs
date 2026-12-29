@@ -108,3 +108,63 @@ test("what sites remember can be forgotten, also when the plugin is off", async 
   assert.deepEqual(await forgotten(), ["web-page", "web-page"]);
   assert.equal(await page.getByRole("button", { name: "Forget what its pages remember" }).count(), 1);
 });
+
+/** Puts pages on Today, and gives the ids of their sheets. */
+const pages = (urls, layout) => page.evaluate(([urls, layout]) => {
+  minna.changePage("Pages", (p) => {
+    p.layout = layout;
+    p.root = { t: "row", size: urls.map(() => 1 / urls.length), kids: urls.map((address, i) => ({ t: "leaf", id: `leaf${i}`, on: 0, tabs: [{ id: `page${i}`, form: "web", data: { address } }] })) };
+  });
+}, [urls, layout]);
+const tabs = () => page.evaluate(() => minna.openPage().root.kids.flatMap((k) => k.tabs));
+const web = (what) => page.evaluate((what) => computer.web.filter(([w]) => w === what).map(([, arg]) => arg), what);
+
+test("the browser: an address, a search, words in the page, and what the site says of itself", async () => {
+  await allow("browser");
+  await go("form:web");
+  const field = page.getByLabel("Address, or what to search for");
+  await field.fill("a.test/one");
+  await field.press("Enter");
+  await until(() => computer.web.some(([what]) => what === "show"));
+  assert.deepEqual(await web("open"), ["https://a.test/one"]);
+  await page.evaluate(() => computer.happens("https://a.test/one", ["title", "<b>One</b>"], ["address", { url: "https://www.a.test/one/", back: true, forward: false }], ["loading", { on: false, ok: true }]));
+  await until(() => document.querySelector(".browser input").value === "a.test/one");
+  assert.equal(await page.locator(".browser b").count(), 0);
+  await page.locator(".browser-back").click();
+  await until(() => computer.web.some(([what]) => what === "back"));
+  await page.evaluate(() => computer.happens("https://a.test/one", ["key", "Ctrl f"]));
+  const find = page.getByLabel("Find in the page");
+  await find.fill("bread");
+  await page.evaluate(() => computer.happens("https://a.test/one", ["found", { at: 2, count: 7 }]));
+  await page.getByText("2 of 7").waitFor();
+  assert.equal((await web("find")).at(-1), "bread");
+  await find.press("Escape");
+  await field.fill("rye bread");
+  await field.press("Enter");
+  await until(() => computer.web.some(([what, arg]) => what === "go" && arg === "https://duckduckgo.com/?q=rye%20bread"));
+});
+
+test("the browser: a link lies beside the page it came from, with a line between, and only a few pages are alive", async () => {
+  await page.evaluate(() => minna.allow("browser", "1"));
+  await pages(["https://a.test/0", "https://a.test/1"], "free");
+  await until(() => computer.web.filter(([what]) => what === "show").length === 2);
+  assert.ok((await web("links")).every((way) => way === "beside"));
+  await page.evaluate(() => computer.happens("https://a.test/0", ["new", { id: "other", url: "https://a.test/link" }]));
+  await until(() => minna.openPage().root.kids.length === 3 && !!document.querySelector(".ways path, .ways line"));
+  const all = await tabs(), made = all.find((s) => s.from);
+  assert.deepEqual([made.from, made.data.address], ["page0", "https://a.test/link"]);
+  const boxes = await page.evaluate(() => Object.values(minna.openPage().data.free.at));
+  assert.equal(boxes.length, 3);
+  for (const a of boxes) for (const c of boxes) assert.ok(a === c || a.x >= c.x + c.w || c.x >= a.x + a.w || a.y >= c.y + c.h || c.y >= a.y + a.h, JSON.stringify(boxes));
+  // Only this page opens its links in the same card, and that is kept with it.
+  await page.locator('[data-leaf="leaf1"] .browser-beside').evaluate((button) => button.click());
+  await until(() => minna.openPage().root.kids.flatMap((k) => k.tabs).find((s) => s.id === "page1").data.links === "here");
+  assert.equal((await web("links")).at(-1), "here");
+  // Nine pages in sight, and five of them may be alive. Two had another address, as when an agent writes one there.
+  const nine = Array.from({ length: 9 }, (_, i) => `https://b.test/${i}`);
+  await page.setViewportSize({ width: 1900, height: 1300 });
+  await pages(nine, "free");
+  await until(() => computer.web.some(([what, arg]) => what === "go" && arg === "https://b.test/1") && computer.pages() === 5);
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => computer.pages()), 5);
+});

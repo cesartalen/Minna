@@ -388,6 +388,8 @@ const outside = {
   happens(url: string, ...all: [string, unknown][]) {
     for (const g of going.values()) if (g.url === url) (g.pieces[""]!.push(letters(JSON.stringify(all))), woken(g));
   },
+  /** Web pages that are there now. */
+  pages: () => [...going.values()].filter((g) => g.url).length,
   copied: "",
   /** `kept`: from before this page. */
   secrets: ((globalThis as { kept?: object }).kept ?? {}) as Record<string, string>,

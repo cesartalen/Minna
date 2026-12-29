@@ -42,6 +42,7 @@ export function start(minna) {
     clearTimeout(p.saves);
     p.saves = setTimeout(() => {
       const { address, title, links } = p.at, data = { address, ...(title && { title: title.slice(0, 200) }), ...(links && { links }) };
+      p.had.add(address);
       if (!sheet(p.id)) return p.card && minna.remember(aside(p.id), data);
       // Not a step to undo: nobody has moved anything.
       minna.change("", (draft) => { for (const s of sheets(draft)) if (s.id === p.id) s.data = data; });
@@ -102,6 +103,7 @@ export function start(minna) {
         p.born = true;
       }
       delete p.at.mark;
+      (p.had ??= new Set()).add(p.at.address);
       p.way = () => (wall() ? p.at.links ?? minna.settings.get("links") : "here");
 
       const button = (name, title, onclick) => make("button", `tool sq browser-${name}`, { type: "button", title, ariaLabel: title, onclick }, icon(name));
@@ -214,8 +216,10 @@ export function start(minna) {
         hear(what, more) {
           if (what === "found") found.textContent = !field.value ? "" : more.count ? `${more.at || 1} of ${more.count}` : "None";
           else if (what === "wheel") {
-            const r = place.getBoundingClientRect();
-            place.dispatchEvent(new WheelEvent("wheel", { deltaY: more.by, ctrlKey: true, bubbles: true, cancelable: true, clientX: r.x + more.x * r.width, clientY: r.y + more.y * r.height }));
+            void pages.turned(p, more, ({ by, x, y }) => {
+              const r = place.getBoundingClientRect();
+              place.dispatchEvent(new WheelEvent("wheel", { deltaY: by, ctrlKey: true, bubbles: true, cancelable: true, clientX: r.x + x * r.width, clientY: r.y + y * r.height }));
+            });
           } else if (what === "tabbed") {
             place.focus();
           } else if (what === "key") {
@@ -237,7 +241,9 @@ export function start(minna) {
         update(next) {
           props = next;
           s = next.sheet;
-          // Somebody else wrote another address there, such as an agent. An undo of something older is not that.
+          // Somebody else wrote another address there, such as an agent. An undo brings back one that the page has had, and that is not that.
+          const to = sheet(s.id)?.data?.address;
+          if (to && to !== p.at.address) p.had.has(to) ? save(p) : (p.had.add(to), pages.go(p, to, false));
           void draw();
           pages.soon();
         },
