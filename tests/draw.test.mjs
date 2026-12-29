@@ -27,14 +27,7 @@ afterEach(async () => {
 });
 const FILE = "The house/Plan.ink";
 const run = (command, arg) => page.evaluate(([command, arg]) => minna.run(command, arg), [command, arg]);
-/** `waitForFunction` does not wait for what an async function answers. */
-const until = async (what, arg) => {
-  for (let i = 0; i < 50; i++) {
-    if (await page.evaluate(what, arg)) return;
-    await page.waitForTimeout(100);
-  }
-  assert.fail(`never: ${what}`);
-};
+const until = (what, arg) => page.waitForFunction(what, arg);
 const text = () => page.evaluate(async (id) => new TextDecoder().decode(await minna.core.readOther(id)).replace(/^.*\n/, ""), FILE);
 const things = async () => JSON.parse(await text()).things;
 /** As another program does it. */
