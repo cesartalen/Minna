@@ -65,6 +65,7 @@ const COMMANDS: &[&str] = &[
     "web_place",
     "web_act",
     "web_cover",
+    "listen",
     "secret_get",
     "secret_set",
     "power_read",

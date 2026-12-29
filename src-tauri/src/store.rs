@@ -518,8 +518,10 @@ pub fn set_setting(db: &Connection, owner: &str, key: &str, value: &serde_json::
         return set(db, owner, key, None);
     }
     let text = value.to_string();
-    if text.len() > 1_000_000 {
-        return Err(fail(Code::Big, "a setting may be 1 MB"));
+    // The window's own are few, and hold what every plugin has put there too, each at most 100 kB: see `ROOM` in `plugins.svelte.ts`.
+    let most = if owner == "app" { 20 } else { 1 };
+    if text.len() > most * 1_000_000 {
+        return Err(fail(Code::Big, format!("a setting may be {most} MB")));
     }
     set(db, owner, key, Some(&text))
 }
@@ -718,9 +720,12 @@ mod tests {
         assert_eq!(json!(settings(&db, "app").unwrap()), json!({}));
         let big = json!("x".repeat(1_000_001));
         assert_eq!(
-            set_setting(&db, "app", "big", &big).unwrap_err().code,
+            set_setting(&db, "lamp", "big", &big).unwrap_err().code,
             Code::Big
         );
+        // What plugins have put in the window's own does not stop those from being kept.
+        set_setting(&db, "app", "big", &big).unwrap();
+        set_setting(&db, "app", "big", &json!(null)).unwrap();
         assert_eq!(settings(&db, "core").unwrap_err().code, Code::Name);
 
         let a = log_append(&db, "cards", vec![json!({"g": 1}), json!(2)]).unwrap();

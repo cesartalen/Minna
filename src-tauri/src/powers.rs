@@ -5,6 +5,7 @@
 
 use crate::{
     desktop::Small,
+    listen::Listener,
     programs::Program,
     types::{Code, R, fail},
     watch::lock,
@@ -80,6 +81,7 @@ pub enum Thing {
     Teller(Arc<News>, #[expect(dead_code)] Box<dyn Send + Sync>),
     Window(Box<Small>),
     Web(Web),
+    Listener(Box<Listener>),
 }
 
 /// What there is to tell that has not been read. The same thing twice is told once.
@@ -691,6 +693,7 @@ impl Powers {
                 }
                 done
             }
+            Thing::Listener(listener) => until(here, timeout, listener.read()).await,
             Thing::Teller(news, _) => {
                 let work = async { Ok(serde_json::to_vec(&news.read().await)?) };
                 until(here, timeout, work).await
@@ -725,7 +728,7 @@ impl Powers {
         }
     }
 
-    /// `how`: "text" or "bytes", or "end" when there is no more. A socket's end has its number and reason as JSON. A window is told
+    /// `how`: "text" or "bytes", or "end" when there is no more. "size" of a program in a terminal: [columns, rows]. A socket's end has its number and reason as JSON. A window is told
     /// "show", "hide" or "toggle".
     pub async fn write(&self, id: &str, how: &str, bytes: Vec<u8>) -> R<()> {
         let (thing, here) = self.get(id)?;
@@ -750,6 +753,9 @@ impl Powers {
                 };
                 until(here, 0, work).await
             }
+            Thing::Program(program) if how == "size" => {
+                program.resize(serde_json::from_slice(&bytes)?)
+            }
             Thing::Program(_) => {
                 let end = how == "end";
                 off(move || match &*thing {
@@ -759,6 +765,7 @@ impl Powers {
                 .await
             }
             Thing::Window(small) => small.turn(how),
+            Thing::Listener(listener) => listener.write(&bytes),
             _ => Err(fail(Code::Name, "nothing can be written to it")),
         }
     }

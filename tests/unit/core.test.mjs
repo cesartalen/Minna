@@ -8,6 +8,30 @@ globalThis.isTauri = true;
 globalThis.window = { __TAURI_INTERNALS__: { transformCallback: () => 1, invoke: async (command, args, options) => (sent.push(options ? [command, args, options] : [command, args]), answer()) } };
 const { core } = await load("core.ts");
 
+test("what one plugin asks for in a flood, to read or to write, does not reach the core all at once", async () => {
+  const { as } = await load("who.ts");
+  const was = answer;
+  const ends = [];
+  answer = () => new Promise((ok) => ends.push(ok));
+  const before = sent.length;
+  const all = [];
+  as({ id: "a", listed: false }, () => { for (let i = 0; i < 300; i++) all.push(core.read(["a"])); });
+  assert.equal(sent.length - before, 128);
+  void core.read(["mine"]);
+  assert.deepEqual(sent.at(-1), ["read", { ids: ["mine"] }], "Minna itself does not wait");
+  answer = was;
+  for (const end of ends) end({});
+  await Promise.all(all);
+  assert.equal(sent.length - before, 301);
+  // Of what changes something one goes at a time, so what a person writes waits only for those that are let in.
+  as({ id: "a", listed: false }, () => { for (let i = 0; i < 100; i++) all.push(core.write("a", 0, `${i}`)); });
+  const mine = core.write("mine", 0, "typed");
+  await mine;
+  assert.ok(sent.filter(([, args]) => args.text && args.id === "a").length < 5);
+  await Promise.all(all);
+  sent.length = 0;
+});
+
 test("half an emoji does not stop a text from being saved", async () => {
   const half = "😀".slice(0, 1);
   await core.write("a", 1, `one ${half} 😀`, "7");
@@ -54,4 +78,24 @@ test("the page keeps its newest number when it is asked for many times at once",
   answer = () => 1;
   await core.socket({ id: "run/4" });
   assert.equal(sent.at(-1)[1].page, 6);
+});
+
+test("a save goes first, whatever else Minna is asked for", async () => {
+  sent.length = 0;
+  const ends = [];
+  answer = () => (sent.at(-1)[0] === "write" ? { ok: true, head: 2, seq: 0 } : new Promise((ok) => ends.push(ok)));
+  const flood = Array.from({ length: 500 }, (_, n) => core.search(`${n}`));
+  // What is typed is kept first of all, also while a plugin asks for the same without end.
+  const { as } = await load("who.ts");
+  as({ id: "a", listed: false }, () => { for (let i = 0; i < 300; i++) flood.push(core.draft("a", null)); });
+  const under = sent.length;
+  void core.draft("mine", null);
+  assert.deepEqual([under, sent.at(-1)], [256, ["draft", { key: "mine", draft: null }]]);
+  assert.ok((await core.write("a", 1, "mine")).ok);
+  assert.equal(sent.length, 258, "the rest have not been sent, and wait here");
+  for (let n = 0; n < 801; n++) {
+    ends[n]({});
+    await new Promise((ok) => setImmediate(ok));
+  }
+  await Promise.all(flood);
 });

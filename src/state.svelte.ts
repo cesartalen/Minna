@@ -1,5 +1,6 @@
 import { MediaQuery } from "svelte/reactivity";
 import { core, type CoreError, type Json, type Part, type Why } from "./core.ts";
+import { inLine } from "./line.ts";
 import type { Arrangement, Leaf, Message, Node, Page, Pick, Sheet } from "./types.ts";
 import { ending, isPicture, shown as endings } from "./ui.ts";
 
@@ -312,12 +313,14 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
 let turn: Promise<unknown> = Promise.resolve();
 let back: Promise<unknown> = turn;
 let long = 0;
-/** What changes files is done one at a time, so that the steps lie in the order of the core's changes. */
-export function inTurn<T>(run: () => Promise<T>): Promise<T> {
-  const next = turn.then(run);
-  turn = next.catch(() => {});
-  return next;
-}
+/** What changes files is done one at a time, so that the steps lie in the order of the core's changes. Of each plugin only one waits here,
+ *  and its others behind that one, so that a flood of them holds up nobody who writes. */
+export const inTurn = <T>(run: () => Promise<T>): Promise<T> =>
+  inLine(1, () => {
+    const next = turn.then(run);
+    turn = next.catch(() => {});
+    return next;
+  });
 /** For an undo of so many changes. It waits for its turn, but nobody who writes waits for one of hundreds: the core lets them in. */
 export function backInTurn<T>(many: number, run: () => Promise<T>): Promise<T> {
   const next = Promise.all([turn, back]).then(run);

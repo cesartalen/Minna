@@ -36,6 +36,8 @@ export class Writing {
   text = $state.raw<string>();
   /** Why it could not be saved just now. It is tried again until it can. */
   trouble = $state.raw<ErrorCode | "">("");
+  /** What is not saved yet is kept on this device. */
+  kept = $state.raw(true);
   /** Paragraphs that were changed here and somewhere else. Shown until the person has chosen. */
   clashes = $state.raw<Clash[]>([]);
   /** Removed from the folder, with nothing here that was not saved. */
@@ -233,9 +235,13 @@ export class Writing {
     const told = JSON.stringify(now);
     if (told === this.#told) return;
     this.#told = told;
-    return core.draft(place() + this.key, now).catch(() => {
-      if (this.#told === told) this.#told = ""; // it is told again with the next
-    });
+    return core.draft(place() + this.key, now).then(
+      () => void (this.kept = true),
+      () => {
+        this.kept = false;
+        if (this.#told === told) this.#told = ""; // it is told again with the next
+      },
+    );
   }
   #soon(wait = PAUSE) {
     clearTimeout(this.#timer);

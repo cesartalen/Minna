@@ -345,39 +345,48 @@ impl Core {
         }))
     }
 
-    /// Tries to have so much free, and gives how much is. What a picture was long ago goes first, never what is there now.
+    /// Tries to have so much free, and gives how much is. What a plugin has saved over goes first: a drawing keeps all of itself at each
+    /// stroke, and would push out all else. Only its last few steps can be undone, and they go last of those. Then what a picture was long
+    /// ago, so also one that was removed, and never what is there now.
     pub(crate) fn make_room(&mut self, needed: u64) -> R<u64> {
         let used: u64 = self.pictures.copies.values().sum();
         let mut left = self.pictures.room.saturating_sub(used);
         if left >= needed {
             return Ok(left);
         }
-        let mut last: HashMap<String, i64> = HashMap::new();
+        /// Is it the way back from more than a plugin's save, and when was it there last?
+        type Last = (bool, i64);
+        let mut last: HashMap<String, Last> = HashMap::new();
         {
             let mut query = self
                 .db
-                // A plugin may save very often, and then what was there long ago goes before that.
-                .prepare_cached("SELECT old_copy,new_copy,iif(author='app',at-?,at) FROM picture_change UNION ALL SELECT copy,NULL,at FROM picture_step")?;
-            let mut rows = query.query([YOUNG])?;
+                .prepare_cached("SELECT old_copy,new_copy,author<>'app' OR new_key IS NULL,at FROM picture_change UNION ALL SELECT copy,NULL,1,at FROM picture_step")?;
+            let mut rows = query.query([])?;
             while let Some(r) = rows.next()? {
                 for copy in [r.get::<_, Option<String>>(0)?, r.get(1)?]
                     .into_iter()
                     .flatten()
                 {
                     let at = last.entry(copy).or_default();
-                    *at = r.get::<_, i64>(2)?.max(*at);
+                    *at = (r.get(2)?, r.get(3)?).max(*at);
                 }
             }
         }
         let now: HashSet<&str> = self.pictures.known.values().map(|k| &*k.copy).collect();
         let old = self.now() - YOUNG;
-        let mut free: Vec<(i64, String, u64)> = self
+        let mut free: Vec<(Last, String, u64)> = self
             .pictures
             .copies
             .iter()
             .filter(|(name, _)| !now.contains(&***name))
-            .map(|(name, size)| (last.get(name).copied().unwrap_or(0), name.clone(), *size))
-            .filter(|c| c.0 < old)
+            .map(|(name, size)| {
+                (
+                    last.get(name).copied().unwrap_or_default(),
+                    name.clone(),
+                    *size,
+                )
+            })
+            .filter(|((more, at), ..)| !more || *at < old)
             .collect();
         free.sort();
         for (_, name, size) in free {

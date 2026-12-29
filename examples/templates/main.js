@@ -53,19 +53,24 @@ export function start(minna) {
       words.setAttribute("aria-activedescendant", found.length ? `templates-${on}` : "");
       list.children[on]?.scrollIntoView({ block: "nearest" });
     };
-    words.oninput = () => ((on = 0), draw());
+    words.oninput = () => taken || ((on = 0), draw());
     words.onkeydown = (e) => {
-      if (e.isComposing) return;
+      if (e.isComposing || taken) return;
       const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
       if (step) (on += step), draw();
       else if (e.key === "Enter") list.children[on]?.click();
       else return;
       e.preventDefault();
     };
+    let taken = false;
     async function take(id, name) {
+      if (taken) return;
+      taken = true;
+      words.value = "";
       const text = await read(id);
-      if (text === undefined) return minna.say("That template is gone.");
-      questions(it, { name, text, hand: hand && { put: (t) => hand.put(t), title: notes.get(hand.note)?.title ?? "" }, busy });
+      if (text === undefined) return (taken = false), draw(), minna.say("That template is gone.");
+      // Whoever wrote on while it was read has begun to answer.
+      questions(it, { name, text, hand: hand && { put: (t) => hand.put(t), title: notes.get(hand.note)?.title ?? "" }, busy, begun: words.value });
     }
     it.append(words, list);
     draw();
@@ -79,7 +84,7 @@ export function start(minna) {
   }
 
   /** What the template asks for, in the same dialog, and then what is to become of it. */
-  function questions(it, { name, text, hand, busy }) {
+  function questions(it, { name, text, hand, busy, begun }) {
     const fields = asks(text);
     const answers = {};
     const note = async () => {
@@ -116,7 +121,9 @@ export function start(minna) {
     form.append(make("h2", "", name), ...ask(fields, answers), buttons(ways.map(([title, run]) => [title, () => void go(run)])), trouble);
     form.onsubmit = (e) => (e.preventDefault(), void go(ways[0][1]));
     it.replaceChildren(form);
-    form.querySelector("input, select, button").focus();
+    const one = form.querySelector("input, select, button");
+    one.focus();
+    if (begun && one.matches("input")) (one.value = begun), one.oninput();
   }
   const ask = (fields, answers) => fields.map(({ kind, question = "", options }) => {
     const label = make("label", "", kind === "title" ? "Title of the new note" : question);
