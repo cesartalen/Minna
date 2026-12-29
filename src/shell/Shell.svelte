@@ -54,7 +54,7 @@
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="shell" {onkeydown}>
-    <button class="skip btn" onclick={skip}>Skip to page</button>
+    <button class="skip btn" data-over onclick={skip}>Skip to page</button>
     <Slot kind="piece" id="column" />
     <main>
       <Slot kind="piece" id="bar" />

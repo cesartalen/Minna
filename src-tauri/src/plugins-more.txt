@@ -164,12 +164,12 @@ await minna.desktop.copy("a line");
 ```js
 // "web"
 const view = await minna.web.open("https://example.com", { keys: ["Ctrl l"], on: (what, more, view) => console.log(what, more) });
-const { x, y, width, height } = el.getBoundingClientRect();
-await minna.web.place([{ view, x, y, width, height }]);
+await minna.web.place([{ view, el }]);
 await view.show();
 ```
 
-- A page from the internet, in a view that **lies over all that you draw**, at the place you say. It does not follow `el`: call `place` again when that moves, with all views at once. `cut` is a rectangle too, and what is outside it is not seen, as when a sheet is scrolled half away. `zoom` is 0.25 to 5.
+- A page from the internet, in a view that **lies over all that you draw**, where `el` is now. It does not follow `el`: call `place` again when that moves, with all views at once. What is scrolled out of sight is cut away. `zoom` is 0.25 to 5. With `seen: false` it gets its size and is not seen.
+- What Minna lays over a view cuts it by itself: a note beside, a message, another sheet. Only something of yours that floats over sheets must say so, with the attribute `data-over`.
 - While something moves, is held or has to lie over the page, show a picture: `img.src = await view.hide()`, and when it is still again `place`, `await view.show()`, and take the picture away. When a menu, a dialog or a question of Minna's opens, views are hidden by themselves: `on` is told `covered` with a picture, and `false` when they are back.
 - `view` has `go(url)`, `back()`, `forward()`, `reload()`, `stop()`, `picture()` (only while it is seen), `find(words, back)`, `focus()`, `leave()` (the keyboard to Minna), `rest()` (hidden, with little memory), `forget()` (all logins and cookies of your plugin) and `close()`. At most 25 views; keep few of them awake.
 - `on(what, more, view)`: `title`, `icon`, `address` `{ url, back, forward }`, `loading` `{ on, ok }`, `closed`, `crashed`, `wheel` `{ by, x, y }` (Ctrl and the wheel, or two fingers), `key` (one of `keys`), `focus`, `tabbed`, `found` `{ at, count }`, `download` `{ name, how }`, `refused` `{ what, which }`.

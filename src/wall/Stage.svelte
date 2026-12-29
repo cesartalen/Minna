@@ -800,7 +800,7 @@
         <i class="corner" onpointerdown={(e) => { if (placing) return; e.stopPropagation(); pullArea(e, a, "corner"); }}></i>
       </div>
       <div
-        class={["tab", { afar }]} data-area={a.id}
+        class={["tab", { afar }]} data-over data-area={a.id}
         style:transform="translate({s.x}px, {s.y}px)" style:font-size="{s.size}px" style:max-width="{s.w}px"
       >
         {#if naming === a.id}
@@ -851,7 +851,7 @@
 </div>
 
 {#if page.root || base.areas.length}
-  <div class="near" role="toolbar" aria-label="The wall" style:right="{W - room[0] + 16}px">
+  <div class="near" data-over role="toolbar" aria-label="The wall" style:right="{W - room[0] + 16}px">
     <span role="status">{chosen.size ? `${chosen.size} chosen` : ""}</span>
     {#if chosen.size}
       <button class="tool" title="Make copies of them (Ctrl C and Ctrl V)" onclick={copies}>Copy</button>
@@ -869,7 +869,7 @@
   </div>
 {/if}
 {#if hint}<p class="hint">Double click anywhere to write{#if all.length}<span>. Pull the wall to look around</span>{/if}</p>{/if}
-{#if chip}<div class="chip" style:transform="translate({chip.x + 14}px, {chip.y + 14}px)">{chip.text}</div>{/if}
+{#if chip}<div class="chip" data-over style:transform="translate({chip.x + 14}px, {chip.y + 14}px)">{chip.text}</div>{/if}
 
 <style>
   .stage { position: relative; overflow: clip; min-height: 0; background: var(--wall) radial-gradient(color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1.2px); cursor: grab; touch-action: none; }

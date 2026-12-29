@@ -45,7 +45,7 @@
   }
 </script>
 
-<div class="picked" role="status">
+<div class="picked" role="status" data-over>
   <b>{pick.label}</b><span class="sum">{sum}</span>
   <span class="year" role="group" aria-label="When">
     {#each months as m (m.name)}

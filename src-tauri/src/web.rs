@@ -216,9 +216,6 @@ fn plain(text: &str, most: usize) -> String {
     let good = |c: &char| !c.is_control() && !crate::format::turns(*c);
     text.chars().filter(good).take(most).collect()
 }
-
-// ---- the views
-
 /// For a question. A long one is shortened in the middle, since it is the end that tells what kind of file it is and whose site.
 fn asked(text: &str, most: usize) -> String {
     // Some signs look like nothing, or like a space that would not be counted as one.
@@ -249,6 +246,9 @@ fn asked(text: &str, most: usize) -> String {
     let start = all[..most - end - 1].iter().collect::<String>();
     start + "…" + &all[all.len() - end..].iter().collect::<String>()
 }
+
+// ---- the views
+
 /// Whose a view is, and what the windows that its page opens get too.
 #[derive(Clone)]
 struct Of {
