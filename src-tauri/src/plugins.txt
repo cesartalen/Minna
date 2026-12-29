@@ -106,7 +106,7 @@ export function start(minna) {
 - Scroll inside your own element, and draw less when `w` and `h` are small. `update` is called often: keep what somebody has written.
 - `opened` is true once, in `mount` or `update`, when a person has just come here. Take the focus then and at no other time: going to a page that is open already gives it too, but does not move the focus by itself.
 - `minna.go("form:titles", { any: "data" })` opens its own page, with the data in `sheet.data`. To see it with one part: `minna.go("part:italian")`, and choose it there.
-- Optional: `sizes: [["Headline", 0, 0], ["Front page", 480, 458]]`, what it shows from which size, smallest first. `panel(sheet, w, h)`, true if your outermost element has `data-panel`: a strong colour with white text. `waits()`, how much waits for the person, as a number in the left column. All three must be quick.
+- Optional: `sizes: [["Headline", 0, 0], ["Front page", 480, 458]]`, what it shows from which size, smallest first. `panel(sheet, w, h)`, true if your outermost element has `data-panel`: a strong colour with white text. `waits()`, how much waits for the person, as a number in the left column. All three must be quick. `waits` is asked again when something of Minna's changes, and not for your own variables: keep the number with `minna.remember`.
 - In your form every key is yours if you call `preventDefault`, also arrows and plain letters. Leave Tab, Escape and what has Ctrl or Alt. Whatever can be done with the mouse should have a key too.
 
 What has `data-note` can be dragged, by mouse or finger. Let go of at the edge of something on a page, the note is put there in a sheet of its own. Your form can take it instead:
@@ -126,7 +126,8 @@ minna.add("form", {
 });
 ```
 
-- The function is called many times a second, also as `(what, x, y)`: `document.elementsFromPoint(x, y)` has what lies under the pointer. Give nothing where it cannot be let go of. `data-drag` is Minna's own.
+- The function is called many times a second, also as `(what, x, y)`: `document.elementsFromPoint(x, y)` has what lies under the pointer. Give nothing where it cannot be let go of. `data-drag` is what is held, as `minna.run("put", …)` takes it, also a sheet as JSON: `{"form":"titles","note":"Diary/2026-12-20"}`.
+- To pull something about inside your own form, call `preventDefault` in its `pointerdown`: then Minna does not take it.
 
 ## Reading
 
@@ -167,6 +168,7 @@ later:                     meta.later    "". What is not there at all is undefin
 
 A person may write `genres: fantasy` too: `[note.meta.genres ?? []].flat()` is always a list. There are no comments and nothing deeper: `stars: 4 # good` is "4 # good".
 
+- Of many notes at once: `await minna.core.read(ids)` gives the texts of at most 1,000, null for one that is missing. `search` gives at most 50 hits, by words and not by signs such as `- [ ]`; `const [found] = await minna.core.gather(["boiler"])` gives the ids of all, in `core` and `rest`.
 - `minna.watch(read, run)` calls `run(read())` now, and again when anything of the above, or a setting, that `read` used changes. It gives a function that ends it. Inside `mount` the first call comes just after `mount` has returned. Your own variables are not followed.
 - `await minna.core.pictures([{ note: note.id, link: note.picture.link }])` gives addresses for `<img src>`, null for one that is missing.
 - The note open beside the page: `const open = minna.state.remembered.open; const id = open?.page === minna.state.page ? open.beside?.tabs[open.beside.on].note : undefined`.
@@ -182,17 +184,19 @@ minna.choose({ label: "Lisbon", notes: [note.id] })   // marks them everywhere. 
 minna.undo(); minna.redo()
 
 await minna.notes.set(id, "read", true)                       // one line of front matter. null takes it away
+await minna.notes.change(id, (text) => text.replace("- [ ] Milk", "- [x] Milk"), "Ticking Milk")   // the whole file. The last is what Ctrl Z says
 await minna.notes.create("# A walk\n\nIt snowed.", "Diary")   // { ok, id }. Without a folder: the inbox
 await minna.notes.save(id, wholeText, head)                   // { ok, id, head }. ok false: { text, head } of what is there now
 await minna.notes.rename(id, "The house/Boiler")              // { id }. Links to it follow. Moves it too
 await minna.notes.remove(id)                                  // to the bin
 ```
 
-- Change notes only when the person pressed something for it, or in a hook. Each is one step for Ctrl Z, but what a plugin with a hook changes is undone under "What changed" instead. In a field with words in it, Ctrl Z is the field's own.
+- Change notes only when the person pressed something for it, or in a hook. Each is one step for Ctrl Z, but what a plugin with a hook changes is undone under "What changed" instead. In a field with words in it, Ctrl Z is the field's own. It goes to the page where the step was made, a moment after the file has changed.
 - `set` changes that line and not a byte more, also while somebody writes in the note. The value is a text, a number, true or false, or a list of texts, and gets quotes when it needs them. The same value again is no change.
-- `save`: read `const [now] = await minna.core.read([id])`, change `now.text`, and give `now.head`. If `ok` is false somebody else was first and nothing was written: read again and do it over.
+- `change` reads the file, calls your function with its text and saves what it gives, and does it over if somebody else was first. So the function is quick, not async, finds its place in the text it is given, and gives nothing if there is nothing to do. `set` takes words for Ctrl Z last too. A file of your own, `.minna/data/<your id>/list.json`, begins as "".
+- `save` is for when you must know what you had seen: `const [now] = await minna.core.read([id])`, and give `now.head`. If `ok` is false somebody else was first and nothing was written.
 - `create` takes the title from the first line after any front matter, or from `title:` in it. The file is named after it, without what a name cannot have, and with a number if there is one already: "Dune 2". So use the `id` it answers. The date is today unless `date:` says another. A diary day has its date as title: `---\ntitle: 2026-10-14\n---\n`.
-- What fails throws an error with a `code`. All of them: `busy` (another program holds the file), `readonly`, `full`. All but `create`: `missing` (there is no such note). `save`, `set` and `create`: `big` (over 4 MB). `rename`: `taken` (there is one with that name) and `name` (not allowed), which `set` also says of a key. `remove` and `set`: `changed` (somebody else changes it just now). What you do not catch is told to the person.
+- What fails throws an error with a `code`. All of them: `busy` (another program holds the file), `readonly`, `full`. All but `create`: `missing` (there is no such note). `save`, `change`, `set` and `create`: `big` (over 4 MB). `rename`: `taken` (there is one with that name) and `name` (not allowed), which `set` also says of a key. `remove`, `change` and `set`: `changed` (somebody else changes it just now). What you do not catch is told to the person.
 - Commands that exist: `open` and `edit` (a note's id), `write` (a part's id or a first line), `put` ("form:titles", "part:italian" or "note:Diary/2026-12-20": adds a sheet to the page), `quiz` (a part's id), `space` (its id), `back`, `close-note`, `find`, `settings`, `help`, `agent`, `column`, `yours`, `add`.
 
 Keeping things:
@@ -254,6 +258,8 @@ Begin class names with your plugin's id, and `data-` names of your own too. Your
 - `style="..."` in HTML, and `<style>`. Use `main.css`, or `element.style.color = ...`. For SVG from a library, parse it with `DOMParser`, and for each element with `style`: read it, remove the attribute, and set `el.style.cssText`.
 - `eval`, workers, scripts and fonts from the web, the browser's own `fetch` and `WebSocket`, web addresses in `<img>`, and pages from the internet. Use `minna.internet`. Your own data is a `.js` module, not JSON to fetch. Heavy work: in pieces, with `await new Promise(requestAnimationFrame)` between.
 - `import "d3"`, and `.mjs`. A library lies beside `main.js` as one ready `.js` file; if it is large, `await import("./library.js")` when it is needed.
+- To draw everything again while somebody presses a button or writes in a field: what they press is gone before the press has ended. Wait for `pointerup`, or change only what is new.
+- `el.onfocusout = ...`: use `el.addEventListener("focusout", ...)`. An `onclick` that gives `false` stops the press, as `preventDefault` does.
 - `alert`, `confirm`, `prompt`: use `minna.say`. `innerHTML` with text from notes: use `textContent`.
 
 ## Before you say it is done

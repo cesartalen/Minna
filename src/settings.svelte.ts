@@ -87,18 +87,15 @@ export function write(plugin: string, f: Field, value: Json | undefined) {
   const [by, at] = [who(), where()];
   const run = async () => {
     if (value !== undefined && !fits(f, value)) throw new Error(`"${f.id}" takes ${takes(f)}`);
-    const id = fileOf(plugin);
-    for (let tries = 3; tries--; ) {
-      const [now] = await core.read([id]); // others may have written since
+    const edit = (text: string) => {
       let all: Record<string, Json> = {};
       try {
-        all = parse(now?.text);
+        all = parse(text);
       } catch { /* it was no use to anybody, and the core keeps the old text */ }
       const { [f.id]: _, ...others } = all;
-      const saved = await as(by, () => notes.save(id, `${JSON.stringify(value === undefined ? others : { ...all, [f.id]: value }, null, 2)}\n`, now?.head ?? 0, "", at, `${f.title ?? f.id}`));
-      if (saved.ok) return;
-    }
-    throw new Error("The settings are being changed by somebody else. Try again.");
+      return `${JSON.stringify(value === undefined ? others : { ...all, [f.id]: value }, null, 2)}\n`;
+    };
+    await as(by, () => notes.change(fileOf(plugin), edit, `${f.title ?? f.id}`, at));
   };
   const mine = turn.then(run);
   turn = mine.catch(() => {});

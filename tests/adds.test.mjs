@@ -423,6 +423,18 @@ test("one thing in the front matter is changed while somebody writes in the note
   const all = await inFolder();
   for (const x of ["a", "b", "c", "d"]) assert.ok(all.includes(`\n${x}: ${x}\n`), x);
   assert.equal(await page.evaluate(() => M.notes.set("Nowhere/None", "a", 1).catch((e) => e.code)), "missing");
+  // The whole text, with a name of one's own for the step, and a file of one's own that is not there yet.
+  const other = "Kitchen/Lentil soup for busy days";
+  const words = await page.evaluate(async (id) => {
+    await Promise.all(["one", "two", "three"].map((x) => M.notes.change(id, (text) => `${text}\n${x}\n`, `Adding ${x}`)));
+    const steps = minna.app.steps.length;
+    await M.notes.change(id, () => undefined, "Nothing");
+    await M.notes.change(".minna/data/sort/list.json", (text) => `${text}[1]`, "The list");
+    return [minna.app.steps.slice(-4).map((s) => s.say), minna.app.steps.length - steps];
+  }, other);
+  assert.deepEqual(words, [["Adding one", "Adding two", "Adding three", "The list"], 1]);
+  assert.match(await inFolder(other), /\none\n\ntwo\n\nthree\n$/);
+  assert.equal(await page.evaluate(() => M.core.read([".minna/data/sort/list.json"]).then(([now]) => now.text)), "[1]");
 });
 
 test("what is dragged can be let go of in a form of a plugin's, which says what it would do", async () => {

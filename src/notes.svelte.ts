@@ -192,18 +192,25 @@ class Notes {
       return saved;
     });
   };
-  /** Changes one thing in the front matter. Whoever writes in the note keeps what they have written. */
-  set = async (id: NoteId, key: string, value: Parameters<typeof set>[2], at = where()): Promise<Saved> => {
+  /**
+   * `edit` gets the whole text and gives the new one, again if somebody else was first. Nothing, or the same: no change.
+   * Whoever writes in the note keeps what they have written. A file of Minna's or a plugin's begins as "".
+   */
+  change = async (id: NoteId, edit: (text: string) => string | null | undefined, say?: string, at = where()): Promise<Saved> => {
     const by = who();
     for (let i = 0; i < 9; i++) {
-      const [now] = await core.read([this.get(id)?.id ?? id]);
-      if (!now) break;
-      const text = set(now.text, key, value);
-      const saved = text === now.text ? ({ ...now, ok: true, change: "", seq: 0 } as Saved) : await as(by, () => this.save(now.id, text, now.head, "", at));
+      const to = this.get(id)?.id ?? id;
+      const now = (await core.read([to]))[0] ?? (to.startsWith(".minna/") ? { id: to, head: 0, text: "" } : undefined);
+      if (!now) throw { code: "missing", message: `there is no note “${id}”` };
+      const text = edit(now.text);
+      if (text == null || text === now.text) return { ...now, ok: true, change: "", seq: 0 };
+      const saved = await as(by, () => this.save(now.id, text, now.head, "", at, say));
       if (saved.ok) return saved;
     }
-    throw this.get(id) ? { code: "changed", message: `“${this.get(id)!.title}” is changed all the time, so “${key}” was not` } : { code: "missing", message: `there is no note “${id}”` };
+    throw { code: "changed", message: `“${this.get(id)?.title ?? id}” is changed all the time, so this was not done. Try again.` };
   };
+  /** Changes one thing in the front matter. */
+  set = (id: NoteId, key: string, value: Parameters<typeof set>[2], say?: string) => this.change(id, (text) => set(text, key, value), say);
   /** Not placed yet, so it goes to the inbox. */
   create = (text: string, folder = "inbox", at = where()) => {
     const by = who();
