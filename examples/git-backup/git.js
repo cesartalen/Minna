@@ -1,9 +1,10 @@
 // What is done with the Git that is installed. It never forces, never signs, never writes a setting and never touches .git itself. Where two
 // have changed the same lines nothing is merged until the person says so, and then both are kept. What is brought together is made beside
-// the notes, and the notes only go forward to it: if somebody has written meanwhile Git says no, and no word is lost.
+// the notes, and laid in them by put.js, which leaves a file where somebody has written meanwhile. Git itself writes nothing in the notes.
+import { PUT } from "./put.js";
 
 /** Minna's own files, which each computer makes for itself. */
-const OWN = ["id", "tmp", "errors.txt", "shot.png", "AGENTS.md", "PLUGINS.md"].map((name) => `.minna/${name}`);
+const OWN = ["id", "tmp", "errors.txt", "shot.png", "AGENTS.md", "PLUGINS.md", "PLUGINS-MORE.md"].map((name) => `.minna/${name}`);
 const BEGUN = { MERGE_HEAD: "merge", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert", REBASE_HEAD: "rebase" };
 export const PRIVATE = ".minna/data";
 const NET = 120_000; // the longest that something on the net may take
@@ -37,6 +38,7 @@ function why(err) {
     [/Authentication failed|could not read (Username|Password)|Permission denied \(|terminal prompts disabled|Host key verification/i, "The other place wants you to sign in. Do it once with Git in a terminal, and try again:"],
     [/resolve host|unable to access|Could not read from remote|timed out|Connection|does not appear to be a git repository/i, "The other place cannot be reached:"],
     [/unable to (unlink|create|write)/, "Another program holds a file that has been changed in the other place, or it may not be written. Close that program and try again:"],
+    [/perl.*(No such file|not found)/i, "The Git on this computer came without Perl, which is needed to bring notes together. Install the whole of Git from git-scm.com:"],
     [/invalid path/, "The other place has a file with a name that cannot be used on this computer. Give it another name there:"],
     [/would be overwritten|local changes/i, "Something was written meanwhile, so nothing was brought together. Try again:"],
   ].find(([is]) => is.test(err));
@@ -44,6 +46,7 @@ function why(err) {
   const told = (line.find((l) => /^(fatal|error)|rejected|lock/i.test(l)) ?? line.at(-1) ?? "").slice(0, 300);
   return says ? `${says[1]} ${told}` : `Git said: ${told || "nothing"}`;
 }
+const isPrivate = (path) => key(path).startsWith(`${key(PRIVATE)}/`);
 const no = (message, more) => Object.assign(new Error(message), more);
 
 /** `run(args, { env, timeout })` runs Git in the notes folder and gives { code, out, err }. */
@@ -56,9 +59,18 @@ export function repo(run) {
   };
   const has = async (...args) => (await raw(args)).code === 0;
   const one = async (...args) => { const { code, out } = await raw(args); return code ? "" : out.trim(); };
-  const paths = (data, not = []) => ["--", ".", ...[...OWN, ...(data ? [] : [PRIVATE])].map((path) => `:(exclude,icase)${path}`), ...not.map((path) => `:(exclude,literal)${path}`)];
+  const paths = (data, not = []) => {
+    if (not.join().length + not.length * 20 > 28_000) throw no(`There are ${not.length} files, folders and links that are not to be backed up, and Git cannot be told of so many. Move some of the links away.`);
+    return ["--", ".", ...[...OWN, ...(data ? [] : [PRIVATE])].map((path) => `:(exclude,icase)${path}`), ...not.map((path) => `:(exclude,literal)${path}`)];
+  };
   /** Links and junctions lead out of the notes, and Minna does not show what is behind them. Git follows a junction as if it were a folder. */
-  const links = async () => (await git(["-c", 'alias.minna-links=!cd "./$GIT_PREFIX" && /usr/bin/find . -name .git -prune -o -type l -print0', "minna-links"])).split("\0").filter(Boolean).map((path) => path.replace(/^\.\//, ""));
+  const links = async () => {
+    // A folder that may not be read has none that Git could follow either. "minna": put.js was ended in the middle of something.
+    const all = (await git(["-c", 'alias.minna-links=!cd "./$GIT_PREFIX" && test -x /usr/bin/find && { test ! -d .git/minna-old || printf "minna\\0"; /usr/bin/find . -name .git -prune -o -type l -print0 2>/dev/null; true; }', "minna-links"])).split("\0").filter(Boolean);
+    if (all[0] === "minna") (all.shift(), await put());
+    return all.map((path) => path.replace(/^\.\//, ""));
+  };
+  const put = (...args) => git(["-c", `alias.minna-put=!exec /usr/bin/perl -e '${PUT}' --`, "minna-put", ...args]);
 
   /** Is there one, and is all of it the notes? Runs nothing that the folder could have a say about. */
   async function find() {
@@ -84,11 +96,11 @@ export function repo(run) {
     if (code) throw no(why(err));
     // `links`: they lead out of the notes, and `missed`: Git could not look there. Neither is backed up.
     const missed = [...err.matchAll(/^(?:warning|error): (?:could not open directory|unable to access|open\() ?['"]([^\n]+?)['"]\)?:/gm)].map(([, path]) => path);
-    const all = status.split("\0"), it = { links: beyond, missed, part, branch: "", first: false, files: [], own: [], stuck: "", remote: "", target: "", ref: "", ahead: 0, behind: 0 };
+    const all = status.split("\0"), it = { head: "", links: beyond, missed, part, branch: "", first: false, files: [], own: [], stuck: "", remote: "", target: "", ref: "", ahead: 0, behind: 0 };
     for (let i = 0; i < all.length; i++) {
       const line = all[i], [kind, xy] = line.split(" ");
       if (line.startsWith("# branch.head ")) it.branch = line.slice(14);
-      else if (line === "# branch.oid (initial)") it.first = true;
+      else if (line.startsWith("# branch.oid ")) (it.first = line === "# branch.oid (initial)") || (it.head = line.slice(13));
       else if (kind === "?" && line.endsWith("/")) it.own.push(line.slice(2)); // a folder with a Git of its own: only its name would be kept
       else if (kind === "?") it.files.push({ path: line.slice(2), how: "new" });
       else if (kind === "1") it.files.push({ path: line.split(" ").slice(8).join(" "), how: /D/.test(xy) ? "removed" : /A/.test(xy) ? "new" : "changed" });
@@ -113,9 +125,9 @@ export function repo(run) {
   }
   /** The same, with what is only told: the last backups, and how much there is from before of what is private. */
   async function look(data) {
-    const [it, last, kept] = await Promise.all([stand(data), one("-c", "log.showSignature=false", "log", "-10", "--format=%ct%x00%s%x00", "--", "."), data ? "" : git(["ls-files", "-z", "--", `:(icase)${PRIVATE}`])]);
+    const [it, last, kept] = await Promise.all([stand(data), one("-c", "log.showSignature=false", "log", "-10", "--format=%ct%x00%s%x00", "--", "."), data ? "" : one("ls-tree", "-r", "-z", "--name-only", "HEAD")]);
     it.last = last.split("\0\n").filter(Boolean).map((one) => one.split("\0")).map(([at, say]) => ({ at: at * 1000, say }));
-    it.tracked = kept.split("\0").length - 1;
+    it.tracked = kept.split("\0").filter(isPrivate).length;
     return it;
   }
 
@@ -138,8 +150,26 @@ export function repo(run) {
     // Only the notes, whatever else has been put forward by hand.
     const done = await raw([...me, "commit", "--no-gpg-sign", "-q", "-m", message, "--only", ...paths(data, [...not, ...held])]);
     if (done.code && !(held.length && /nothing (added )?to commit|no changes added/.test(done.out + done.err))) throw no(why(done.err || done.out));
+    if (!done.code) await renamed(now.files, me, message);
     return { made: !done.code, held };
   }
+  /** For Git only a to z are the same letter when they are large. A note that got another name with an Ö instead of an ö is there twice after a
+   *  commit, though there is one file. The old name is taken out. */
+  async function renamed(files, me, message) {
+    const fresh = new Set(files.filter((it) => it.how === "new" && /[^\0-\x7f]/.test(it.path)).map((it) => it.path));
+    if (!fresh.size || (await one("config", "--type=bool", "--get", "core.ignorecase")) !== "true") return;
+    const all = (await git(["ls-tree", "-r", "-z", "--full-name", "--name-only", "HEAD"])).split("\0"), prefix = (await one("rev-parse", "--show-prefix")), keys = new Set([...fresh].map((path) => key(prefix + path)));
+    const old = all.filter((path) => keys.has(key(path)) && !fresh.has(path.slice(prefix.length)));
+    if (!old.length) return;
+    const env = await own(), take = async (more) => { for (const some of pieces(old)) await git(["-c", "core.ignorecase=false", "update-index", "--force-remove", "--", ...some.map((path) => (prefix ? path.slice(prefix.length) : path))], undefined, more); };
+    await git(["read-tree", "HEAD"], undefined, env);
+    await take(env);
+    const to = (await git([...me, "commit-tree", (await git(["write-tree"], undefined, env)).trim(), "-p", "HEAD", "-m", message])).trim();
+    await take();
+    await git(["update-ref", "-m", "commit: a new name", "HEAD", to]);
+  }
+  /** An index beside Git's own, for what is made without touching a note. */
+  const own = async () => ({ GIT_INDEX_FILE: (await git(["rev-parse", "--git-path", "minna-index"])).trim() });
 
   const listed = async (tree) => (await git(["ls-tree", "-r", "-z", tree])).split("\0").filter(Boolean).map((line) => { const [, mode, id, path] = /^(\d+) \w+ (\w+)\t([^]*)$/.exec(line); return { mode, id, path }; });
 
@@ -187,11 +217,11 @@ export function repo(run) {
       if (now.first && now.ref && now.files.length) throw no("There is something in the other place already, and nothing is backed up here. Back up first.");
       let send = now.ahead && !now.first;
       if (now.behind) {
-        if (send && !join && !(await one("merge-base", "HEAD", now.ref))) throw no(`The notes here and those in ${remote} each have a history of their own, as when two computers have begun one each. They can be joined: then all notes from both are here and there. Where both have a note with the same name both are kept, and nothing is removed.`, { join: true });
+        if (send && !join && !(await one("merge-base", "HEAD", now.ref))) throw no(`The notes here and those in ${remote} each have a history of their own, as when two computers have begun one each. They can be joined: then all notes from both are here and there. Where both have a note with the same name both are kept. What somebody has taken out on purpose in one of them comes back if the other still has it.`, { join: true });
         const all = await together(now);
         if (all.files.length && !both && !join) return all.files;
         const to = all.files.length || now.ahead ? await merged(now, all, await from(who)) : now.ref;
-        const failed = await forward(all.base, to, now.links);
+        const failed = await forward(now, to);
         if (failed) {
           if (tries >= 5) throw failed;
           await again?.();
@@ -214,11 +244,13 @@ export function repo(run) {
     if (files.some((it) => !it.known)) throw no("These are moved or changed in ways that are not settled here. Do it with Git in a terminal.");
     let say = `Merge ${ref.replace("refs/remotes/", "")}`;
     if (files.length) {
-      const env = { GIT_INDEX_FILE: (await git(["rev-parse", "--git-path", "minna-index"])).trim() }, change = (args) => git(["-c", "core.ignorecase=false", "update-index", ...args], undefined, env);
+      const env = await own(), change = (args) => git(["-c", "core.ignorecase=false", "update-index", ...args], undefined, env);
       const taken = new Set([...names.keys(), ...(await git(["ls-files", "-z", "--cached", "--others"])).split("\0")].map(key)), day = new Date().toLocaleDateString("sv"), put = [];
       for (const { path, ours, theirs, same } of files) {
         if (!ours || !theirs) continue; // the one that is left is in the tree already
-        const [, name, end] = /^([^]*?)(\.[^./]*)?$/.exec(path);
+        let [, name, end] = /^([^]*?)(\.[^./]*)?$/.exec(path);
+        const at = name.lastIndexOf("/") + 1;
+        if (path.length - at > 200) name = name.slice(0, at) + name.slice(at, at + 200 - (end?.length ?? 0)).toWellFormed(); // a name has at most 255
         let copy;
         // One that lies there already, when it was cut off the last time, does.
         for (let n = 1; !copy || (taken.has(key(copy)) && names.get(copy) !== theirs.id); n++) copy = `${name} (the other one, ${day}${n > 1 ? `, ${n}` : ""})${end ?? ""}`;
@@ -235,17 +267,20 @@ export function repo(run) {
     return (await git([...me, "commit-tree", tree, ...(first ? [] : ["-p", "HEAD"]), "-p", ref, "-m", say])).trim();
   }
 
-  /** The notes go forward to it, or nothing is done. Gives the error when somebody has written meanwhile, and it can be tried again. */
-  async function forward(base, to, links) {
-    const behind = links.map((path) => key(path) + "/"), through = (await git(["diff-tree", "-r", "-z", "--name-only", "--no-renames", base, to])).split("\0").filter((path) => behind.some((link) => (key(path) + "/").startsWith(link)));
+  /** Lays it in the notes, and when all is done Git stands there too. Until then it stands where it did, so what has been laid is only like something
+   *  that was written here, whatever ends it. Gives the error when somebody has written meanwhile, and it can be tried again. */
+  async function forward({ first, head, links }, to) {
+    const base = first ? EMPTY : head, behind = links.map((path) => key(path) + "/"), through = (await git(["diff-tree", "-r", "-z", "--name-only", "--no-renames", base, to])).split("\0").filter((path) => behind.some((link) => (key(path) + "/").startsWith(link)));
     if (through.length) throw no(`“${through[0]}” has been changed in the other place, but here it lies behind a link that leads out of the notes. Nothing was brought together, since it would be written there. Move the link away, and try again.`);
-    const { code, out, err } = await raw(["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", to]);
-    if (!code) return null;
-    const files = err.split("\n").filter((line) => line.startsWith("\t")).map((line) => line.trim());
-    if (files.length && files.every((path) => key(path).startsWith(key(PRIVATE) + "/"))) throw no(`What a plugin keeps, ${files[0]}, is in the history from before, and has been changed both here and in the other place. Nothing was brought together. In Settings you can choose to back up what plugins keep too.`);
-    const failed = no(why(err || out));
-    if (/would be overwritten|local changes|not uptodate/i.test(err)) return failed;
-    throw failed;
+    const said = (await put(base, to, new Date().toLocaleDateString("sv"))).split("\0"), left = [], held = [];
+    for (let i = 0; i + 1 < said.length; i += 2) if (said[i] !== "copy") (said[i] === "held" ? held : left).push(said[i + 1]);
+    const kept = left.find(isPrivate);
+    if (kept) throw no(`What a plugin keeps, ${kept}, is in the other place too, and it is not the same here, where it is not backed up. The rest has been brought here, but nothing was sent. In Settings you can choose to back up what plugins keep too.`);
+    if (left.length) return no(`Somebody writes in the notes all the time, so not all was brought together. Try again: ${left[0]}`);
+    if (held.length) throw no(`Another program holds ${held.length > 1 ? "files that have" : "a file that has"} been changed in the other place, so not all was brought together. Close that program and try again: ${held.slice(0, 5).join(", ")}`);
+    await git(["read-tree", "-m", "-i", base, to]);
+    await git(["update-ref", "-m", "minna: brought together", "HEAD", to, first ? "0".repeat(to.length === 64 ? 64 : 40) : head]);
+    return null;
   }
 
   return { find, look, commit, sync, begin: () => git(["init", "--quiet"]) };

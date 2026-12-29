@@ -1,10 +1,12 @@
 // With the Git of this computer, in folders and with settings of the test's own: nobody's real ones are read or written.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
+import { Worker } from "node:worker_threads";
 import { repo } from "../../examples/git-backup/git.js";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "minna-git-")));
@@ -154,7 +156,7 @@ test("what is written while it works is not lost, and what was begun by hand is 
   await B.commit("b");
   await B.sync();
   put(a, { "one.md": "typed just now\n" });
-  await assert.rejects(A.sync(), /written meanwhile/);
+  await assert.rejects(A.sync(), /Somebody writes/);
   assert.equal(text(a, "one.md"), "typed just now\n");
   // A merge that somebody has begun in a terminal.
   await A.commit("a");
@@ -213,9 +215,80 @@ test("words that are written while it is brought together are never lost, and it
   await B.commit("b");
   await B.sync();
   let n = 0;
-  const busy = repo(async (args, how) => { if (args.includes("merge")) put(a, { "two.md": `never still ${++n}\n` }); return run(a)(args, how); });
-  await assert.rejects(busy.sync(), /written meanwhile/);
+  const busy = repo(async (args, how) => { if (args.includes("minna-put")) put(a, { "two.md": `never still ${++n}\n` }); return run(a)(args, how); });
+  await assert.rejects(busy.sync(), /Somebody writes/);
   assert.deepEqual([n, text(a, "two.md")], [5, "never still 5\n"]);
+});
+
+test("300 notes come from the other place while a program saves in them: every word is in a note, and all is brought together", async () => {
+  const notes = (what) => Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`n${i}.md`, `a\nb\n${what} ${i}\n`])), { a, b, A, B } = await two(notes("old"));
+  put(b, notes("theirs"));
+  await B.commit("b");
+  await B.sync();
+  const said = [], writer = new Worker(`const { workerData: at, parentPort } = require("worker_threads"), fs = require("fs");
+    let k = 0, on = true;
+    parentPort.on("message", () => (on = false));
+    const go = () => { const file = at + "/n" + ((k * 37) % 300) + ".md", word = "word" + k++ + "."; try { k % 2 ? fs.appendFileSync(file, word + "\\n") : fs.writeFileSync(file, fs.readFileSync(file, "utf8") + word + "\\n"); parentPort.postMessage(word); } catch {} on ? setTimeout(go, 5) : parentPort.close(); };
+    go();`, { eval: true, workerData: a });
+  writer.on("message", (word) => said.push(word));
+  const over = new Promise((go) => writer.once("exit", go)), late = repo(async (args, how) => { const done = await run(a)(args, how); if (args.includes("minna-put")) writer.postMessage("stop"); return done; });
+  assert.deepEqual(await late.sync(undefined, { both: true, again: () => A.commit("more") }), []);
+  await over;
+  assert.ok(said.length > 10);
+  const now = flat(a).filter((name) => name.endsWith(".md")).map((name) => text(a, name)).join("\n");
+  assert.deepEqual(said.filter((word) => !now.includes(word)), []);
+  assert.equal(new Set(now.match(/theirs \d+/g)).size, 300);
+  assert.ok(!existsSync(join(a, ".git/minna-new")) && !existsSync(join(a, ".git/minna-old")));
+});
+
+test("words that lay aside when it was ended are laid beside their note, and nothing else is", async () => {
+  const { a, A } = await two({ "one.md": "one\n", "Hus/två.md": "two\n" }), sum = (words) => createHash("md5").update(words).digest("hex");
+  const lay = (n, was, path, words) => put(a, { [`.git/minna-old/${sum(was)}-${n}m/path`]: path, [`.git/minna-old/${sum(was)}-${n}m/file`]: words });
+  lay(0, "before\n", "one.md", "before\n");
+  lay(1, "before\n", "Hus/två.md", "before\nand words\n");
+  lay(2, "gone\n", "away.md", "gone\n");
+  await A.look();
+  assert.deepEqual(flat(a).filter((name) => name.endsWith(".md")).map((name) => name.replace("\\", "/")).sort(), ["Hus/två (written meanwhile, found again).md", "Hus/två.md", "away.md", "one.md"].sort());
+  assert.equal(text(a, "Hus/två (written meanwhile, found again).md"), "before\nand words\n");
+  assert.equal(text(a, "one.md"), "one\n");
+  await A.look();
+  assert.equal(flat(a).filter((name) => name.endsWith(".md")).length, 4);
+});
+
+test("a note whose first letter is made large is one note, also with å, ä and ö, and a long name can have another beside it", async () => {
+  const { a, b, A, B } = await two({ "övrigt.md": "ö\n", "Hus/åka.md": "å\n", "x.md": "x" });
+  renameSync(join(a, "övrigt.md"), join(a, "Övrigt.md"));
+  renameSync(join(a, "Hus/åka.md"), join(a, "Hus/Åka.md"));
+  await A.commit("a");
+  assert.deepEqual(await A.sync(), []);
+  const names = async (at) => (await git(at, "ls-files", "-z")).split("\0").filter(Boolean).sort();
+  assert.deepEqual([await names(a), (await A.look()).files], [["Hus/Åka.md", "x.md", "Övrigt.md"], []]);
+  put(b, { "x.md": "y" });
+  await B.commit("b");
+  assert.deepEqual(await B.sync(), []);
+  assert.deepEqual([flat(b).filter((name) => /vrigt|ka/.test(name)).map((name) => name.replace("\\", "/")), (await B.look()).files], [["Hus/Åka.md", "Övrigt.md"], []]);
+  // Two in the history that are one here, from before or from another system.
+  const from = join(base, `blob${++count}`);
+  writeFileSync(from, "small\n");
+  await git(b, "update-index", "--add", "--cacheinfo", `100644,${(await git(b, "hash-object", "-w", from)).trim()},övrigt.md`);
+  await git(b, "commit", "-qm", "both");
+  await git(b, "push", "-q");
+  assert.deepEqual((await A.sync()).map((it) => [it.path, it.same]), [["övrigt.md", "Övrigt.md"]]);
+  assert.deepEqual(await A.sync(undefined, { both: true }), []);
+  assert.deepEqual([text(a, "Övrigt.md"), flat(a).filter((name) => name.includes("vrigt")).length], ["ö\n", 2]);
+  // Where both were in the history already, taking one of them away leaves the note.
+  const c = folder();
+  await git(c, "clone", "-q", (await git(a, "remote", "get-url", "origin")).trim(), ".");
+  const long = `${"l".repeat(248)}.md`;
+  put(a, { [long]: "ours\n" });
+  await A.commit("a");
+  await A.sync();
+  put(c, { [long]: "theirs\n" });
+  const C = repo(run(c));
+  await C.commit("c");
+  assert.equal((await C.sync()).length, 1);
+  assert.deepEqual(await C.sync(undefined, { both: true }), []);
+  assert.equal(flat(c).filter((name) => name.startsWith("lll")).length, 2);
 });
 
 test("names that only differ in capitals are the same file here, so both are kept under names of their own", async () => {
@@ -331,6 +404,7 @@ test("what plugins keep is private in any letters, and does not stop the rest wh
   await B.commit("b");
   await B.sync();
   await A.commit("a");
+  assert.equal((await A.look()).tracked, 0);
   assert.deepEqual(await A.sync(), []);
   assert.equal(text(a, "x.md"), "theirs\n");
   assert.doesNotMatch(await git(between, "ls-tree", "-r", "--name-only", "main"), /key/);
