@@ -241,23 +241,44 @@ test("names that only differ in capitals are the same file here, so both are kep
 });
 
 test("a path of more than 260 letters is backed up, and a file that another program holds stops nobody but itself", { skip: process.platform !== "win32" }, async () => {
-  const { a, A } = await two({ "x.md": "x" }), long = `${"d".repeat(120)}/${"e".repeat(120)}/long.md`;
+  const { a, b, A, B } = await two({ "x.md": "x" }), long = `${"d".repeat(120)}/${"e".repeat(120)}/long.md`;
   put(a, { [long]: "long\n", "held.md": "h", "free.md": "f" });
   assert.ok((await A.look()).files.some((it) => it.path === long));
-  const holder = spawn("python", ["-c", "import ctypes,sys,time\nk=ctypes.windll.kernel32\nk.CreateFileW.restype=ctypes.c_void_p\nk.CreateFileW(sys.argv[1],0x80000000,0,None,3,0,None)\nprint('ok',flush=True)\ntime.sleep(60)", join(a, "held.md")]);
-  await new Promise((go) => holder.stdout.once("data", go));
+  const hold = async (share) => {
+    const holder = spawn("python", ["-c", "import ctypes,sys,time\nk=ctypes.windll.kernel32\nk.CreateFileW.restype=ctypes.c_void_p\nk.CreateFileW(sys.argv[1],0x80000000,int(sys.argv[2]),None,3,0,None)\nprint('ok',flush=True)\ntime.sleep(60)", join(a, "held.md"), String(share)]);
+    await new Promise((go) => holder.stdout.once("data", go));
+    return async () => { holder.kill(); await new Promise((go) => holder.once("close", go)); };
+  };
+  let free = await hold(0);
   try {
     assert.deepEqual(await A.commit("some"), { made: true, held: ["held.md"] });
     assert.deepEqual(await A.commit("again"), { made: false, held: ["held.md"] });
   } finally {
-    holder.kill();
-    await new Promise((go) => holder.once("close", go));
+    await free();
   }
   assert.deepEqual((await A.look()).files.map((it) => it.path), ["held.md"]);
   assert.match(await git(a, "ls-files"), /long\.md\r?\nfree\.md/);
   // What Git cannot read is told.
   const blind = repo(async (args, how) => { const done = await run(a)(args, how); return args.includes("status") ? { ...done, err: "warning: could not open directory 'Far/away/': Filename too long\n" } : done; });
   assert.deepEqual((await blind.look()).missed, ["Far/away/"]);
+  // One that is changed over there and can only be read here. When it is tried again there are no more copies of the others than one.
+  await A.commit("held too");
+  await A.sync();
+  await B.sync();
+  put(b, { "held.md": "theirs", "free.md": "theirs" });
+  await B.commit("b");
+  await B.sync();
+  put(a, { "free.md": "ours" });
+  const again = { both: true, again: () => A.commit("more") };
+  await A.commit("a");
+  free = await hold(1);
+  try {
+    for (let n = 0; n < 2; n++) (await assert.rejects(A.sync(undefined, again), /Another program holds/), await A.commit("between"));
+  } finally {
+    await free();
+  }
+  assert.deepEqual(await A.sync(undefined, again), []);
+  assert.deepEqual([text(a, "held.md"), text(a, "free.md"), flat(a).filter((name) => name.startsWith("free")).length], ["theirs", "ours", 2]);
 });
 
 test("what lies behind a link is not backed up, and nothing is written through it", async () => {

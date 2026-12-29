@@ -36,6 +36,7 @@ function why(err) {
     [/dubious ownership/, "The folder belongs to somebody else on this computer, so Git will not use it:"],
     [/Authentication failed|could not read (Username|Password)|Permission denied \(|terminal prompts disabled|Host key verification/i, "The other place wants you to sign in. Do it once with Git in a terminal, and try again:"],
     [/resolve host|unable to access|Could not read from remote|timed out|Connection|does not appear to be a git repository/i, "The other place cannot be reached:"],
+    [/unable to (unlink|create|write)/, "Another program holds a file that has been changed in the other place, or it may not be written. Close that program and try again:"],
     [/invalid path/, "The other place has a file with a name that cannot be used on this computer. Give it another name there:"],
     [/would be overwritten|local changes/i, "Something was written meanwhile, so nothing was brought together. Try again:"],
   ].find(([is]) => is.test(err));
@@ -167,7 +168,7 @@ export function repo(run) {
     }
     for (const one of all) for (let at = one.path.indexOf("/"); at > 0; at = one.path.indexOf("/", at + 1)) if (named.has(key(one.path.slice(0, at)))) files.set(one.path, { path: one.path });
     return {
-      base, tree, names: [...ours, ...all].map((one) => one.path),
+      base, tree, names: new Map([...ours, ...all].map((one) => [one.path, one.id])),
       files: [...files.values()].map(({ path, 1: old, 2: ours, 3: theirs, same }) => ({ path, ours, theirs, same, known: !!(ours && theirs) || !!(old && (ours || theirs)) })),
     };
   }
@@ -214,12 +215,13 @@ export function repo(run) {
     let say = `Merge ${ref.replace("refs/remotes/", "")}`;
     if (files.length) {
       const env = { GIT_INDEX_FILE: (await git(["rev-parse", "--git-path", "minna-index"])).trim() }, change = (args) => git(["-c", "core.ignorecase=false", "update-index", ...args], undefined, env);
-      const taken = new Set([...names, ...(await git(["ls-files", "-z", "--cached", "--others"])).split("\0")].map(key)), day = new Date().toLocaleDateString("sv"), put = [];
+      const taken = new Set([...names.keys(), ...(await git(["ls-files", "-z", "--cached", "--others"])).split("\0")].map(key)), day = new Date().toLocaleDateString("sv"), put = [];
       for (const { path, ours, theirs, same } of files) {
         if (!ours || !theirs) continue; // the one that is left is in the tree already
         const [, name, end] = /^([^]*?)(\.[^./]*)?$/.exec(path);
         let copy;
-        for (let n = 1; !copy || taken.has(key(copy)); n++) copy = `${name} (the other one, ${day}${n > 1 ? `, ${n}` : ""})${end ?? ""}`;
+        // One that lies there already, when it was cut off the last time, does.
+        for (let n = 1; !copy || (taken.has(key(copy)) && names.get(copy) !== theirs.id); n++) copy = `${name} (the other one, ${day}${n > 1 ? `, ${n}` : ""})${end ?? ""}`;
         taken.add(key(copy));
         if (!same) put.push(`${ours.mode},${ours.id},${path}`);
         put.push(`${theirs.mode},${theirs.id},${copy}`);
