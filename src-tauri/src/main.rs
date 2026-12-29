@@ -21,6 +21,7 @@ mod save;
 mod search;
 mod shot;
 mod store;
+mod terminal;
 mod types;
 mod underway;
 mod wait;
@@ -210,6 +211,16 @@ fn data_folder(identifier: &str) -> Option<PathBuf> {
 fn main() {
     let mut context = tauri::generate_context!();
     let data = data_folder(&context.config().identifier).expect("no place to keep data");
+    let words: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|w| w.to_string_lossy().into())
+        .collect();
+    if terminal::is_meant(&words) {
+        use std::io::Write;
+        let answer = terminal::run(&data, words, std::env::current_dir().unwrap_or_default());
+        let _ = std::io::stdout().write_all(answer.text.as_bytes());
+        std::process::exit(answer.code);
+    }
     let Some(only) = first(&data) else {
         return;
     };
@@ -300,6 +311,15 @@ fn main() {
             paint_as_kept(&window, &kept, window.theme()?);
             #[cfg(windows)]
             fs::write(data.join("window"), (window.hwnd()?.0 as isize).to_string())?;
+            let (seen, again) = (window.clone(), window.clone());
+            let take = move || shot::take(&seen);
+            let again = move || {
+                let done = again.eval("dispatchEvent(new Event('again'))");
+                done.map_err(store::odd)
+            };
+            if let Err(e) = terminal::listen(&data, kept.clone(), take, again) {
+                eprintln!("nothing can be asked from a terminal: {}", e.message);
+            }
             // Never leave the user without a window if the page fails.
             thread::spawn(move || {
                 thread::sleep(Duration::from_secs(3));
@@ -337,6 +357,7 @@ fn main() {
                     api.prevent_close();
                     wait::hurry();
                     let _ = window.hide();
+                    window.state::<Arc<App>>().closing();
                     let _ = window.eval("dispatchEvent(new Event('closing'))");
                     thread::spawn(move || {
                         thread::sleep(Duration::from_secs(5));
@@ -355,4 +376,3 @@ fn main() {
             }
         });
 }
-                    window.state::<Arc<App>>().closing();

@@ -152,7 +152,7 @@ impl App {
         Ok(now.clone())
     }
 
-    fn chosen(&self) -> R<Arc<Folder>> {
+    pub(crate) fn chosen(&self) -> R<Arc<Folder>> {
         self.folder()?
             .ok_or_else(|| fail(Code::Folder, "no folder has been chosen"))
     }
@@ -353,7 +353,7 @@ impl App {
     }
 
     /// Answers from what is known. Without a folder there is nothing, which is no error.
-    fn ask<T: Default>(&self, run: impl FnOnce(&Folder, &mut Reader) -> R<T>) -> R<T> {
+    pub(crate) fn ask<T: Default>(&self, run: impl FnOnce(&Folder, &mut Reader) -> R<T>) -> R<T> {
         let Some(folder) = self.folder()? else {
             return Ok(T::default());
         };
@@ -362,7 +362,7 @@ impl App {
     }
 
     /// Changes something, tells the page, and gives the number of that event with the answer.
-    fn change<T>(&self, run: impl FnOnce(&mut Core) -> R<(T, By)>) -> R<(T, u64)> {
+    pub(crate) fn change<T>(&self, run: impl FnOnce(&mut Core) -> R<(T, By)>) -> R<(T, u64)> {
         self.change_in(&*self.chosen()?, run)
     }
 
@@ -390,7 +390,7 @@ impl App {
     }
 
     /// Hundreds of changes take long, and nobody who writes waits for that: they are let in between two of them.
-    fn undo(&self, changes: &[String]) -> R<Undone> {
+    pub(crate) fn undo(&self, changes: &[String]) -> R<Undone> {
         let folder = self.chosen()?;
         let mut undoing: Option<changes::Undoing> = None;
         loop {
@@ -543,7 +543,7 @@ impl App {
         plugins::may(&self.chosen()?.reader().db, plugin, power)
     }
 
-    fn picture(&self, id: &str, take: impl FnOnce() -> R<Vec<u8>>) -> R<()> {
+    pub(crate) fn picture(&self, id: &str, take: impl FnOnce() -> R<Vec<u8>>) -> R<()> {
         let folder = self.chosen()?;
         if !plugins::making(&folder.reader().db, id)? {
             return Err(fail(Code::Power, "nobody is making this plugin").about(id));

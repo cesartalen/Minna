@@ -456,6 +456,7 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             why: String::new(),
             plugin: plugins.get(&run).cloned(),
             undone: undone.map(|by| by.to_string()),
+            terminal: false,
             wrote: String::new(),
             note: id,
             picture: None,
@@ -521,6 +522,10 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
     }
     if by != Some("app") {
         add_pictures(db, since, &mut out)?;
+    }
+    for one in &mut out.list {
+        let by = one.undone.as_ref().and_then(|by| by.parse().ok());
+        one.terminal = by.map_or(Ok(false), |by| is_from_terminal(db, by))?;
     }
     Ok(out)
 }
@@ -614,6 +619,7 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
             },
             plugin: plugins.get(&c.run).cloned(),
             undone: undone(db, c.id)?.map(|by| by.to_string()),
+            terminal: false,
             wrote: String::new(),
             picture: Some(c.kept(db)?),
             began,
@@ -1008,6 +1014,32 @@ fn resolve(db: &Connection, id: i64) -> R<Option<(i64, i64)>> {
         )?
         .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(found.0.zip(found.1))
+}
+
+/// May it be undone from a terminal? What was made outside Minna, and what was undone from there. Never what the person has written
+/// or undone themselves.
+pub fn is_free(db: &Connection, id: &str) -> R<bool> {
+    let number = id.split([':', '@']).next().unwrap_or_default();
+    let number = number
+        .parse()
+        .map_err(|_| missing(&format!("change: {id}")))?;
+    let (_, change) = resolve(db, number)?.ok_or_else(|| missing(&format!("change: {id}")))?;
+    let mut query = db.prepare_cached(
+        "SELECT 1 FROM version WHERE change=?1 AND author NOT IN ('outside','found')
+         UNION ALL SELECT 1 FROM picture_change WHERE id=?1 AND author<>'outside'",
+    )?;
+    Ok(!query.exists([change])? || is_from_terminal(db, change)?)
+}
+/// The highest number so far, of notes and pictures alike.
+pub fn last(db: &Connection) -> R<i64> {
+    let all = "SELECT ifnull((SELECT seq FROM sqlite_sequence WHERE name='version'),0)";
+    Ok(db.query_row(all, [], |r| r.get(0))?)
+}
+pub fn from_terminal(db: &Connection, change: &str) -> R<()> {
+    crate::store::set(db, "core", &format!("terminal {change}"), Some("1"))
+}
+fn is_from_terminal(db: &Connection, change: i64) -> R<bool> {
+    Ok(crate::store::get(db, "core", &format!("terminal {change}"))?.is_some())
 }
 
 /// What the page says of an error, when it is one of several changes.
