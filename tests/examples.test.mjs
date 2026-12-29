@@ -523,5 +523,35 @@ test("agenda: addresses that lie in the notes folder are used, told of, and move
   assert.deepEqual(await page.evaluate(() => computer.secrets), { "agenda/address-1": "https://a.test/one", "agenda/address-2": "https://a.test/two" });
   assert.deepEqual(JSON.parse(await page.evaluate(() => minna.core.read([".minna/data/agenda/settings.json"]).then(([n]) => n.text))), { every: 30 });
   assert.equal(await line.innerText(), "");
+  // Undone, they are in the file again, and that is said. One that is written there later is used too.
+  await page.evaluate(() => minna.undo());
+  await line.getByText("2 addresses lie as plain text").waitFor();
+  const file = (addresses) => page.evaluate(async (addresses) => { const id = ".minna/data/agenda/settings.json", [now] = await minna.core.read([id]); await minna.core.write(id, now.head, JSON.stringify({ addresses, every: 30 }), ""); }, addresses);
+  const inFile = () => page.evaluate(() => minna.core.read([".minna/data/agenda/settings.json"]).then(([n]) => JSON.parse(n.text).addresses));
+  await file(["https://a.test/one", "https://a.test/three"]);
+  await until(() => document.querySelector(".agenda-lines").textContent.includes("2 addresses"));
+  const long = `https://a.test/${"x".repeat(2600)}`;
+  // Whenever one is written while the others are moved it is still there, and so is one that is too long, which stops no other.
+  for (const wait of [0, 20, 60, 200, 400]) {
+    await page.evaluate(() => { for (const key of Object.keys(computer.secrets)) delete computer.secrets[key]; });
+    await page.reload();
+    await until(() => window.minna?.notes.all.length);
+    await page.evaluate(() => {
+      computer.site = () => ({ body: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n" });
+      const { secretSet } = minna.core;
+      minna.core.secretSet = async (...all) => (await new Promise((go) => setTimeout(go, 50)), secretSet(...all));
+    });
+    await file([long, "https://a.test/one", "https://a.test/two"]);
+    await go("form:agenda");
+    await line.getByText("3 addresses lie").waitFor();
+    await line.getByRole("button", { name: "Let Windows keep them" }).click();
+    await page.waitForTimeout(wait);
+    await file([long, "https://a.test/one", "https://a.test/two", "https://a.test/late"]);
+    await page.getByText(/still in the file/).waitFor();
+    await until(() => document.querySelector(".agenda-lines").textContent.includes("lie as plain text"));
+    const [left, kept] = [await inFile(), await page.evaluate(() => Object.values(computer.secrets).sort())];
+    for (const one of [long, "https://a.test/one", "https://a.test/two", "https://a.test/late"]) assert.ok(left.includes(one) || kept.includes(one), `${wait}: ${one.slice(0, 30)}`);
+    assert.deepEqual(kept, ["https://a.test/one", "https://a.test/two"]);
+  }
   assert.doesNotMatch(await page.evaluate(() => window.report ?? ""), /a\.test|Did nothing/);
 });

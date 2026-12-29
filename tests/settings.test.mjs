@@ -348,6 +348,15 @@ test("a secret: Windows keeps it, and it is neither shown, nor in the file, nor 
   await page.evaluate(() => M.outside.secrets.set("key", "word-2"));
   assert.notEqual(await page.evaluate(() => marks.at(-1)), first);
   assert.match(await tried(() => M.outside.settings.set("key", "word-3")), /use minna.secrets.set/);
+  // Escape drops what is half typed.
+  await page.getByLabel("Key", { exact: true }).pressSequentially("half");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => M.outside.secrets.get("key")), "word-2");
+  if (!(await page.getByRole("dialog").count())) {
+    await page.evaluate(() => minna.run("settings"));
+    await page.locator("details", { has: page.getByLabel("Key", { exact: true }) }).locator("summary").click();
+  }
   // What somebody writes in the file is not taken for one, and it is said without what it is.
   await page.evaluate(() => minna.core.write(".minna/data/outside/settings.json", 0, JSON.stringify({ key: "word-4", place: "Sines" }), ""));
   await until(() => M.outside.settings.get("place") === "Sines" && window.report?.includes('"key" takes nothing here'));
@@ -357,6 +366,9 @@ test("a secret: Windows keeps it, and it is neither shown, nor in the file, nor 
   await until(() => marks.at(-1) === "");
   assert.equal(await page.evaluate(() => M.outside.secrets.get("key")), null);
   assert.ok(await field.evaluate((e) => e === document.activeElement));
+  // A function gets what is there just then.
+  await page.evaluate(() => Promise.all([M.outside.settings.set("place", "a"), M.outside.settings.set("place", (now) => `${now}b`)]));
+  assert.equal(await page.evaluate(() => M.outside.settings.get("place")), "ab");
   // Without the power there is no such field.
   await allow("hello", `minna.add("settings", { id: "hello", fields: [{ id: "key", type: "secret" }] });`);
   await until(() => window.report?.includes('"secrets" is not among "powers"'));

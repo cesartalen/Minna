@@ -98,12 +98,11 @@ let turn: Promise<unknown> = Promise.resolve();
 /** The field in Settings that somebody types in. It is kept when they leave it, and also when the window closes. */
 export const typing: { at?: Element; keep?(): void } = {};
 atLeave(() => (typing.keep?.(), turn));
-/** One step to undo. undefined: the standard value again. */
-export function write(plugin: string, f: Field, value: Json | undefined) {
+/** One step to undo. undefined: the standard value again. A function is given what is there just when it is written. */
+export function write(plugin: string, f: Field, to: Json | undefined | ((now: any) => Json | undefined)) {
   if (f.type === "secret") return Promise.reject(new Error(`"${f.id}" is a secret: use minna.secrets.set`));
   const [by, at] = [who(), where()];
   const run = async () => {
-    if (value !== undefined && !fits(f, value)) throw new Error(`"${f.id}" takes ${takes(f)}`);
     const id = fileOf(plugin);
     for (let tries = 3; tries--; ) {
       const [now] = await core.read([id]); // others may have written since
@@ -111,7 +110,9 @@ export function write(plugin: string, f: Field, value: Json | undefined) {
       try {
         all = parse(now?.text);
       } catch { /* it was no use to anybody, and the core keeps the old text */ }
-      const { [f.id]: _, ...others } = all;
+      const { [f.id]: had, ...others } = all;
+      const value = typeof to === "function" ? to(had !== undefined && fits(f, had) ? had : f.value) : to;
+      if (value !== undefined && !fits(f, value)) throw new Error(`"${f.id}" takes ${takes(f)}`);
       const saved = await as(by, () => notes.save(id, `${JSON.stringify(value === undefined ? others : { ...all, [f.id]: value }, null, 2)}\n`, now?.head ?? 0, "", at, `${f.title ?? f.id}`));
       if (saved.ok) return;
     }

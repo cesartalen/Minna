@@ -671,7 +671,7 @@ export const demo: Core = {
   desktopCopied: async (plugin) => (may(plugin, "desktop"), outside.copied),
   desktopOpen: async (plugin, what) => (may(plugin, "desktop"), void outside.opened.push(what)),
   secretGet: async (plugin, name) => (may(plugin, "secrets"), outside.secrets[`${plugin}/${name}`] ?? null),
-  secretSet: async (plugin, name, value) => (may(plugin, "secrets"), void (value === null ? delete outside.secrets[`${plugin}/${name}`] : (outside.secrets[`${plugin}/${name}`] = value))),
+  secretSet: async (plugin, name, value) => (may(plugin, "secrets"), (value?.length ?? 0) > 2560 && fail("big", "a secret is at most 2,560 bytes"), void (value === null ? delete outside.secrets[`${plugin}/${name}`] : (outside.secrets[`${plugin}/${name}`] = value))),
   async powerRead(id, which, timeout) {
     const look = (g: Going) => g.pieces[which]!.shift() ?? (g.url?.endsWith("/cut") ? fail("outside", "the answer was cut off") : undefined);
     // Written so that null, the end, is not taken for nothing.
