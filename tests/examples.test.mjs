@@ -393,3 +393,135 @@ test("map: five thousand places are drawn as a few, and it moves", async () => {
   assert.ok(slow < 50, `median ${slow} ms`);
   assert.ok((await count()) < 400);
 });
+
+test("agenda: events beside the notes of their days, by hand and by key, and one becomes a note", async () => {
+  await page.clock.setFixedTime(new Date("2026-12-22T09:00:00"));
+  // With a clock that stands still `waitForFunction` waits for ever.
+  const until = async (what, arg) => { for (let i = 0; !(await page.evaluate(what, arg)); i++) { assert.ok(i < 100, String(what)); await new Promise((go) => setTimeout(go, 50)); } };
+  const event = (...lines) => ["BEGIN:VEVENT", ...lines, "END:VEVENT"].join("\r\n");
+  const calendar = (name, ...events) => ["BEGIN:VCALENDAR", `X-WR-CALNAME:${name}`, ...events, "END:VCALENDAR", ""].join("\r\n");
+  const work = calendar("Work",
+    event("UID:1", "SUMMARY:Stand-up", "DTSTART:20261201T091500", "DURATION:PT15M", "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "EXDATE:20261224T091500", "EXDATE:20261225T091500"),
+    event("UID:2", "SUMMARY:Closed for the holidays", "DTSTART;VALUE=DATE:20261224", "DTEND;VALUE=DATE:20261227"),
+    event("UID:3", "SUMMARY:<img src=x onerror=alert(1)>", "DTSTART:20261222T130000", "DTEND:20261222T140000", "LOCATION:Room 4", "DESCRIPTION:<p>First</p><p>Second &amp\\; <img src=x onerror=alert(1)> last</p>", "URL:https://a.test/room"),
+    event("UID:6", "SUMMARY:Call", "DTSTART:20261226T100000Z"),
+    event("UID:4", "SUMMARY:Too often", "DTSTART:20261223T160000", "RRULE:FREQ=HOURLY"), event("UID:5", "SUMMARY:Broken", "DTSTART:soon"));
+  await page.evaluate((work) => {
+    window.asked = [];
+    window.answers = { "https://a.test/work.ics?key=private-1": { body: work, headers: { etag: '"1"' } }, "https://a.test/page": { body: "<html>Log in</html>" } };
+    computer.site = (url, headers) => { asked.push([url, headers]); return answers[url]; };
+  }, work);
+  await allow("agenda");
+  await go("form:agenda");
+  await page.getByText("Write the address of a calendar in Settings").waitFor();
+  assert.deepEqual(await page.evaluate(() => asked), []);
+  const set = (list) => page.evaluate(async (list) => { const id = ".minna/data/agenda/settings.json", [now] = await minna.core.read([id]); await minna.core.write(id, now?.head ?? 0, JSON.stringify({ addresses: list }), ""); }, list);
+  await page.getByRole("button", { name: "Open Settings" }).click();
+  await page.locator("details", { has: page.getByLabel("Look for news every") }).locator("summary").click();
+  for (const address of ["webcal://a.test/work.ics?key=private-1", "https://a.test/page", "nothing"]) {
+    const field = page.getByLabel("Address of a calendar", { exact: true });
+    await field.fill(address);
+    await page.keyboard.press("Tab");
+    await until(() => [...document.querySelectorAll("dialog label, [role=dialog] label")].some((l) => l.textContent === "Address of a calendar") && !document.querySelector("[type=password]").value);
+    await page.waitForTimeout(150);
+  }
+  await page.getByLabel("Calendar 1, Work", { exact: true }).waitFor();
+  assert.deepEqual(await page.locator("[type=password]").evaluateAll((all) => all.map((e) => [e.value, e.placeholder])), [["", "Kept, and not shown"], ["", "Kept, and not shown"], ["", "Kept, and not shown"], ["", "Nothing is kept"]]);
+  assert.equal(await page.evaluate(() => computer.secrets["agenda/address-1"]), "webcal://a.test/work.ics?key=private-1");
+  assert.deepEqual(await page.evaluate(() => minna.core.read([".minna/data/agenda/settings.json"])), [null]);
+  await page.keyboard.press("Escape");
+  const box = page.locator("main .agenda"), row = (name) => box.locator(".agenda-event", { hasText: name });
+  await row("Stand-up").first().waitFor();
+  assert.equal(await box.locator(".agenda-title").textContent(), "21 Dec – 27 Dec 2026");
+  assert.equal(await row("Stand-up").count(), 3);
+  assert.deepEqual(await row("Closed").locator("small").allTextContents(), ["day 1 of 3", "day 2 of 3", "day 3 of 3"]);
+  assert.ok((await box.locator(".agenda-note").count()) > 0, "with the notes of those days");
+  const lines = await box.locator(".agenda-lines").innerText();
+  for (const said of [/Work: 1 event could not be read, and is not shown/, /Work: 1 event has something that is not followed here/, /Calendar 2: what its address leads to is no calendar/, /Calendar 3: its address does not begin with https/]) assert.match(lines, said);
+  // The computer is taken to another time zone. What has a zone of its own moves on the wall.
+  await page.evaluate(() => { answers["https://a.test/work.ics?key=private-1"].status = 304; });
+  const abroad = await page.context().newCDPSession(page), home = await page.evaluate(() => new Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const visit = async (timezoneId) => { await abroad.send("Emulation.setTimezoneOverride", { timezoneId }); await page.evaluate(() => dispatchEvent(new Event("focus"))); };
+  const call = () => row("Call").first().locator("time").textContent();
+  const [there, far] = [await call(), home === "Asia/Tokyo" ? "America/New_York" : "Asia/Tokyo"];
+  await visit(far);
+  await until((was) => [...document.querySelectorAll(".agenda-event")].some((e) => /Call/.test(e.textContent) && !e.textContent.startsWith(was)), there);
+  assert.equal(await call(), far === "Asia/Tokyo" ? "19:00" : "05:00");
+  await visit(home);
+  await until((was) => [...document.querySelectorAll(".agenda-event")].some((e) => /Call/.test(e.textContent) && e.textContent.startsWith(was)), there);
+  // By key: to the next day, down to its first event, and into it.
+  await box.locator(".agenda-day[data-day='2026-12-22'] .agenda-date").focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.at), "2026-12-23/");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  const more = box.locator(".agenda-more");
+  assert.deepEqual([await more.locator("h3").textContent(), await more.locator(".agenda-when").textContent(), await more.locator(".agenda-text").textContent()], ["<img src=x onerror=alert(1)>", "22 December, 13:00–14:00", "First\nSecond &  last"]);
+  assert.equal(await box.locator("img").count(), 0);
+  await page.keyboard.press("Escape");
+  assert.match(await page.evaluate(() => document.activeElement.dataset.at), /^2026-12-22\/1 /);
+  // A note of it, once, and one step to undo.
+  await row("Stand-up").first().click();
+  await more.getByRole("button", { name: "Make a note of this" }).click();
+  await until(() => minna.notes.all.some((n) => n.title === "Stand-up" && n.date === "2026-12-21"));
+  await page.evaluate(() => minna.run("close-note"));
+  await box.locator(".agenda-note", { hasText: "Stand-up" }).waitFor();
+  await row("Stand-up").first().click();
+  await more.getByRole("button", { name: "Make a note of this" }).click();
+  assert.equal(await page.evaluate(() => minna.notes.all.filter((n) => n.title === "Stand-up").length), 1);
+  await page.evaluate(() => { minna.run("close-note"); minna.undo(); });
+  await until(() => !minna.notes.all.some((n) => n.title === "Stand-up"));
+  // Day and month.
+  await box.getByRole("button", { name: "Month" }).click();
+  assert.equal(await box.locator(".agenda-title").textContent(), "December 2026");
+  assert.equal(await box.locator(".agenda-day").count(), 35);
+  await box.locator(".agenda-day[data-day='2026-12-23'] .agenda-date").click();
+  await row("Too often").click();
+  await more.getByText("only the first time is shown").waitFor();
+  await more.getByRole("button", { name: "Close" }).click();
+  await page.keyboard.press("PageDown");
+  assert.equal(await box.locator(".agenda-title").textContent(), "Thursday, 24 December 2026");
+  // Asked again only about what has changed, and when nobody answers the last is still there, with its age.
+  await page.evaluate(() => { asked.length = 0; answers["https://a.test/work.ics?key=private-1"] = { status: 304 }; });
+  await page.addInitScript((kept) => (window.kept = kept), await page.evaluate(() => computer.secrets));
+  await page.reload();
+  await until(() => window.minna?.notes.all.length);
+  assert.ok((await page.evaluate(async () => (await (await caches.open("agenda")).keys()).map((r) => r.url).join())).startsWith("https://agenda.invalid/"));
+  await page.evaluate(() => { computer.site = () => { throw { code: "outside", message: "secret" }; }; });
+  await go("form:agenda");
+  await row("Closed").first().waitFor();
+  const told = await page.evaluate(() => `${window.report ?? ""} ${document.querySelector(".agenda-lines").innerText}`);
+  assert.ok(!/private-1|a\.test/.test(told), told);
+  // One that is taken away takes what was kept of it along.
+  await page.evaluate(() => minna.run("settings"));
+  await page.locator("details", { has: page.getByLabel("Look for news every") }).locator("summary").click();
+  for (let left = 3; left; left--) {
+    await page.getByRole("button", { name: /^Take away Calendar/ }).first().click();
+    await until((n) => document.querySelectorAll("[type=password]").length === n, left);
+  }
+  await page.keyboard.press("Escape");
+  await page.getByText("Write the address of a calendar in Settings").waitFor();
+  assert.equal(await row("Closed").count(), 0);
+  assert.equal(await page.evaluate(() => JSON.stringify(computer.secrets)), "{}");
+  await until(async () => !(await (await caches.open("agenda")).keys()).length);
+});
+
+test("agenda: addresses that lie in the notes folder are used, told of, and moved when the person says so", async () => {
+  await page.evaluate(async () => {
+    computer.site = () => ({ body: ["BEGIN:VCALENDAR", "X-WR-CALNAME:Work", "END:VCALENDAR", ""].join("\r\n") });
+    await minna.core.write(".minna/data/agenda/settings.json", 0, JSON.stringify({ addresses: ["https://a.test/one", "https://a.test/two"], every: 30 }), "");
+  });
+  await allow("agenda");
+  await go("form:agenda");
+  const line = page.locator(".agenda-lines");
+  await line.getByText("2 addresses lie as plain text in a file in your notes folder").waitFor();
+  assert.deepEqual(await page.evaluate(() => computer.secrets), {});
+  await line.getByRole("button", { name: "Let Windows keep them" }).click();
+  await page.getByText("Windows keeps the addresses now.").waitFor();
+  assert.deepEqual(await page.evaluate(() => computer.secrets), { "agenda/address-1": "https://a.test/one", "agenda/address-2": "https://a.test/two" });
+  assert.deepEqual(JSON.parse(await page.evaluate(() => minna.core.read([".minna/data/agenda/settings.json"]).then(([n]) => n.text))), { every: 30 });
+  assert.equal(await line.innerText(), "");
+  assert.doesNotMatch(await page.evaluate(() => window.report ?? ""), /a\.test|Did nothing/);
+});

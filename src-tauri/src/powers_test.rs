@@ -229,11 +229,11 @@ fn json_a_picture_and_what_is_sent_come_through_whole() {
 #[test]
 fn a_site_on_the_internet_cannot_send_us_on_to_the_network_at_home() {
     let inside = "127.0.0.1 127.9.9.9 10.1.2.3 172.16.0.1 172.31.255.255 192.168.1.1 169.254.169.254 100.64.0.1 0.0.0.0 \
-        255.255.255.255 [::1] [::] [fe80::1] [fc00::1] [fd12::1] [::ffff:192.168.1.1] 2130706433 0x7f.1 127.1";
+        255.255.255.255 [::1] [::] [fe80::1] [fc00::1] [fd12::1] [::ffff:192.168.1.1] [64:ff9b::192.168.1.1] [64:ff9b::7f00:1] [64:ff9b:1::1] 2130706433 0x7f.1 127.1";
     for host in inside.split_whitespace() {
         assert!(is_inside_by_number(&format!("http://{host}/x")), "{host}");
     }
-    let other = "1.1.1.1 172.32.0.1 100.128.0.1 192.169.0.1 [2606:4700::1111] [::ffff:1.1.1.1] a.test localhost";
+    let other = "1.1.1.1 172.32.0.1 100.128.0.1 192.169.0.1 [2606:4700::1111] [::ffff:1.1.1.1] [64:ff9b::1.1.1.1] a.test localhost";
     for host in other.split_whitespace() {
         assert!(!is_inside_by_number(&format!("http://{host}/x")), "{host}");
     }
@@ -726,10 +726,91 @@ fn what_lies_among_the_notes_does_not_run_in_place_of_a_program() {
     assert_eq!(run("a", "", false), own("1"));
     assert!(!run("b", ".", true).contains("FROM"));
     assert!(run("c", ".", false).contains("FROM THE NOTES"));
-    // What a program has left there is not in the way of the next one, and stays.
-    fs::write(notes.join("data/programs/1/AGENTS.md"), "x").unwrap();
+    // "a" still has the first one. When it is let go, what lies there is not in the way of the next.
     assert_eq!(run("d", "", true), own("2"));
-    assert!(notes.join("data/programs/1/AGENTS.md").exists());
+    powers.stop_all();
+    assert_eq!(run("e", "", true), own("1"));
+    powers.stop_all();
+    fs::write(notes.join("data/programs/1/AGENTS.md"), "x").unwrap();
+    assert_eq!(run("f", "", true), own("2"));
+}
+
+#[cfg(windows)]
+#[test]
+fn the_folders_that_programs_work_in_are_found_and_cleared_whatever_lies_there() {
+    let bench = Bench::new("programs-folders");
+    let data = bench.base.join("data");
+    let all = data.join("programs");
+    fs::create_dir_all(all.join("3/sub")).unwrap();
+    fs::write(all.join("1"), "a file").unwrap();
+    let kept = bench.base.join("kept");
+    fs::create_dir_all(&kept).unwrap();
+    fs::write(kept.join("mine.md"), "x").unwrap();
+    let link = |at: &std::path::Path, to: &std::path::Path| {
+        let mut run = Command::new("cmd");
+        let [at, to] = [at, to].map(|p| p.to_string_lossy().replace('/', "\\"));
+        let run = run.args(["/d", "/c", "mklink", "/J", &at, &to]);
+        assert!(run.output().unwrap().status.success());
+    };
+    link(&all.join("2"), &bench.base.join("nowhere"));
+    link(&all.join("3/sub/link"), &kept);
+    link(&all.join("4"), &kept);
+    for theirs in ["notes", "01", "007", "+1"] {
+        fs::create_dir_all(all.join(theirs)).unwrap();
+    }
+    let powers = Powers::default();
+    let start = |id: &str, args: &[&str], path: Option<&str>| {
+        let env = path.map(|p| ("Path".to_string(), Some(p.to_string())));
+        let what = What {
+            file: "cmd".into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            folder: String::new(),
+            env: env.into_iter().collect(),
+        };
+        let (notes, data) = (bench.base.clone(), data.clone());
+        let start = move || Program::start(&what, &notes, &data);
+        block_on(powers.program((0, "lamp", id), yes, start))
+    };
+    let out = |id: &str| {
+        let out = block_on(super::tests::all(&powers, id, "out")).unwrap();
+        String::from_utf8_lossy(&out).trim().to_string()
+    };
+    start("a", &["/d", "/c", "cd & pause"], None).unwrap();
+    // It still runs, so its folder stays, and so does what we have not made and what links lead to.
+    crate::programs::clear(&data);
+    assert!(all.join("5").is_dir() && all.join("1").is_file());
+    for theirs in ["notes", "01", "007", "+1"] {
+        assert!(all.join(theirs).is_dir(), "{theirs}");
+    }
+    assert!(kept.join("mine.md").exists());
+    assert!(!all.join("3").exists());
+    assert!(fs::symlink_metadata(all.join("4")).is_ok());
+    // An empty part at the front of PATH, which cmd would else stop at.
+    let path = format!(";;{}", std::env::var("PATH").unwrap());
+    start(
+        "b",
+        &["/d", "/c", "where /? >nul && echo found"],
+        Some(&path),
+    )
+    .unwrap();
+    assert_eq!(out("b"), "found");
+    powers.stop_all();
+    // Nowhere at all.
+    let data = bench.base.join("other");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("programs"), "a file").unwrap();
+    let what = me("echo", "".as_ref());
+    let e = Program::start(&what, &bench.base, &data).err().unwrap();
+    assert!(e.message.contains("other") && e.message.contains("programs"));
+    crate::programs::clear(&data);
+    assert!(data.join("programs").is_file());
+    // Never through a link.
+    let data = bench.base.join("linked");
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(kept.join("7")).unwrap();
+    link(&data.join("programs"), &kept);
+    crate::programs::clear(&data);
+    assert!(kept.join("7").is_dir());
 }
 
 #[cfg(windows)]

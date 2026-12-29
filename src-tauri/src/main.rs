@@ -157,6 +157,8 @@ fn own_window<'a, M: Manager<Wry>>(
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .visible(false)
         .data_directory(data.into())
+        // Else the browser keeps what is typed in fields in a file of its own, also a private address in Settings.
+        .general_autofill_enabled(false)
         .on_navigation(move |to| is_page(to, &own, developing.as_ref()))
         // Only pages have the policy from Tauri. Without one a script that is started as a worker would have none.
         .on_web_resource_request(|_, answer| {
@@ -286,6 +288,8 @@ fn main() {
     let Some(only) = first(&data) else {
         return;
     };
+    let own = PathBuf::from(folder::shown(&data));
+    thread::spawn(move || programs::clear(&own));
     let app = Arc::new(App::new(
         data.clone(),
         std::env::args().any(|a| a == "--safe"),
