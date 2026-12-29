@@ -301,7 +301,12 @@ async function leave(form, start, after) {
       while (!(await painted(line))) await wait(20);
       if (start === "July") box.querySelector(".month[aria-label=July]").click();
       else box.querySelector(".scroll").scrollBy({ top: start, behavior: after < 1000 ? "smooth" : "instant" });
-      await wait(after);
+      if (after) await wait(after);
+      else {
+        // The page is busy just when it begins, so the first step is a big one, and no event has told of it.
+        await new Promise(requestAnimationFrame);
+        for (const end = performance.now() + 200; performance.now() < end; );
+      }
       let was;
       const go = () => {
         const e = line();
@@ -342,8 +347,8 @@ for (const slow of [1, 6])
         box.style.cssText = "position: fixed; z-index: 9; inset: 0 auto auto 0; width: 760px; height: 640px; background: var(--bg)";
         document.body.append(box);
       });
-      // At rest far down, in the middle of a scroll, near the end, and right after a jump.
-      for (const [start, after] of [[9000, 2000], [2500, 150], [1e6, 1500], ...(form === "year" ? [["July", 120], ["July", 2500]] : [])]) {
+      // At rest far down, in the middle of a scroll, at its first step, near the end, and right after a jump.
+      for (const [start, after] of [[9000, 2000], [2500, 150], [2500, 0], [1e6, 1500], ...(form === "year" ? [["July", 120], ["July", 2500]] : [])]) {
         const seen = await leave(form, start, after);
         if (seen.first > 3 || seen.off > 3 || seen.missing > 1) wrong.push(`${form} ${start} ${after}: ${JSON.stringify(seen)}`);
       }
