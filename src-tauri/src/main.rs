@@ -118,10 +118,12 @@ fn show(window: &WebviewWindow) {
 
 /// The page has nothing to do on the internet: all that goes there goes through the core. The content policy says so too, but does not
 /// stop a page that sends itself elsewhere, nor WebRTC. So no name leads anywhere, and all else goes to a proxy that is not there. The
-/// first part is what `wry` has when nothing is said.
-const NO_INTERNET: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+/// first part is what `wry` has when nothing is said. The last: a page that is hidden or covered would else get the lowest priority. When
+/// the computer is busy it then stands still for seconds, with a small window half made, or with what was just written not saved.
+const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
     --host-resolver-rules=\"MAP * ~NOTFOUND\" --proxy-server=socks5://127.0.0.1:9 --proxy-bypass-list=<-loopback> \
-    --webrtc-ip-handling-policy=disable_non_proxied_udp --force-webrtc-ip-handling-policy=disable_non_proxied_udp";
+    --webrtc-ip-handling-policy=disable_non_proxied_udp --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
+    --disable-renderer-backgrounding";
 
 /// Is it the one page of a window? The same name with another port, or with https, is somebody else's server.
 fn is_page(to: &Url, page: &str, developing: Option<&Url>) -> bool {
@@ -163,7 +165,7 @@ fn own_window<'a, M: Manager<Wry>>(
         });
     match cfg!(debug_assertions) {
         true => window, // the page is on a server while one develops
-        false => window.additional_browser_args(NO_INTERNET),
+        false => window.additional_browser_args(BROWSER),
     }
 }
 
