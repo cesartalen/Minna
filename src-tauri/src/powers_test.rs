@@ -225,6 +225,28 @@ fn json_a_picture_and_what_is_sent_come_through_whole() {
     assert_eq!(powers.count(), 0, "nothing is left when all is read");
 }
 
+/// No site on the internet is asked in a test, so its parts are: what counts as inside, and a client that goes nowhere there.
+#[test]
+fn a_site_on_the_internet_cannot_send_us_on_to_the_network_at_home() {
+    let inside = "127.0.0.1 127.9.9.9 10.1.2.3 172.16.0.1 172.31.255.255 192.168.1.1 169.254.169.254 100.64.0.1 0.0.0.0 \
+        255.255.255.255 [::1] [::] [fe80::1] [fc00::1] [fd12::1] [::ffff:192.168.1.1] 2130706433 0x7f.1 127.1";
+    for host in inside.split_whitespace() {
+        assert!(is_inside_by_number(&format!("http://{host}/x")), "{host}");
+    }
+    let other = "1.1.1.1 172.32.0.1 100.128.0.1 192.169.0.1 [2606:4700::1111] [::ffff:1.1.1.1] a.test localhost";
+    for host in other.split_whitespace() {
+        assert!(!is_inside_by_number(&format!("http://{host}/x")), "{host}");
+    }
+    let (address, _gone) = site();
+    let url = format!("http://{}", address.replace("127.0.0.1", "localhost"));
+    block_on(async {
+        let ask = |outside| client(outside).unwrap().get(format!("{url}/json")).send();
+        assert!(ask(false).await.is_ok());
+        let e = outside("no answer", &ask(true).await.unwrap_err());
+        assert!(e.message.contains(INSIDE), "{}", e.message);
+    });
+}
+
 #[test]
 fn where_a_site_sends_us_is_gone_to_as_a_browser_does_it() {
     let (here, _) = site();
