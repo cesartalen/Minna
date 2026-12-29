@@ -1338,3 +1338,15 @@ test("without notes no key does anything", async () => {
   await page.waitForTimeout(200);
   assert.deepEqual(await page.evaluate(() => [minna.app.dialog, minna.app.page]), [null, "today"]);
 });
+
+test("a key pressed just after a window was closed is heard, before the browser has told that it is", async () => {
+  await start();
+  await page.evaluate(() => minna.run("settings"));
+  await page.locator("dialog").waitFor();
+  await page.evaluate(() => {
+    document.querySelector("dialog").close();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true, cancelable: true }));
+  });
+  await page.locator("main [contenteditable]").first().waitFor();
+  assert.equal(await page.locator("dialog").count(), 0);
+});
