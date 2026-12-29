@@ -295,3 +295,35 @@ test("on a phone the fields are as wide as the page, and each is told by its nam
   assert.equal(await own.getByRole("textbox", { name: "Place", exact: true }).evaluate((e) => document.getElementById(e.getAttribute("aria-describedby")).textContent), "Where you look at the sea.");
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-phone.png` });
 });
+
+test("a secret: Windows keeps it, and it is neither shown, nor in the file, nor in what is said", async () => {
+  await allow("outside", `minna.add("settings", { id: "outside", fields: [{ id: "key", title: "Key", type: "secret" }, { id: "place", type: "text", value: "" }] });
+    minna.watch(() => minna.settings.get("key"), (mark) => (window.marks ??= []).push(mark));`);
+  await until(() => marks?.at(-1) === "");
+  await page.evaluate(() => minna.run("settings"));
+  const own = page.locator("#plugin-outside");
+  await own.locator("summary").click();
+  const field = own.getByLabel("Key", { exact: true });
+  await field.fill("  pass word-1 ");
+  await page.keyboard.press("Tab");
+  await until(() => marks.at(-1));
+  assert.deepEqual([await field.inputValue(), await field.getAttribute("placeholder"), await field.getAttribute("type")], ["", "Kept, and not shown", "password"]);
+  assert.equal(await page.evaluate(() => M.outside.secrets.get("key")), "pass word-1");
+  // Another one gives another mark, also when the plugin does it itself.
+  const first = await page.evaluate(() => marks.at(-1));
+  await page.evaluate(() => M.outside.secrets.set("key", "word-2"));
+  assert.notEqual(await page.evaluate(() => marks.at(-1)), first);
+  assert.match(await tried(() => M.outside.settings.set("key", "word-3")), /use minna.secrets.set/);
+  // What somebody writes in the file is not taken for one, and it is said without what it is.
+  await page.evaluate(() => minna.core.write(".minna/data/outside/settings.json", 0, JSON.stringify({ key: "word-4", place: "Sines" }), ""));
+  await until(() => M.outside.settings.get("place") === "Sines" && window.report?.includes('"key" takes nothing here'));
+  const all = await page.evaluate(() => [report, document.body.innerHTML, JSON.stringify(localStorage), JSON.stringify(sessionStorage), JSON.stringify(M.outside.state.remembered), marks.join()].join());
+  assert.doesNotMatch(all, /word-[123]/);
+  await own.getByRole("button", { name: "Take away Key" }).click();
+  await until(() => marks.at(-1) === "");
+  assert.equal(await page.evaluate(() => M.outside.secrets.get("key")), null);
+  assert.ok(await field.evaluate((e) => e === document.activeElement));
+  // Without the power there is no such field.
+  await allow("hello", `minna.add("settings", { id: "hello", fields: [{ id: "key", type: "secret" }] });`);
+  await until(() => window.report?.includes('"secrets" is not among "powers"'));
+});

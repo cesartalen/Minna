@@ -367,7 +367,8 @@ const outside = {
   },
   windows: {} as Record<string, string>,
   copied: "",
-  secrets: {} as Record<string, string>,
+  /** `kept`: from before this page. */
+  secrets: ((globalThis as { kept?: object }).kept ?? {}) as Record<string, string>,
   said: [] as string[],
   opened: [] as string[],
   press(key: string) {
