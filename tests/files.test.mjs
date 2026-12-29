@@ -158,6 +158,32 @@ test("words written in a card are never lost, whatever an agent does to that car
   await page.keyboard.press("Escape");
   await until(() => document.querySelectorAll(".canvas-card").length === 3 && !document.querySelector(".canvas-field"));
   assert.deepEqual(await texts(), ["Buy flour", boiler, "Buy salt"]);
+  // It is broken for good, and the canvas is left.
+  await write("Buy salt", "Buy pepper");
+  await outside(name, '{"nodes": 7');
+  await page.waitForTimeout(400);
+  await run("open", "The house/Boiler service");
+  await until(() => minna.notes.all.some((n) => n.title === "Words for Kitchen plan.canvas"));
+  assert.match(await page.evaluate(async () => (await minna.core.read([minna.notes.all.find((n) => /^Words for/.test(n.title)).id]))[0].text), /Buy pepper/);
+  assert.equal(await read(name), '{"nodes": 7');
+  await outside(name, JSON.stringify({ ...plan, nodes: [...plan.nodes, { ...plan.nodes[0], id: "s", x: 600, text: "Buy salt" }] }));
+  await run("open", name);
+  await card("Buy salt").waitFor();
+  // The window closes, or the plugin is turned off, in the middle of it. Neither leaves the field.
+  await write("Buy salt", "Buy honey");
+  await page.evaluate(() => dispatchEvent(new Event("closing")));
+  await saved(["Buy flour", boiler, "Buy honey"]);
+  await page.keyboard.type(" and salt");
+  await deny("canvas");
+  await saved(["Buy flour", boiler, "Buy honey and salt"]);
+  await allow("canvas");
+  await card("Buy honey and salt").waitFor();
+  await write("Buy honey and salt", "Buy salt");
+  await page.keyboard.press("Control+,");
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  await saved(["Buy flour", boiler, "Buy salt"]);
+  await card("Buy salt").waitFor();
   // Something else is opened in the middle of it.
   await write("Buy salt", "Buy sugar");
   await run("open", "The house/Boiler service");

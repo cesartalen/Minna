@@ -20,6 +20,7 @@ export function start(minna) {
       const box = el.appendChild(make("div", "canvas"));
       const board = box.appendChild(make("div", "canvas-board"));
       let all, mark, held, field;
+      let [save, rescue] = [];
       let scale = 1;
       let turn = Promise.resolve();
 
@@ -49,8 +50,14 @@ export function start(minna) {
         field.value = node.text;
         field.setAttribute("aria-label", "The text of the card");
         let was = node.text; // what the person began from, or has saved
-        field.onblur = async () => {
+        let last;
+        /** Puts the words in the file, and answers whether they are there. The same words only once, though two may ask. */
+        save = () => {
           const text = mine.value;
+          if (last?.text !== text) last = { text, done: keep(text).then((ok) => (ok || (last = undefined), ok)) };
+          return last.done;
+        };
+        const keep = async (text) => {
           let apart;
           const put = ({ nodes }) => {
             const now = nodes.find((n) => n.id === node.id);
@@ -60,16 +67,30 @@ export function start(minna) {
             else if (apart) nodes.push({ ...now, id: crypto.randomUUID(), text, y: now.y + now.height + 20 });
             else now.text = text;
           };
-          if (text !== was && !(await change(put))) return; // the field stays, with the words in it
+          if (text !== was && !(await change(put))) return false; // the field stays, with the words in it
           was = text;
           if (apart) minna.say("Somebody else changed that card too, so what you wrote is in a card of its own, below it.");
+          return true;
+        };
+        /** The same when there will be no field to stay in: words that the canvas cannot take get a note. */
+        rescue = async () => {
+          const text = mine.value;
+          if ((await save()) || text === was) return;
+          was = text;
+          const name = file.split("/").pop();
+          await minna.core.create("", `# Words for ${name}\n\n${text}\n`);
+          minna.say(`What you wrote could not be saved in ${name}, so it is in a note of its own.`);
+        };
+        field.onblur = async () => {
+          if (!(await save())) return;
           if (field !== mine || document.activeElement === mine) return; // one goes on writing
           held = field = undefined;
           draw();
         };
         field.onkeydown = (e) => {
-          e.stopPropagation(); // plain letters are text
-          if (e.key === "Escape") field.blur();
+          if (e.key !== "Escape") return;
+          e.stopPropagation(); // it ends the writing and nothing more
+          field.blur();
         };
         held = node.id;
         card.replaceChildren(field);
@@ -139,6 +160,7 @@ export function start(minna) {
           if (!field) board.replaceChildren(make("p", "canvas-bad", `This canvas cannot be read: ${e.message}`));
         })),
       );
+      const staying = minna.leaving(() => field && rescue()); // also when the window closes
       return {
         update(now) {
           [w, h] = [now.w, now.h];
@@ -146,7 +168,9 @@ export function start(minna) {
         },
         stop() {
           stop();
-          field?.blur(); // what is written is saved
+          staying();
+          if (field) field.onblur = null;
+          if (field) void rescue();
           box.remove();
         },
       };
