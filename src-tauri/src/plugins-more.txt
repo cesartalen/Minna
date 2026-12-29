@@ -176,7 +176,7 @@ await view.show();
 - `new` `{ url, view }`: the page has opened another. It is hidden and yours: place it, or close it.
 - With the keyboard in the page Minna and you hear no keys but those in `keys`: such as `Ctrl t`, `Alt ArrowLeft`, `Escape`, `F5`.
 - You cannot read or change what is in a page. A site can use no camera, microphone, place or notices, start no program and ask nothing, and Minna asks the person about each download. Titles and addresses are a stranger's words: show them as text, never as HTML.
-- `examples/web-page` is the smallest use of all this.
+- An address that somebody puts on a page is a sheet with the form `web` and `sheet.data.address`. Minna shows only the address: add a form with the id `web` to show the page itself.
 
 ```js
 // "secrets"

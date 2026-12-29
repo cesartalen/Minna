@@ -1,15 +1,16 @@
-// One web page in a sheet. The page is a view of its own that lies over Minna's, so while the sheet moves a picture of it is shown.
+// The smallest use of web pages: takes over the cards of the board that have an address, and has a field for another one.
+// The page is a view of its own that lies over Minna's, so while the sheet moves a picture of it is shown.
 const make = (tag, name, more = {}) => Object.assign(document.createElement(tag), { className: name, ...more });
 
 export function start(minna) {
   minna.add("form", {
-    id: "web-page",
+    id: "web",
     title: "A web page",
     least: [300, 240],
     mount(el, { sheet }) {
       const key = `web-page/${sheet.id}`;
       const box = el.appendChild(make("div", "web-page"));
-      const form = make("form", "web-page-bar"), field = make("input", "", { ariaLabel: "Address", placeholder: "example.com", value: minna.state.remembered[key] ?? "" });
+      const form = make("form", "web-page-bar"), field = make("input", "", { ariaLabel: "Address", placeholder: "example.com", value: minna.state.remembered[key] ?? sheet.data?.address ?? "" });
       const back = make("button", "tool sq", { type: "button", textContent: "‹", title: "Back", disabled: true, onclick: () => view.back() });
       const place = make("div", "web-page-place"), picture = make("img", "", { alt: "" }), said = make("p", "", { role: "status" });
       form.append(back, field);

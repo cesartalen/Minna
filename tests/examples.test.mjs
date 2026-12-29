@@ -35,14 +35,14 @@ const serve = (id, body) => page.route(`**/plugins/${id}/*/main.js`, (route) => 
 
 test("every other piece of code in the guide runs, and every name in it is there", async () => {
   const [whole, pieces] = [true, false].map((is) => written("js").filter((code) => code.startsWith("export") === is));
-  assert.deepEqual([whole.length, pieces.length], [2, 12]);
-  const run = (some) => `export function start(minna) {\n${some.map((code) => `(window.ran ??= []).push((async () => {\n${code}\n})());`).join("\n")}\nwindow.its = minna;\n}`;
+  assert.deepEqual([whole.length, pieces.length], [2, 13]);
+  const run = (some) => `export function start(minna) {\nconst el = document.body;\n${some.map((code) => `(window.ran ??= []).push((async () => {\n${code}\n})());`).join("\n")}\nwindow.its = minna;\n}`;
   // What a plugin shows files or listens with is said in its own `plugin.json`.
-  const its = (code) => (code.includes('add("file"') ? "bytes" : code.includes("minna.listen") ? "listens" : "outside");
-  for (const id of ["bytes", "listens"]) await serve(id, run(pieces.filter((code) => its(code) === id)));
+  const its = (code) => (code.includes('add("file"') ? "bytes" : code.includes("minna.listen") ? "listens" : code.includes("minna.web") ? "web-page" : "outside");
+  for (const id of ["bytes", "listens", "web-page"]) await serve(id, run(pieces.filter((code) => its(code) === id)));
   await serve("outside", run(pieces.filter((code) => its(code) === "outside")).replace(/"(git|node)"/g, '"echo"')); // the one program there is here
   await serve("hello", whole[0]);
-  for (const id of ["bytes", "listens", "outside", "hello"]) await allow(id);
+  for (const id of ["bytes", "listens", "web-page", "outside", "hello"]) await allow(id);
   await page.evaluate(() => Promise.all(window.ran));
   await page.keyboard.press("Control+Alt+m");
   await page.getByText(/^You have \d+ notes$/).waitFor();
