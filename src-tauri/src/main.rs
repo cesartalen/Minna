@@ -46,6 +46,7 @@ use tauri::{
     Assets, Manager, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry,
     http::header::{CONTENT_SECURITY_POLICY, HeaderValue},
     utils::assets::{AssetKey, AssetsIter, CspHash},
+    webview::{PermissionKind, PermissionResponse},
     window::Color,
 };
 
@@ -144,6 +145,15 @@ fn is_page(to: &Url, page: &str, developing: Option<&Url>) -> bool {
     })
 }
 
+/// The camera, the microphone, the place and the like are no powers, and Settings has said nothing of them. So nobody is asked. What is
+/// left as it was: to paste, and to play a sound.
+fn may_ask(what: &PermissionKind) -> PermissionResponse {
+    match what {
+        PermissionKind::ClipboardRead | PermissionKind::Autoplay => PermissionResponse::Default,
+        _ => PermissionResponse::Deny,
+    }
+}
+
 /// A window with a page of Minna's own in it, or of a plugin's, which it never leaves. Not shown yet.
 fn own_window<'a, M: Manager<Wry>>(
     app: &'a M,
@@ -159,6 +169,9 @@ fn own_window<'a, M: Manager<Wry>>(
         .data_directory(data.into())
         // Else the browser keeps what is typed in fields in a file of its own, also a private address in Settings.
         .general_autofill_enabled(false)
+        // Minna fetches no files this way. A plugin could, with a press of its own, and put any program among the person's downloads.
+        .on_download(|_, _| false)
+        .on_permission_request(|_, what| may_ask(&what))
         .on_navigation(move |to| is_page(to, &own, developing.as_ref()))
         // Only pages have the policy from Tauri. Without one a script that is started as a worker would have none.
         .on_web_resource_request(|_, answer| {
@@ -460,6 +473,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_is_asked_about_what_settings_says_nothing_of() {
+        use PermissionKind::*;
+        for kind in [Microphone, Camera, Geolocation, Notifications, Other] {
+            assert_eq!(may_ask(&kind), PermissionResponse::Deny, "{kind:?}");
+        }
+        assert_eq!(may_ask(&ClipboardRead), PermissionResponse::Default);
+    }
 
     #[test]
     fn a_window_stays_on_its_one_page() {
