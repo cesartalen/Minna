@@ -40,7 +40,12 @@ function made({ svg: text, width, diagramType }) {
   svg.style.minWidth = `${width * (diagramType === "pie" ? 0.6 : 0.75)}px`; // a narrow place shrinks it as long as it can be read, and then scrolls
   const words = new Set([...svg.querySelectorAll("text")].map((t) => t.textContent.trim()).filter(Boolean));
   if (!svg.hasAttribute("aria-labelledby")) svg.setAttribute("aria-label", `${diagramType}: ${[...words].join(", ")}`.slice(0, 1000));
-  if (svg.querySelector("a")) svg.setAttribute("role", "group"); // what is in an "img" cannot be reached
+  for (const a of svg.querySelectorAll("a")) {
+    const to = a.getAttribute("href") ?? a.getAttribute("xlink:href") ?? "";
+    if (/^https?:/.test(to)) a.prepend(Object.assign(document.createElementNS(svg.namespaceURI, "title"), { textContent: to })); // seen before it is pressed
+    else for (const name of ["href", "xlink:href"]) a.removeAttribute(name); // it would lead nowhere
+  }
+  if (svg.querySelector("a[href]")) svg.setAttribute("role", "group"); // what is in an "img" cannot be reached
   return svg;
 }
 

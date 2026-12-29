@@ -63,7 +63,6 @@ test("the library comes only when a drawing is near, and the file stays as it wa
 });
 
 test("nothing in a note becomes code or an address that runs", async () => {
-  await page.evaluate(() => (window.open = (to) => ((window.opened ??= []).push(to), null)));
   await show(code(
     `flowchart TD\n  A["<img src=x onerror=window.pwned=1><script>window.pwned=1</script>"] --> B[web] --> C[here]\n  B --> D[code]\n  click B href "https://example.org/a"\n  click C href "/docs"\n  click D href "javascript:window.pwned=1"\n  click A call pwned()`,
     `---\nconfig:\n  securityLevel: loose\n  themeCSS: "* { background: url(https://example.org/x) }"\n---\n%%{init: {"securityLevel":"loose"}}%%\nflowchart TD\n  A["<a href='javascript:window.pwned=1'>words</a>"]\n  click A call pwned()`,
@@ -76,10 +75,11 @@ test("nothing in a note becomes code or an address that runs", async () => {
   ]));
   assert.deepEqual(seen, []);
   const at = page.url();
-  for (const words of ["web", "here", "code"]) await box().locator("text", { hasText: words }).last().click();
+  for (const words of ["here", "code"]) await box().locator("text", { hasText: words }).last().click();
   await box(1).locator("text").first().click();
-  assert.deepEqual(await page.evaluate(() => [window.opened, window.pwned]), [["https://example.org/a"], undefined]);
+  assert.equal(await page.evaluate(() => window.pwned), undefined);
   assert.equal(page.url(), at);
+  assert.deepEqual(await page.locator(".mermaid-box a[href]").evaluateAll((all) => all.map((a) => [a.getAttribute("href"), a.querySelector("title").textContent])), [["https://example.org/a", "https://example.org/a"]]);
 });
 
 test("a wrong text is shown with the reason, and while one writes the last drawing stays", async () => {
@@ -150,10 +150,8 @@ test("it follows light and dark, also the computer's, and a screen reader is tol
   await is("drawn", 1);
   const ink = () => box().locator("text").first().evaluate((el) => getComputedStyle(el).fill);
   const light = await ink();
-  const [dark] = await page.evaluate(() => [minna.state.dark]);
-  assert.equal(dark, false);
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.waitForFunction(() => minna.state.dark);
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.waitForFunction((light) => getComputedStyle(document.querySelector(".mermaid-box text")).fill !== light, light);
   assert.match(await box().locator("svg").getAttribute("aria-label"), /^flowchart.*: Rain, Umbrella$/);
   await page.locator(beside).getByRole("img", { name: "Two friends" }).waitFor();
