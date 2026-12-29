@@ -565,7 +565,7 @@ function whole(value: unknown): unknown {
 /** What fails before it reaches our own code answers with a plain text. */
 async function call<T>(command: string, args = {}, headers?: Record<string, string>): Promise<T> {
   // What goes on by itself for long has a limit in the core.
-  return inLine(/^(power|http|socket|program|file|desktop|secret)/.test(command) ? 1000 : 32, async () => {
+  return inLine(/^(power|http|socket|program|file|desktop|secret)/.test(command) ? 1000 : 128, async () => {
     try {
       return await invoke<T>(command, whole(args), headers && { headers });
     } catch (e) {

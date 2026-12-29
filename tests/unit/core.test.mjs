@@ -15,14 +15,14 @@ test("what one plugin asks for in a flood, to read or to write, does not reach t
   answer = () => new Promise((ok) => ends.push(ok));
   const before = sent.length;
   const all = [];
-  as({ id: "a", listed: false }, () => { for (let i = 0; i < 100; i++) all.push(core.read(["a"])); });
-  assert.equal(sent.length - before, 32);
+  as({ id: "a", listed: false }, () => { for (let i = 0; i < 300; i++) all.push(core.read(["a"])); });
+  assert.equal(sent.length - before, 128);
   void core.read(["mine"]);
   assert.deepEqual(sent.at(-1), ["read", { ids: ["mine"] }], "Minna itself does not wait");
   answer = was;
   for (const end of ends) end({});
   await Promise.all(all);
-  assert.equal(sent.length - before, 101);
+  assert.equal(sent.length - before, 301);
   // Of what changes something one goes at a time, so what a person writes waits only for those that are let in.
   as({ id: "a", listed: false }, () => { for (let i = 0; i < 100; i++) all.push(core.write("a", 0, `${i}`)); });
   const mine = core.write("mine", 0, "typed");
