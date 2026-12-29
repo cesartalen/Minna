@@ -2,20 +2,30 @@
 // (functions, properties, events) is as it was in here. `isTrusted` is the browser's own word that a person did it. Only this world has
 // `minnaPressed`, which tells the core.
 if (window === top) {
-  /** The link that Enter went down on, before any plugin could move the keyboard to another. */
-  let entered;
+  /** The link that a finger, a pen, the mouse or Enter went down on, with where it led then. One press opens one link: the browser passes a
+   *  press on from a label to what it names, as a click that looks as real, and so on from one to the next. */
+  let down;
   const linkOf = (e) => e.composedPath().find((n) => n.localName === "a" && /^https?:/.test(n.href));
+  const on = (e, link, key) => link && { link, key, href: link.href, when: performance.timeOrigin + e.timeStamp };
+  addEventListener("pointerdown", (e) => {
+    // A second finger is no press on a link, and ends the first.
+    if (e.isTrusted) down = e.isPrimary && e.button < 2 ? on(e, linkOf(e), false) : undefined;
+  }, true);
+  addEventListener("pointercancel", (e) => e.isTrusted && (down = undefined), true);
+  addEventListener("keydown", (e) => {
+    if (!e.isTrusted) return;
+    if (e.key === "Enter") down = !e.repeat && e.target === linkOf(e) ? on(e, e.target, true) : undefined;
+    else if (down?.key) down = undefined;
+  }, true);
   const press = (e) => {
-    const link = linkOf(e);
-    const mouse = e.detail > 0;
-    const enter = !mouse && link && link === entered;
-    entered = null;
-    if (!e.isTrusted || !link || e.button > 1 || !(mouse || enter)) return;
+    if (!e.isTrusted) return;
+    const was = down;
+    down = undefined;
+    if (!was || linkOf(e) !== was.link || e.button > 1 || was.key !== (e.detail === 0)) return;
     // Where one writes, a press only moves the caret.
-    if (link.isContentEditable && !e.ctrlKey && !e.metaKey) return;
-    minnaPressed(link.href);
+    if (was.link.isContentEditable && !e.ctrlKey && !e.metaKey) return;
+    minnaPressed(`${was.when} ${was.href}`);
   };
-  addEventListener("keydown", (e) => (entered = e.isTrusted && e.key === "Enter" && !e.repeat && e.target === linkOf(e) ? e.target : null), true);
   addEventListener("click", press, true);
   addEventListener("auxclick", press, true);
 }

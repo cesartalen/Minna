@@ -16,6 +16,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
     thread::JoinHandle,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -316,6 +317,28 @@ fn web(link: &str) -> Option<String> {
     good.then(|| url.into())
 }
 
+/// The core's own promise, whatever the page's script says: one press opens one link, and nobody opens them faster than this.
+#[derive(Default)]
+struct Presses {
+    last: String,
+    opened: Option<Instant>,
+}
+impl Presses {
+    const APART: Duration = Duration::from_millis(300);
+
+    /// `press`: when it was, which is its name.
+    fn opens(&mut self, press: &str, now: Instant) -> bool {
+        let new = self.last != press;
+        self.last = press.into();
+        let soon = |at| now.duration_since(at) < Presses::APART;
+        let opens = new && !self.opened.is_some_and(soon);
+        if opens {
+            self.opened = Some(now);
+        }
+        opens
+    }
+}
+
 /// A pressed link opens in the person's browser. `pressed.js` sees the press in a world of its own, where no plugin reaches, and only
 /// that world can call `minnaPressed`. A page that asks for a new window gets none, whoever asks.
 #[cfg(windows)]
@@ -327,7 +350,8 @@ pub fn links(window: &WebviewWindow) {
     const WORLD: &str = "minna-pressed";
     const TELL: &str = "minnaPressed";
     let _ = window.with_webview(|view| {
-        let heard = Heard::create(Box::new(|_, told| {
+        let mut presses = Presses::default();
+        let heard = Heard::create(Box::new(move |_, told| {
             let Some(told) = told else { return Ok(()) };
             let mut text = Default::default();
             // SAFETY: it lives through the call, and is given back to the system by `take_pwstr`.
@@ -336,8 +360,10 @@ pub fn links(window: &WebviewWindow) {
                 take_pwstr(text)
             };
             let told: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-            if let (true, Some(link)) = (told["name"] == TELL, told["payload"].as_str())
+            if let (true, Some(told)) = (told["name"] == TELL, told["payload"].as_str())
+                && let Some((press, link)) = told.split_once(' ')
                 && let Some(link) = web(link)
+                && presses.opens(press, Instant::now())
             {
                 std::thread::spawn(move || open(&link)); // the page waits for this
             }

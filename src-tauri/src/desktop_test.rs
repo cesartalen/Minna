@@ -192,6 +192,21 @@ fn a_link_leads_to_the_web_and_says_where() {
 }
 
 #[test]
+fn one_press_opens_one_link_whatever_the_page_says() {
+    let (start, mut presses) = (Instant::now(), Presses::default());
+    let mut opens = |press: &str, ms: u64| presses.opens(press, start + Duration::from_millis(ms));
+    assert!(opens("1", 0));
+    assert!(!opens("1", 10) && !opens("1", 5000), "the same press");
+    assert!(opens("2", 5001));
+    assert!(!opens("3", 5300), "too soon");
+    assert!(!opens("3", 9000), "and its turn has gone");
+    assert!(opens("4", 9001));
+    // A page that names a new press each time, for a second.
+    let many = (0..1000).filter(|n| opens(&format!("n{n}"), 20_000 + n));
+    assert_eq!(many.count(), 4);
+}
+
+#[test]
 fn only_what_is_known_is_opened_and_the_rest_is_shown_in_its_folder() {
     let bench = Bench::new("open");
     let file = |name: &str| {
