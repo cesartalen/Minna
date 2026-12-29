@@ -294,8 +294,24 @@ impl App {
         let _ = fs::write(self.data.join("window"), "");
     }
 
-    /// The page has begun.
+    /// About what is typed, see `drafts.rs`.
+    fn tell_news(&self) {
+        if let Some(words) = self.drafts.news() {
+            self.events.trouble(fail(Code::Inside, words));
+        }
+    }
+
+    pub(crate) fn typed_now(&self, key: String, draft: Option<Draft>) -> R<()> {
+        let kept = self.drafts.tell(key, draft);
+        if kept.is_err() {
+            self.tell_news();
+        }
+        Ok(kept?)
+    }
+
+    /// The page has begun, and has said what it had to say.
     pub(crate) fn begun(&self) -> R<()> {
+        self.tell_news();
         match self.kept().starting {
             true => self.keep(|k| k.starting = false),
             false => Ok(()),
@@ -755,7 +771,7 @@ pub fn started(app: Now) -> R<()> {
 /// What is typed and not saved yet, see `drafts.rs`.
 #[tauri::command(async)]
 pub fn draft(app: Now, key: String, draft: Option<Draft>) -> R<()> {
-    Ok(app.drafts.tell(key, draft)?)
+    app.typed_now(key, draft)
 }
 
 /// The page's first frame is ready, so the window never flashes white.

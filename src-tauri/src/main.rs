@@ -292,6 +292,16 @@ fn bring_forward(_: isize) -> bool {
 
 /// How many times Minna has started itself because it got no window.
 const TRIES: &str = "MINNA_TRIES";
+static TRIED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+
+/// Whatever is started later must not have it: it is only about this start, and another fall begins from nothing.
+/// Called before anything else runs.
+fn take_tries() -> u32 {
+    let tries = std::env::var(TRIES).ok().and_then(|n| n.parse().ok());
+    // SAFETY: there is no other thread yet.
+    unsafe { std::env::remove_var(TRIES) };
+    tries.unwrap_or(0)
+}
 
 /// The browser that shows the window may not begin, such as when the one before it has just gone down and not let go of
 /// everything. Nothing would be seen of that, so Minna starts itself again a few times, and then says it.
@@ -299,8 +309,7 @@ fn once_more(why: &str) -> ! {
     while fallen::AGAIN.swap(true, std::sync::atomic::Ordering::SeqCst) {
         thread::park(); // somebody else sees to it, and ends this
     }
-    let tries = std::env::var(TRIES).ok().and_then(|n| n.parse().ok());
-    let tries: u32 = tries.unwrap_or(0);
+    let tries = *TRIED.get().unwrap_or(&0);
     eprintln!("no window, try {tries}: {why}");
     thread::sleep(Duration::from_millis(400 * u64::from(tries + 1)));
     let again = || {
@@ -347,6 +356,7 @@ fn data_folder(identifier: &str) -> Option<PathBuf> {
 }
 
 fn main() {
+    let _ = TRIED.set(take_tries());
     let mut context = tauri::generate_context!();
     let data = data_folder(&context.config().identifier).expect("no place to keep data");
     let words: Vec<String> = std::env::args_os()
@@ -573,6 +583,15 @@ mod tests {
             assert_eq!(may_ask(&kind), PermissionResponse::Deny, "{kind:?}");
         }
         assert_eq!(may_ask(&ClipboardRead), PermissionResponse::Default);
+    }
+
+    #[cfg(windows)] // where another thread may read it meanwhile
+    #[test]
+    fn a_later_start_does_not_hear_of_the_tries_of_this_one() {
+        // SAFETY: always so on Windows.
+        unsafe { std::env::set_var(TRIES, "4") };
+        assert_eq!([take_tries(), take_tries()], [4, 0]);
+        assert_eq!(std::env::var_os(TRIES), None);
     }
 
     #[test]
