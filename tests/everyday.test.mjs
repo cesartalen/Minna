@@ -308,6 +308,41 @@ test("board: on a busy computer no letter and no press is lost", async () => {
   await laid([["To do", "Dig  the bed", "Buy seeds and bulbs", "Mend the fence"], ["Doing", "Rake", "Shovel", "Spade"], ["Done", "Order soil too!"]]);
 });
 
+test("calendar, tasks and agenda: what changes in the midst of a press takes no press away", async () => {
+  const day0 = day(0), day1 = day(-1);
+  for (const [name, one, two] of [
+    ["calendar", ".calendar-list .row:has-text('Alpha')", `.calendar-day[data-day="${day1}"]`],
+    ["tasks", ".tasks-row:has-text('Alpha task') .tasks-box", ".tasks-row:has-text('Beta task') .tasks-box"],
+    ["agenda", ".agenda-note:has-text('Alpha')", `.agenda-day[data-day="${day0}"] .agenda-date`],
+  ]) {
+    await start();
+    const id = await make("The house", `---\ndate: ${day0}\n---\n# Alpha\n\n- [ ] Alpha task\n- [ ] Beta task\n`);
+    await allow(name);
+    await page.evaluate((name) => minna.go(`form:${name}`), name);
+    await page.locator(one).waitFor();
+    await busy(150, 0);
+    let n = 0;
+    const comes = async () => {
+      const title = `New ${++n}`;
+      await page.evaluate(([day, title]) => minna.core.create("The house", `---\ndate: ${day}\n---\n# ${title}\n\n- [ ] ${title}\n`), [day0, title]);
+      await until((title) => minna.notes.all.some((note) => note.title === title), title);
+      await page.waitForTimeout(300);
+    };
+    await page.evaluate(() => { window.pressed = []; addEventListener("click", (e) => window.pressed.push(e.target.closest("button")?.className ?? e.target.className), true); });
+    await press(page.locator(one), comes);
+    if (name === "tasks") {
+      await press(page.locator(two), comes); // drawing was put off in the one before
+      for (let i = 0; i < 50 && !/x\] Alpha[^]*x\] Beta/.test(await file(id)); i++) await page.waitForTimeout(100);
+      assert.match(await file(id), /x\] Alpha[^]*x\] Beta/);
+    } else {
+      await page.locator("section.beside h1, section.beside .ed", { hasText: "Alpha" }).first().waitFor();
+      await press(page.locator(two), comes);
+      assert.match((await page.evaluate(() => window.pressed)).at(-1), name === "calendar" ? /calendar-day/ : /agenda-date/);
+    }
+    await until(([name, title]) => document.querySelector(`.${name}`).textContent.includes(title), [name, name === "calendar" ? "3" : "New 2"]); // drawn afterwards
+  }
+});
+
 test("table and templates: on a busy computer no letter is lost", async () => {
   const { dune } = await table();
   const before = await file(dune);

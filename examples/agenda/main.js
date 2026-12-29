@@ -35,6 +35,18 @@ function words(text) {
   return new DOMParser().parseFromString(text.replace(/<br\b[^>]*>|<\/(p|div|li)>/gi, "\n"), "text/html").body.textContent.replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/** Draws when nobody presses anything in `box`: what is drawn anew under a press is not pressed. `stop` ends it. */
+function calmly(box, draw) {
+  let press, asked = false;
+  const down = () => (press = {});
+  // After the click. On a busy computer the next press may have begun by then, and it is that one which draws.
+  const up = () => { const mine = press; if (mine) setTimeout(() => { if (press !== mine) return; press = undefined; if (asked) run(); }); };
+  const run = () => { asked = !!press; if (!press) draw(); };
+  box.addEventListener("pointerdown", down, true);
+  for (const what of ["pointerup", "pointercancel"]) addEventListener(what, up);
+  return Object.assign(run, { stop() { press = {}; for (const what of ["pointerup", "pointercancel"]) removeEventListener(what, up); } });
+}
+
 export function start(minna) {
   const { notes, state, settings, secrets } = minna;
 
@@ -155,7 +167,8 @@ export function start(minna) {
       if (focus) aim(true);
     }
     /** Several things may change at once: they are drawn once. */
-    const draw = () => (waits ||= requestAnimationFrame(show));
+    const draw = () => (waits ||= requestAnimationFrame(() => ((waits = 0), calm())));
+    const calm = calmly(box, () => show());
 
     function show() {
       cancelAnimationFrame(waits);
@@ -371,6 +384,7 @@ export function start(minna) {
     return {
       update(next) { props = next; arrived ||= next.opened; draw(); },
       stop() {
+        calm.stop();
         seen();
         size.disconnect();
         clearInterval(minute);
