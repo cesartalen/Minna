@@ -468,7 +468,7 @@
   }
   async function take(data: DataTransfer, at?: { x: number; y: number }) {
     const some = brought(data);
-    if (!some) return say("Only pictures and addresses can be put here from other programs.");
+    if (!some) return say("Only pictures and addresses can be put here.");
     await ready();
     let last: ReturnType<typeof bring> | undefined;
     for await (const load of some) {
