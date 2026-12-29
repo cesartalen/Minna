@@ -1,4 +1,4 @@
-import type { Change, Core, CoreError, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
+import type { Change, Core, CoreError, Draft, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
 import { who } from "./who.ts";
 import { merge } from "./write/versions.ts";
 import json from "../tests/demo.json"; // what the Rust core makes of tests/folder.txt
@@ -403,6 +403,12 @@ function moved(path: string) {
 
 // ------------------------------------------------------------------ the core
 
+/** What is kept is from now on only about what was typed after this. */
+function savedFrom(key: string | undefined, id: NoteId, head: number, base: string) {
+  const kept = key && store?.getItem(key);
+  if (kept) store!.setItem(key, JSON.stringify({ ...JSON.parse(kept), id, head, base }));
+}
+
 const start = (): Start => ({
   folder: world.folder,
   seq,
@@ -412,6 +418,9 @@ const start = (): Start => ({
   parts: { head: world.partsHead, list: world.folder ? world.parts : [], bad: [] },
   unsaved: [],
   safe: "",
+  fell: false,
+  typing: false,
+  drafts: Object.fromEntries(Object.keys(store ?? {}).filter((key) => key.startsWith("minna writing ")).map((key) => [key, JSON.parse(store!.getItem(key)!) as Draft])),
   repaired: "",
   ...(away && { status: { phase: "away", done: 0, total: 0 }, notes: [], parts: { head: 0, list: [], bad: [] }, unsaved: [] }),
 });
@@ -485,7 +494,7 @@ export const demo: Core = {
     return some.filter((s) => s.score > 2).sort((a, b) => b.score - a.score).slice(0, count).map((s) => s.id);
   },
 
-  async write(id, base, text, on) {
+  async write(id, base, text, on, draft) {
     if (id.startsWith(".minna/")) {
       const now = world.files[id];
       if ((now?.head ?? 0) !== base) return { ok: false, id, head: now?.head ?? 0, text: now?.text ?? null };
@@ -513,9 +522,10 @@ export const demo: Core = {
     const after = { note: { ...written(note, text), head: base + 1 }, text };
     const by = on === "outside" ? on : "app"; // a test may write as another program does
     const change = make(before, after, { by }, on).id;
+    savedFrom(draft, id, base + 1, text);
     return { ok: true, id, head: base + 1, change, seq: tell(before, after, by) };
   },
-  async create(folder, text) {
+  async create(folder, text, draft) {
     const day = new Date().toLocaleDateString("sv-SE"); // 2026-12-22
     const line = (titled(text) ?? body(text).split("\n")[0]!).replace(/^#+ /, "").replace(/[<>:"/\\|?*]/g, "").slice(0, 80).replace(/[. ]+$/, "") || "Note";
     const at = folder && `${folder}/`;
@@ -526,6 +536,7 @@ export const demo: Core = {
     const whole = dated ? text : front ? text.replace("\n", `\ndate: ${day}\n`) : `---\ndate: ${day}\n---\n${text}`;
     const after = { note: { ...written(blank(id), whole), head: 1 }, text: whole };
     const change = make(null, after).id;
+    savedFrom(draft, id, 0, text); // it has a date too, which is still to be read
     return { ok: true, id, head: 1, change, seq: tell(null, after) };
   },
   async rename(id, to) {
@@ -591,6 +602,7 @@ export const demo: Core = {
     }
     return answer;
   },
+  draft: async (key, draft) => (draft ? store?.setItem(key, JSON.stringify(draft)) : store?.removeItem(key)),
   history: async (id) =>
     world.changes.filter((c) => c.note === id).map((c) => ({ version: Number(c.id), at: c.at, by: c.by, id, gone: c.kind === "removed", size: world.sides[c.id]![1]?.text.length ?? 0 })),
   versionText: async (version) => world.sides[version]?.[1]?.text ?? "",

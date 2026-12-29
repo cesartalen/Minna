@@ -3,9 +3,10 @@
 use crate::{
     ask, changes,
     desktop::{self, How, Small},
+    drafts::{Draft, Drafts},
     edit,
     elsewhere::{Closed, Listed},
-    files, folder, format,
+    fallen, files, folder, format,
     listen::{self, Listener},
     names, others, pictures, plugins,
     powers::{self, Answer, Ask, News, Powers, Thing},
@@ -28,7 +29,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{
     Manager, State, WebviewWindow,
@@ -94,7 +95,20 @@ pub struct Kept {
     pub ink: String,
     /// `start` was called and `started` not yet.
     pub starting: bool,
+    /// When the page has gone down, in seconds, and whether the one after it has not begun yet.
+    pub falls: Vec<u64>,
+    pub fell: bool,
+    /// Somebody was typing just then.
+    pub typing: bool,
 }
+
+/// Windows that go down in the same moment have one cause, which counts once.
+#[derive(Default)]
+struct Blow {
+    at: u64,
+    windows: Vec<String>,
+}
+const BLOW: u64 = 5;
 
 pub struct App {
     pub(crate) data: PathBuf,
@@ -114,6 +128,8 @@ pub struct App {
     choosing: tokio::sync::Mutex<()>,
     /// A thread is waiting for the folder to come back.
     waiting: AtomicBool,
+    blow: Mutex<Blow>,
+    pub(crate) drafts: Drafts,
 }
 
 impl App {
@@ -128,6 +144,7 @@ impl App {
                 (_, true) => "failed",
                 _ => "",
             },
+            drafts: Drafts::new(&data),
             data,
             kept: Mutex::new(kept),
             picked: Mutex::default(),
@@ -137,6 +154,7 @@ impl App {
             asked: Default::default(),
             choosing: Default::default(),
             waiting: AtomicBool::new(false),
+            blow: Mutex::default(),
         }
     }
 
@@ -238,6 +256,55 @@ impl App {
         }
     }
 
+    /// The page in this window has gone down. "": the browser has, and all windows with it.
+    pub(crate) fn fell(&self, window: &str) -> fallen::Then {
+        let now = SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default();
+        self.fell_at(window, now.as_secs())
+    }
+
+    pub(crate) fn fell_at(&self, window: &str, now: u64) -> fallen::Then {
+        let mut blow = lock(&self.blow);
+        // The same one again is another fall, however soon.
+        let counted = now.abs_diff(blow.at) < BLOW && !blow.windows.iter().any(|w| w == window);
+        if !counted {
+            *blow = Blow {
+                at: now,
+                ..Blow::default()
+            };
+        }
+        blow.windows.push(window.into());
+        let mut then = fallen::Then::Again;
+        let _ = self.keep(|k| {
+            if !counted {
+                then = fallen::then(&mut k.falls, now, k.starting);
+                k.starting = then != fallen::Then::Again;
+            }
+            // Nobody needs to be told of a small window that is there again.
+            k.fell |= matches!(window, "" | "main") || then != fallen::Then::Again;
+            if window.is_empty() {
+                k.typing |= self.drafts.typing();
+            }
+        });
+        then
+    }
+
+    /// The next Minna is not to think that this one still shows a window, and give way to it.
+    pub(crate) fn no_window(&self) {
+        let _ = fs::write(self.data.join("window"), "");
+    }
+
+    /// The page has begun.
+    pub(crate) fn begun(&self) -> R<()> {
+        match self.kept().starting {
+            true => self.keep(|k| k.starting = false),
+            false => Ok(()),
+        }
+    }
+
+    pub(crate) fn is_painted(&self) -> bool {
+        self.events.shown.load(Ordering::SeqCst)
+    }
+
     /// What waited for the first frame can begin.
     pub(crate) fn painted(&self) {
         self.events.shown.store(true, Ordering::SeqCst);
@@ -251,7 +318,20 @@ impl App {
         let number = self.powers.new_page();
         // First the number, then the notes: what happens in between is told again, which does no harm.
         let seq = self.events.listen(page);
-        let safe = |on: bool| match (self.safe, on) {
+        let Kept {
+            fell,
+            starting,
+            typing,
+            ..
+        } = self.kept();
+        if fell {
+            self.keep(|k| (k.fell, k.typing) = (false, false))?;
+        }
+        let why = match self.safe {
+            "" if fell && starting => "failed",
+            safe => safe,
+        };
+        let safe = |on: bool| match (why, on) {
             ("failed", false) => "", // then it was no plugin's fault
             (safe, _) => safe,
         };
@@ -259,6 +339,9 @@ impl App {
             seq,
             page: number,
             safe: safe(false).into(),
+            fell,
+            typing,
+            drafts: self.drafts.all(),
             ..Start::default()
         };
         let folder = match self.folder() {
@@ -345,6 +428,7 @@ impl App {
     pub fn end(self: &Arc<App>) {
         wait::hurry();
         self.powers.stop_all();
+        self.drafts.end();
         let folder = self.now.try_lock().ok().and_then(|now| now.clone());
         let app = self.clone();
         let stopping = thread::spawn(move || app.stop());
@@ -473,6 +557,16 @@ impl App {
             }
             saved
         })
+    }
+
+    /// The draft with this key is from now on only about what was typed after `text`.
+    fn has(&self, draft: Option<String>, saved: R<Saved>, text: &str, is_new: bool) -> R<Saved> {
+        if let (Some(key), Ok(saved)) = (draft, &saved)
+            && saved.ok
+        {
+            self.drafts.saved(key, &saved.id, saved.head, text, is_new);
+        }
+        saved
     }
 
     /// A person says yes to an offer. The page's word is not enough: any plugin can call this or press what the page shows. So `ask`
@@ -645,10 +739,13 @@ pub fn start(app: Now, events: Channel<Event>) -> R<Start> {
 
 #[tauri::command(async)]
 pub fn started(app: Now) -> R<()> {
-    if app.kept().starting {
-        app.keep(|k| k.starting = false)?;
-    }
-    Ok(())
+    app.begun()
+}
+
+/// What is typed and not saved yet, see `drafts.rs`.
+#[tauri::command(async)]
+pub fn draft(app: Now, key: String, draft: Option<Draft>) -> R<()> {
+    Ok(app.drafts.tell(key, draft)?)
 }
 
 /// The page's first frame is ready, so the window never flashes white.
@@ -850,20 +947,31 @@ pub fn write(
     text: String,
     on: Option<String>,
     by: Option<String>,
+    draft: Option<String>,
 ) -> R<Saved> {
-    if by.is_some() {
-        return app.save(|c| c.as_plugin(by, |c| c.write(&id, base, &text)));
-    }
-    let on = on.and_then(|c| c.parse().ok());
-    app.typed(Some(&id), &text, |c| c.write_on(&id, base, &text, on))
+    let saved = match by {
+        Some(_) => app.save(|c| c.as_plugin(by, |c| c.write(&id, base, &text))),
+        None => {
+            let on = on.and_then(|c| c.parse().ok());
+            app.typed(Some(&id), &text, |c| c.write_on(&id, base, &text, on))
+        }
+    };
+    app.has(draft, saved, &text, false)
 }
 
 #[tauri::command(async)]
-pub fn create(app: Now, folder: String, text: String, by: Option<String>) -> R<Saved> {
-    if by.is_some() {
-        return app.save(|c| c.as_plugin(by, |c| c.create(&folder, &text)));
-    }
-    app.typed(None, &text, |c| c.create(&folder, &text))
+pub fn create(
+    app: Now,
+    folder: String,
+    text: String,
+    by: Option<String>,
+    draft: Option<String>,
+) -> R<Saved> {
+    let saved = match by {
+        Some(_) => app.save(|c| c.as_plugin(by, |c| c.create(&folder, &text))),
+        None => app.typed(None, &text, |c| c.create(&folder, &text)),
+    };
+    app.has(draft, saved, &text, true)
 }
 
 #[tauri::command(async)]

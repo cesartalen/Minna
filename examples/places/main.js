@@ -1,6 +1,6 @@
 // A map with the notes that have a place. The pictures come from a server that the person chooses: none is chosen from the beginning,
 // since each has rules of its own for who may use it. Without internet the places are still there, and what was seen before.
-import { flat, read, round, write } from "./place.js";
+import { flat, read, round } from "./place.js";
 import { tiles } from "./tiles.js";
 
 const SIDE = 256, LEAST = 1, CELL = 56; // a picture's side, the furthest away, and how near places are drawn as one
@@ -288,19 +288,13 @@ export function start(minna) {
     again.addEventListener("click", () => chosen() || minna.go("form:places"));
     async function here() {
       const at = round(goal);
-      let id = placing();
+      const id = placing();
       try {
-        for (let i = 0; i < 5; i++) {
-          id = notes.get(id)?.id ?? id; // it may have got another name
-          const [now] = await minna.core.read([id]);
-          if (!now) return minna.say("The note is not there any more.");
-          if (!(await notes.save(id, write(now.text, at), now.head)).ok) continue;
-          minna.say(`“${notes.get(id)?.title ?? id}” is on the map.`);
-          return minna.go("form:places");
-        }
-        minna.say("Something else writes in the note all the time. Try again.");
+        await notes.set(id, "location", at.map((n) => n.toFixed(5)).join(", "));
+        minna.say(`“${notes.get(id)?.title ?? id}” is on the map.`);
+        minna.go("form:places");
       } catch (error) {
-        minna.say(`The place could not be saved: ${error.message}`);
+        minna.say(error.code === "missing" ? "The note is not there any more." : `The place could not be saved: ${error.message}`);
       }
     }
 

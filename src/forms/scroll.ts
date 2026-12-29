@@ -43,7 +43,11 @@ export function whole(box: HTMLElement) {
     const scale = enlarged(e);
     if (!box.scrollTop && r.top + SLIVER * scale <= edge.bottom && r.bottom > edge.bottom) e.style.height = `${(edge.bottom - r.top) / scale}px`;
   }
-  if (box.scrollHeight - box.scrollTop - box.clientHeight < 3) return;
+  if (box.scrollHeight - box.scrollTop - box.clientHeight < 3) {
+    const { out } = top(box);
+    if (out) box.style.clipPath = `inset(${out}px 0 0)`;
+    return;
+  }
   const columns = find(box, "[data-column]").filter((e) => e.getBoundingClientRect().bottom > edge.bottom);
   for (const area of [...columns, box]) {
     const y = lastLine(area, edge.bottom, area === box ? columns : []);
@@ -54,19 +58,26 @@ export function whole(box: HTMLElement) {
 export function unclip(box: HTMLElement) {
   for (const e of [box, ...find(box, "[data-column]")]) if (e.style.clipPath) e.style.clipPath = "";
 }
-/** Goes to the nearest place where no line is cut at the top, or by what stays there. Not while anything is fitted, since it would lead away from what one reads. Says whether it goes anywhere. */
-export function evenTop(box: HTMLElement) {
-  if (!box.scrollTop) return false;
+/** How far it is to the nearest place where no line is cut at the top, or by what stays there. `out`: how much is left out at the top
+ *  instead, when the end has come and only a tall title above would do: that would push out what one came to the end for. */
+function top(box: HTMLElement) {
   const over = find(box, "[data-over]");
   const edge = over[0]?.getBoundingClientRect().bottom ?? box.getBoundingClientRect().top;
-  const lines = linesIn(box, edge - 90, edge + 90, over);
+  const lines = linesIn(box, edge - 300, edge + 300, over);
   for (const e of find(box, "[data-stretch]")) if (sliver(e, e.getBoundingClientRect().bottom - edge)) lines.push([e.getBoundingClientRect().top, e.getBoundingClientRect().bottom]);
   const whole = (y: number) => !lines.some(([top, bottom]) => top < y - 1 && bottom > y + 1);
-  if (whole(edge)) return false;
-  const left = (box.scrollHeight - box.clientHeight - box.scrollTop) * enlarged(box);
-  const [to] = lines.flatMap(([top, bottom]) => [top - 4, bottom + 2]).filter((y) => y - edge <= left && whole(y)).sort((a, b) => Math.abs(a - edge) - Math.abs(b - edge));
-  if (to) box.scrollBy({ top: (to - edge) / enlarged(box), behavior: calm.current ? "instant" : "smooth" });
-  return !!to;
+  if (!box.scrollTop || whole(edge)) return { by: 0, out: 0 };
+  const scale = enlarged(box);
+  const left = box.scrollHeight - box.clientHeight - box.scrollTop;
+  const all = lines.flatMap(([top, bottom]) => [top - 4, bottom + 2]).filter(whole).map((y) => (y - edge) / scale).sort((a, b) => Math.abs(a) - Math.abs(b));
+  const by = all.find((y) => y <= left) ?? 0;
+  const out = all.find((y) => y > left);
+  return out && !over[0] && by < -40 ? { by: left, out: out - left } : { by, out: 0 };
+}
+/** Goes there. Not while anything is fitted, since it would lead away from what one reads. */
+export function evenTop(box: HTMLElement) {
+  const { by } = top(box);
+  if (Math.abs(by) >= 1) box.scrollBy({ top: by, behavior: calm.current ? "instant" : "smooth" });
 }
 /** Where to end so that no line is cut. */
 function lastLine(area: HTMLElement, edge: number, not: HTMLElement[]) {

@@ -31,7 +31,7 @@ export function start(minna: Minna) {
     id: "quiz",
     title: "Five questions",
     /** About one part, or about everything. */
-    run(part) {
+    run(part = "") {
       minna.go(PAGE, typeof part === "string" && part ? { part } : null);
     },
   });

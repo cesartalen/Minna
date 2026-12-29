@@ -1,5 +1,6 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
 import { app, backInTurn, inTurn, keep, spaceOf, step, trouble, where } from "./state.svelte.ts";
+import { set } from "./front.ts";
 import type { Deed } from "./types.ts";
 import { isPicture } from "./ui.ts";
 import { as, who, type Who } from "./who.ts";
@@ -110,6 +111,8 @@ class Notes {
   folder = $state.raw<string | null>(null);
   status = $state.raw<Start["status"]>({ phase: "names", done: 0, total: 0 });
   unsaved = $state.raw<Start["unsaved"]>([]);
+  /** What was being typed when the browser went down. `recover` takes it up. */
+  drafts: Start["drafts"] = {};
   /** Notes that last from one day to another, oldest first. */
   landmarks = $derived(this.all.filter((n) => n.span).sort((a, b) => (a.span!.from < b.span!.from ? -1 : 1)));
 
@@ -169,9 +172,9 @@ class Notes {
 
   /**
    * `base` is the head of the text it was made from: by default the one `text` gave last. A conflict writes nothing.
-   * `on` is the change of the sitting it belongs to.
+   * `on` is the change of the sitting it belongs to, and `draft` as in the core.
    */
-  save = (id: NoteId, text: string, base?: number, on = "", at = where(), say = `Writing in “${this.get(id)?.title ?? id}”`): Promise<Saved> => {
+  save = (id: NoteId, text: string, base?: number, on = "", at = where(), say = `Writing in “${this.get(id)?.title ?? id}”`, draft?: string): Promise<Saved> => {
     const mine = written.get(id);
     const seen = texts.get(id)?.head;
     const by = who();
@@ -179,7 +182,7 @@ class Notes {
       // Our own save that was still on its way is no conflict, unless somebody says exactly what they had seen.
       base ??= written.get(id) !== mine ? written.get(id) : seen;
       base ??= (await core.read([id]))[0]?.head ?? 0;
-      const saved = await as(by, () => core.write(id, base!, text, goesOn(on) ? on : undefined));
+      const saved = await as(by, () => core.write(id, base!, text, goesOn(on) ? on : undefined, draft));
       if (saved.ok) {
         written.set(id, saved.head);
         texts.put(id, { id, head: saved.head, text });
@@ -189,11 +192,30 @@ class Notes {
       return saved;
     });
   };
+  /**
+   * `edit` gets the whole text and gives the new one, again if somebody else was first. Nothing, or the same: no change.
+   * Whoever writes in the note keeps what they have written. A file of Minna's or a plugin's begins as "".
+   */
+  change = async (id: NoteId, edit: (text: string) => string | null | undefined, say?: string, at = where()): Promise<Saved> => {
+    const by = who();
+    for (let i = 0; i < 9; i++) {
+      const to = this.get(id)?.id ?? id;
+      const now = (await core.read([to]))[0] ?? (to.startsWith(".minna/") ? { id: to, head: 0, text: "" } : undefined);
+      if (!now) throw { code: "missing", message: `there is no note “${id}”` };
+      const text = edit(now.text);
+      if (text == null || text === now.text) return { ...now, ok: true, change: "", seq: 0 };
+      const saved = await as(by, () => this.save(now.id, text, now.head, "", at, say));
+      if (saved.ok) return saved;
+    }
+    throw { code: "changed", message: `“${this.get(id)?.title ?? id}” is changed all the time, so this was not done. Try again.` };
+  };
+  /** Changes one thing in the front matter. */
+  set = (id: NoteId, key: string, value: Parameters<typeof set>[2], say?: string) => this.change(id, (text) => set(text, key, value), say);
   /** Not placed yet, so it goes to the inbox. */
-  create = (text: string, folder = "inbox", at = where()) => {
+  create = (text: string, folder = "inbox", at = where(), draft?: string) => {
     const by = who();
     return inTurn(async () => {
-      const saved = await as(by, () => core.create(folder, text));
+      const saved = await as(by, () => core.create(folder, text, draft));
       if (!saved.ok) return saved;
       listed(`Writing “${this.get(saved.id)?.title}”`, saved.change, at, by);
       if (hooked.saved) void core.read([saved.id]).then(([now]) => now && hooked.saved!("make", now.id, now.text, now.head, by?.id));
@@ -238,6 +260,7 @@ class Notes {
     this.folder = start.folder;
     this.status = start.status;
     this.unsaved = start.unsaved;
+    this.drafts = start.drafts;
     this.#byId = new Map(start.notes.map((n) => [n.id, n]));
     this.#parts = start.parts;
   }

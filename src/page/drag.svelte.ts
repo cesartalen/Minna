@@ -1,7 +1,7 @@
 import { flushSync, mount, unmount } from "svelte";
 import { notes } from "../notes.svelte.ts";
 import { app, leaf, offers, openPage, uid } from "../state.svelte.ts";
-import type { Node } from "../types.ts";
+import type { Minna, Node } from "../types.ts";
 import Card from "./Card.svelte";
 import { already, opened, sheetOf } from "./open.svelte.ts";
 import { nameOf, pageName } from "./sheets.ts";
@@ -67,6 +67,29 @@ export const target = (over: Over) => (el: HTMLElement) => {
     document.removeEventListener("pointerdown", down);
     document.removeEventListener("dragstart", stay);
   };
+};
+
+/** For a plugin, which says what letting go would do in words and with the element it is about. */
+export const into = (el: HTMLElement, over: Parameters<Minna["drop"]>[1], fail: (e: unknown) => void) => {
+  let was = "";
+  let now: Drop | null = null;
+  return target((x, y, { what }) => {
+    try {
+      // The first is what covers the window meanwhile.
+      const would = el.contains(document.elementsFromPoint(x, y)[1] ?? null) && over(what, x, y);
+      if (!would) return (now = null);
+      const { x: left, y: top, width: w, height: h } = (would.at ?? el).getBoundingClientRect();
+      const is = [would.says, left, top, w, h].join();
+      if (!now || is !== was) now = { says: `${would.says}`, at: { x: left, y: top, w, h } };
+      was = is;
+      now.drop = () => would.drop();
+      return now;
+    } catch (e) {
+      over = () => null;
+      fail(e);
+      return null;
+    }
+  })(el);
 };
 
 /** Follows a pull that has begun, at most once a frame. Escape, a lost pointer and what it returns end it with `ok` false. */
@@ -183,9 +206,12 @@ function begin(what: string, cancel: () => void) {
   const look = () => {
     if (here() !== page || gone() > were) return cancel(); // what is held belongs to the page as it was
     let drop: Drop | null = null;
+    let on: HTMLElement | undefined;
     for (const [el, over] of targets) {
       const r = el.getBoundingClientRect();
-      if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) drop = over(x, y, held) ?? drop;
+      if (x < r.left || x >= r.right || y < r.top || y >= r.bottom || (on && el.contains(on))) continue; // the innermost is asked
+      const would = over(x, y, held);
+      if (would) [drop, on] = [would, el];
     }
     if (drop !== now) card.show((now = drop));
   };

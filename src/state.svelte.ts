@@ -174,7 +174,7 @@ export const where = () => ({ page: app.page, space: app.space });
 export function step(step: Step) {
   app.steps = [...app.steps.slice(-99), { space: app.space, ...step }];
   app.undone = [];
-  app.message = null; // its Undo would now mean something else
+  if (app.message?.actions.length) app.message = null; // its Undo would now mean something else
   keepSoon();
 }
 

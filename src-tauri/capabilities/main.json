@@ -33,6 +33,7 @@
     "allow-remove",
     "allow-set-parts",
     "allow-forget",
+    "allow-draft",
     "allow-changes",
     "allow-picture-sides",
     "allow-undo",

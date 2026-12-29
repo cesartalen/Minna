@@ -198,7 +198,7 @@ test("an agent's words and the person's in one paragraph are asked about, also w
 });
 
 test("a hook cannot empty a note, and it is told when much of one goes", async () => {
-  expected = /gave back an empty text, so “Boiler service” was left as it was/;
+  expected = /gave back an empty text, so “Boiler service[^”]*” was left as it was/; // also while it is half written, when the letters come slowly
   await hook("hook-a", `{ before: (d) => d.text && (d.text.includes("less") ? "# Boiler service\\n" : "") }`);
   await write("\nkept");
   await has("kept");

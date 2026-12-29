@@ -2012,6 +2012,26 @@ mod tests {
         assert_eq!(note("One two, 3 -- four\n---").words, 4);
     }
 
+    /// The page writes them, see `front.ts`. Its own test has the same list.
+    #[test]
+    fn what_the_page_writes_in_front_matter_is_read_as_it_was() {
+        let all: Vec<(serde_json::Value, String)> =
+            serde_json::from_str(include_str!("../../tests/front.json")).unwrap();
+        assert!(all.len() > 20);
+        for (value, line) in all {
+            let text = format!("---\n{line}\n---\nA");
+            let read = meta(&front(&text).fields["x"]);
+            match value {
+                serde_json::Value::Array(some) => {
+                    let some = some.iter().map(|v| v.as_str().unwrap().to_string());
+                    assert_eq!(read, Meta::Many(some.collect()), "{line}");
+                }
+                serde_json::Value::String(one) => assert_eq!(read, Meta::One(one), "{line}"),
+                other => assert_eq!(read, Meta::One(other.to_string()), "{line}"),
+            }
+        }
+    }
+
     #[test]
     fn front_matter_from_others() {
         let near = |t: &str| note(&format!("---\nnear: {t}\n---\n")).near;

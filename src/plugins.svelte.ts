@@ -2,6 +2,7 @@ import { flushSync, untrack } from "svelte";
 import { core, type CoreError, type PluginInfo } from "./core.ts";
 import { files } from "./files/files.svelte.ts";
 import { changes, notes, questions } from "./notes.svelte.ts";
+import { into } from "./page/drag.svelte.ts";
 import { powers } from "./powers.ts";
 import * as registry from "./registry.svelte.ts";
 import * as settings from "./settings.svelte.ts";
@@ -354,7 +355,8 @@ function plain(entry: any) {
   if (typeof one.title === "string") one.title = one.title.slice(0, 100);
   for (const x of DOES) {
     const run = entry[x];
-    if (typeof run === "function") one[x] = (...args: unknown[]) => run.apply(entry, args);
+    // The search offers no command that waits for an argument, so its number is kept.
+    if (typeof run === "function") one[x] = Object.defineProperty((...args: unknown[]) => run.apply(entry, args), "length", { value: run.length });
   }
   return one;
 }
@@ -567,6 +569,7 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
       fits(value, app.remembered[key]);
       remember(key, value);
     },
+    drop: (el, over) => own(into(el, over, (e) => failed(id, e))),
     say: (text, ...actions) => say(`${text}`, ...actions.map(({ title, run }) => ({ title: `${title}`, run }))),
     notes,
     files,

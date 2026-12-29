@@ -1,0 +1,221 @@
+# More about plugins for Minna
+
+What only some plugins need. Read `.minna/PLUGINS.md` first, and here only what yours is about. This file belongs to the app and is replaced with new versions.
+
+## The text of notes
+
+None of these changes the file.
+
+```js
+// Letters that look different. In main.css:  ::highlight(todo-late) { background-color: var(--pen); }
+minna.add("mark", { id: "todo-late", find: (text) => [...text.matchAll(/!late/g)].map((m) => [m.index, m.index + 5]) });
+
+// A block drawn in another way: code in the language "bars", with a number on each line.
+minna.add("drawing", {
+  id: "bars",
+  title: "Bars",
+  fits: (block) => block.type === "code" && block.name === "bars",
+  mount(el, block) {
+    const draw = ({ text }) => el.replaceChildren(...text.split("\n").filter(Boolean).map((line) => {
+      const bar = document.createElement("div");
+      bar.textContent = line;
+      bar.style.cssText = `width: ${Math.min(100, Number(line) || 0)}%; background: var(--soft)`;
+      return bar;
+    }));
+    draw(block);
+    return { update: draw };
+  },
+});
+
+// What may come next while somebody writes.
+minna.add("suggest", {
+  id: "todo-dates",
+  offer(before) {
+    const instead = /@\w*$/.exec(before)?.[0];
+    return instead && { instead, options: [{ title: "Today", text: new Date().toLocaleDateString("sv") }] };
+  },
+});
+
+// Writes where the caret is, from a key, a button or a menu.
+minna.add("command", { id: "todo-line", title: "To do", key: "Alt t", at: "line", run: () => minna.writing?.put("- [ ] ") });
+```
+
+- **mark** `find(text, type, note)` gives pairs `[from, to]`. It is asked for each paragraph, heading, item and cell in sight, without the signs of Markdown. `type`: `p`, `h`, `li`, `quote`, `code`, `raw` or `cell`. Quick, and not async. CSS can set colour, background and underline there, not size or weight. If the answer depends on something outside the text, take the entry away and add it again when that changes.
+- **drawing** `fits(block)` (not async) and `mount(el, block)`, where `block` is `{ type, name, text, note, open }`. `type`: `code` (`name` is the language), `embed` (a paragraph that is only `![[plan.board]]` or `![](plan.board)`; `name` is where it leads), `quote`, `table` or `raw` ($$ and HTML), where `text` is the Markdown.
+  - `open` is true while the caret is in the block; its text then shows too. `update(block)` comes for every letter, so give it, and let what is slow wait for a pause.
+  - It has the width of the text and the height it needs. All in a note are mounted at once: leave what is slow until an `IntersectionObserver` with `scrollMargin: "600px"` says that it is near.
+  - A press on it puts the caret in the text, unless it is on a button, link or field, or you called `preventDefault`.
+  - A text you cannot draw: say in the drawing what is wrong with it, and show the text when it is not `open`. A screen reader says the `title`.
+- **suggest** `offer(before, note)` gives `{ instead, options: [{ title, more, text, run }] }` or nothing, also as a promise. `before` is what stands before the caret in the paragraph, and `instead` the end of it, which `text` (Markdown) takes the place of. `run()` comes after. At most 8 are shown and Enter takes the first, so offer nothing after ordinary words. There are none in code.
+- **`minna.writing`** is the text somebody writes in, or null: `{ note, before, chosen, put(markdown) }`. `chosen` is Markdown, "" if nothing is.
+  - It belongs to the place where the caret was when you read it. So keep it while you wait: `const at = minna.writing; at.put(await answer(at.chosen))`. `put` writes instead of the chosen words, wherever the caret is by then.
+  - Several `put` go on after each other, one step to undo each, so an answer can come bit by bit.
+  - `put` throws and writes nothing if those words are gone or changed, the note is no longer open for writing, the person has undone what it wrote (stop then), or only a part of a table or of code was chosen with more. Also inside `find`, `fits`, `offer`, `mount` and `update`: write from a command or a press.
+
+## Files of your own kind
+
+Files in the notes folder that are no notes, such as `.canvas`. This needs no power, but the ending in `plugin.json`: `"files": [".canvas"]`. The person is told of it.
+
+```js
+minna.add("file", {
+  id: ".canvas",                                     // the ending, in small letters
+  title: "Canvas",
+  mount(el, { file, w, h }) {                        // file: "The house/Plan.canvas"
+    let mark;
+    const stop = minna.watch(() => minna.files.get(file)?.mark, async (now) => {
+      if (!now || now === mark) return;              // gone, or what you saved yourself
+      const read = await minna.files.read(file);
+      mark = read.mark;
+      el.textContent = new TextDecoder().decode(read.bytes);
+    });
+    return { stop };
+  },
+});
+```
+
+- They are found by name, opened from `[[Plan.canvas]]` and with `minna.run("open", path)`, and can be put on a page. What is in them is not searched.
+- `minna.files.all` is `{ id, size, mark }[]`, where `id` is the path and `mark` changes with the bytes. `get(path)` also takes the name alone. `await read(path)` gives `{ mark, bytes }`, at most 100 MB.
+- `await minna.files.save(path, textOrBytes, mark)` gives `{ ok, mark }`: all or nothing, at most 10 MB, one step to undo, so save when a movement ends and not during it. `mark` is that of what you made it from; leave it out for a new file. `ok` false: somebody else was first, so read again. Files that can run (`.bat`, `.js`, `.lnk` and their like) can be shown but not saved: code `name`.
+- An agent may change the file while the person is in the middle of something: compare with what they began from, and keep both if both have changed. Save also in `stop` and `minna.leaving`. Keep what you do not know in a file, and never write over one you could not read.
+- You get every file with that ending, also `server.env` with passwords, though none whose name begins with a dot. Name only what you show. `.md` and pictures are Minna's own.
+
+## Do something by itself
+
+```js
+minna.add("hook", {
+  id: "todo-tidy",
+  before({ kind, text }) { if (text) return text.replaceAll("[X]", "[x]"); },
+  async after({ kind, note, to, by }) { if (kind === "make" && by === "outside") minna.say(`New: ${note}`); },
+  every: 600,                                        // seconds, at least 10
+  tick() { console.log("ten minutes have gone"); },
+});
+```
+
+All are optional. `kind` is `save`, `make`, `move` or `remove`. `note` is an id, for a move the old one, and `to` the new. `by` is `app` (the person), `outside` (an agent or another program: Minna cannot tell which) or another plugin's id.
+
+- **before** a save or a new note has `text`, the whole file, already saved. Give back another within a second and it is saved instead, unless the person has written on: then you are asked again. It comes only for what is written in Minna, every time somebody rests, so change only what surely is finished, and let your own result through unchanged. An empty text is refused. Before a move or removal there is no `text`: it waits 300 ms for you, and cannot be stopped.
+- **after** comes for whoever did it, perhaps thousands at once. `minna.notes` may still have the older text: read with `minna.core.read([note])`.
+- **tick** comes while Minna is open, never twice at once, and once after the computer has slept.
+- Your hook hears nothing of what your own plugin does. Two plugins that go on answering each other are left without news for a minute. Where the person has undone what you did, that paragraph is left alone from then on.
+- After three failures or late answers in a row it is taken away until the plugin starts again. `minna.writing` is null in a hook.
+
+## Outside Minna: powers
+
+`"powers": ["internet"]` in `plugin.json`, or `programs`, `disk`, `desktop`, `secrets`, `listen`. The person is told what each means when Minna asks them about your plugin, and again when you add one. Ask only for what you use, and tell them why. Without it a call fails with the code `power`.
+
+All fail with a `code`; catch it and say it in plain words: `outside` (no connection, cut off, could not be started), `late` (no answer in time), `missing` (no such file or program, or it was stopped), `name` (a wrong address, path or header), `big`. What `signal` stopped fails with its reason. All you have going stops when the plugin stops. At most 250 things at once, and 50 of them programs.
+
+```js
+// "internet"
+const answer = await minna.internet.fetch("https://example.com/tides.json", { headers: { Accept: "application/json" } });
+if (!answer.ok) throw new Error(`The site said ${answer.status}`);
+const tides = await answer.json();
+```
+
+- `fetch(url, { method, headers, body, signal, timeout, redirect })` gives an ordinary `Response`, and `cookies`, what it sets (none are kept). No site can refuse it for where it comes from, and any header may be sent. `timeout` is the longest silence, 60000 ms unless you say, 0 for any; `signal: AbortSignal.timeout(5000)` limits the whole. `redirect: "manual"` stops at the first answer. Sent on to another site, your keys and cookies do not go along, but the body does (307, 308). A site on the internet cannot send you on to this computer or the network at home: code `outside`, but not behind a proxy on the computer or that network. You may ask there yourself.
+- Many servers, such as those with maps, want a `User-Agent` of your own with a way to reach its maker, and that nothing is fetched twice: read their rules. Keep what you can fetch again with `const store = await caches.open("my-id")`, `store.match(url)` and `store.put(url, new Response(bytes, { headers }))`. Nothing in it goes by itself, so take the old away. `examples/places/tiles.js` does all that.
+- Bit by bit: `for await (const text of answer.body.pipeThrough(new TextDecoderStream())) { }`. A piece can end in the middle of a line. `break` ends the request.
+- `img.src = await minna.internet.picture("https://...")`, at most 10 MB. The picture is in what you get, so keep that.
+- A font: `const face = new FontFace("Tide", await answer.arrayBuffer()); await face.load(); document.fonts.add(face);`
+- `const socket = await minna.internet.socket("wss://...", { protocols, headers })`, `socket.send(textOrBytes)`, `for await (const message of socket.messages) { }` (read it, or not even the end is heard), `socket.close(code, reason)` with 1000 or 3000 to 4999, `await socket.closed` gives `{ code, reason }`, 1006 if it was cut off.
+
+```js
+// "programs"
+const { code, out, err } = await minna.programs.run("git", ["log", "-5", "--oneline"]);
+
+const program = await minna.programs.start("node", ["server.js"], { folder: "C:/tools", env: { PORT: "8080" } });
+await program.write("a line for it\n");
+await program.end(); // when there is no more to write: many answer only then
+for await (const text of program.out.pipeThrough(new TextDecoderStream())) console.log(text);
+```
+
+- `run(file, args, { input, folder, env, signal })` waits for the end. A `code` other than 0 is no error here, so look at it. What the program left behind is ended too.
+- `start(file, args, { folder, env, signal, size })` gives `out`, `err` (streams of bytes: read or cancel both, or it stops at a megabyte), `write(textOrBytes)`, `end()`, `exit` (a promise of its number, null if stopped), `stop()` and `pid`.
+- `file` is a name Windows finds or a path, with the ending if it is `.cmd`: `npm.cmd`. There is no shell: `|`, `>` and `%PATH%` mean nothing. Never let words from notes or the internet become a program's name or an option. The person chooses which program to run: ask, show it where it is run, and keep it with `minna.remember`.
+- It works in an empty folder of Minna's, cleared the next time Minna starts, unless you give another `folder`: a whole path, or one from the notes folder, which itself is `"."`. **Take care with that one.** Notes are shared, and Windows looks for programs in the folder it works in first, so a `git.exe` among the notes would run instead of the real one, and agents obey an `AGENTS.md` there. Better write the notes to its input, or give it their whole path. What it changes there is told under "What changed".
+- It may never end, or leave something that keeps `out` open: show that it works, give a way to stop it, limit what you keep, and call `stop()` a moment after `exit`. Many write colours and half signs for a terminal: `examples/ask-agent/plain.js` makes plain text of that. With `size: [80, 24]` (columns, rows) it runs in a real terminal, for a program that wants colours, the whole screen or a password: all it shows comes as `out`, with escape codes, `write` is what is typed ("\r" is Enter), and `program.resize(100, 30)` gives it another size. `file` must be an `.exe`. `examples/terminal` does so. A program that is not installed fails with `missing`.
+
+```js
+// "disk"
+const path = await minna.disk.choose(); // or { folder: true }, or { save: "list.txt" }. null: they chose nothing
+if (path) await minna.disk.write(path, (await minna.disk.text(path)).trim());
+const stop = await minna.disk.watch("C:/Users/me/Documents", (paths) => console.log(paths), { deep: true });
+```
+
+- For files outside the notes folder, by their whole path. Those inside are refused with `name`: use `minna.notes` and `minna.files`, which have a history.
+- `read(path)` gives bytes and `text(path)` text, at most 100 MB. `list(folder)` gives `{ name, path, folder, size, changed }[]`. `bin(path)` moves to the system's bin; nothing can delete for good.
+- `write(path, textOrBytes)` replaces the whole file or nothing, and makes missing folders. **No history, no undo**, and it does not look whether others have changed the file: read again just before.
+- `watch` tells of your own changes too, and only of the folder when much changes at once.
+- Let the person `choose`, and keep it with `minna.remember`. More codes: `readonly`, `full`, `busy`.
+
+```js
+// "desktop"
+const small = await minna.desktop.window("small.html", { width: 400, height: 300 });
+await minna.desktop.key("Alt Shift T", () => small.toggle());
+if (await minna.desktop.notify("High tide", "At nine")) minna.go("today");
+await minna.desktop.copy("a line");
+```
+
+- `window(page, { width, height, title, frame, top, stay })` shows an HTML file of yours, hidden until `show()`; also `hide()`, `toggle()` and `close()`. It hides when the person goes on elsewhere, unless `stay: true`. It has no `minna`: talk over a `BroadcastChannel` named by your id. Its scripts and CSS are files too: `<script type="module" src="small.js">`.
+- `key(name, then)` takes a key from every program: two or more of `Ctrl`, `Alt`, `Shift`, `Win`, and a letter, digit, `F1` to `F24`, `Space` or an arrow (`ArrowUp`). It gives a function that lets go. Code `taken`: another program has it, so say so. Avoid `Ctrl Alt` alone, which writes signs on many keyboards.
+- `notify(title, text)`: true when it is pressed, false when it has gone. `copied()` reads the clipboard: only when the person asks.
+- `open(what)` opens an `https:` address, or a document, picture, sound or film. A folder or any other file is shown in Explorer.
+
+```js
+// "secrets"
+await minna.secrets.set("key", "what they typed"); // null takes it away
+const key = await minna.secrets.get("key"); // null if there is none
+```
+
+- Keys and passwords belong here and nowhere else. Windows keeps them for this person on this computer, at most 2,560 bytes each. A plugin has the same ones in all of the person's notes folders here, and they do not follow the notes to another computer. Capital letters in a name make no difference. They stay when the plugin is removed, so offer a way to take them away. Never show one, or put one in an error.
+
+```js
+// "listen": other programs on this computer ask your plugin, over HTTP
+const server = await minna.listen(async (question) => {
+  const { pathname } = new URL(question.url);
+  if (question.method === "GET" && pathname === "/notes") return Response.json(minna.notes.all.map(({ id, title }) => ({ id, title })));
+  return new Response("There is no such thing here.\n", { status: 404 });
+}, { port: 27200 });
+server.url; server.key; server.stop();
+```
+
+- `question` is an ordinary `Request` and you give a `Response`. Minna refuses pages in a browser, and whoever does not send `Authorization: Bearer <key>`, before you hear of it. Nothing on the network can ask, only programs on this computer.
+- Show the person `server.key` and never put it in a note, a file or an error: whoever has it can do all that you answer. It is the same each time and in all the person's folders. `{ port, newKey: true }` makes another one, and the old is refused.
+- Let the person turn it on, and let writing be a choice of its own that is off at first. Keep both with `minna.remember`, not in settings, which any program that can write in the folder can change.
+- What a plugin with this power changes in notes and files is listed under "What changed" with its name, and undone there, as with a hook.
+- A question has at most 10 MB, 40 MB for all at once, and an answer may take two minutes. `port` is from 1024 to 65535. The code `taken` means that another program has it.
+
+## Minna's own views inside yours
+
+```ts
+const editor = minna.show("piece", "editor", el, { note: note.id });
+const list = minna.show("form", "list", el, { sheet: { id: "mine", part: "italian" }, w: 400, h: 600 });
+list.update({ sheet: { id: "mine", part: "diary" }, w: 400, h: 600 });   // all props again
+list.stop();
+```
+
+- It fills `el`, so give `el` a size. Forms: `list`, `newspaper`, `phrasebook`, `year`, `index`, `note` (`sheet.note`), `write`, `night` (what changed), `quiz`, and your own.
+- Always use this `editor` for a person's text, never a field of your own for a whole note. `flow: true`: it takes the height it needs. `editing: false`: it only reads. `onleave()`: Escape was pressed. `onmoved(id)`: the note has another id. It takes the focus when it opens.
+
+## Looks, pieces and layouts
+
+**look** `{ id, title, vars, dark, values }`: colours and letters, chosen under "Make it yours". `vars` sets CSS variables and `dark` those that differ in the dark. `values`: `mode` "auto", "light" or "dark"; `hue` 0 to 360; `ink` true for no colour; `face` "plain", "book" or "narrow"; `read` "book" or "plain"; `paint` true for a colour for each part; `size` 0 to 3; `dense` 0 to 2.
+
+**piece** `{ id, title, mount(el, props) }`: replaces a part of the window: `shell` (all of it), `column` (left), `bar` (top), `find`, `settings`, `help`, `agent`, `yours` (looks), `layouts`, `jot` (the quick note), `editor`. Only one plugin can have a piece, so see first if a command with `at` or an `extra` is enough. To keep what was there, take `const old = minna.get("piece", "bar")` before you add yours, call `old.mount(el, props)` in your `mount`, and pass on `update` and `stop`.
+
+**layout** `{ id, title, mount(el, { page }) }`: how a page's sheets lie. There are `tidy` and `free`.
+
+A plugin that replaces `shell` draws everything: a way to every part, to `find`, `settings` and new notes, a place where a note opens, and the page in `minna.state.page`: `today` (or `today-` and more in another space), `part:italian`, `form:write`, or a name of your own such as `note:Diary/2026-12-20`. What `go` was given is in `minna.state.remembered.given`. Add your own `open`, `edit`, `back` and `yours` commands, since Minna's work in its own window. Find, settings, help and messages Minna shows by itself. The window can be 360 wide. Never colour `button` alone, or Minna's buttons in your window change too.
+
+## Let other plugins use yours
+
+```js
+minna.add("tool", { id: "tides", next: async (place) => ({ at: "14:20", height: 3.1 }) });     // in one plugin
+minna.watch(() => minna.get("tool", "tides"), async (tides) => {                               // in another
+  if (tides) console.log(await tides.next("Lisbon"));
+});
+```
+
+- `minna.get("tool", id)` is undefined when no plugin that is on has it, and the other may start after yours. So ask when you need it, or in `watch`, and do not keep it.
+- Each function gives a promise. It fails if the function throws, or if the other plugin stops first. There is no limit of time. Take and give plain data. For a change in what it takes, add `tides-2` beside it.
+- **There is no wall between plugins.** Whoever calls your function does it with your powers, and the person is told so. Offer what is narrow, such as `next(place)`, never `fetch(url)`, and look at what you are given.

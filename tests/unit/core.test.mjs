@@ -38,7 +38,7 @@ test("half an emoji does not stop a text from being saved", async () => {
   await core.setSetting("app", "draft", { texts: [half, 1, null] });
   await core.search(half);
   assert.deepEqual(sent, [
-    ["write", { id: "a", base: 1, text: "one \ufffd 😀", on: "7", by: undefined }],
+    ["write", { id: "a", base: 1, text: "one \ufffd 😀", on: "7", by: undefined, draft: undefined }],
     ["set_setting", { owner: "app", key: "draft", value: { texts: ["\ufffd", 1, null] } }],
     ["search", { query: "\ufffd" }],
   ]);
@@ -85,9 +85,15 @@ test("a save goes first, whatever else Minna is asked for", async () => {
   const ends = [];
   answer = () => (sent.at(-1)[0] === "write" ? { ok: true, head: 2, seq: 0 } : new Promise((ok) => ends.push(ok)));
   const flood = Array.from({ length: 500 }, (_, n) => core.search(`${n}`));
+  // What is typed is kept first of all, also while a plugin asks for the same without end.
+  const { as } = await load("who.ts");
+  as({ id: "a", listed: false }, () => { for (let i = 0; i < 300; i++) flood.push(core.draft("a", null)); });
+  const under = sent.length;
+  void core.draft("mine", null);
+  assert.deepEqual([under, sent.at(-1)], [256, ["draft", { key: "mine", draft: null }]]);
   assert.ok((await core.write("a", 1, "mine")).ok);
-  assert.equal(sent.length, 129, "the rest have not been sent, and wait here");
-  for (let n = 0; n < 500; n++) {
+  assert.equal(sent.length, 258, "the rest have not been sent, and wait here");
+  for (let n = 0; n < 801; n++) {
     ends[n]({});
     await new Promise((ok) => setImmediate(ok));
   }

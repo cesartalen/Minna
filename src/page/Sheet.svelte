@@ -117,6 +117,7 @@
     return () => clearTimeout(timer);
   });
   let left = false;
+  $effect(() => () => (left = true)); // also when it goes at once, without fading away
   const home = app.page;
   /** Pages change at once, and never show through each other. A note goes out to the side, as solid as it is. */
   const pass = (_: Element, coming: boolean) => ({
@@ -135,7 +136,7 @@
   const room_ = () => ({ w: at.w, h: at.h - top });
   let inner = $state.raw(untrack(room_));
   const follow = (late: boolean) => {
-    // Its turn may come while the sheet fades away.
+    // Its turn may come while the sheet fades away, or after that.
     if (left || unseen || at.h <= top + 1) return;
     inner = room_();
     // Set anew after it has only been scaled, it comes forward instead of jumping.
@@ -215,10 +216,12 @@
     const next = out.find((e) => whereIs(e, body) > 0) ?? out[0];
     if ((next && bring(next, body)) || filled) return;
     // There is more than it can show at this size. Filling the page it shows all, and goes to the first when that is drawn.
-    fill(leaf.id);
+    const { id } = leaf;
+    fill(id);
     setTimeout(() => {
-      const [first] = lits(body, own);
-      if (first && whereIs(first, body)) bring(first, body);
+      const now = document.querySelector(`[data-leaf="${id}"] .body`); // on a wall it is another sheet that fills the page
+      const [first] = now ? lits(now, own) : [];
+      if (first && whereIs(first, now!)) bring(first, now!);
     }, 300);
   }
 

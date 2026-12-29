@@ -4,13 +4,13 @@
   import { files } from "../files/files.svelte.ts";
   import { notes, questions } from "../notes.svelte.ts";
   import Map from "../page/Map.svelte";
-  import { run } from "../registry.svelte.ts";
+  import { keys, list, run } from "../registry.svelte.ts";
   import { app, trouble } from "../state.svelte.ts";
-  import type { Hit, Note, Range } from "../types.ts";
+  import type { Entries, Hit, Note, Range } from "../types.ts";
   import { day, marked } from "../ui.ts";
   import { finder } from "./finder.svelte.ts";
   import { grant, makePart, put, shell, toPage, visit, world } from "./shell.svelte.ts";
-  import { acts, cap, named, wish, type Wish } from "./wishes.ts";
+  import { acts, cap, fold, named, wish, type Wish } from "./wishes.ts";
 
   // What was written is there again after a reload, but not the next time Minna starts.
   shell.words = sessionStorage.find ?? "";
@@ -23,7 +23,15 @@
   const mine = $derived(new Set(notes.here.flatMap((p) => notes.of(p.id)).map((n) => n.id)));
   const near = (h: Hit) => notes.here === notes.parts || mine.has(h.note);
   const answer = $derived(words && search.answer ? { ...search.answer, hits: search.answer.hits.toSorted((a, b) => +near(b) - +near(a)) } : null);
-  const asked = $derived(words ? wish(words, world()) : null);
+  const wished = $derived(words ? wish(words, world()) : null);
+  /** Commands with these words in their names, those that begin so first. One that waits for an argument is only for code. */
+  const commands = $derived.by(() => {
+    const some = fold(words);
+    return some.length < 2 ? [] : list("command")
+      .filter((c) => !c.run.length && c.id !== wished?.run?.[0] && some.split(/\s+/).every((w) => ` ${fold(c.title)}`.includes(` ${w}`)))
+      .sort((a, b) => +!fold(a.title).startsWith(some) - +!fold(b.title).startsWith(some)).slice(0, 3);
+  });
+  const asked = $derived(wished && !acts(wished) && commands[0] ? null : wished);
   const hits = $derived(answer?.hits.slice(0, asked ? 4 : 40) ?? []);
   const had = $derived(named(words, notes.parts));
   /** Files that a plugin shows, by name. */
@@ -59,7 +67,7 @@
       field.blur();
       void toPage();
     } else if (e.key === "Enter") eager = words;
-    else if (e.key === "ArrowDown") document.querySelector<HTMLElement>("#found :is(.btn, .row)")?.focus();
+    else if (e.key === "ArrowDown") (document.querySelector<HTMLElement>("#found :is(.btn, .row)") ?? document.querySelector<HTMLElement>("#found button"))?.focus();
     else return;
     e.preventDefault();
   }
@@ -67,6 +75,7 @@
     eager = "";
     if (ready) return perform(ready);
     const first = answer?.hits[0];
+    if (commands[0] && (!first || answer!.loose) && !others[0]) return command(commands[0]);
     // An answer is there to be read, and what only resembles it is not what was meant.
     if (!first && others[0]) return open(others[0].id);
     if (first && !(asked && (!acts(asked) || answer!.loose))) open(first.note);
@@ -75,6 +84,13 @@
     shell.leave();
     field?.blur(); // so that undo is the page's again
     void grant(wish);
+  }
+  async function command(c: Entries["command"]) {
+    shell.over = false;
+    shell.leave();
+    field?.blur();
+    await toPage();
+    c.run();
   }
   function open(id: string) {
     shell.over = false;
@@ -139,6 +155,11 @@
           {/if}
         </div>
       {/if}
+      {#if commands[0]}
+        <div class="keep" role="group" aria-label="What can be done">
+          {#each commands as c (c.id)}<button class="tool" onclick={() => command(c)}>{c.title}{#if c.key && !shell.phone}<small>{keys(c.key)}</small>{/if}</button>{/each}
+        </div>
+      {/if}
       {#if answer?.via && !asked}<p class="via">“{answer.via.term}” leads to {answer.via.see.join(" and ")}.</p>{/if}
       {#if answer?.loose && hits.length && !asked}<p class="via">Nothing has just that. This is close.</p>{/if}
     </div>
@@ -158,7 +179,7 @@
     {#each others as { id } (id)}
       <button class="row" data-drag="file:{id}" onclick={() => open(id)}><b>{id.split("/").pop()}</b><time>{id.split("/").slice(0, -1).join(", ")}</time></button>
     {/each}
-    {#if answer && !answer.hits.length && !others.length && !asked}<p class="via">Nothing for “{answer.words}”. Try a name, a place or a single word.</p>
+    {#if answer && !answer.hits.length && !others.length && !asked}{#if !commands[0]}<p class="via">Nothing for “{answer.words}”. Try a name, a place or a single word.</p>{/if}
       <div class="keep">
         <button class="tool" onclick={() => { void makePart(words); shell.leave(); }}>Start a part for “{cap(words)}”</button>
         <button class="tool" disabled={writing} onclick={write}>Keep it as a note</button>
@@ -190,6 +211,7 @@
   small { font-size: 13px; color: var(--sub); }
   .keep { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 4px 10px; }
   .keep .tool { max-width: 100%; justify-content: start; overflow: hidden; background: var(--bg); color: var(--blue); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+  .keep small { margin-left: 8px; font-weight: 400; }
   .keep .tool:hover { background: var(--soft); }
   @media (max-width: 760px) {
     .find :is(input, .tool) { height: 46px; font-size: 17px; }
