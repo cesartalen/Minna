@@ -285,6 +285,11 @@ async function start(some: PluginInfo[], patience?: number) {
   together(() => some.forEach((p, i) => got[i] && begin(p, got[i])));
 }
 
+/** Letters that each plugin may put among what Minna keeps of the window. All of that is a few settings, so what cannot be kept there
+ *  would take Minna's own with it. */
+const ROOM = 100_000;
+const weigh = (x: unknown) => JSON.stringify(x)?.length ?? 0;
+
 /** What only reads. */
 const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read", "others", "readOther"]);
 /** Outside Minna nothing is read either. */
@@ -298,7 +303,7 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => {
         if (!signal.aborted || reads.has(key)) {
-          const answer: unknown = as({ id, listed: registry.has("hook", id) }, () => value.apply(from, args));
+          const answer: unknown = as({ id, listed: registry.has("hook", id), signal }, () => value.apply(from, args));
           // Given on with its error, so that the page still hears of one that the plugin does not catch.
           return answer instanceof Promise ? answer.catch((e) => {
             if (e && typeof e === "object") owners.set(e, id);
@@ -406,6 +411,13 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
     if (!f) nothing(`settings: there is no "${key}" in the fields it has added`);
     return f;
   };
+  let held = 0;
+  /** Refused here, by name, and not when it is to be kept. */
+  const room = (size: number) => {
+    if (size > ROOM) throw new Error(`the plugin ${id} wants Minna to remember too much. ${ROOM / 1000} kB is the most: put it in .minna/data/${id} or in minna.log`);
+    return size;
+  };
+  const fits = (now: unknown, was: unknown) => (held = room(held + weigh(now) - weigh(was)));
   const outside = powers(id, abort.signal);
   let bye: (() => void) | void;
   const mine = new Set<() => unknown>();
@@ -507,17 +519,21 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
       return app;
     },
     get writing() { return (!hand.hooks?.some((h) => h.id === id) && hand.now?.()) || null; },
-    change: (what, edit) => change(`${what || ""}`, edit),
+    change: (what, edit) => change(`${what || ""}`, (draft) => (edit(draft), fits(draft, app.arrangement), undefined)),
     undo,
     redo,
     go(page, data) {
       if (page?.startsWith("form:")) needs("form", page.slice(5), "go");
       // A shell of a plugin's may have names of its own.
       else if (page && page !== "today" && !page.includes(":") && !app.arrangement.pages.some((p) => p.id === page) && registry.ownerOf(registry.get("piece", "shell")) === "minna") nothing( `go: there is no page "${page}". That of a form is "form:${page}"`);
+      room(weigh(data));
       go(page, data);
     },
     choose,
-    remember,
+    remember(key, value) {
+      fits(value, app.remembered[key]);
+      remember(key, value);
+    },
     say: (text, ...actions) => say(`${text}`, ...actions.map(({ title, run }) => ({ title: `${title}`, run }))),
     notes,
     files,
@@ -575,10 +591,6 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
 }
 export const stop = (id: string) => stops.get(id)?.();
 
-const pressing = new Set<string>();
-function compared(url: string | null, p: PluginInfo) {
-  if (p.had.length && !p.making && url && p.url && url !== p.url) say(`Other files are in use now in the plugin ${p.id}, with all that it may do outside Minna.`, { title: "Look", run: () => registry.run("settings") });
-}
 /** Asks the core again, for example when a plugin's files have changed. */
 let asks = 0;
 let newest = 0;
@@ -588,18 +600,23 @@ export async function refresh() {
   if (mine < newest) return; // what was asked for later is here already
   newest = mine;
   for (const p of list) {
-    const was = plugins.list.find((x) => x.id === p.id);
     if (p.state === "changed" && failing.delete(p.id)) wrong.delete(p.id);
-    // Any plugin can say yes to the files of another, or of its own, as long as they ask for no more. So a person is told, whoever did it.
-    // Not to somebody who has just pressed the button for it.
-    if (was && !pressing.has(p.id)) compared(was.url, p);
   }
   plugins.list = list;
 }
 
 /** A person has said yes to it, also when its files have changed since. */
 export const allowed = (p: PluginInfo) => p.state === "on" || (p.state === "changed" && !!p.url);
+/** What all in the page share stays as it is: one old library with a "map" of its own, and nothing that anybody writes is saved any more.
+ *  Whoever tries fails, by name, or is not heard. What is not there yet can be added, but no `toJSON`, which changes what is saved too. */
+function firm() {
+  for (const it of [Array.prototype, String.prototype, JSON, Object])
+    for (const [key, { value }] of Object.entries(Object.getOwnPropertyDescriptors(it)))
+      if (typeof value === "function" && !/^(constructor|toString)$/.test(key)) Object.defineProperty(it, key, { writable: false, configurable: false });
+  for (const it of [Array.prototype, String.prototype]) Object.defineProperty(it, "toJSON", { value: undefined });
+}
 export async function open(safe: boolean) {
+  if (!import.meta.env.DEV) firm(); // while one develops Svelte has some of its own
   plugins.safe = safe;
   await refresh();
   if (!safe) begin();
@@ -612,27 +629,21 @@ export async function news() {
   await refresh();
   if (opened) await start(due());
 }
-/** Somebody has said yes to exactly this offer. `person`: by pressing here, and not a plugin or the page by itself. */
-export async function allow(id: string, offer: string, person = false) {
+/** Turns on exactly this offer. The core asks the person, outside the page, whoever called this. */
+export async function allow(id: string, offer: string) {
   const { [id]: _, ...others } = plugins.errors;
   plugins.errors = others;
   begin();
-  const its = () => plugins.list.find((p) => p.id === id);
-  let url = its()?.url ?? null;
   waiting++; // from here it can hang the next start
   clearTimeout(fine);
-  if (person) pressing.add(id);
   turning.add(id);
   try {
     const p = await core.pluginAllow(id, offer);
-    url = p.url;
     wrong.delete(id);
     await refresh();
-    if (pressing.delete(id)) compared(url, its()!); // a plugin was quicker with others
     await start([p]);
   } finally {
     turning.delete(id);
-    if (pressing.delete(id)) compared(url, its()!);
     waiting--;
     trial();
   }

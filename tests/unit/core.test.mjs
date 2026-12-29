@@ -8,6 +8,30 @@ globalThis.isTauri = true;
 globalThis.window = { __TAURI_INTERNALS__: { transformCallback: () => 1, invoke: async (command, args, options) => (sent.push(options ? [command, args, options] : [command, args]), answer()) } };
 const { core } = await load("core.ts");
 
+test("what one plugin asks for in a flood, to read or to write, does not reach the core all at once", async () => {
+  const { as } = await load("who.ts");
+  const was = answer;
+  const ends = [];
+  answer = () => new Promise((ok) => ends.push(ok));
+  const before = sent.length;
+  const all = [];
+  as({ id: "a", listed: false }, () => { for (let i = 0; i < 300; i++) all.push(core.read(["a"])); });
+  assert.equal(sent.length - before, 128);
+  void core.read(["mine"]);
+  assert.deepEqual(sent.at(-1), ["read", { ids: ["mine"] }], "Minna itself does not wait");
+  answer = was;
+  for (const end of ends) end({});
+  await Promise.all(all);
+  assert.equal(sent.length - before, 301);
+  // Of what changes something one goes at a time, so what a person writes waits only for those that are let in.
+  as({ id: "a", listed: false }, () => { for (let i = 0; i < 100; i++) all.push(core.write("a", 0, `${i}`)); });
+  const mine = core.write("mine", 0, "typed");
+  await mine;
+  assert.ok(sent.filter(([, args]) => args.text && args.id === "a").length < 40);
+  await Promise.all(all);
+  sent.length = 0;
+});
+
 test("half an emoji does not stop a text from being saved", async () => {
   const half = "😀".slice(0, 1);
   await core.write("a", 1, `one ${half} 😀`, "7");

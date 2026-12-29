@@ -471,7 +471,7 @@
   {/if}
   {#if w.trouble}
     <div class="held" role="status">
-      <p><b>{HELD[w.trouble] ?? "This could not be saved just now."}</b> {w.trouble === "readonly" || w.trouble === "big" ? "What you wrote is kept on this device." : "What you wrote is kept on this device, and saved as soon as it can be."}</p>
+      <p><b>{HELD[w.trouble] ?? "This could not be saved just now."}</b> {!w.kept ? "What you wrote is only in this window. Copy it somewhere safe." : w.trouble === "readonly" || w.trouble === "big" ? "What you wrote is kept on this device." : "What you wrote is kept on this device, and saved as soon as it can be."}</p>
       {#if w.trouble === "readonly" && w.id}<button class="link" onclick={() => w.asNew()}>Keep it as a new note</button>{:else}<button class="link" onclick={() => w.again()}>Try now</button>{/if}
     </div>
   {/if}

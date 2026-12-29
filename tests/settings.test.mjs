@@ -373,3 +373,26 @@ test("a secret: Windows keeps it, and it is neither shown, nor in the file, nor 
   await allow("hello", `minna.add("settings", { id: "hello", fields: [{ id: "key", type: "secret" }] });`);
   await until(() => window.report?.includes('"secrets" is not among "powers"'));
 });
+
+test("a plugin cannot fill what Minna keeps, neither at once nor bit by bit", async () => {
+  expected = /remember too much/;
+  await allow("hello", "");
+  await allow("hook-b", "");
+  const kept = (key) => page.evaluate((key) => minna.core.settings("app").then((all) => JSON.stringify(all[key] ?? null)), key);
+  const big = () => page.evaluate(() => {
+    const { hello } = M;
+    const tries = { remember: () => hello.remember("hello/x", "x".repeat(1_100_000)), change: () => hello.change("", (draft) => void (draft.plugins.hello = "x".repeat(1_100_000))), go: () => hello.go("today", "x".repeat(1_100_000)) };
+    return Object.entries(tries).map(([what, run]) => { try { run(); return `${what} was let through`; } catch (e) { return e.message; } });
+  });
+  for (const said of await big()) assert.match(said, /^the plugin hello wants Minna to remember too much/);
+  // Many small ones come to an end too, and one that changes what it has does not.
+  const small = await page.evaluate(() => { let n = 0; try { for (; n < 100; n++) M.hello.remember(`hello/${n}`, "x".repeat(9_000)); } catch {} return n; });
+  assert.equal(small, 11);
+  await page.evaluate(() => { for (let i = 0; i < 100; i++) M.hello.remember("hello/0", `${i}`.padEnd(9_000)); });
+  // Another plugin has its own room, and Minna's own is kept as before.
+  await page.evaluate(() => { M["hook-b"].remember("hook-b/x", "mine".repeat(20_000)); minna.remember("jot", "half written"); minna.change("Larger", (draft) => void (draft.look.size = 2)); return minna.keep?.(); });
+  await page.waitForTimeout(600);
+  const all = await kept("remembered");
+  assert.ok(all.includes("half written") && all.includes("minemine") && all.length < 250_000);
+  assert.equal(JSON.parse(await kept("arrangement")).look.size, 2);
+});

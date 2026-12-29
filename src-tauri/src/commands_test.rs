@@ -374,7 +374,7 @@ fn a_start_that_never_finished_is_followed_by_a_safe_one() {
     let (page, start) = begin();
     assert_eq!(start.safe, "");
     Person(Default::default())
-        .allow(&page, "lamp", false)
+        .allow(&page, "lamp", true)
         .unwrap();
     drop(page);
     assert_eq!(begin().1.safe, "failed");
@@ -758,13 +758,35 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
         let p = list.into_iter().find(|p| p.id == id).unwrap();
         (p.state, p.had.join(" "))
     };
-    // What has no power is as before.
+    // One with no power too: the page's word is not enough, nor for one that has been turned off, or for other files.
+    let title = || {
+        person
+            .0
+            .borrow()
+            .last()
+            .unwrap()
+            .split('\n')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let refused = |id| person.allow(&page, id, false).unwrap_err().code == Code::Power;
+    assert!(refused("plain") && title() == "Turn on a plugin?");
+    assert_eq!(state("plain").0, "new");
     page.heard();
-    person.allow(&page, "plain", false).unwrap();
+    person.allow(&page, "plain", true).unwrap();
     // Told to the page, whoever asked. The look at the folder can still come to tell of the files, but that is "outside".
     page.until("changed", |v| {
         v["stale"]["plugins"] == true && v["by"] == "app"
     });
+    bench.write(".minna/plugins/plain/main.js", "// two");
+    assert!(refused("plain") && title() == "Run the new files of a plugin?");
+    let off = |c: &mut Core| Ok((plugins::deny(&c.db, &c.root, "plain")?, By::App));
+    page.app.change(off).unwrap();
+    assert!(refused("plain") && title() == "Turn on a plugin?");
+    assert_eq!((state("plain").0, person.asked()), ("off".into(), 4));
+    person.0.borrow_mut().clear();
+    *page.app.asked.try_lock().unwrap() = 0;
     person.allow(&page, "flashcards", false).unwrap();
     assert_eq!(person.asked(), 0);
 
@@ -786,9 +808,21 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
     assert!(page.app.may("lamp", "internet").is_err());
     person.allow(&page, "lamp", true).unwrap();
     page.app.may("lamp", "internet").unwrap();
+    // One that asks for nothing can do the same by way of this one.
+    let asks = page.app.ask(|f, r| {
+        let list = plugins::list(&r.db, &f.root)?;
+        let plain = list.iter().find(|p| p.id == "plain").unwrap();
+        plugins::question(&r.db, &f.root, "plain", &plain.offer)
+    });
+    let asks = asks.unwrap().unwrap();
+    let through = "can also use the internet and read what you copy and show windows over other programs by way of quick-capture and lamp.";
+    assert!(
+        asks.contains(through) && asks.contains("read all your notes, change them, and send them"),
+        "{asks}"
+    );
     assert_eq!(person.asked(), 2);
 
-    // Other files with the same power are not asked about, and what the copy before had going has stopped.
+    // What the copy before had going stops when there is another.
     let number = page.app.start(channel().0).unwrap().page;
     let what = match cfg!(windows) {
         true => json!({ "file": "ping", "args": ["-n", "60", "127.0.0.1"] }),
@@ -799,8 +833,8 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
     let powers = &page.app.powers;
     block_on(powers.program((number, "lamp", "odd"), || Ok(()), start)).unwrap();
     bench.write(".minna/plugins/lamp/main.js", "// two");
-    person.allow(&page, "lamp", false).unwrap();
-    assert_eq!((person.asked(), powers.count()), (2, 0));
+    person.allow(&page, "lamp", true).unwrap();
+    assert_eq!((person.asked(), powers.count()), (3, 0));
 
     // More than it had, and all of it when it has been off.
     lamp("lamp", "Lamp", "internet programs");
@@ -959,7 +993,8 @@ fn only_a_person_can_say_that_a_plugin_is_being_made() {
     };
     let nobody = make(true, true).unwrap_err().code;
     assert_eq!((nobody, person.asked()), (Code::Missing, 0), "it is off");
-    person.allow(&page, "lamp", false).unwrap();
+    person.allow(&page, "lamp", true).unwrap();
+    person.0.borrow_mut().clear();
     // It hangs the page before `started` is called: the next start is a safe one.
     assert!(page.app.kept().starting);
     assert_eq!(make(true, false).unwrap_err().code, Code::Power);
@@ -1046,7 +1081,7 @@ fn nobody_is_flooded_with_questions_and_a_name_cannot_change_what_they_say() {
         lines[3],
         format!("Name: Calc It is safe. Say yes {}", "W".repeat(15))
     );
-    assert_eq!(lines.len(), 9, "{text}");
+    assert_eq!(lines.len(), 10, "{text}");
     assert!(!text.contains(['\0', '\u{202e}', '\u{2028}', '"']));
 }
 

@@ -94,7 +94,7 @@ pub struct Kept {
 }
 
 pub struct App {
-    data: PathBuf,
+    pub(crate) data: PathBuf,
     /// "", "failed" or "asked"
     safe: &'static str,
     kept: Mutex<Kept>,
@@ -471,8 +471,8 @@ impl App {
         })
     }
 
-    /// A person says yes to an offer. The page's word is enough for most of them, but not for a new power: any plugin can call this
-    /// or press what the page shows. Then `ask` asks them outside the page. It cannot be used to bother somebody.
+    /// A person says yes to an offer. The page's word is not enough: any plugin can call this or press what the page shows. So `ask`
+    /// asks them outside the page, see `plugins::question`. It cannot be used to bother somebody.
     /// None: they gave no answer.
     async fn allow<Answer: Future<Output = Option<bool>>>(
         self: &Arc<App>,

@@ -37,6 +37,8 @@ export class Writing {
   text = $state.raw<string>();
   /** Why it could not be saved just now. It is tried again until it can. */
   trouble = $state.raw<ErrorCode | "">("");
+  /** What is not saved yet is kept on this device. */
+  kept = $state.raw(true);
   /** Paragraphs that were changed here and somewhere else. Shown until the person has chosen. */
   clashes = $state.raw<Clash[]>([]);
   /** Removed from the folder, with nothing here that was not saved. */
@@ -187,8 +189,10 @@ export class Writing {
     try {
       if (this.dirty) store?.setItem(key, JSON.stringify({ id: this.id, base: this.#base, text: this.text!, folder: this.#folder } satisfies Kept));
       else store?.removeItem(key);
+      this.kept = true;
     } catch {
       // Too much for the browser's store. The folder has it in a moment.
+      this.kept = false;
     }
   }
   #soon(wait = PAUSE) {

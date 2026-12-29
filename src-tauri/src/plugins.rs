@@ -440,29 +440,35 @@ pub fn list(db: &Connection, root: &Path) -> R<Vec<PluginInfo>> {
     all.map(|id| info(db, root, id)).collect()
 }
 
-/// What has to be asked outside the page before `allow`, since the offer has a power that the approved copy lacks. Everything in the
-/// page can press what the page shows, also a plugin.
+/// What has to be asked outside the page before `allow`. Everything in the page can press what the page shows, also a plugin, and also
+/// one that has been turned off. So nothing from the folder runs without an answer here, other than a save of what is being made that
+/// asks for no more than it has. What comes with Minna is asked about when it has a power.
 pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option<String>> {
     let own = BUNDLED.iter().find(|b| b.0 == id);
     let (before, on) = on(db, id)?;
-    let (files, new) = match own {
+    let (files, asked) = match own {
         Some(_) if on => return Ok(None),
         Some(own) => (Files::new(), words(own.3)),
         None => {
             let changed = || fail(Code::Changed, "not what was last shown").about(id);
             let files = offered(root, id, offer).ok_or_else(changed)?;
-            let new = powers(&files);
-            (files, new)
+            let asked = powers(&files);
+            (files, asked)
         }
     };
-    let had = match on {
-        true => powers(&approved(db, id, HAS)?),
-        false => vec![],
+    let (had, showed) = match on {
+        true => (
+            powers(&approved(db, id, HAS)?),
+            shows(&approved(db, id, "plugin.json")?),
+        ),
+        false => (vec![], vec![]),
     };
     let new =
-        |p: &&(&str, &str, &str)| new.iter().any(|q| q == p.0) && !had.iter().any(|q| q == p.0);
+        |p: &&(&str, &str, &str)| asked.iter().any(|q| q == p.0) && !had.iter().any(|q| q == p.0);
     let new: Vec<_> = POWERS.iter().filter(new).collect();
-    if new.is_empty() {
+    let shown = shows(&files);
+    let more = !new.is_empty() || shown.iter().any(|e| !showed.contains(e));
+    if !more && (own.is_some() || making(db, id)?) {
         return Ok(None);
     }
     let made: Vec<String> = db
@@ -479,11 +485,35 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
         ),
     };
     let can: Vec<_> = new.iter().map(|p| p.1).collect();
-    let mut means: Vec<_> = new.iter().map(|p| p.2).collect();
+    let asks = match can.is_empty() {
+        false => format!("Let a plugin {}?", and(&can)),
+        true if on => "Run the new files of a plugin?".into(),
+        true => "Turn on a plugin?".into(),
+    };
+    let mut means = match own {
+        Some(_) => vec![],
+        None => vec![
+            "It will be able to read all your notes, change them, and send them to others. Minna cannot check what it does.",
+        ],
+    };
+    means.extend(new.iter().map(|p| p.2));
     if new.iter().any(|p| p.0 == "secrets") && secrets::any(id)? {
         means.push("A plugin with this folder's name has kept passwords or keys here before, and this one can read them.");
     }
-    let shown = shows(&files);
+    // They all share one page. What it does not ask for itself it can do through another.
+    let mut others = list(db, root)?;
+    others.retain(|o| o.id != id && o.had.iter().any(|h| !asked.contains(h)));
+    let theirs = |p: &&(&str, &str, &str)| {
+        !asked.iter().any(|a| a == p.0) && others.iter().any(|o| o.had.iter().any(|h| h == p.0))
+    };
+    let theirs: Vec<_> = POWERS.iter().filter(theirs).map(|p| p.1).collect();
+    let through = match theirs.is_empty() {
+        true => String::new(),
+        false => {
+            let ids: Vec<_> = others.iter().map(|o| &o.id).collect();
+            format!(" It can also {} by way of {}.", and(&theirs), and(&ids))
+        }
+    };
     let shown = match shown.is_empty() {
         true => String::new(),
         false => format!(
@@ -501,8 +531,7 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
         }
     };
     Ok(Some(format!(
-        "Let a plugin {}?\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so the others that you have turned on could make use of this too.{shown}{made}\n\n{maker}",
-        and(&can),
+        "{asks}\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so each that you have turned on could make use of what the others may do.{through}{shown}{made}\n\n{maker}",
         own.map_or_else(|| called(&files), |b| b.1.into()),
         means.join("\n"),
     )))
@@ -886,9 +915,13 @@ mod tests {
         assert!(asked.contains("files that end in .canvas and .pdf, and can read and save"));
         allow(db, root, "lamp", &p.offer).unwrap();
         make(db, root, "lamp", true).unwrap();
-        // Another ending is told of in the page, and is no power.
+        // Another ending is asked about, also when it is being made, and is no power. With fewer there is nothing to ask.
+        let (_, asked) = asks(r#"["internet"]"#, r#"[".canvas"]"#);
+        assert_eq!(asked, "");
         let (p, asked) = asks(r#"["internet"]"#, r#"[".canvas", ".env"]"#);
-        assert_eq!((&*p.state, &*asked), ("changed", ""));
+        assert!(asked.starts_with("Run the new files of a plugin?"));
+        assert!(asked.contains("end in .canvas and .env,"), "{asked}");
+        assert_eq!(p.state, "changed");
         assert_eq!(p.shows, [".canvas", ".pdf"]);
         let p = allow(db, root, "lamp", &p.offer).unwrap();
         assert_eq!((p.shows, p.had), (p.files, p.powers));

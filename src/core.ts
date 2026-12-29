@@ -1,4 +1,5 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { inLine } from "./line.ts";
 import { who } from "./who.ts";
 
 /**
@@ -446,7 +447,7 @@ export interface Core {
 
   /** Kept on this device for this folder, apart from the notes. `owner`: "app" or a plugin's id. The page writes `arrangement` and `remembered` here. */
   settings(owner: string): Promise<Record<string, Json>>;
-  /** null takes it away. At most 1 MB. The last call for a key wins. */
+  /** null takes it away. At most 1 MB, and 20 for "app". The last call for a key wins. */
   setSetting(owner: string, key: string, value: Json): Promise<void>;
   /** Append only, on disk when it resolves. At most 64 kB an entry. There is no call that changes or removes entries. */
   logAppend(owner: string, data: Json[]): Promise<LogEntry[]>;
@@ -456,8 +457,8 @@ export interface Core {
   /** Bundled ones first. Reads the folder now, so the offers are what is there. */
   plugins(): Promise<PluginInfo[]>;
   /** A person has said yes to this offer. The core keeps those bytes and serves only them, and stops what the copy before had going.
-   *  If it has a power that the approved copy lacks, the core asks them itself first, in a window that no plugin can press, and after
-   *  three noes in a row not again until Minna is restarted. Errors: changed (the folder differs now), power (they said no). */
+   *  The core asks them itself first, in a window that no plugin can press, and after three noes in a row not again until Minna is
+   *  restarted. Not when it is being made and asks for no more than it has, nor for one that comes with Minna and has no power. Errors: changed (the folder differs now), power (they said no). */
   pluginAllow(id: string, offer: string): Promise<PluginInfo>;
   pluginDeny(id: string): Promise<PluginInfo>;
   /** Whether it is being made. `on`: the core asks the person, as for a new power. Its powers stay what they are. Errors: power (they said no),
@@ -563,11 +564,14 @@ function whole(value: unknown): unknown {
 
 /** What fails before it reaches our own code answers with a plain text. */
 async function call<T>(command: string, args = {}, headers?: Record<string, string>): Promise<T> {
-  try {
-    return await invoke<T>(command, whole(args), headers && { headers });
-  } catch (e) {
-    throw typeof e === "object" && e && "code" in e ? e : ({ code: "inside", message: String(e) } satisfies CoreError);
-  }
+  // What goes on by itself for long has a limit in the core.
+  return inLine(/^(power|http|socket|program|file|desktop|secret)/.test(command) ? 1000 : 128, async () => {
+    try {
+      return await invoke<T>(command, whole(args), headers && { headers });
+    } catch (e) {
+      throw typeof e === "object" && e && "code" in e ? e : ({ code: "inside", message: String(e) } satisfies CoreError);
+    }
+  });
 }
 
 /** Which page this is. The core refuses what one that has gone still asks for. */
@@ -588,6 +592,9 @@ let last: Promise<unknown> = Promise.resolve();
 let doing: string | undefined;
 function change<T>(command: string, args: Record<string, unknown> | Uint8Array, headers?: Record<string, string>): Promise<T> {
   const plugin = who()?.id;
+  return inLine(32, () => inTurn<T>(plugin, command, args, headers));
+}
+function inTurn<T>(plugin: string | undefined, command: string, args: Record<string, unknown> | Uint8Array, headers?: Record<string, string>): Promise<T> {
   const next = last.then(async () => {
     doing = plugin;
     try {
