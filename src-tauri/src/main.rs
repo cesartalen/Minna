@@ -172,6 +172,8 @@ fn own_window<'a, M: Manager<Wry>>(
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .visible(false)
         .data_directory(data.into())
+        // Else Tauri takes what is dragged in from another program, and the page never hears of it.
+        .disable_drag_drop_handler()
         // Else the browser keeps what is typed in fields in a file of its own, also a private address in Settings.
         .general_autofill_enabled(false)
         // Minna fetches no files this way. A plugin could, with a press of its own, and put any program among the person's downloads.

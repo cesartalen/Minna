@@ -446,7 +446,7 @@ export const demo: Core = {
   read: async (ids) => ids.map((id) => world.files[id] ?? (noteOf(id) ? { id, head: noteOf(id)!.head, text: world.texts[id]! } : null)),
   pictures: async (of) => of.map(({ link }) => pasted[link] ?? svg(link)),
   async savePicture(note, bytes) {
-    if (!noteOf(note)) fail("missing", note);
+    if (note && !noteOf(note)) fail("missing", note);
     if (bytes.length > 10 << 20) fail("big", "a picture may be 10 MB");
     const text = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
     const kind = /^\x89PNG/.test(text) ? "png" : /^\xff\xd8\xff/.test(text) ? "jpeg" : /^GIF8/.test(text) ? "gif" : /^RIFF[^]{4}WEBP/.test(text) ? "webp" : fail("name", "not a png, jpg, gif or webp");

@@ -1,4 +1,5 @@
 import "./app.css";
+import "./refuse.ts";
 import { mount } from "svelte";
 import App from "./App.svelte";
 import { core } from "./core.ts";

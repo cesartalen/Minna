@@ -8,6 +8,12 @@ export function safe(address: string) {
     return "";
   }
 }
+/** An address that can be opened from a page: on the web, not too long, and with nothing that hides where it leads. Else "". */
+export function web(address: string) {
+  if (!/^https?:/i.test(address) || !safe(address)) return "";
+  const { username, password, href } = new URL(address);
+  return username || password || href.length > 2000 ? "" : href;
+}
 /** The address in what is written after a link's name, without the signs that Markdown needs. */
 export function leads(as: string) {
   const [, angle, bare = ""] = /^\((?:<([^<>\n]*)>|(\S*?))(?:\s.*)?\)$/.exec(as) ?? [];

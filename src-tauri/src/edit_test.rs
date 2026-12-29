@@ -612,6 +612,11 @@ fn pictures_are_saved_beside_the_note() {
             .starts_with("data:image/png;base64,")
     );
 
+    // One on a page belongs to no note.
+    let on_page = core.save_picture("", png).unwrap();
+    assert_eq!(on_page, format!("pictures/{day}.png"));
+    assert!(files::picture(&core.root, "", &on_page).is_some());
+
     // The link follows when the note moves.
     let head = core.head_of("The house/A");
     core.write("The house/A", head, &format!("![]({link})"))

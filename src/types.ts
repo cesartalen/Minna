@@ -8,7 +8,7 @@ export type * from "./powers.ts";
 /** A page is a tree of rows and columns. Every leaf holds one or more sheets, `on` is the one that shows. */
 export type Node = { t: "leaf"; id: string; on: number; tabs: Sheet[] } | { t: "row" | "col"; size: number[]; kids: Node[] };
 export type Leaf = Extract<Node, { t: "leaf" }>;
-/** Without a `form` a sheet takes the form of its part. */
+/** Without a `form` a sheet takes the form of its part. A `title` in its `data` is its name. */
 export interface Sheet { id: string; form?: string; part?: string; note?: NoteId; query?: string; hue?: number | null; data?: Json }
 /** `data` belongs to the layouts, by their id. */
 export interface Page { id: string; name: string; layout: string; root: Node | null; data?: Record<string, Json> }

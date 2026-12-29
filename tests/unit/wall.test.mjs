@@ -20,7 +20,7 @@ test("zooming keeps what lies under the pointer, and stops at the ends", () => {
     under(view).forEach((v, i) => near(v, before[i]));
   }
   assert.equal(wall.zoomed(view, 90, [0, 0]).zoom, 2);
-  assert.equal(wall.zoomed(view, 0, [0, 0]).zoom, 0.15);
+  assert.equal(wall.zoomed(view, 0, [0, 0]).zoom, 0.05);
 });
 
 test("what fits is centred, what does not stops at its edges", () => {
