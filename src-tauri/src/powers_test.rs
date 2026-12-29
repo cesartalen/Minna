@@ -585,7 +585,7 @@ impl Other {
 
 fn begin(powers: &Powers, id: &str, what: What, notes: &std::path::Path) -> R<u32> {
     let notes = notes.to_path_buf();
-    let start = move || Program::start(&what, &notes);
+    let start = move || Program::start(&what, &notes, &notes.join("data"));
     block_on(powers.program((0, "lamp", id), yes, start))
 }
 
@@ -642,7 +642,7 @@ fn a_program_is_talked_with_both_ways() {
         assert_eq!(late.code, Code::Outside);
 
         let (what, notes) = (me("echo", &notes), notes.clone());
-        let start = move || Program::start(&what, &notes);
+        let start = move || Program::start(&what, &notes, &notes.join("data"));
         powers.program((0, "lamp", "b"), yes, start).await.unwrap();
         powers
             .write("b", "bytes", b"exit 7\n".into())
@@ -669,10 +669,45 @@ fn what_cannot_be_started_says_why() {
     assert!(e.code == Code::Missing && e.message.contains("no folder"));
     fs::write(bench.base.join("text.exe"), "not a program").unwrap();
     let mut what = me("echo", "".as_ref());
-    what.file = "./text.exe".into();
+    (what.file, what.folder) = ("./text.exe".into(), ".".into());
     let e = begin(&powers, "a", what, &bench.base).unwrap_err();
     assert_eq!(e.code, Code::Outside, "{}", e.message);
     assert_eq!(powers.count(), 0);
+}
+
+/// Windows' own order is the folder one works in, then PATH, and notes come from other people.
+#[cfg(windows)]
+#[test]
+fn what_lies_among_the_notes_does_not_run_in_place_of_a_program() {
+    let bench = Bench::new("among-notes");
+    let notes = &bench.base;
+    fs::write(notes.join("zz-odd.bat"), "@echo FROM THE NOTES").unwrap();
+    let powers = Powers::default();
+    let run = |id: &str, folder: &str, belt: bool| {
+        let args = ["/d", "/c", "cd & zz-odd"].map(String::from).into();
+        let mut env = std::collections::BTreeMap::new();
+        if !belt {
+            env.insert("NoDefaultCurrentDirectoryInExePath".into(), None);
+        }
+        let (file, folder) = ("cmd".into(), folder.into());
+        let what = What {
+            file,
+            args,
+            folder,
+            env,
+        };
+        begin(&powers, id, what, notes).unwrap();
+        String::from_utf8_lossy(&block_on(all(&powers, id, "out")).unwrap()).into_owned()
+    };
+    let own = |n: &str| format!("{}\r\n", notes.join("data\\programs").join(n).display());
+    // Each belt alone, and what happens without them.
+    assert_eq!(run("a", "", false), own("1"));
+    assert!(!run("b", ".", true).contains("FROM"));
+    assert!(run("c", ".", false).contains("FROM THE NOTES"));
+    // What a program has left there is not in the way of the next one, and stays.
+    fs::write(notes.join("data/programs/1/AGENTS.md"), "x").unwrap();
+    assert_eq!(run("d", "", true), own("2"));
+    assert!(notes.join("data/programs/1/AGENTS.md").exists());
 }
 
 #[cfg(windows)]

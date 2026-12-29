@@ -999,8 +999,9 @@ pub async fn socket(app: Now<'_>, ask: Ask, page: u64) -> R<String> {
 #[tauri::command]
 pub async fn program(app: Now<'_>, page: u64, plugin: String, id: String, what: What) -> R<u32> {
     let notes = PathBuf::from(folder::shown(&app.chosen()?.root));
+    let data = PathBuf::from(folder::shown(&app.data));
     let may = || app.may(&plugin, "programs");
-    let start = move || Program::start(&what, &notes);
+    let start = move || Program::start(&what, &notes, &data);
     app.powers.program((page, &plugin, &id), may, start).await
 }
 

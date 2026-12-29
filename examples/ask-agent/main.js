@@ -104,7 +104,7 @@ export function start(minna) {
     const buttons = make("div", "ask-agent-buttons");
     buttons.append(make("button", "btn", "Use this program"), never);
     choose.append(
-      make("p", "ask-agent-say", "Choose the program that answers. It is started only when you press Ask, and gets your question and the note in its standard input. It can do anything on this computer that you can, and may cost you money."),
+      make("p", "ask-agent-say", "Choose the program that answers. It is started only when you press Ask, in an empty folder, and gets your question and the note in its standard input. It can do anything on this computer that you can, and may cost you money."),
       label("Program", file), label("What it is started with", args), buttons,
     );
     choose.onsubmit = (event) => {

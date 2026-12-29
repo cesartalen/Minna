@@ -309,7 +309,8 @@ for await (const text of program.out.pipeThrough(new TextDecoderStream())) show(
 - Many programs write for a terminal: colours (`\x1b[31m`), a line that is written over after `\r`, half a sign at the end of a piece. `examples/ask-agent/plain.js` makes plain text of it.
 - A program may never end, or end and leave something behind that keeps `out` open. Show that it works, give the person a way to stop it, put a limit on how much you keep, and call `stop()` a moment after `exit`: that ends all it has started.
 - Which program to run is the person's choice, and so is what it is started with: ask for it, show it where it is run, and keep it with `minna.remember`, which stays on this computer.
-- It works in the notes folder unless you give another `folder`. A program that writes there changes notes as any other program does: it is listed under "What changed" and can be undone.
+- It works in an empty folder of Minna's, outside the notes, unless you give another `folder`: a whole path, or one from the notes folder, which itself is `"."`. **Take care with the notes folder.** Notes are synced and shared, and Windows and many programs look for other programs in the folder they work in before anywhere else, so a file `git.exe` or `node.bat` that somebody has put among the notes may run instead of the real one. Agents also obey files such as `AGENTS.md` that lie there. Let a program work there only if it must, and tell the person. What it writes there changes notes as any other program does: it is listed under "What changed" and can be undone.
+- To give a program the notes without that, write them to its input, or give it their whole path as an argument.
 - The program may not be installed. Then the code is `missing`: say so to the person in plain words.
 
 ```js

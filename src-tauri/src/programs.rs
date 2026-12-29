@@ -8,8 +8,9 @@ use crate::{
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
+    fs,
     io::{ErrorKind, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Mutex,
@@ -23,7 +24,7 @@ use tokio::sync::watch;
 pub struct What {
     pub file: String,
     pub args: Vec<String>,
-    /// From the notes folder, if it is not a whole path.
+    /// From the notes folder, if it is not a whole path. "": an empty one, outside the notes.
     #[serde(default)]
     pub folder: String,
     /// Added to Minna's own. None takes one away.
@@ -62,10 +63,30 @@ impl Drop for Program {
     }
 }
 
+/// An empty folder of our own. Windows and many programs look for other programs where they work before they look anywhere else, and
+/// agents read files with instructions there. Notes may come from other people, so nothing works among them unless a plugin says so.
+/// One in which a program has left something is not used again.
+fn empty(data: &Path) -> R<PathBuf> {
+    let all = data.join("programs");
+    let mut each = (1..).map(|n| all.join(n.to_string()));
+    let one = each.find_map(|one| {
+        let there = fs::create_dir_all(&one).and_then(|_| fs::read_dir(&one));
+        match there.map(|mut inside| inside.next().is_none()) {
+            Ok(false) => None,
+            Ok(true) => Some(Ok(one)),
+            Err(e) => Some(Err(e)),
+        }
+    });
+    Ok(one.expect("the numbers do not end")?)
+}
+
 impl Program {
-    /// Never through a shell: each of `args` reaches the program as it is.
-    pub fn start(what: &What, notes: &Path) -> R<Program> {
-        let folder = notes.join(&what.folder);
+    /// Never through a shell: each of `args` reaches the program as it is. `data`: Minna's own.
+    pub fn start(what: &What, notes: &Path, data: &Path) -> R<Program> {
+        let folder = match &*what.folder {
+            "" => empty(data)?,
+            folder => notes.join(folder),
+        };
         if !folder.is_dir() {
             let missing = format!("there is no folder {}", folder.display());
             return Err(fail(Code::Missing, missing));
@@ -77,6 +98,8 @@ impl Program {
         };
         let mut run = Command::new(file);
         run.args(&what.args).current_dir(folder);
+        // The second belt: cmd, and what asks Windows as it should, then look only in PATH.
+        run.env("NoDefaultCurrentDirectoryInExePath", "1");
         for (name, value) in &what.env {
             match value {
                 Some(value) => run.env(name, value),
