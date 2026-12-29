@@ -26,13 +26,13 @@ const allow = (id) => page.evaluate((id) => minna.allow(id, "1"), id);
 const go = (to) => page.evaluate((to) => minna.go(to), to);
 const until = (what, arg) => page.waitForFunction(what, arg);
 
-const guide = readFileSync("src-tauri/src/plugins.txt", "utf8");
+const guide = ["plugins", "plugins-more"].map((name) => readFileSync(`src-tauri/src/${name}.txt`, "utf8")).join("\n");
 const written = (kind) => [...guide.matchAll(new RegExp("```" + kind + "\\r?\\n([^]*?)```", "g"))].map((m) => m[1]);
 const serve = (id, body) => page.route(`**/plugins/${id}/*/main.js`, (route) => route.fulfill({ contentType: "text/javascript", body }));
 
 test("every other piece of code in the guide runs, and every name in it is there", async () => {
   const [whole, pieces] = [true, false].map((is) => written("js").filter((code) => code.startsWith("export") === is));
-  assert.deepEqual([whole.length, pieces.length], [2, 10]);
+  assert.deepEqual([whole.length, pieces.length], [2, 11]);
   const run = (some) => `export function start(minna) {\n${some.map((code) => `(window.ran ??= []).push((async () => {\n${code}\n})());`).join("\n")}\nwindow.its = minna;\n}`;
   const file = (code) => code.includes('add("file"');
   await serve("bytes", run(pieces.filter(file)));

@@ -722,7 +722,7 @@ test("after a reload all of it is back, and in a safe start none of it", async (
 });
 
 test("what the guide adds to the text works as it is written there", async () => {
-  const code = [...readFileSync("src-tauri/src/plugins.txt", "utf8").matchAll(/```js\r?\n([^]*?)```/g)].map((m) => m[1]).find((c) => c.includes("todo-late"));
+  const code = [...readFileSync("src-tauri/src/plugins-more.txt", "utf8").matchAll(/```js\r?\n([^]*?)```/g)].map((m) => m[1]).find((c) => c.includes("todo-late"));
   await page.route("**/plugins/hello/*/main.js", (route) => route.fulfill({ contentType: "text/javascript", body: `export function start(minna) {\n${code}\n}` }));
   await allow("hello");
   await show("Pay !late\n\n```bars\n40\n80\n```\n\nOn");
