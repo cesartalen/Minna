@@ -25,6 +25,11 @@ struct Reader {
     /// The last key came in the middle of others.
     writes: bool,
 }
+/// The first button is the one that Enter presses. Neither has a letter that presses it.
+const FIRST: i32 = 1000;
+const SECOND: i32 = 1001;
+/// The cross, Escape and Alt F4: the system's IDCANCEL.
+const CLOSED: i32 = 2;
 #[cfg_attr(not(windows), expect(dead_code))]
 impl Reader {
     const ENOUGH: Duration = Duration::from_secs(1);
@@ -44,6 +49,15 @@ impl Reader {
             && Reader::long_ago(self.front, now)
             && (!self.writes || Reader::long_ago(self.key, now))
     }
+    /// What a press on `button` says, and None if it says nothing yet and the question stays. It can always be closed, as with Alt F4,
+    /// where Alt is a key just before: that is a no, or no answer when it came so soon that nobody can have read it.
+    fn answer(&self, button: i32, now: Instant) -> Option<Option<bool>> {
+        let seen = self.front.is_some() && Reader::long_ago(self.front, now);
+        match button {
+            CLOSED => Some(seen.then_some(false)),
+            _ => self.means_it(now).then_some(Some(button == SECOND)),
+        }
+    }
 }
 
 /// The system's dialog, which tells of each press before it takes it as an answer.
@@ -56,10 +70,6 @@ mod system {
         System::Threading::GetCurrentThreadId,
         UI::{Controls::*, Input::KeyboardAndMouse::GetActiveWindow, WindowsAndMessaging::*},
     };
-
-    /// The first button is the one that Enter presses. Neither has a letter that presses it.
-    const FIRST: i32 = 1000;
-    const SECOND: i32 = 1001;
 
     thread_local! {
         /// Of the one question that this thread asks, and what was answered.
@@ -145,11 +155,12 @@ mod system {
         NOW.with_borrow_mut(|(reader, said)| {
             let now = Instant::now();
             reader.sees(front, now);
-            if pressed && !reader.means_it(now) {
-                return S_FALSE; // it stays
+            if !pressed {
+                return S_OK;
             }
-            if pressed {
-                *said = Some(which == SECOND as usize);
+            match reader.answer(which as i32, now) {
+                Some(answer) => *said = answer,
+                None => return S_FALSE, // it stays
             }
             S_OK
         })
@@ -191,6 +202,27 @@ mod tests {
             }
         }
         reader.means_it(now)
+    }
+
+    #[test]
+    fn it_can_always_be_closed_and_that_is_never_a_yes() {
+        let now = Instant::now();
+        let ago = |ms| Some(now - Duration::from_millis(ms));
+        let reader = |front, key, writes| Reader { front, key, writes };
+        // Alt and then F4, by somebody who has read it, and by somebody who has not.
+        for (one, said) in [
+            (reader(ago(5000), ago(100), true), Some(false)),
+            (reader(ago(10), None, false), None),
+            (reader(None, None, false), None),
+        ] {
+            assert_eq!(one.answer(CLOSED, now), Some(said));
+            assert_eq!(one.answer(SECOND, now), None);
+            assert_eq!(one.answer(FIRST, now), None);
+        }
+        let read = reader(ago(5000), None, false);
+        assert_eq!(read.answer(CLOSED, now), Some(Some(false)));
+        assert_eq!(read.answer(FIRST, now), Some(Some(false)));
+        assert_eq!(read.answer(SECOND, now), Some(Some(true)));
     }
 
     #[test]
