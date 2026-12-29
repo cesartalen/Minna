@@ -220,3 +220,95 @@ test("board: how it looks", { skip: !process.env.SHOTS }, async () => {
       await shot(`board-${name}-write`);
     }
 });
+
+// ------------------------------------------------------------------ tasks
+
+const day = (n) => new Date(Date.parse(new Date().toLocaleDateString("sv")) + n * 864e5).toISOString().slice(0, 10);
+const HOME = `---\ndate: 2026-12-01\n---\n# Home\n\nWords.\n\n- [ ] Pay the rent ${day(0)}\n- [ ] Sweep the **stove** ${day(-3)}\n  - [ ] Buy a brush\n- [x] Paint ${day(-9)}\n\nMore words.\n`;
+const box = (name) => page.locator(".tasks-row", { hasText: name }).getByRole("checkbox");
+const rows = async (want) => {
+  const now = () => page.locator(".tasks-row").evaluateAll((all) => all.map((r) => r.querySelector(".tasks-words").textContent));
+  for (let i = 0; i < 40 && `${await now()}` !== `${want}`; i++) await page.waitForTimeout(100);
+  assert.deepEqual(await now(), want);
+};
+async function tasks() {
+  const home = await make("The house", HOME);
+  const trip = await make("Travel", `# Trip\n\n- [ ] Book the train ${day(3)}\n- [ ] Pack ${day(40)}\n`);
+  await allow("tasks");
+  await page.evaluate(() => minna.go("form:tasks"));
+  await box("Pay the rent").waitFor();
+  return { home, trip };
+}
+
+test("tasks: from all notes, by day, folder and word, and a tick is one letter and one step", async () => {
+  const { home } = await tasks();
+  await rows(["Sweep the stove", "Pay the rent", "Book the train", "Pack", "Buy a brush"]);
+  assert.deepEqual(await page.locator(".tasks-kinds button").allInnerTexts(), ["All 5", "Late 1", "Today 1", "Coming 2", "Without a day 1"]);
+  await page.getByRole("button", { name: "Coming 2" }).click();
+  await rows(["Book the train", "Pack"]);
+  await page.getByRole("button", { name: "All 5" }).click();
+  await page.getByLabel("In the folder").selectOption("The house");
+  await rows(["Sweep the stove", "Pay the rent", "Buy a brush"]);
+  await page.getByLabel("With the words").fill("home RENT");
+  await rows(["Pay the rent"]);
+  await page.getByLabel("With the words").fill("");
+  // The keyboard: down, tick, and to the note.
+  await box("Sweep").focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
+  const paid = HOME.replace("[ ] Pay", "[x] Pay");
+  await becomes(home, paid);
+  assert.equal(await box("Pay").getAttribute("aria-checked"), "true", "it stays in sight");
+  assert.equal(await box("Pay").evaluate((e) => e === document.activeElement), true);
+  await box("Buy a brush").click();
+  await becomes(home, paid.replace("[ ] Buy", "[x] Buy"));
+  await run("undo");
+  await becomes(home, paid);
+  await run("undo");
+  await becomes(home, HOME);
+  await until(() => [...document.querySelectorAll(".tasks-row [aria-checked=true]")].length === 0);
+  await box("Pay").focus();
+  await page.keyboard.press("Enter");
+  await page.locator("section.beside .ed").waitFor();
+  assert.equal(await page.locator("aside").getByRole("button", { name: /Tasks/ }).innerText(), "Tasks\n2");
+  // An agent writes one.
+  await agent(home, `${HOME}- [ ] New from the agent\n`);
+  await box("New from the agent").waitFor();
+});
+
+test("tasks: ticked while somebody writes in the same note, both are kept", async () => {
+  const { home } = await tasks();
+  await run("open", home);
+  const beside = page.locator("section.beside .ed");
+  await beside.waitFor();
+  await run("edit", home);
+  await beside.locator("p", { hasText: "More words" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" And these");
+  await page.evaluate(() => [...document.querySelectorAll(".tasks-row")].find((r) => r.textContent.includes("Pay")).querySelector("[role=checkbox]").click());
+  await page.keyboard.type(" too.");
+  await becomes(home, HOME.replace("[ ] Pay", "[x] Pay").replace("More words.", "More words. And these too."));
+  assert.equal(await page.locator("section.beside [role=alert]").count(), 0);
+  // An agent has changed the line in the same moment: it is not ticked, and that is said.
+  const text = await file(home);
+  await page.evaluate(async ([id, text]) => {
+    const { head } = (await minna.core.read([id]))[0];
+    void minna.core.write(id, head, text);
+    [...document.querySelectorAll(".tasks-row")].find((r) => r.textContent.includes("Sweep")).querySelector("[role=checkbox]").click();
+  }, [home, text.replace("Sweep", "Clean")]);
+  await page.getByText("It was not ticked: somebody else has changed that line").waitFor();
+  await box("Clean").waitFor();
+  assert.equal(await file(home), text.replace("Sweep", "Clean"));
+});
+
+test("tasks: how it looks", { skip: !process.env.SHOTS }, async () => {
+  for (const [name, width, height] of [["desk", 1280, 800], ["phone", 390, 800]])
+    for (const colorScheme of ["light", "dark"]) {
+      await start({ viewport: { width, height }, colorScheme });
+      await tasks();
+      await box("Pay").click();
+      await page.waitForTimeout(200);
+      await shot(`tasks-${name}-${colorScheme}`);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    }
+});
