@@ -559,12 +559,12 @@ impl App {
         powers::off(move || app.change(make).map(|m| m.0)).await
     }
 
-    /// Not `ask`: without a folder nobody has said yes to anything.
     /// What a plugin cannot reach as files.
     pub(crate) fn closed(&self) -> R<Closed> {
         Ok(Closed::new(&[&self.chosen()?.root, &self.data]))
     }
 
+    /// Not `ask`: without a folder nobody has said yes to anything.
     pub(crate) fn may(&self, plugin: &str, power: &str) -> R<()> {
         plugins::may(&self.chosen()?.reader().db, plugin, power)
     }
