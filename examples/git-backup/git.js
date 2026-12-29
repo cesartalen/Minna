@@ -276,7 +276,7 @@ export function repo(run) {
     for (let i = 0; i + 1 < said.length; i += 2) if (said[i] !== "copy") (said[i] === "held" ? held : left).push(said[i + 1]);
     const kept = left.find(isPrivate);
     if (kept) throw no(`What a plugin keeps, ${kept}, is in the other place too, and it is not the same here, where it is not backed up. The rest has been brought here, but nothing was sent. In Settings you can choose to back up what plugins keep too.`);
-    if (left.length) return no(`Somebody writes in the notes all the time, so not all was brought together. Try again: ${left[0]}`);
+    if (left.length) return no(`Not all was brought together. Somebody writes in “${left[0]}” all the time, or a .gitignore leaves it out here. Try again, or give it another name.`);
     if (held.length) throw no(`Another program holds ${held.length > 1 ? "files that have" : "a file that has"} been changed in the other place, so not all was brought together. Close that program and try again: ${held.slice(0, 5).join(", ")}`);
     await git(["read-tree", "-m", "-i", base, to]);
     await git(["update-ref", "-m", "minna: brought together", "HEAD", to, first ? "0".repeat(to.length === 64 ? 64 : 40) : head]);
