@@ -61,7 +61,7 @@
     <p role="alert">{REFUSED[look.refused]}</p>
   {:else if look}
     <div class="found" role="status">
-      <p class="path">{look.path}</p>
+      <p class="path text">{look.path}</p>
       <p><b>{had ? `You have a folder called Minna already, with ${found}. Use it?` : look.notes ? `${found} found.` : "It is empty, ready for your first note."}</b>
         {look.notes ? "They stay as they are. Minna only adds a folder called .minna, for its own things." : ""}
         {look.cloud ? "The folder is kept in the cloud, so notes that are not on this computer yet are fetched when you open them." : ""}</p>
@@ -79,7 +79,7 @@
 {/snippet}
 
 {#if !whole}
-  <p class="path">{notes.folder}</p>
+  <p class="path text">{notes.folder}</p>
   {@render choice("Use another folder")}
 {:else if app.halted}
   <section>
@@ -87,7 +87,7 @@
     <h1>Your notes could not be opened</h1>
     <p class="why" role="alert">{app.halted.text}
       {#if app.halted.code === "folder"}Perhaps a drive is not connected. Minna opens your notes by itself as soon as they are back.{/if}</p>
-    {#if notes.folder}<p class="path">{notes.folder}</p>{/if}
+    {#if notes.folder}<p class="path text">{notes.folder}</p>{/if}
     <p>Nothing has been changed.</p>
     <div class="row2"><button class="btn" onclick={() => location.reload()}>Try again</button></div>
     {@render choice("Use another folder")}
