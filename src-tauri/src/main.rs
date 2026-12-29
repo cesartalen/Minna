@@ -4,6 +4,7 @@ mod ask;
 mod changes;
 mod commands;
 mod desktop;
+mod drafts;
 mod edit;
 mod elsewhere;
 mod encoding;
@@ -235,6 +236,9 @@ fn first(data: &Path) -> Option<fs::File> {
         }
         thread::sleep(Duration::from_millis(100));
     }
+    tell(
+        "Minna is running already, but does not show its window. It may be busy with closing. Wait a minute and start it again, and if that does not help, start the computer again. Your notes are in their folder as before.",
+    );
     None
 }
 
@@ -272,6 +276,9 @@ const TRIES: &str = "MINNA_TRIES";
 /// The browser that shows the window may not begin, such as when the one before it has just gone down and not let go of
 /// everything. Nothing would be seen of that, so Minna starts itself again a few times, and then says it.
 fn once_more(why: &str) -> ! {
+    while fallen::AGAIN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        thread::park(); // somebody else sees to it, and ends this
+    }
     let tries = std::env::var(TRIES).ok().and_then(|n| n.parse().ok());
     let tries: u32 = tries.unwrap_or(0);
     eprintln!("no window, try {tries}: {why}");
@@ -355,6 +362,8 @@ fn main() {
     // While the window is being made. `start` waits for it if it has to, and tells what went wrong.
     let early = app.clone();
     thread::spawn(move || early.prepare().is_ok());
+
+    fallen::guard(app.clone());
 
     let kept = app.clone();
     tauri::Builder::default()

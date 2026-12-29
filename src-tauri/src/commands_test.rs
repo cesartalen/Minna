@@ -403,31 +403,35 @@ fn windows_that_go_down_together_are_one_fall() {
 }
 
 #[test]
-fn what_was_typed_when_the_browser_went_down_is_given_to_the_next_page() {
+fn what_was_typed_is_given_to_each_page_until_it_is_saved() {
     let bench = Bench::new("typed");
-    let app = App::new(bench.data(), false);
     let start = |app: &Arc<App>| app.start(Channel::new(|_| Ok(()))).unwrap();
-    app.draft("a".into(), Some("saved since".into()));
-    app.draft("a".into(), None);
-    app.draft("b".into(), Some("one".into()));
-    app.draft("b".into(), Some("one two".into()));
+    let draft = |text: &str| Draft {
+        id: None,
+        base: String::new(),
+        text: text.into(),
+        folder: "inbox".into(),
+        head: 0,
+    };
+    let kept = [("b".into(), draft("one two"))].into();
+    let app = App::new(bench.data(), false);
+    app.drafts.tell("b".into(), Some(draft("one")));
+    app.drafts.tell("b".into(), Some(draft("one two")));
     app.fell_at("main", 1000);
     let page = start(&Arc::new(app));
-    assert!(
-        page.drafts.is_empty() && !page.typing,
-        "the browser has them"
-    );
+    assert_eq!((page.drafts, page.typing), (kept, false));
 
     let app = App::new(bench.data(), false);
-    app.draft("b".into(), Some("one two".into()));
+    app.drafts.tell("b".into(), Some(draft("one two")));
     app.fell_at("", 2000);
+    // The next one goes down too, before its page has done anything about it.
+    App::new(bench.data(), false).fell_at("", 2001);
     let (page, first) = Page::new(App::new(bench.data(), false));
-    assert_eq!(first.drafts, [("b".into(), "one two".into())].into());
-    assert!(first.typing);
-    // Also if that page goes down before it has begun.
-    let again = start(&page.app);
-    assert_eq!((again.drafts, again.typing), (first.drafts, false));
+    assert_eq!(first.drafts["b"], draft("one two"));
+    assert!(first.typing, "nobody has been told");
     page.app.begun().unwrap();
+    assert_eq!(start(&page.app).drafts, first.drafts, "it is not saved");
+    page.app.drafts.tell("b".into(), None);
     assert!(start(&page.app).drafts.is_empty());
 }
 

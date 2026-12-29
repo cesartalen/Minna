@@ -289,7 +289,7 @@ async function start(some: PluginInfo[], patience?: number) {
 /** What only reads. */
 const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read", "others", "readOther"]);
 /** Outside Minna nothing is read either. */
-const POWERS = new Set<unknown>(["internet", "programs", "disk", "desktop", "secrets"]);
+const POWERS = new Set<unknown>(["internet", "programs", "disk", "desktop", "web", "secrets"]);
 /** The one place that decides what a plugin can still do when it has stopped: read. All other functions fail, also those that are added later. */
 function guarded<T extends object>(what: T, id: string, signal: AbortSignal, deep = true, reads = READS): T {
   return new Proxy(what, {

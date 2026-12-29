@@ -1,4 +1,4 @@
-import { core, type CoreError, type ErrorCode, type NoteId, type Text } from "../core.ts";
+import { core, type CoreError, type Draft, type ErrorCode, type NoteId } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { run } from "../registry.svelte.ts";
 import { app, atEnd, remember, say, uid, where } from "../state.svelte.ts";
@@ -8,8 +8,8 @@ import { parse, source, type Block } from "./md.ts";
 import { apart, lacking, merge, pairs, type Clash } from "./versions.ts";
 
 /**
- * Keeps what somebody writes. The text is saved to the folder when they pause, and until that is done every letter is
- * also kept on this device, so neither a full disk, a folder that is away nor a closed window loses anything.
+ * Keeps what somebody writes. The text is saved to the folder when they pause, and until that is done the core keeps
+ * every letter on this device, so neither a full disk, a folder that is away nor a page that goes down loses anything.
  */
 const PAUSE = 900; // ms after the last letter
 const LONGEST = 5000; // ms between saves while somebody never pauses
@@ -19,7 +19,6 @@ const MOST = 1e6; // letters of earlier texts, which are looked through in about
 
 /** An editor that shows the text. */
 type Field = Pick<Editor, "text" | "outside" | "composing" | "arriving"> & { editing(): boolean; /** The hand comes back, with what was typed meanwhile. */ resume(): void };
-interface Kept { id: NoteId | null; base: string; text: string; folder: string; /** When it was kept. */ at?: number }
 
 const store = globalThis.localStorage as Storage | undefined; // not in Node
 const place = () => `minna writing ${notes.folder} `;
@@ -48,6 +47,8 @@ export class Writing {
   /** A note even without a word, for what is to lie beside it. */
   wanted = false;
   fields = new Set<Field>();
+  /** What the core keeps it under until it is saved. */
+  key: string;
   /** Where the hand is in the text, for another sheet that goes on with it. None when the person is done. */
   caret?: Editor["caret"];
 
@@ -63,12 +64,13 @@ export class Writing {
   /** Something was done while reading, such as a tick in a box: a step of its own. */
   #apart = false;
   #folder: string;
-  #key: string;
   #timer: ReturnType<typeof setTimeout> | undefined;
-  #telling: ReturnType<typeof setTimeout> | undefined;
+  /** What the core keeps of this, as JSON. "": nobody knows. */
+  #told = "null";
+  /** One at a time, so that the last is the one that counts. */
+  #telling: Promise<void> | undefined;
+  #rest: ReturnType<typeof setTimeout> | undefined;
   #untold = false;
-  #told = false;
-  #kept = 0;
   #since: number | undefined;
   #tries = 0;
   /** Tells whether it must be done again at once. */
@@ -82,11 +84,15 @@ export class Writing {
   /** It has become another note than the one that was opened, which the person should know. */
   #moved = false;
 
-  constructor(id: NoteId | null, { base = "", text, folder = "inbox" }: Partial<Kept> = {}, key = uid()) {
+  constructor(id: NoteId | null, { base = "", text, folder = "inbox", head = 0 }: Partial<Draft> = {}, key = uid(), kept = false) {
     this.#folder = folder;
-    this.#key = key;
+    this.key = key;
     this.id = id;
-    if (text !== undefined) [this.#base, this.text] = [base, text];
+    if (text !== undefined) [this.#base, this.text, this.#head] = [base, text, head];
+    if (kept) {
+      this.#told = "";
+      this.#keep();
+    }
     if (!id) return;
     open.set(id, this);
     this.clashes = (app.remembered[`clash ${id}`] as unknown as Clash[] | undefined) ?? [];
@@ -150,6 +156,19 @@ export class Writing {
     this.#keep();
     return this.save();
   }
+  /** Words that were typed before the page went down, for a note that is open already. */
+  also({ base, text }: Draft) {
+    const now = this.text;
+    if (now === undefined) {
+      [this.#base, this.text] = [base, text];
+      for (const field of this.fields) field.outside(text);
+      this.#keep();
+      return;
+    }
+    const all = merge(base, text, now);
+    if (all.clashes.length) this.#clashed([...this.clashes, ...all.clashes]);
+    if (all.text !== now) void this.put(all.text);
+  }
   /** `tool`: a plugin did it by itself. */
   #show(text: string, from?: Field, tool = false) {
     if (this.clashes.length) this.#follow(text);
@@ -172,42 +191,51 @@ export class Writing {
       open.delete(this.id);
       this.#clashed([]);
     }
+    // What is kept of the old one goes when this is kept.
+    const old = place() + this.key;
+    this.key = uid();
+    this.#told = "";
     this.id = null;
     this.adrift = false;
     this.trouble = "";
     this.#folder = folder;
     this.#moved = true;
     [this.#base, this.#head] = ["", 0];
+    void this.#tell().then(() => core.draft(old, null)).catch(() => {});
     this.#keep();
     return this.save();
   }
 
   // ---------------------------------------------------------------- between here and the folder
 
-  /** Kept on this device until the folder has it. */
+  /** Kept on this device until the folder has it: told at once, then a few times a second. */
   #keep() {
     if (this.dirty && !this.id) begun.add(this);
-    const key = place() + this.#key;
-    this.#kept = Date.now();
-    const now = () => (this.dirty ? JSON.stringify({ id: this.id, base: this.#base, text: this.text!, folder: this.#folder, at: this.#kept } satisfies Kept) : null);
-    // The browser writes its store down only every few seconds, so the core is told too: at once, then five times a second.
-    const tell = () => {
-      this.#untold = false;
-      this.#told = this.dirty;
-      core.draft(key, now()).catch(() => {});
-      this.#telling = setTimeout(() => {
-        this.#telling = undefined;
-        if (this.#untold) tell();
-      }, 200 + this.text!.length / 1000);
-    };
-    this.#untold = this.dirty || this.#told;
-    if (this.#untold && !this.#telling) tell();
-    try {
-      if (this.dirty) store?.setItem(key, now()!);
-      else store?.removeItem(key);
-    } catch {
-      // Too much for the browser's store. The folder has it in a moment.
-    }
+    this.#untold = this.dirty;
+    if (!this.dirty) void this.#tell();
+    else if (!this.#rest) this.#beat();
+  }
+  #beat() {
+    this.#untold = false;
+    void this.#tell();
+    this.#rest = setTimeout(() => {
+      this.#rest = undefined;
+      if (this.#untold) this.#beat();
+    }, 200 + (this.text?.length ?? 0) / 1000);
+  }
+  #tell(first = () => {}) {
+    const tell = async () => (first(), this.tell());
+    const telling = (this.#telling = this.#telling ? this.#telling.then(tell) : tell());
+    return telling.finally(() => this.#telling === telling && (this.#telling = undefined));
+  }
+  tell() {
+    const now: Draft | null = this.dirty ? { id: this.id, base: this.#base, text: this.text!, folder: this.#folder, head: this.#head } : null;
+    const told = JSON.stringify(now);
+    if (told === this.#told) return;
+    this.#told = told;
+    return core.draft(place() + this.key, now).catch(() => {
+      if (this.#told === told) this.#told = ""; // it is told again with the next
+    });
   }
   #soon(wait = PAUSE) {
     clearTimeout(this.#timer);
@@ -221,7 +249,10 @@ export class Writing {
   async #write(): Promise<boolean> {
     clearTimeout(this.#timer);
     this.#since = undefined;
-    const text = this.text!;
+    // First it is kept. When the core has saved it, it knows that only what was typed after this is not.
+    let text = this.text!;
+    await this.#tell(() => (text = this.text!));
+    const key = this.#told ? place() + this.key : undefined;
     const fresh = !this.id;
     const id = this.id && (notes.get(this.id)?.id ?? this.id);
     let again = false;
@@ -229,14 +260,14 @@ export class Writing {
     const missing = () => (this.id === id ? this.#removed() : true);
     try {
       const apart = this.#apart;
-      const saved = id ? await notes.save(id, text, this.#head, apart ? "" : this.#change, this.#at) : await notes.create(text, this.#folder, this.#at);
+      const saved = id ? await notes.save(id, text, this.#head, apart ? "" : this.#change, this.#at, undefined, key) : await notes.create(text, this.#folder, this.#at, key);
       this.trouble = "";
       this.#tries = 0;
       if (saved.ok) {
         if (text !== this.#base) this.#earlier.push(this.#base);
         // The first one is never too old: with that nothing is lost, only asked about.
         if (this.#earlier.length * text.length > MOST) this.#earlier.splice(1, 1);
-        [this.#base, this.#head] = [text, saved.head];
+        [this.#base, this.#head] = [text, fresh ? 0 : saved.head]; // a new one has a date too, which is read below
         this.#change = apart ? "" : saved.change || this.#change;
         if (this.text === text) this.#apart = false;
         if (fresh) this.#named(saved.id);
@@ -381,7 +412,7 @@ core.on("changed", (c) => {
 });
 core.on("status", ({ phase }) => phase !== "away" && all().forEach((w) => w.again()));
 const all = () => [...open.values(), ...begun];
-globalThis.addEventListener?.("pagehide", () => open.forEach((w) => void w.save()));
+globalThis.addEventListener?.("pagehide", () => all().forEach((w) => w.tell()));
 atEnd(() => Promise.all(all().map((w) => w.rest())));
 
 // ------------------------------------------------------------------ between two sheets
@@ -427,7 +458,10 @@ globalThis.addEventListener?.("pointerdown", leave, true);
 
 /** Is this still what is here of a note, as far as it is open? */
 export const still = (id: NoteId, text: string) => (open.get(id)?.text ?? text) === text;
-export const writing = (id: NoteId) => open.get(id) ?? new Writing(id);
+export function writing(id: NoteId) {
+  if (notes.drafts !== taken) recover().catch(console.error); // before anybody has another one of the same note
+  return open.get(id) ?? new Writing(id);
+}
 
 // ------------------------------------------------------------------ the note that is being begun
 
@@ -484,78 +518,56 @@ async function tidy(w: Writing) {
   w.gone = true;
 }
 
+/** What of `notes.drafts` has been taken up. */
+let taken: unknown;
 const found = new Map<string, Promise<Writing>>();
 /** What was taken up of a `Writing` that was made with this key, for whoever wants to go on with it. */
-export const recovered = (key: string) => found.get(key);
+export function recovered(key: string) {
+  if (notes.drafts !== taken) recover().catch(console.error);
+  return found.get(key);
+}
 
-/** Takes up what was typed but not saved when Minna was last closed. */
+/** Takes up what was typed but not saved when the last page ended. A note that is there has its words before anybody shows it. */
 export function recover() {
-  const keys = [...new Set([...Object.keys(store ?? {}), ...Object.keys(notes.drafts)])].filter((key) => key.startsWith(place()));
+  if (!notes.folder) return Promise.resolve([]);
+  taken = notes.drafts;
+  const all = { ...notes.drafts };
+  // An earlier Minna kept them in the browser.
+  for (const key of Object.keys(store ?? {}).filter((key) => key.startsWith(place()))) {
+    try {
+      all[key] ??= { head: 0, ...JSON.parse(store!.getItem(key)!) };
+    } catch {} // never whole
+    store!.removeItem(key);
+  }
   return Promise.all(
-    keys.map((key) => {
+    Object.entries(all).filter(([key]) => key.startsWith(place())).map(([key, draft]) => {
       const own = key.slice(place().length);
-      const one = take(key, own);
+      const one = take(key, own, draft);
       found.set(own, one);
       return one;
     }),
   );
 }
-/** Has the second all the letters of the first, in that order? */
-const within = (some: string, all: string) => {
-  let i = 0;
-  for (const c of all) if (c === some[i]) i++;
-  return i >= some.length;
-};
-const LATE = 2000; // ms: letters typed while a save was on its way
-/** The browser may give back a text from long before the fall, or before the power went. What was saved here after that is newer
- *  in all of it, also where words were taken away. undefined: this one has nothing more. */
-async function newest(kept: Kept): Promise<Kept | undefined> {
-  if (!kept.at) return kept; // by a Minna that did not write when
-  const last = (await core.history(kept.id!)).find((v) => v.by === "app");
-  const text = last && (await core.versionText(last.version));
-  if (!last || text === kept.base) return kept;
-  const late = last.at - kept.at;
-  if (late <= LATE && within(text!, kept.text)) return { ...kept, base: text! };
-  return late > 0 ? undefined : kept;
-}
-async function take(key: string, own: string): Promise<Writing> {
-  const both = [notes.drafts[key], store?.getItem(key)].flatMap((text) => (text ? [JSON.parse(text) as Kept] : []));
-  const kept = both.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0]!;
-  const drop = () => {
-    store?.removeItem(key);
-    void core.draft(key, null).catch(() => {});
-  };
+const inside = (text: string) => text.replace(/^---\n[^]*?\n---\n/, "").trim();
+/** All before the first `await` is done at once, perhaps while something is drawn, when no state may be changed. */
+async function take(key: string, own: string, kept: Draft): Promise<Writing> {
+  const id = kept.id && (notes.get(kept.id)?.id ?? kept.id);
+  const here = id && open.get(id);
+  const made = id && !here && new Writing(id, kept, own, true);
+  // Minna may have ended just after a new note was made. Only the very same text is that note.
+  const some = id ? [] : notes.all.filter((n) => n.folder === kept.folder && kept.text.includes(n.title));
+  const texts = await core.read(some.map((n) => n.id)).catch(() => []);
   // The core may have kept the same text, which then needs no asking about.
   notes.unsaved = notes.unsaved.filter((u) => u.id !== kept.id || u.text !== kept.text);
-  if (kept.id) {
-    const now = await newest(kept).catch(() => kept);
-    if (!now) {
-      drop();
-      return writing(kept.id);
-    }
-    return new Writing(kept.id, now, own);
+  if (made) return made;
+  if (here) here.also(kept);
+  const twin = here || texts.find((t) => t && inside(t.text) === inside(kept.text));
+  const w = here || (twin ? writing(twin.id!) : new Writing(null, kept, own, true));
+  if (twin && w.key !== own) {
+    await w.tell();
+    await core.draft(key, null).catch(() => {});
   }
-  const w = new Writing(null, kept, own);
-  if (!app.remembered.draft) drafts.now = w;
-  // The window may have closed just after the note was made.
-  const first = kept.text.replace(/^[#\s]+/, "").split("\n")[0]!.trim();
-  const some = notes.all.filter((n) => n.folder === kept.folder && (kept.text.includes(n.title) || (kept.at && first && n.title.startsWith(first))));
-  let twin: Text | undefined;
-  for (const t of await core.read(some.map((n) => n.id))) {
-    if (!t || twin) continue;
-    // Or it was made, and written on, since this was kept.
-    const since = () => core.history(t.id).then((all) => all.at(-1)!.at >= kept.at! - LATE, () => false);
-    if (t.text.endsWith(kept.text) || (kept.at && within(kept.text, t.text) && (await since()))) twin = t;
-  }
-  if (!twin) {
-    await w.save();
-    return w;
-  }
-  drop();
-  const now = writing(twin.id);
-  if (drafts.now === w) {
-    drafts.now = now;
-    remember("draft", twin.id);
-  }
-  return now;
+  if (!id && !app.remembered.draft && isBlank(drafts.now?.text ?? "")) drafts.now = w;
+  if (!twin) await w.save();
+  return w;
 }
