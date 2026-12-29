@@ -586,6 +586,7 @@ function whole(value: unknown): unknown {
   if (typeof value === "string") return value.toWellFormed();
   if (Array.isArray(value)) return value.map(whole);
   if (value === null || typeof value !== "object" || value instanceof Channel || value instanceof Uint8Array) return value;
+  if ("toJSON" in value) return whole((value.toJSON as () => unknown)()); // a rectangle of the browser has nothing of its own to copy
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, whole(v)]));
 }
 
