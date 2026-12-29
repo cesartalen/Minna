@@ -18,6 +18,9 @@ async function start(options) {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   page.on("request", (r) => (fetched += /mermaid-.*\.js/.test(r.url())));
+  // As the core puts it in the page, and keeps the window where it is.
+  await page.addInitScript(() => { window.minnaPressed = (told) => (window.opened ??= []).push(told.split(" ")[1]); addEventListener("click", (e) => e.target.closest("a") && e.preventDefault()); });
+  await page.addInitScript({ path: "src-tauri/src/pressed.js" });
   await page.goto(app.url, { timeout: 30_000 });
   await page.waitForFunction(() => window.minna?.notes.all.length && document.querySelector("[data-leaf]"));
   await page.evaluate(() => minna.allow("mermaid", "1"));
@@ -75,9 +78,9 @@ test("nothing in a note becomes code or an address that runs", async () => {
   ]));
   assert.deepEqual(seen, []);
   const at = page.url();
-  for (const words of ["here", "code"]) await box().locator("text", { hasText: words }).last().click();
+  for (const words of ["web", "here", "code"]) await box().locator("text", { hasText: words }).last().click();
   await box(1).locator("text").first().click();
-  assert.equal(await page.evaluate(() => window.pwned), undefined);
+  assert.deepEqual(await page.evaluate(() => [window.opened, window.pwned]), [["https://example.org/a"], undefined]);
   assert.equal(page.url(), at);
   assert.deepEqual(await page.locator(".mermaid-box a[href]").evaluateAll((all) => all.map((a) => [a.getAttribute("href"), a.querySelector("title").textContent])), [["https://example.org/a", "https://example.org/a"]]);
 });
@@ -100,7 +103,7 @@ test("a wrong text is shown with the reason, and while one writes the last drawi
   });
   const wide = () => box(2).evaluate((el) => el.offsetHeight);
   const high = await wide();
-  await page.keyboard.press("End");
+  for (const key of ["ArrowDown", "ArrowDown", "End"]) await page.keyboard.press(key);
   await page.keyboard.type(" -->", { delay: 60 });
   await page.waitForFunction(() => /^Line/.test(document.querySelectorAll(".mermaid-box")[2].querySelector("p").textContent));
   assert.equal(await wide(), high, "nothing moves when it goes wrong");
