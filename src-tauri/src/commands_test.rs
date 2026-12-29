@@ -749,7 +749,7 @@ fn powers_are_refused_without_a_yes_and_end_with_the_page() {
     };
     let what = serde_json::from_value(what).unwrap();
     let place = bench.base.clone();
-    let start = move || Program::start(&what, &place);
+    let start = move || Program::start(&what, &place, &place);
     let powers = &page.app.powers;
     let number = page.app.start(channel().0).unwrap().page;
     block_on(powers.program((number, "lamp", "run/1"), || Ok(()), start)).unwrap();
@@ -832,7 +832,7 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
         false => json!({ "file": "sleep", "args": ["60"] }),
     };
     let (what, place) = (serde_json::from_value(what).unwrap(), bench.base.clone());
-    let start = move || Program::start(&what, &place);
+    let start = move || Program::start(&what, &place, &place);
     let powers = &page.app.powers;
     block_on(powers.program((number, "lamp", "odd"), || Ok(()), start)).unwrap();
     bench.write(".minna/plugins/lamp/main.js", "// two");

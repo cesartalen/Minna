@@ -478,7 +478,7 @@ export interface Core {
   http(ask: Outside & { method: string; follow: boolean }, body: Uint8Array): Promise<{ status: number; text: string; url: string; headers: [string, string][] }>;
   /** Gives the protocol that was chosen, or "". */
   socket(ask: Outside): Promise<string>;
-  /** Gives its number in the system. Errors: missing (the program or the folder), outside. */
+  /** `folder`: whole, or from the notes folder, and "" is an empty one outside it. Gives its number in the system. Errors: missing (the program or the folder), outside. */
   program(plugin: string, id: string, what: { file: string; args: string[]; folder: string; env: Record<string, string | null> }): Promise<number>;
   // Files outside the notes, for plugins with the power "disk". A path is whole: "C:/Users/me/list.txt". What is in the notes folder or in Minna's own
   // data is refused with "name".
