@@ -68,6 +68,7 @@
     "allow-web-place",
     "allow-web-act",
     "allow-web-cover",
+    "allow-web-forget",
     "allow-listen",
     "allow-secret-get",
     "allow-secret-set",

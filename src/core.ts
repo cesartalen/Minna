@@ -526,6 +526,8 @@ export interface Core {
   webAct(id: string, what: string, arg: string): Promise<unknown>;
   /** Something of Minna's own is over the page, or not any more. */
   webCover(on: boolean): Promise<void>;
+  /** The logins and all else that sites keep in the pages of a plugin, also when it is off. */
+  webForget(plugin: string): Promise<void>;
   /** In Windows' own store of secrets, for each plugin its own. null: there is none. */
   secretGet(plugin: string, name: string): Promise<string | null>;
   /** At most 2,560 bytes. null takes it away. */
@@ -539,7 +541,7 @@ export interface Core {
   /** One thing, or a whole run. */
   powerStop(id: string): Promise<void>;
 }
-interface Rect { x: number; y: number; width: number; height: number }
+export interface Rect { x: number; y: number; width: number; height: number }
 /** In the units of CSS, as `getBoundingClientRect` gives them. */
 export interface Spot extends Rect { /** The size of what is in it, 1 unless it was changed. From 0.25 to 5. */ zoom?: number; /** What is outside this is not seen. */ cut?: Rect }
 export interface Shape {
@@ -711,6 +713,7 @@ const tauri: Core = {
   webPlace: (spots) => call("web_place", { spots }),
   webAct: (id, what, arg) => call("web_act", { id, what, arg }),
   webCover: (on) => call("web_cover", { on }),
+  webForget: (plugin) => call("web_forget", { plugin }),
   secretGet: (plugin, name) => call("secret_get", { plugin, name }),
   secretSet: (plugin, name, value) => call("secret_set", { plugin, name, value }),
   powerRead: async (id, which, timeout) => new Uint8Array((await call("power_read", { id, which, timeout })) as ArrayBuffer),

@@ -386,6 +386,15 @@ pub async fn open(
     Ok(Thing::Web(web))
 }
 
+/// All that sites remember of the person in the pages of a plugin, which may be off.
+pub async fn forget(app: &AppHandle, data: PathBuf, plugin: String) -> R<()> {
+    let of = (plugin, "forget".to_string());
+    match open(app, data, of, "about:blank", vec![]).await? {
+        Thing::Web(web) => web.act("forget", String::new()).await.map(drop),
+        _ => Ok(()),
+    }
+}
+
 /// Minna ends, and no page lives on. Most browsers are gone in a second, and one that a page has choked is ended.
 pub fn end(data: &Path) {
     let data = data.join(FOLDER);

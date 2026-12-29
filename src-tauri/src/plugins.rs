@@ -50,7 +50,7 @@ const POWERS: &[(&str, &str, &str)] = &[
     (
         "web",
         "show web pages in Minna's window",
-        "It can open any address by itself, and so send your notes to anybody. It sees the address and a picture of every page in it, also where you have logged in, and sites remember you there.",
+        "It can open any address by itself, and so send your notes to anybody. It sees the address and a picture of every page in it, also where you have logged in. Sites remember you there until you choose to forget them in Settings, also when the plugin is off. Windows checks the addresses for known bad sites, and Microsoft is told those that are not well known.",
     ),
     (
         "secrets",
@@ -655,13 +655,18 @@ pub fn allow(db: &Connection, root: &Path, id: &str, offer: &str) -> R<PluginInf
     info(db, root, id)
 }
 
-pub fn deny(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
+/// On, off, or in the folder.
+pub fn there(db: &Connection, root: &Path, id: &str) -> R<()> {
     let there = known(db, id)?.is_some()
         || BUNDLED.iter().any(|b| b.0 == id)
         || list(db, root)?.iter().any(|p| p.id == id);
-    if !there {
-        return Err(fail(Code::Missing, "no such plugin").about(id));
-    }
+    there
+        .then_some(())
+        .ok_or_else(|| fail(Code::Missing, "no such plugin").about(id))
+}
+
+pub fn deny(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
+    there(db, root, id)?;
     db.execute(
         "INSERT INTO plugin VALUES(?,'off',0,NULL) ON CONFLICT(id) DO UPDATE SET state='off', since=NULL",
         [id],

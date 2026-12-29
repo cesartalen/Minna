@@ -735,6 +735,7 @@ export const demo: Core = {
   webPlace: async (spots) => void outside.web.push(["place", spots.map(([, spot]) => spot)]),
   webAct: async (id, what, arg) => (going.has(id) || gone(), outside.web.push([what, arg]), /picture|hide|rest/.test(what) ? `data:image/png;base64,${DOT}` : null),
   webCover: async (on) => void outside.web.push(["cover", on]),
+  webForget: async (plugin) => void outside.web.push(["forget all", plugin]),
   secretGet: async (plugin, name) => (may(plugin, "secrets"), outside.secrets[`${plugin}/${name}`] ?? null),
   secretSet: async (plugin, name, value) => (may(plugin, "secrets"), (value?.length ?? 0) > 2560 && fail("big", "a secret is at most 2,560 bytes"), void (value === null ? delete outside.secrets[`${plugin}/${name}`] : (outside.secrets[`${plugin}/${name}`] = value))),
   async powerRead(id, which, timeout) {

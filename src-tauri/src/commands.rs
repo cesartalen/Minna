@@ -1391,6 +1391,13 @@ pub async fn web_act(app: Now<'_>, id: String, what: String, arg: String) -> R<s
     }
 }
 
+/// For a person who wants no site to know them any more. It needs no yes, and the plugin may be off.
+#[tauri::command]
+pub async fn web_forget(app: Now<'_>, window: WebviewWindow, plugin: String) -> R<()> {
+    app.ask(|f, r| plugins::there(&r.db, &f.root, &plugin))?;
+    web::forget(window.app_handle(), app.data.clone(), plugin).await
+}
+
 /// Something of Minna's own lies over the page, or has gone.
 #[tauri::command]
 pub async fn web_cover(window: WebviewWindow, on: bool) -> R<()> {

@@ -37,6 +37,9 @@ pub async fn open(
 ) -> R<Thing> {
     none()
 }
+pub async fn forget(_: &AppHandle, _: PathBuf, _: String) -> R<()> {
+    none()
+}
 pub async fn place(_: &AppHandle, _: Vec<(Arc<Thing>, Spot)>) -> R<()> {
     none()
 }

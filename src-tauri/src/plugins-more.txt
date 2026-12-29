@@ -175,8 +175,8 @@ await view.show();
 - `on(what, more, view)`: `title`, `icon`, `address` `{ url, back, forward }`, `loading` `{ on, ok }`, `closed`, `crashed`, `wheel` `{ by, x, y }` (Ctrl and the wheel, or two fingers), `key` (one of `keys`), `focus`, `tabbed`, `found` `{ at, count }`, `download` `{ name, how }`, `refused` `{ what, which }`.
 - `new` `{ url, view }`: the page has opened another. It is hidden and yours: place it, or close it.
 - After `crashed` ask for `reload()`. When that says `missing`, the browser itself went, and all your views with it: open them again.
-- A short message of Minna's, as after an undo, is not a menu: a view can lie over it, so leave the lower edge of the window free.
-- Windows warns of known bad sites, and for that Microsoft may be told the addresses. Say so if you offer a browser.
+- Windows checks the addresses for known bad sites, and Microsoft is told those that are not well known. The person is told when they turn your plugin on.
+- Logins last, also when the plugin is off. The person can forget them in Settings.
 - With the keyboard in the page Minna and you hear no keys but those in `keys`: such as `Ctrl t`, `Alt ArrowLeft`, `Escape`, `F5`.
 - You cannot read or change what is in a page. A site can use no camera, microphone, place or notices, reach no device, show nothing outside its view and start no program. After a press it can let the person choose a file to give it, as in any browser, and Minna asks about each download. Titles and addresses are a stranger's words: show them as text, never as HTML.
 - An address that somebody puts on a page is a sheet with the form `web` and `sheet.data.address`. Minna shows only the address: add a form with the id `web` to show the page itself.
