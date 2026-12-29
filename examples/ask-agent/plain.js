@@ -26,3 +26,25 @@ export function plain() {
     },
   };
 }
+
+const ODD = /[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]|(?! )\p{Zs}/gu;
+/** One word of a command as it is shown: what cannot be seen, or turns the text around, is written as its number. */
+export function quoted(word) {
+  const all = word.replace(ODD, (sign) => `\\u{${sign.codePointAt(0).toString(16)}}`);
+  return /^[^\s"]+$/.test(all) ? all : `"${all.replaceAll('"', '\\"')}"`;
+}
+
+/** A line of a hundred thousand letters without a space takes the window many seconds to break, so only its end is shown. */
+export const short = (text, most = 2000) => text.replace(/[^ \t\n]+/g, (word) => (word.length > 2 * most ? `(${(word.length - most).toLocaleString("en")} letters are not shown) …${word.slice(-most)}` : word));
+
+/** The note with the answer at its end, and not inside a block of code that was never closed. */
+export function added(note, answer) {
+  let open = "";
+  for (const line of note.split(/\r?\n/)) {
+    const [, mark, rest] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (!mark) continue;
+    if (!open) open = mark[0] === "~" || !rest.includes("`") ? mark : "";
+    else if (mark[0] === open[0] && mark.length >= open.length && !rest.trim()) open = "";
+  }
+  return `${note.trimEnd()}${open && `\n${open}`}\n\n${answer.trim()}\n`;
+}

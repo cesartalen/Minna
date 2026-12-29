@@ -1,6 +1,6 @@
 // Runs the person's own agent, or any other program, on the open note. The question and the note go in by its standard input, never on its
 // command line. The answer is shown below the note as it comes, and is put in the note only when the person says so.
-import { plain } from "./plain.js";
+import { added, plain, quoted, short } from "./plain.js";
 
 const MOST = 300_000; // letters of an answer. A program that goes on for ever is stopped there
 const QUIET = 1000, LAST = 5000; // when the program has ended, what it left behind is stopped after a second of silence, or at the latest then
@@ -8,7 +8,6 @@ const QUIET = 1000, LAST = 5000; // when the program has ended, what it left beh
 function make(tag, name, text = "", more = {}) {
   return Object.assign(document.createElement(tag), { className: name, textContent: text }, more);
 }
-const quoted = (word) => (/^[^\s"]+$/.test(word) ? word : `"${word.replaceAll('"', '\\"')}"`);
 
 export function start(minna) {
   const { notes, state } = minna;
@@ -17,6 +16,19 @@ export function start(minna) {
   const panels = new Set(); // each is one place where a note is open
   const asked = new Map(); // note -> { words, run }, for as long as its panel is open
   const tell = (note) => panels.forEach((panel) => panel.note === note && panel.draw());
+  /** What was asked goes with its note to a new name or folder, whatever is open, and goes away with it: a new note may get the old name. */
+  minna.watch(() => notes.all, () => {
+    for (const [note, now] of [...asked]) {
+      const id = notes.get(note)?.id;
+      if (id === note) continue;
+      asked.delete(note);
+      if (id) {
+        asked.set(id, now);
+        for (const panel of panels) if (panel.note === note) panel.note = id;
+        tell(id);
+      } else if (now.run) finish(now.run, "stopped");
+    }
+  });
 
   async function ask(note, words) {
     const { file, args } = how();
@@ -48,10 +60,12 @@ export function start(minna) {
         }),
         listen(program.err, ({ done, line }) => (run.side = (run.side + done).slice(-4000), run.last = line.slice(-1000))),
       ]);
+      all.catch(() => {}); // it is waited for further down, unless something else went wrong first
       run.code = await program.exit;
       const ended = Date.now();
       let over = false;
       const heard = all.finally(() => (over = true));
+      heard.catch(() => {});
       while (!over && Date.now() - last < QUIET && Date.now() - ended < LAST) await Promise.race([heard, new Promise((go) => setTimeout(go, 200))]);
       finish(run, run.code === 0 ? "done" : "failed");
     } catch (error) {
@@ -77,9 +91,12 @@ export function start(minna) {
     run.putting = true;
     try {
       for (let i = 0; i < 5; i++) {
-        const [now] = await minna.core.read([note]);
+        const id = notes.get(note)?.id ?? note, [now] = await minna.core.read([id]);
         if (!now) return minna.say("The note is not there any more.");
-        if ((await notes.save(note, `${now.text.trimEnd()}\n\n${(run.text + run.line).trim()}\n`, now.head)).ok) return minna.say("The answer is at the end of the note.");
+        if (!(await notes.save(id, added(now.text, run.text + run.line), now.head)).ok) continue;
+        run.put = true;
+        tell(id);
+        return minna.say("The answer is at the end of the note.");
       }
       minna.say("Something else writes in the note all the time. Try again.");
     } catch (error) {
@@ -148,7 +165,7 @@ export function start(minna) {
     answer.append(top, text, keep, more);
     box.append(head, choose, question, answer);
 
-    let choosing = false, waits = 0, shown;
+    let choosing = false, waits = 0, shown, drawn = 0;
     function show() {
       waits = 0;
       const now = asked.get(panel.note);
@@ -168,28 +185,33 @@ export function start(minna) {
       answer.hidden = !run;
       if (!run) return;
       const follows = text.scrollTop + text.clientHeight > text.scrollHeight - 30;
-      if (shown !== run) done.data = "";
+      if (shown !== run) [done.data, drawn] = ["", 0];
       shown = run;
-      if (run.text.length > done.length) done.appendData(run.text.slice(done.length));
-      if (last.data !== run.line) last.data = run.line;
+      // Whole lines, so what was cut once stays so.
+      if (run.text.length > drawn) done.appendData(short(run.text.slice(drawn)));
+      drawn = run.text.length;
+      const end = short(run.line);
+      if (last.data !== end) last.data = end;
       const any = (run.text + run.line).trim() !== "";
       text.hidden = !any;
       if (going && any && !run.seen && box.contains(document.activeElement)) (run.seen = true, answer.scrollIntoView({ block: "nearest" }));
       if (going && follows) text.scrollTop = text.scrollHeight;
-      const end = {
+      const words = {
         going: any ? "It answers." : "It works, and has said nothing yet.",
         done: any ? "Done." : "It ended without an answer.",
         stopped: "Stopped.",
         long: `Stopped, since it did not end: this is the first ${MOST.toLocaleString("en")} letters.`,
         failed: run.why ?? (run.code === null ? "It was ended by something else." : `It went wrong and ended with the number ${run.code}.${any ? " This is what it had said." : ""}`),
       }[run.state];
-      if (said.textContent !== end) said.textContent = end;
+      if (said.textContent !== words) said.textContent = words;
       const passed = Math.floor((run.took ?? Date.now() - run.began) / 1000);
       time.textContent = passed < 60 ? `${passed} s` : `${Math.floor(passed / 60)} min ${passed % 60} s`;
       const held = document.activeElement === halt;
       halt.hidden = !going;
       if (held && !going) field.focus({ preventScroll: true });
       keep.hidden = going || !any;
+      keep.className = run.put ? "btn alt" : "btn";
+      keep.textContent = run.put ? "Put it there again" : "Put at the end of the note";
       const beside = `${run.side}${run.last ?? ""}`.trim();
       more.hidden = !beside;
       if (side.textContent !== beside) side.textContent = beside;
@@ -211,9 +233,6 @@ export function start(minna) {
     const stop = minna.watch(how, draw);
     return {
       update({ note }) {
-        // Its name was changed while it was open: what was asked goes with it.
-        const had = asked.get(panel.note);
-        if (note !== panel.note && had && note && !asked.has(note) && !notes.get(panel.note)) (asked.set(note, had), asked.delete(panel.note));
         panel.note = note;
         draw();
       },
