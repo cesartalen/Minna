@@ -11,7 +11,7 @@ beforeEach(async () => {
   page = await context.newPage();
   page.setDefaultTimeout(8000);
   errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("pageerror", (e) => errors.push(e.stack));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(app.url);
   await sheet("news").waitFor();
@@ -694,4 +694,311 @@ test("a name typed before the frame is pulled is the name, and no command", asyn
   await rest();
   assert.equal(await page.evaluate(() => minna.openPage().data.free.areas.at(-1).name), "Garden");
   assert.equal(await tool("Name a place").getAttribute("aria-pressed"), "false");
+});
+
+// ------------------------------------------------------------------ the board: things from elsewhere, and several at once
+
+/** Lets go of something from another program at a point, or pastes it. `png`: how many pictures, 60 by 30. Tells whether somebody took it. */
+const give = (kind, at, { png = 0, file, ...texts } = {}) => page.evaluate(async ([kind, at, png, file, texts]) => {
+  const data = new DataTransfer();
+  for (const [type, text] of Object.entries(texts)) data.setData(type, text);
+  for (let i = 0; i < png; i++) {
+    const canvas = new OffscreenCanvas(60, 30);
+    const paint = canvas.getContext("2d");
+    paint.fillStyle = "teal";
+    paint.fillRect(0, 0, 60, 30);
+    data.items.add(new File([await canvas.convertToBlob()], i ? `tram ${i}.png` : "tram.png", { type: "image/png" }));
+  }
+  if (file) data.items.add(new File(["x"], file, { type: "application/pdf" }));
+  if (kind === "paste") {
+    const e = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+    (document.activeElement ?? document.body).dispatchEvent(e);
+    return e.defaultPrevented;
+  }
+  const on = document.elementFromPoint(...at);
+  const how = { dataTransfer: data, bubbles: true, cancelable: true, clientX: at[0], clientY: at[1] };
+  const over = new DragEvent("dragover", how);
+  on.dispatchEvent(over);
+  const drop = new DragEvent("drop", how);
+  on.dispatchEvent(drop);
+  return { over: over.defaultPrevented, drop: drop.defaultPrevented, on: `${on.localName}.${on.className}` };
+}, [kind, at, png, file, texts]);
+/** Copies or cuts, and gives what the clipboard would have. */
+const lift = (kind = "copy") => page.evaluate((kind) => {
+  const data = new DataTransfer();
+  (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent(kind, { clipboardData: data, bubbles: true, cancelable: true }));
+  return Object.fromEntries([...data.types].map((t) => [t, data.getData(t)]));
+}, kind);
+const sheets = () => page.evaluate(() => {
+  const walk = (n) => (!n ? [] : n.t === "leaf" ? [{ ...n.tabs[0], id: n.id }] : n.kids.flatMap(walk));
+  return walk(minna.openPage().root).map(({ id, form, part, note, data }) => ({ id, form, part, note, data }));
+});
+const made = async (form) => (await sheets()).filter((s) => s.form === form);
+const chosen = () => page.locator("[data-leaf]:has(> .picked)").evaluateAll((all) => all.map((e) => e.dataset.leaf).sort());
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const covers = async (id) => { const { at } = await free(); return Object.keys(at).filter((x) => x !== id && overlap(at[x], at[id])); };
+/** A wall with twelve small things in four columns, and nothing else. */
+async function twelve() {
+  await page.evaluate(() => minna.changePage("", (p) => {
+    const kids = Array.from({ length: 12 }, (_, i) => ({ t: "leaf", id: `t${i}`, on: 0, tabs: [{ id: `s${i}`, form: "web", data: { address: `https://example.org/${i}`, title: `Thing ${i}` } }] }));
+    p.root = { t: "row", size: kids.map(() => 1 / 12), kids };
+    p.data = { free: { at: Object.fromEntries(kids.map((k, i) => [k.id, { x: (i % 4) * 240, y: Math.floor(i / 4) * 170, w: 200, h: 130, z: i + 1 }])), areas: [] } };
+  }));
+  await page.evaluate(() => (minna.app.steps = []));
+  await tool("See all").click();
+  await rest();
+}
+const press = async (id, modifiers) => { const [x, y] = await handle(id); await page.keyboard.down(modifiers); await page.mouse.click(x - 60, y); await page.keyboard.up(modifiers); };
+
+test("an address becomes a card with the title that came along, and nothing is fetched", async () => {
+  const asked = [];
+  page.on("request", (r) => asked.push(r.url()));
+  await twelve();
+  const [x, y] = [1100, 620];
+  assert.equal((await give("drop", [x, y], { "text/uri-list": "https://www.example.com/a/b?c=1", "text/html": '<a href="https://www.example.com/a/b?c=1">Tram <b>28</b></a><img src="https://example.com/x.png">' })).drop, true);
+  await rest();
+  let card = (await sheets()).find((s) => s.data?.address?.includes("example.com"));
+  assert.deepEqual(card.data, { address: "https://www.example.com/a/b?c=1", title: "Tram 28" });
+  await sheet(card.id).getByRole("heading", { name: "Tram 28" }).waitFor();
+  assert.equal(await sheet(card.id).getByRole("link").getAttribute("href"), "https://www.example.com/a/b?c=1");
+  assert.deepEqual(await covers(card.id), []);
+  assert.deepEqual(await says(), ["Adding Tram 28"]);
+  // Without a title it is its address.
+  assert.equal(await give("paste", 0, { "text/plain": " https://www.example.net/plain/ " }), true);
+  await rest();
+  card = (await sheets()).find((s) => s.data?.address === "https://www.example.net/plain/");
+  assert.equal(card.data.title, undefined);
+  await sheet(card.id).getByRole("heading", { name: "example.net/plain" }).waitFor();
+  assert.deepEqual(await covers(card.id), [], "nothing is covered by itself");
+  // What is no address, or hides where it leads, is none.
+  const before = (await sheets()).length;
+  for (const bad of ["javascript:alert(1)", "file:///C:/x", "https://bank.com@evil.test/", "some words", `https://a.test/${"x".repeat(2100)}`]) await give("paste", 0, { "text/plain": bad });
+  assert.equal((await sheets()).length, before);
+  await undo();
+  await undo();
+  assert.equal((await sheets()).length, 12);
+  assert.deepEqual(asked.filter((u) => !u.startsWith(app.url) && !/^(data|blob):/.test(u)), []);
+});
+
+test("pictures are kept in the folder, lie side by side, and in the place they were dropped in", async () => {
+  await twelve();
+  await page.evaluate(() => minna.changePage("", (p) => (p.data.free.areas = [{ id: "trip", name: "Trip", x: 1000, y: 0, w: 500, h: 400, has: [] }])));
+  await tool("See all").click();
+  await rest();
+  const r = await page.locator('[data-frame="trip"]').boundingBox();
+  await give("drop", [r.x + 40, r.y + 40], { png: 1 });
+  await until(() => made("picture"));
+  await rest();
+  await sheet((await made("picture"))[0].id).locator("img:not([hidden])").waitFor();
+  const [one] = await made("picture");
+  assert.match(one.data.picture, /^pictures\/[\d-]+\.png$/);
+  assert.equal(one.data.title, "tram");
+  assert.deepEqual((await free()).areas[0].has, [one.id]);
+  assert.ok((await free()).at[one.id].w >= 180);
+  await give("paste", 0, { png: 2 });
+  await until(async () => (await made("picture")).length === 3);
+  await rest();
+  assert.equal((await chosen()).length, 2);
+  for (const s of await made("picture")) assert.deepEqual(await covers(s.id), []);
+  assert.deepEqual(await says(), ["Adding tram", "Adding 2 things"]);
+  await undo();
+  await undo();
+  assert.equal((await made("picture")).length, 0);
+  // Something else is said, and nothing happens.
+  await give("drop", [r.x + 40, r.y + 40], { file: "bill.pdf" });
+  await page.getByText("Only png, jpg, gif and webp pictures can be kept.").waitFor();
+  assert.equal((await sheets()).length, 12);
+});
+const until = async (what) => { for (let i = 0; i < 100; i++) { const got = await what(); if (Array.isArray(got) ? got.length : got) return got; await page.waitForTimeout(50); } assert.fail(`never: ${what}`); };
+
+test("what nobody takes is refused, on the bar, on a plugin's form and beside a page", async () => {
+  await page.evaluate(() => {
+    window.took = [];
+    minna.add("form", { id: "taker", title: "Taker", mount(el) { const box = el.appendChild(Object.assign(document.createElement("div"), { className: "taker", textContent: "here" })); box.style.height = "100%"; box.ondragover = (e) => e.preventDefault(); box.ondrop = (e) => { e.preventDefault(); took.push([...e.dataTransfer.types]); }; } }, "test");
+    minna.add("form", { id: "deaf", title: "Deaf", mount(el) { el.appendChild(Object.assign(document.createElement("div"), { className: "deaf", textContent: "here" })); } }, "test");
+  });
+  await layout("tidy");
+  const middle = async (what) => { const b = await page.locator(what).first().boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  const refused = async (where) => { for (const what of [{ file: "a.pdf" }, { png: 1 }, { "text/uri-list": "https://example.org" }]) {
+    const { over, drop, on } = await give("drop", await middle(where), what);
+    assert.deepEqual([over, drop], [true, true], `${where} ${on} ${JSON.stringify(what)}`);
+  } };
+  await refused('button[aria-label="Undo"], header button');
+  await refused("aside, nav");
+  await page.evaluate(() => minna.go("form:deaf"));
+  await refused(".deaf");
+  await page.evaluate(() => minna.go("form:taker"));
+  assert.deepEqual(await give("drop", await middle(".taker"), { file: "a.pdf" }).then((x) => x.drop), true);
+  assert.deepEqual(await page.evaluate(() => took), [["Files"]]);
+  assert.ok(page.url().startsWith(app.url));
+});
+
+test("several are chosen by a frame, by presses and by keys, and moved as one step that undo takes back", async () => {
+  await twelve();
+  await page.keyboard.down("Shift");
+  const [a, b] = [await box("t0"), await box("t5")];
+  await drag([a.x - 8, a.y - 8], [b.x + b.w / 2 - a.x + 8, b.y + b.h / 2 - a.y + 8]);
+  await page.keyboard.up("Shift");
+  assert.deepEqual(await chosen(), ["t0", "t1", "t4", "t5"]);
+  await page.getByRole("status").getByText("4 chosen").waitFor();
+  await press("t5", "Shift");
+  await press("t2", "Shift");
+  assert.deepEqual(await chosen(), ["t0", "t1", "t2", "t4"]);
+  const was = (await free()).at;
+  await drag(await handle("t1"), [0, -140]);
+  const now = (await free()).at;
+  const [dx, dy] = [now.t0.x - was.t0.x, now.t0.y - was.t0.y];
+  assert.ok(dy < -100);
+  for (const id of ["t1", "t2", "t4"]) assert.deepEqual([now[id].x - was[id].x, now[id].y - was[id].y], [dx, dy], id);
+  assert.deepEqual(now.t5, was.t5);
+  assert.deepEqual(await says(), ["Moving 4 things"]);
+  await undo();
+  assert.deepEqual((await free()).at, was);
+  // By keys: many presses are one step.
+  await page.keyboard.down("Alt");
+  await page.keyboard.down("Shift");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+  await page.keyboard.up("Shift");
+  await page.keyboard.up("Alt");
+  await rest();
+  assert.deepEqual([(await free()).at.t0.x - was.t0.x, (await free()).at.t5.x - was.t5.x], [48, 0]);
+  assert.deepEqual(await says(), ["Moving 4 things"]);
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await chosen(), []);
+  await grip("t3").focus();
+  await page.keyboard.press("Shift+Enter");
+  assert.deepEqual(await chosen(), ["t3"]);
+  await page.keyboard.press("Control+a");
+  assert.equal((await chosen()).length, 12);
+  // A press on the bare wall lets go of them.
+  await page.mouse.click(...(await bare()));
+  assert.deepEqual(await chosen(), []);
+});
+const bare = () => page.evaluate(() => { const r = document.querySelector(".stage").getBoundingClientRect(); for (let y = r.y + 6; y < r.bottom; y += 7) for (let x = r.x + 6; x < r.right; x += 7) if (document.elementFromPoint(x, y)?.matches(".stage, .layer")) return [x, y]; });
+
+test("they are taken away, copied, cut and pasted together, with their places and the frame around them", async () => {
+  await twelve();
+  await page.locator(".stage").focus();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await rest();
+  assert.equal((await sheets()).length, 0);
+  await undo();
+  assert.equal((await sheets()).length, 12);
+  assert.deepEqual(await says(), []);
+  await page.keyboard.press("Escape");
+  await press("t0", "Shift");
+  await press("t1", "Shift");
+  await tool("Name a place").click();
+  await page.getByRole("textbox", { name: "Name of this place" }).fill("Hotels");
+  await page.keyboard.press("Enter");
+  await rest();
+  let { areas: [area], at } = await free();
+  assert.deepEqual([area.name, area.has.toSorted()], ["Hotels", ["t0", "t1"]]);
+  await page.keyboard.press("Escape");
+  const name = page.getByRole("button", { name: "Hotels", exact: true });
+  await name.focus();
+  await page.keyboard.press("Shift+Enter");
+  assert.deepEqual(await chosen(), ["t0", "t1"]);
+  const clip = await lift();
+  assert.equal(clip["text/plain"], "https://example.org/0\nhttps://example.org/1");
+  await give("paste", 0, clip);
+  await rest();
+  const now = await free();
+  assert.equal(now.areas.length, 2);
+  const copy = now.areas.find((a) => a.id !== area.id);
+  assert.equal(copy.name, "Hotels");
+  assert.equal(copy.has.length, 2);
+  assert.ok(!overlap(copy, now.areas.find((a) => a.id === area.id)));
+  assert.equal(now.at[copy.has[1]].x - now.at[copy.has[0]].x, at.t1.x - at.t0.x);
+  assert.equal((await says()).at(-1), "Adding 3 things");
+  await undo();
+  assert.equal((await free()).areas.length, 1);
+  // A mark that somebody else has written is worth nothing but its text.
+  const before = (await sheets()).length;
+  await give("paste", 0, { "text/x-minna-wall": "made-up", "text/plain": '{"form":"terminal"}' });
+  assert.equal((await sheets()).length, before);
+  // Cut, and pasted on another page.
+  await page.keyboard.press("Escape");
+  await press("t7", "Shift");
+  const cut = await lift("cut");
+  await rest();
+  assert.ok(!(await sheets()).some((s) => s.id === "t7"));
+  assert.equal((await says()).at(-1), "Taking away Thing 7");
+  await page.evaluate(() => { minna.change("", (d) => d.pages.push({ id: "other", name: "Other", layout: "free", root: null })); minna.go("other"); });
+  await page.getByText("What goes on").waitFor();
+  await give("paste", 0, cut);
+  await rest();
+  assert.deepEqual((await sheets()).map((s) => s.data.title), ["Thing 7"]);
+});
+
+test("a frame that is pulled with others takes what is in it along, and the button chooses without Shift", async () => {
+  await twelve();
+  await page.evaluate(() => minna.changePage("", (p) => (p.data.free.areas = [{ id: "a", name: "First", x: -24, y: -24, w: 488, h: 178, has: ["t0", "t1"] }])));
+  await tool("See all").click();
+  await rest();
+  await tool("Choose").click();
+  const from = await box("t0");
+  const to = await box("t5");
+  await drag([from.x - 60, from.y - 60], [to.x + to.w + 100 - from.x, to.y + to.h + 65 - from.y]);
+  assert.deepEqual(await chosen(), ["t0", "t1", "t4", "t5"]);
+  await page.getByRole("status").getByText("5 chosen").waitFor();
+  const was = await free();
+  await drag(await handle("t4"), [0, 100]);
+  const now = await free();
+  assert.equal(now.areas[0].y - was.areas[0].y, now.at.t4.y - was.at.t4.y);
+  assert.equal(now.at.t0.y - was.at.t0.y, now.at.t4.y - was.at.t4.y);
+  assert.deepEqual(now.areas[0].has.toSorted(), ["t0", "t1"]);
+});
+
+test("all is seen from far away, and a second press goes back", async () => {
+  await twelve();
+  await page.evaluate(() => minna.changePage("", (p) => (p.data.free.at.t11.x = 12000)));
+  await tool("Back to full size").click().catch(() => {});
+  await page.locator(".stage").focus();
+  await page.keyboard.press("0");
+  await rest();
+  const was = await page.locator(".layer").getAttribute("style");
+  await page.keyboard.press("9");
+  await rest();
+  for (const id of ["t0", "t11"]) { const b = await box(id); assert.ok(b.x > 0 && b.x + b.w < 1281, id); }
+  await tool("Go back").click();
+  await rest();
+  assert.equal(await page.locator(".layer").getAttribute("style"), was);
+  await tool("See all").waitFor();
+});
+
+test("on a phone cards and pictures come one at a time like the rest", async () => {
+  await twelve();
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.getByRole("link", { name: /example\.org/ }).first().waitFor();
+  await until(async () => (await stage().count()) === 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test("a hundred things move together within a frame's time", async () => {
+  await page.evaluate(() => minna.changePage("", (p) => {
+    const kids = Array.from({ length: 100 }, (_, i) => ({ t: "leaf", id: `t${i}`, on: 0, tabs: [i % 3 ? { id: `s${i}`, form: "web", data: { address: `https://example.org/${i}`, title: `Thing ${i}` } } : { id: `s${i}`, part: "diary", form: "list" }] }));
+    p.root = { t: "row", size: kids.map(() => 0.01), kids };
+    p.data = { free: { at: Object.fromEntries(kids.map((k, i) => [k.id, { x: (i % 10) * 340, y: Math.floor(i / 10) * 260, w: 300, h: 220, z: i + 1 }])), areas: [] } };
+  }));
+  await tool("See all").click();
+  await rest();
+  const [x, y] = await handle("t44");
+  const measured = async (what) => {
+    await page.evaluate(() => { window.took = []; let last; const on = (now) => { if (last) took.push(now - last); last = now; window.going = requestAnimationFrame(on); }; window.going = requestAnimationFrame(on); });
+    await what();
+    const all = await page.evaluate(() => { cancelAnimationFrame(going); return took.sort((a, b) => a - b); });
+    return { frames: all.length, middle: Math.round(all[all.length >> 1]), most: Math.round(all[Math.floor(all.length * 0.95)]) };
+  };
+  const pull = async () => { await page.mouse.move(x, y); await page.mouse.down(); for (let i = 0; i < 60; i++) { await page.mouse.move(x + Math.sin(i / 8) * 90, y + i); await page.waitForTimeout(10); } await page.mouse.up(); };
+  const one = await measured(pull);
+  await undo();
+  await page.locator(".stage").focus();
+  await page.keyboard.press("Control+a");
+  assert.equal((await chosen()).length, 100);
+  const all = await measured(pull);
+  assert.equal((await says()).at(-1), "Moving 100 things");
+  console.log("one of a hundred:", one, "all of them:", all);
+  assert.ok(all.middle < 100, `${all.middle} ms`);
 });

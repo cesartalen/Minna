@@ -267,7 +267,7 @@
     );
   }
   function pullArea(e: PointerEvent, a: Area, by: "tab" | "frame" | "corner") {
-    if (e.button || !e.isPrimary || e.shiftKey) return;
+    if (e.button || !e.isPrimary || e.shiftKey || placing) return;
     const sizes = by === "corner";
     const from = base;
     const all = sizes ? undefined : together(a.id);
@@ -423,7 +423,7 @@
       (p.data ??= {}).free = next as unknown as Json;
     });
     choose([...load.leaves, ...load.free.areas].map((x) => x.id));
-    look.show(around());
+    look.show({ ...all, x: r.x, y: r.y });
     box.focus({ preventScroll: true });
   }
   const copies = () => bring(again(taken()), "Copying");
@@ -432,7 +432,7 @@
 
   /** Whether what is done now is done to the wall, and not to a text, a menu or something beside it. */
   const ours = (on: EventTarget | null) =>
-    !open.fill && (on === document.body || (on as Element).closest?.(".stage, .near")) && !(on as HTMLElement).isContentEditable && !(on as Element).closest("input, textarea") && !document.querySelector("dialog[open], :popover-open");
+    !open.fill && ((on as Node).contains?.(box) || (on as Element).closest?.(".stage, .near")) && !(on as HTMLElement).isContentEditable && !(on as Element).closest("input, textarea") && !document.querySelector("dialog[open], [popover=auto]:popover-open");
   function oncopy(e: ClipboardEvent) {
     if (e.defaultPrevented || !chosen.size || String(getSelection()) || !ours(e.target)) return;
     e.preventDefault();
