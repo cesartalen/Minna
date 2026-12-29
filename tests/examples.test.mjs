@@ -195,7 +195,7 @@ test("ask my agent: nothing runs before a program is chosen, the note goes in by
   await page.locator("section.beside .ed[contenteditable=true] p").last().click();
   await page.keyboard.press("End");
   await page.keyboard.type(" Typed now.");
-  await press("Put at the end of the note");
+  await press("Put it there again");
   await until((id) => minna.core.read([id]).then(([n]) => n.text.includes("Typed now.") && n.text.includes("Make it short")), id);
   await page.locator("section.beside .ed[contenteditable=true] p", { hasText: "Typed now." }).first().click();
   await page.keyboard.press("Control+z");
@@ -223,6 +223,53 @@ test("ask my agent: nothing runs before a program is chosen, the note goes in by
   await box.waitFor({ state: "hidden" });
 });
 
+test("ask my agent: what was asked follows its note to another name, and goes away with it", async () => {
+  await allow("ask-agent");
+  await page.evaluate(async () => {
+    minna.remember("ask-agent/how", { file: "echo", args: ["a\u202eb"] });
+    for (const name of ["One", "Two"]) await minna.core.create("Trips", `# ${name}\n\nMine.\n`);
+    window.endless = true;
+    window.stopped = [];
+    const { powerWrite, powerStop } = minna.core;
+    minna.core.powerStop = (id) => (stopped.push(id), powerStop(id));
+    minna.core.powerWrite = (id, how, bytes) => (how === "end" && window.endless ? Promise.resolve() : powerWrite(id, how, bytes));
+  });
+  const box = page.locator(".ask-agent"), open = (id) => page.evaluate((id) => minna.run("open", id), id), button = (name) => box.getByRole("button", { name, exact: true });
+  await until(() => minna.notes.get("Trips/Two"));
+  await open("Trips/One");
+  await page.evaluate(() => minna.run("ask-agent", "Trips/One"));
+  assert.equal(await box.locator("code").textContent(), "echo a\\u{202e}b");
+  await button("Ask").click();
+  await box.getByText("It answers.").waitFor();
+  await box.locator("textarea").last().fill("half a question");
+  await page.evaluate(() => minna.core.rename("Trips/One", "Trips/Uno"));
+  await until(() => minna.notes.get("Trips/One")?.id === "Trips/Uno");
+  await page.waitForTimeout(300);
+  assert.ok(await button("Stop").isVisible());
+  assert.equal(await box.locator("textarea").last().inputValue(), "half a question");
+  // Also when another one is open.
+  await open("Trips/Two");
+  await box.waitFor({ state: "hidden" });
+  await page.evaluate(() => minna.core.rename("Trips/Uno", "Trips/Eins"));
+  await until(() => minna.notes.get("Trips/One")?.id === "Trips/Eins");
+  await open("Trips/Eins");
+  await button("Stop").click();
+  await button("Put at the end of the note").click();
+  await button("Put it there again").waitFor();
+  assert.equal(await page.evaluate(() => minna.core.read(["Trips/Eins"]).then(([n]) => n.text.split('["a').length)), 2);
+  // Removed while it works: it is stopped, and a new one with the name begins from nothing.
+  await button("Ask").click();
+  await button("Stop").waitFor();
+  await page.evaluate(() => (stopped.length = 0));
+  await page.evaluate(() => minna.notes.remove("Trips/Eins"));
+  await until(() => stopped.length);
+  await page.evaluate(() => minna.core.create("Trips", "# Eins\n"));
+  await until(() => minna.notes.get("Trips/Eins"));
+  await open("Trips/Eins");
+  await page.waitForTimeout(300);
+  assert.equal(await box.isVisible(), false);
+});
+
 test("map: nothing is fetched before a server is chosen, places are found by hand and by key, and a note is given one", async () => {
   await page.evaluate(async () => {
     window.asked = [];
@@ -246,7 +293,8 @@ test("map: nothing is fetched before a server is chosen, places are found by han
   const names = () => page.locator(".places-pins button").evaluateAll((all) => all.map((b) => b.title).sort().join());
   await until(() => document.querySelectorAll(".places-pins button").length === 2);
   assert.equal(await names(), "2 places,Lisbon stop");
-  const still = async () => { let was; do { was = await page.locator(".places-pins").innerHTML(); await page.waitForTimeout(150); } while (was !== (await page.locator(".places-pins").innerHTML())); };
+  // Counted in pictures drawn, since a busy computer draws few of them.
+  const still = () => page.evaluate(async () => { const pins = document.querySelector(".places-pins"); for (let was, same = 0; same < 15; same = was === pins.innerHTML ? same + 1 : 0) { was = pins.innerHTML; await new Promise(requestAnimationFrame); } });
   // By key: into the two, and to a note.
   await page.locator(".places-many").focus();
   await page.keyboard.press("Enter");
@@ -292,6 +340,20 @@ test("map: nothing is fetched before a server is chosen, places are found by han
   await page.evaluate(() => minna.undo());
   await until((id) => minna.core.read([id]).then(([n]) => !/^location:/m.test(n.text)), id);
   assert.equal(await place(), undefined);
+  // One that is there in words is told of, and the note may get another name meanwhile.
+  await page.evaluate(async (id) => { const [now] = await minna.core.read([id]); await minna.core.write(id, now.head, "---\nLocation: Grandma's house\n---\n# Boiler service\n", ""); minna.run("open", id); }, id);
+  await page.locator("section.beside").getByRole("button", { name: "Put on the map" }).last().click();
+  await page.getByText("This takes the place of what is written there now: “Grandma's house”.").waitFor();
+  await page.evaluate((id) => minna.core.rename(id, "The house/Boiler"), id);
+  await until((id) => minna.notes.get(id)?.id === "The house/Boiler", id);
+  await button("Put it here").click();
+  await until(() => minna.core.read(["The house/Boiler"]).then(([n]) => /^---\nlocation: -?\d+\.\d{5}, .*\n---\n#/.test(n.text)));
+  // A server that says a little at a time for ever.
+  await page.evaluate(() => { const { timeout } = AbortSignal; AbortSignal.timeout = () => timeout(300); const { http } = minna.core; minna.core.http = (ask, body) => http({ ...ask, url: "https://a.test/never" }, body); });
+  await page.locator(".places-map").focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press("+");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowUp");
+  await page.getByText("The map's server is too slow to answer.").waitFor();
 });
 
 test("map: five thousand places are drawn as a few, and it moves", async () => {

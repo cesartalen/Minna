@@ -1,7 +1,7 @@
 // Fetches the pictures that a map is made of, as those who give them away ask for: only what is looked at, two at a time, each kept for as
 // long as the server says (a week if it does not say) and then asked about rather than fetched again, and with a name on who asks.
 
-const WEEK = 7 * 864e5, KEPT = 3000, MOST = 5 << 20;
+const WEEK = 7 * 864e5, KEPT = 3000, MOST = 5 << 20, SLOW = 30_000;
 
 /** Until when an answer may be used without asking again. 0: not to be kept. */
 export function until(headers, now = Date.now()) {
@@ -45,7 +45,8 @@ export function tiles(fetch, { name }, told) {
     if (had?.headers.get("last-modified")) headers["If-Modified-Since"] = had.headers.get("last-modified");
     let answer, body;
     try {
-      answer = await fetch(url, { headers, timeout: 15_000 });
+      // Silence, and one that sends a little at a time for ever.
+      answer = await fetch(url, { headers, timeout: 15_000, signal: AbortSignal.timeout(SLOW) });
       if (answer.ok && answer.status !== 204) {
         const parts = [];
         let size = 0;
@@ -56,7 +57,7 @@ export function tiles(fetch, { name }, told) {
         if (size && size <= MOST) body = new Blob(parts, { type: answer.headers.get("content-type")?.split(";")[0].trim() });
       } else void answer.body?.cancel().catch(() => {});
     } catch (error) {
-      if (!stopped) trouble(error.code === "power" ? "It may not use the internet." : error.code === "name" ? "The address of the map is wrong." : "The map cannot be reached. Is there internet?");
+      if (!stopped) trouble(error.code === "power" ? "It may not use the internet." : error.code === "name" ? "The address of the map is wrong." : error.code === "late" || error.name === "TimeoutError" ? "The map's server is too slow to answer." : "The map cannot be reached. Is there internet?");
       return old ?? { later: true };
     }
     const { status } = answer;

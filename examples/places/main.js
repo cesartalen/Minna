@@ -88,7 +88,7 @@ export function start(minna) {
     const shown = new Map(); // address and place -> <img>
     const buttonsOf = new Map(); // group -> <button>
     const most = () => chosen()?.most ?? 18;
-    const placing = () => (notes.get(props.sheet.data?.place) ? props.sheet.data.place : null);
+    const placing = () => notes.get(props.sheet.data?.place)?.id ?? null;
     const hold = ({ x, y, z }) => ({ x: ((x % 1) + 1) % 1, y: Math.max(0, Math.min(1, y)), z: Math.max(LEAST, Math.min(most(), z)) });
     const wide = (z) => SIDE * 2 ** z;
     const ratio = () => map.getBoundingClientRect().width / map.clientWidth || 1; // the person's size of text
@@ -276,18 +276,22 @@ export function start(minna) {
         const web = /^https?:\/\//.test(chosen().link);
         credit.replaceChildren(web ? make("a", "", chosen().credit, { href: chosen().link }) : chosen().credit);
       }
-      if (id && put.dataset.of !== id) {
-        put.dataset.of = id;
+      const was = id ? [notes.get(id).meta.location ?? ""].flat().join(", ").trim() : "";
+      if (id && put.dataset.of !== `${id} ${was}`) {
+        put.dataset.of = `${id} ${was}`;
         const words = make("span", ""), name = make("b", "", notes.get(id).title);
         words.append("Move the map until ", name, " is under the cross.");
+        if (was && !read(was)) words.append(` This takes the place of what is written there now: “${was.length > 80 ? `${was.slice(0, 80)}…` : was}”.`);
         put.replaceChildren(words, make("button", "btn", "Put it here", { onclick: here }), make("button", "btn alt", "Cancel", { onclick: () => minna.go("form:places") }));
       }
     }
     again.addEventListener("click", () => chosen() || minna.go("form:places"));
     async function here() {
-      const id = placing(), at = round(goal);
+      const at = round(goal);
+      let id = placing();
       try {
         for (let i = 0; i < 5; i++) {
+          id = notes.get(id)?.id ?? id; // it may have got another name
           const [now] = await minna.core.read([id]);
           if (!now) return minna.say("The note is not there any more.");
           if (!(await notes.save(id, write(now.text, at), now.head)).ok) continue;
@@ -334,6 +338,7 @@ export function start(minna) {
       if (event.button || fingers.size > 1) return;
       fingers.set(event.pointerId, point(event));
       [before, moved] = [middle(), fingers.size > 1];
+      if (moved) for (const id of fingers.keys()) map.setPointerCapture(id); // a place that one began on may be drawn anew
       view && (goal = { ...view }, anchor = undefined);
     };
     map.onpointermove = (event) => {

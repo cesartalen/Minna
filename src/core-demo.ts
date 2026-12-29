@@ -121,7 +121,7 @@ function written(note: Note, text: string): Note {
   const day = /^\d{4}-\d\d-\d\d/.exec(note.id.split("/").pop()!)?.[0];
   const date = /^date: (.+)$/m.exec(text)?.[1] ?? day ?? note.date;
   const front = /^---\n([^]*?\n)---\n/.exec(text)?.[1] ?? "";
-  const meta = Object.fromEntries([...front.matchAll(/^(\w[\w -]*): *(.*)$/gm)].map(([, name, value]) => [name!, value!]));
+  const meta = Object.fromEntries([...front.matchAll(/^(\w[\w -]*): *(.*)$/gm)].map(([, name, value]) => [name!.toLowerCase(), value!]));
   return placed({ ...note, meta, kind: day && note.kind === "note" ? "day" : note.kind, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !named, start, date, words: all.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length });
 }
 

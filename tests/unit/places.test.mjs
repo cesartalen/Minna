@@ -7,6 +7,7 @@ test("a place is read as people and other programs write it", () => {
   for (const [from, to] of [
     ["57.6409, 18.2960", [57.6409, 18.296]], [["57.6409", "18.2960"], [57.6409, 18.296]], [[57.6409, 18.296], [57.6409, 18.296]], ["[-33.86, 151.2]", [-33.86, 151.2]],
     ["geo:0,-0.5", [0, -0.5]], ["57 18", [57, 18]], ["91, 10", null], ["10, 181", null], ["Visby", null], ["57.6", null], [undefined, null], ["", null], ["1, 2, 3", null],
+    ["Room 12, 5", null], ["12, 5 is the room", null], ["(1.5; -2)", [1.5, -2]], ["GEO:1,2", [1, 2]], ["1 Street, 2", null],
   ]) assert.deepEqual(read(from), to, String(from));
 });
 
@@ -19,6 +20,11 @@ test("a place is written in a note, and nothing else is changed", () => {
     ["---\r\nlocation: 1, 2\r\ntitle: A\r\n---\r\nB\r\n", `---\r\n${line}\r\ntitle: A\r\n---\r\nB\r\n`],
     ["---\nlocation:\n  - 1\n  - 2\nx: 1\n---\nB", `---\n${line}\nx: 1\n---\nB`],
     ["---\nlocation:\n- 1\n- 2\n---\nB", `---\n${line}\n---\nB`],
+    ["---\nLocation: 1, 2\nx: 1\n---\nB", `---\n${line}\nx: 1\n---\nB`],
+    ['---\n"location": 1, 2\n---\nB', `---\n${line}\n---\nB`],
+    ["---\nlocation: |\n  Grandma's $& house\n\n  Visby\nx: 1\n---\nB", `---\n${line}\nx: 1\n---\nB`],
+    ["---\r\nlocation: >-\r\n\r\n  a\r\n\r\nx: 1\r\n---\r\nB", `---\r\n${line}\r\n\r\nx: 1\r\n---\r\nB`],
+    ["---\nlocations: here\n---\nB", `---\nlocations: here\n${line}\n---\nB`],
     ["---\n---\nB", `---\n${line}\n---\nB`],
     ["---\nno end\n", `---\n${line}\n---\n---\nno end\n`],
   ]) assert.equal(write(from, at), to, JSON.stringify(from));

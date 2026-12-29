@@ -1,7 +1,7 @@
 // Where a note is: `location: 57.6409, 18.2960` in its front matter, latitude first, as other programs for notes write it.
 
 export function read(location) {
-  const [, lat, lng] = /^\D*?(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\D*$/.exec([location ?? ""].flat().join(",")) ?? [];
+  const [, lat, lng] = /^\s*(?:geo:)?[[(]?\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*[\])]?\s*$/i.exec([location ?? ""].flat().join(",")) ?? []; // and not "Room 12, 5"
   return lat !== undefined && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? [+lat, +lng] : null;
 }
 
@@ -11,8 +11,9 @@ export function write(text, [lat, lng]) {
   const [all, first, inside, last] = /^(\ufeff?---[ \t]*\r?\n)((?:[^]*?\r?\n)??)(---[ \t]*(?:\r?\n|$))/.exec(text) ?? [];
   if (!all) return `---\n${line}\n---\n${text}`;
   const nl = first.endsWith("\r\n") ? "\r\n" : "\n";
-  const had = /^location[ \t]*:.*(?:\r?\n[ \t]+.*|\r?\n-[ \t].*)*/m;
-  return first + (had.test(inside) ? inside.replace(had, line) : `${inside}${line}${nl}`) + last + text.slice(all.length);
+  // In any letters, in quotes or not, and with all the lines that belong to it.
+  const had = /^(["']?)location\1[ \t]*:.*(?:(?:\r?\n[ \t]*)*\r?\n(?:[ \t]+\S|-[ \t]).*)*/im;
+  return first + (had.test(inside) ? inside.replace(had, () => line) : `${inside}${line}${nl}`) + last + text.slice(all.length);
 }
 
 // The whole world as a square from 0 to 1, as tiles have it.
