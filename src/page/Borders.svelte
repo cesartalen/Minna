@@ -88,7 +88,7 @@
 {/each}
 
 {#if sizes?.rows.length}
-  <div class="sizes" style:transform="translate({sizes.x}px, {sizes.y}px)">
+  <div class="sizes" data-over style:transform="translate({sizes.x}px, {sizes.y}px)">
     {#each sizes.rows as { names, now }, i (i)}
       <p>{#each names as name (name)}<span class={{ now: name === now }}>{name}</span>{/each}</p>
     {/each}

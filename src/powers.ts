@@ -1,4 +1,4 @@
-import { core, type CoreError, type Listed, type Shape, type Spot } from "./core.ts";
+import { core, type CoreError, type Listed, type Rect, type Shape, type Spot } from "./core.ts";
 
 /**
  * What reaches outside Minna. A plugin names each one it wants in plugin.json, `"powers": ["internet"]`, the person is told when they
@@ -69,8 +69,10 @@ export interface Powers {
       /** Such as "Ctrl t", "Ctrl Shift Tab", "Escape" and "F5": the page never gets these, and `on` is told "key". With Ctrl or Alt, or Escape and F1 to F24. */
       keys?: string[];
     }): Promise<View>;
-    /** Where views are, all moved at once. `cut`: what is outside that is not seen. */
-    place(spots: ({ view: View } & Spot)[]): Promise<void>;
+    /** Puts views where these elements are now, all at once. What is scrolled out of sight there is cut away, and so is, from then on and by
+     *  itself, what something else lies over: another sheet, or anything with the attribute `data-over`. It does not follow an element that
+     *  moves. `zoom` is how large all in it is, 0.25 to 5. `seen: false`: it has its size there and can be drawn, and is not seen. */
+    place(spots: { view: View; el: Element; zoom?: number; seen?: boolean }[]): Promise<void>;
   };
   /** Keys and passwords, in Windows' own store for them and never in the notes folder. Each plugin has its own names. */
   readonly secrets: {
@@ -202,11 +204,54 @@ let covers = () => {
   look();
 };
 
+/** Where views were put, by id, and the last that was told of it. */
+const placed = new Map<string, Spot & { el: Element; told: string }>();
+type Edges = [left: number, top: number, right: number, bottom: number];
+const edges = (r: DOMRect | Rect): Edges => [r.x, r.y, r.x + r.width, r.y + r.height];
+const rect = ([x, y, X, Y]: Edges): Rect => ({ x, y, width: Math.max(0, X - x), height: Math.max(0, Y - y) });
+const size = (e: Edges) => rect(e).width * rect(e).height;
+const both = ([x, y, X, Y]: Edges, [a, b, A, B]: Edges): Edges => [Math.max(x, a), Math.max(y, b), Math.min(X, A), Math.min(Y, B)];
+/** What nothing of Minna's lies over. Of what is left on the four sides of something the largest is kept, since a view is one rectangle. */
+function open(el: Element, at: Rect): Edges {
+  let free = edges(at);
+  for (let up = el.parentElement; up; up = up.parentElement) if (getComputedStyle(up).overflow !== "visible") free = both(free, edges(up.getBoundingClientRect()));
+  const own = el.closest("[data-leaf]") ?? el;
+  for (const e of document.querySelectorAll("[data-over], [data-leaf]")) {
+    if (e.contains(el) || el.contains(e)) continue;
+    const over = edges(e.getBoundingClientRect());
+    const [x, y, X, Y] = both(free, over);
+    if (x >= X || y >= Y) continue;
+    // Of two sheets the one that is met first lies on top.
+    if (!e.matches("[data-over]") && !e.contains(document.elementsFromPoint((x + X) / 2, (y + Y) / 2).find((it) => e.contains(it) || own.contains(it)) ?? null)) continue;
+    const [left, top, right, bottom] = free;
+    free = ([[left, top, over[0], bottom], [over[2], top, right, bottom], [left, top, right, over[1]], [left, over[3], right, bottom]] as Edges[]).reduce((a, b) => (size(b) > size(a) ? b : a));
+  }
+  return free;
+}
+/** Tells the core of those that are to be seen in another way than last. */
+function uncover() {
+  const now = [...placed].flatMap(([id, p]) => {
+    const { el, told, ...spot } = p;
+    if (spot.cut) return [];
+    spot.cut = rect(el.isConnected ? open(el, spot) : [0, 0, 0, 0]);
+    return told === (p.told = JSON.stringify(spot)) ? [] : [[id, spot] as [string, Spot]];
+  });
+  return now.length ? core.webPlace(now) : undefined;
+}
+let looks: ReturnType<typeof setInterval> | undefined;
+function forget(id: string) {
+  placed.delete(id);
+  if (!placed.size) looks = void clearInterval(looks);
+}
+
 export function powers(plugin: string, signal: AbortSignal): Powers {
   // Everything of this run has an id that begins with it, so that it can all be stopped at once.
   const run = crypto.randomUUID();
   let count = 0;
-  signal.addEventListener("abort", () => void (count && core.powerStop(run).catch(console.error)));
+  signal.addEventListener("abort", () => {
+    for (const id of placed.keys()) if (id.startsWith(`${run}/`)) forget(id);
+    if (count) core.powerStop(run).catch(console.error);
+  });
 
   /** Begins something that `stop` can end at any time, also before it has begun. */
   async function begin<T>(stop: AbortSignal | null | undefined, work: (id: string) => Promise<T>) {
@@ -380,11 +425,12 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
 
   function viewOf(id: string, on: (what: string, more: any, view: View) => void): View {
     const act = (what: string) => (arg = "") => core.webAct(id, what, `${arg}`);
-    const view = { id, find: (words: string, back?: boolean) => act(back ? "find back" : "find")(words), close: () => void core.powerStop(id).catch(console.error) } as Record<string, unknown> as unknown as View;
+    const view = { id, find: (words: string, back?: boolean) => act(back ? "find back" : "find")(words), close: () => (forget(id), void core.powerStop(id).catch(console.error)) } as Record<string, unknown> as unknown as View;
     for (const what of ["show", "hide", "rest", "picture", "go", "back", "forward", "reload", "stop", "focus", "leave", "links", "forget"]) Object.assign(view, { [what]: act(what) });
     hear<[string, any][]>(id, (all) => {
       for (const [what, more] of all)
         try {
+          if (what === "closed") forget(id);
           on(what, what === "new" ? { url: more.url, view: viewOf(more.id, on) } : more, view);
         } catch (e) {
           reportError(e);
@@ -449,7 +495,16 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
         covers();
         return viewOf((await begin(null, (id) => core.webOpen(plugin, id, `${url}`, keys))).id, on);
       },
-      place: (spots) => core.webPlace(spots.map(({ view, ...spot }) => [view.id, spot])),
+      async place(spots) {
+        const unseen = spots.flatMap(({ view: { id }, el, zoom, seen = true }): [string, Spot][] => {
+          const at = rect(edges(el.getBoundingClientRect()));
+          const cut = seen ? undefined : { ...at, width: 0, height: 0 };
+          placed.set(id, { ...at, zoom, cut, el, told: "" });
+          return cut ? [[id, { ...at, zoom, cut }]] : [];
+        });
+        looks ??= setInterval(() => void uncover()?.catch(console.error), 100);
+        await Promise.all([uncover(), unseen.length && core.webPlace(unseen)]);
+      },
     },
     listen,
     secrets: {

@@ -34,8 +34,11 @@ use wry::{
 
 /// For one plugin, and for all. A page can open new ones, though only when somebody presses something in it.
 const MOST: (usize, usize) = (25, 50);
-/// As `wry` has it, but with SmartScreen on: these are sites that nobody knows.
-const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI";
+/// As `wry` has it, but with SmartScreen on: these are sites that nobody knows. And without what a site can use to put a window over
+/// everything, to look at the screen, or to reach devices, with questions of the browser's own that Minna knows nothing of.
+const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI --blink-settings=pictureInPictureEnabled=false \
+--disable-blink-features=DocumentPictureInPictureAPI,GetDisplayMedia,EyeDropperAPI,WebUSB,WebBluetooth,Serial,WebHID,WebNFC,\
+WebShare,Presentation,RemotePlayback,PaymentRequest,FileSystemAccessLocal,FedCm";
 /// In Minna's data: what the browser keeps of the sites.
 pub const FOLDER: &str = "web";
 /// Longer than a browser takes to begin on a busy computer.
@@ -213,6 +216,36 @@ fn plain(text: &str, most: usize) -> String {
     let good = |c: &char| !c.is_control() && !crate::format::turns(*c);
     text.chars().filter(good).take(most).collect()
 }
+/// For a question. A long one is shortened in the middle, since it is the end that tells what kind of file it is and whose site.
+fn asked(text: &str, most: usize) -> String {
+    // Some signs look like nothing, or like a space that would not be counted as one.
+    let sign = |c: char| match c {
+        '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{2800}'
+        | '\u{3164}' | '\u{ffa0}' => ' ',
+        '\u{180b}'..='\u{180f}'
+        | '\u{200b}'..='\u{200d}'
+        | '\u{2060}'..='\u{206f}'
+        | '\u{fe00}'..='\u{fe0f}'
+        | '\u{feff}'
+        | '\u{fff0}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e0fff}' => ' ',
+        c if c.is_whitespace() => ' ',
+        c => c,
+    };
+    let text = plain(&text.chars().map(sign).collect::<String>(), usize::MAX);
+    let all: Vec<char> = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect();
+    if all.len() <= most {
+        return all.into_iter().collect();
+    }
+    let end = most / 2;
+    let start = all[..most - end - 1].iter().collect::<String>();
+    start + "…" + &all[all.len() - end..].iter().collect::<String>()
+}
 
 // ---- the views
 
@@ -353,6 +386,15 @@ pub async fn open(
     })
     .await?;
     Ok(Thing::Web(web))
+}
+
+/// All that sites remember of the person in the pages of a plugin, which may be off.
+pub async fn forget(app: &AppHandle, data: PathBuf, plugin: String) -> R<()> {
+    let of = (plugin, "forget".to_string());
+    match open(app, data, of, "about:blank", vec![]).await? {
+        Thing::Web(web) => web.act("forget", String::new()).await.map(drop),
+        _ => Ok(()),
+    }
 }
 
 /// Minna ends, and no page lives on. Most browsers are gone in a second, and one that a page has choked is ended.
@@ -907,11 +949,11 @@ fn download(
         (path, from, args.GetDeferral()?, args.DownloadOperation()?)
     };
     let name = path.rsplit(['\\', '/']).next().unwrap_or("");
-    let name = plain(name, 120);
+    let name = asked(name, 80);
     let host = Url::parse(&from).ok();
-    let host = plain(
+    let host = asked(
         host.as_ref().and_then(Url::host_str).unwrap_or("A page"),
-        120,
+        80,
     );
     let tell = {
         let (of, name) = (of.clone(), name.clone());

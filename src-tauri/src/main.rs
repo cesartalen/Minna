@@ -458,6 +458,7 @@ fn main() {
             commands::web_place,
             commands::web_act,
             commands::web_cover,
+            commands::web_forget,
             commands::secret_get,
             commands::secret_set,
             commands::power_read,

@@ -138,3 +138,27 @@ fn no_site_may_have_the_camera_or_the_place() {
         assert!(!may(what));
     }
 }
+
+#[test]
+fn a_question_shows_what_kind_of_file_it_is() {
+    assert_eq!(asked("Invoice.pdf", 80), "Invoice.pdf");
+    let spaces = " ".repeat(110);
+    assert_eq!(
+        asked(&format!("Invoice.pdf{spaces}x.exe"), 80),
+        "Invoice.pdf x.exe"
+    );
+    for odd in [
+        "\u{a0}", "\u{3164}", "\u{200b}", "\u{2800}", "\u{3000}", "\t",
+    ] {
+        assert_eq!(
+            asked(&format!("a.pdf{}x.exe", odd.repeat(90)), 80),
+            "a.pdf x.exe",
+            "{odd:?}"
+        );
+    }
+    // As it is read, and not turned round to "Invoice exe.pdf".
+    assert_eq!(asked("Invoice \u{202e}fdp.exe", 80), "Invoice fdp.exe");
+    let long = asked(&format!("Invoice.pdf{}.exe", "_".repeat(300)), 80);
+    assert_eq!(long.chars().count(), 80);
+    assert!(long.starts_with("Invoice.pdf") && long.contains('…') && long.ends_with("_.exe"));
+}

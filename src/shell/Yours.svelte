@@ -41,7 +41,7 @@
   <button class="check" role="switch" aria-checked={on} onclick={flip}>{title}<i></i></button>
 {/snippet}
 
-<aside aria-label="Make it yours" {@attach () => () => void toPage()}>
+<aside aria-label="Make it yours" data-over {@attach () => () => void toPage()}>
   <header><h2>Make it yours</h2><button class="tool sq" aria-label="Close" onclick={onclose}><Icon of="close" /></button></header>
   <div class="looks" role="group" aria-label="Looks" {@attach arrows}>
     {#each list("look") as l (l.id)}<Tile look={whole(l)} title={l.title} tinted={(app.space ?? FIRST) !== FIRST} on={chosen(l)} onclick={() => run("look", l.id)} />{/each}

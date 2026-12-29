@@ -1,16 +1,11 @@
 // The life of the pages. A page is alive, with a view of its own that lies over Minna's window, or asleep, as a picture. The view is always at
-// rest: as soon as its place moves or something lies over it, it goes, and the same picture is already there under it.
+// rest: as soon as its place moves it goes, and the same picture is already there under it. What Minna lays over a page is cut out of it by Minna.
 import { keep, load } from "./store.js";
 
 /** How long a place has been still before its page comes back, and before one that sleeps wakes by itself. */
 const STILL = 130, WAKES = 600;
 /** Smaller than this a page cannot be used, only seen. */
 export const LEAST = [260, 170];
-const NOWHERE = { x: 0, y: 0, width: 0, height: 0 };
-const area = (r) => (r ? Math.max(0, r.width) * Math.max(0, r.height) : 0);
-const box = (left, top, right, bottom) => ({ x: left, y: top, width: right - left, height: bottom - top });
-const both = (a, b) => box(Math.max(a.x, b.x), Math.max(a.y, b.y), Math.min(a.x + a.width, b.x + b.width), Math.min(a.y + a.height, b.y + b.height));
-
 /** Smaller, for a wall that is seen from afar. */
 async function smaller(picture) {
   const img = new Image();
@@ -147,6 +142,7 @@ export function start(minna, { told, there, keys }) {
 
   // ---------------------------------------------------------------- where they are
 
+  const put = (p, seen) => minna.web.place([{ view: p.view, el: p.card.place, zoom: Math.max(0.25, p.card.zoom()), seen }]);
   /** Brings the view to where it is wanted, one thing after another: "front", "away" (it is ready, and not seen) or "rest". */
   async function follow(p) {
     if (p.follows) return;
@@ -155,23 +151,24 @@ export function start(minna, { told, there, keys }) {
       while (p.view && (p.place !== p.wants || (p.wants === "front" && p.spot !== p.lies))) {
         const { view, wants, spot } = p;
         if (wants === "front") {
+          if (!p.card) break;
           // It draws itself where nobody sees it, and comes when there is something to see.
           if (p.place === "rest" || p.shown !== view) {
-            await minna.web.place([{ view, ...spot, cut: NOWHERE }]);
+            await put(p, false);
             await view.show();
             p.shown = view;
             if (p.on) await new Promise((ok) => { p.loaded = ok; setTimeout(ok, 5000); });
             p.place = "away";
             if (p.wants !== "front" || p.spot !== spot) continue;
           }
-          await minna.web.place([{ view, ...spot }]);
+          await put(p, true);
           Object.assign(p, { place: "front", lies: spot });
           if (p.asks) p.asks = false, void view.focus().catch(() => {});
           setTimeout(() => p.place === "front" && !p.on && shoot(p), 200);
         } else {
           if (p.place === "front") {
             await shoot(p);
-            await minna.web.place([{ view, ...p.lies, cut: NOWHERE }]);
+            if (p.view && p.card) await put(p, false);
             if (p.focused) await view.leave();
             p.lies = undefined;
           }
@@ -189,37 +186,9 @@ export function start(minna, { told, there, keys }) {
   }
   const want = (p, wants, spot) => {
     p.wants = wants;
-    if (spot && (!p.spot || JSON.stringify(spot) !== JSON.stringify(p.spot))) p.spot = spot;
+    if (spot) p.spot = spot;
     if (p.view) void follow(p);
   };
-
-  /** What of a card's place can be seen: inside all that cuts it off, and beside what lies over it. undefined: too little for a page. */
-  function open(place) {
-    let seen = both(place.getBoundingClientRect(), box(0, 0, innerWidth, innerHeight));
-    for (let el = place.parentElement; el; el = el.parentElement) if (getComputedStyle(el).overflow !== "visible") seen = both(seen, el.getBoundingClientRect());
-    const all = area(seen);
-    const own = place.closest("[data-leaf]") ?? place;
-    for (let i = 0; i < 5 && area(seen); i++) {
-      const over = above(own, seen);
-      if (!over) return area(seen) > 0.3 * all && seen.width > 80 && seen.height > 60 ? seen : undefined;
-      const [right, bottom] = [seen.x + seen.width, seen.y + seen.height];
-      seen = [
-        box(seen.x, seen.y, Math.min(right, over.left), bottom), box(Math.max(seen.x, over.right), seen.y, right, bottom),
-        box(seen.x, seen.y, right, Math.min(bottom, over.top)), box(seen.x, Math.max(seen.y, over.bottom), right, bottom),
-      ].sort((a, b) => area(b) - area(a))[0];
-    }
-  }
-  /** Something that lies over it, found by looking at points in it. */
-  function above(own, r) {
-    for (let i = 0; i <= 8; i++)
-      for (let j = 0; j <= 8; j++) {
-        let el = document.elementFromPoint(r.x + 1 + ((r.width - 2) * i) / 8, r.y + 1 + ((r.height - 2) * j) / 8);
-        if (!el || own.contains(el) || el.contains(own)) continue;
-        while (el.parentElement && !el.parentElement.contains(own)) el = el.parentElement;
-        const its = el.getBoundingClientRect();
-        if (area(its)) return its;
-      }
-  }
 
   // ---------------------------------------------------------------- which are alive
 
@@ -231,8 +200,7 @@ export function start(minna, { told, there, keys }) {
       const { place } = p.card;
       const r = place.getBoundingClientRect();
       if (r.width < LEAST[0] * 0.6 || r.height < LEAST[1] * 0.6 || !place.checkVisibility({ visibilityProperty: true })) continue;
-      const cut = open(place);
-      if (cut) inSight.set(p, { x: r.x, y: r.y, width: r.width, height: r.height, zoom: Math.max(0.25, p.card.zoom()), cut });
+      if (r.right > 40 && r.bottom > 40 && r.x < innerWidth - 40 && r.y < innerHeight - 40) inSight.set(p, `${p.at_} ${p.card.zoom()}`);
     }
     const few = inSight.size <= most();
     // First those that somebody has used, then those that nobody has seen yet, and then the others while there is room.

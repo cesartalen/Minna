@@ -87,6 +87,10 @@
         </div>
         <!-- Whatever is wrong with what one plugin says, the others can be turned off, and so can it. -->
         {#if fields?.length}<svelte:boundary onerror={(e) => queueMicrotask(() => failed(p.id, e))}><Fields plugin={p.id} name={p.name} {fields} />{#snippet failed()}{/snippet}</svelte:boundary>{/if}
+        {#if p.powers.includes("web") && (on || p.state === "off")}
+          <p class="own">Sites stay logged in, also when it is off.
+            <button class="link" onclick={() => core.webForget(p.id).then(() => say(`What the pages of ${p.name} remembered is gone.`), trouble)}>Forget what its pages remember</button></p>
+        {/if}
         {#if on && !p.bundled}
           <p class="own">{p.making ? `It is being made: what is saved in its folder runs at once${plugins.safe ? " when plugins are on again" : ""}.` : "Making it yourself, or with an agent?"}
             <button class="link" disabled={!!busy} onclick={async () => { busy = p.id; await making.set(p.id, !p.making); busy = ""; }}>{p.making ? "Stop that" : "Run each save at once"}</button></p>

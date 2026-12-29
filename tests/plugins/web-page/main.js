@@ -48,8 +48,7 @@ export function start(minna) {
           if (seen) { seen = false; view.hide().then((shot) => shot && (picture.src = shot), say); }
         } else if (!seen && width && performance.now() - still > 150) {
           seen = true;
-          const cut = el.getBoundingClientRect();
-          minna.web.place([{ view, x, y, width, height, cut }]).then(() => view.show()).catch(say);
+          minna.web.place([{ view, el: place }]).then(() => view.show()).catch(say);
         }
       }
       look();

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-web-forget"
+description = "Enables the web_forget command without any pre-configured scope."
+commands.allow = ["web_forget"]
+
+[[permission]]
+identifier = "deny-web-forget"
+description = "Denies the web_forget command without any pre-configured scope."
+commands.deny = ["web_forget"]

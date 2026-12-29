@@ -85,7 +85,7 @@
 
 <!-- Outside the shell, so that no shell can lose them. -->
 {#if making.list.length}
-  <div class="making" role="status">
+  <div class="making" role="status" data-over>
     <!-- The folder's name, since what a plugin calls itself comes from files that nobody has said yes to. -->
     <span><b>{and(making.list.map((p) => p.id))}</b> {making.list.length > 1 ? "are" : "is"} being made. {plugins.safe ? "Plugins are off this time, so nothing that is saved there runs." : "What is saved there runs at once."}</span>
     <button onclick={() => making.list.forEach((p) => void making.set(p.id, false))}>Stop</button>
@@ -107,7 +107,7 @@
 {#snippet message()}
 {#if app.message}
   {const { text, actions } = $derived(app.message)}
-  <div class={["message", { up: app.pick, over: making.list.length }]} role="status" popover={app.dialog ? undefined : "manual"} {@attach (el) => { el.onmousedown = (e) => e.preventDefault(); if (el.popover) el.showPopover(); }}>
+  <div class={["message", { up: app.pick, over: making.list.length }]} role="status" data-over popover={app.dialog ? undefined : "manual"} {@attach (el) => { el.onmousedown = (e) => e.preventDefault(); if (el.popover) el.showPopover(); }}>
     <span>{text}</span>
     {#each actions as { title, run } (title)}<button onclick={() => { const go = run; app.message = null; go(); }}>{title}</button>{/each}
     <button aria-label="Close" onclick={() => (app.message = null)}>×</button>
