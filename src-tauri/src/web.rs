@@ -216,6 +216,36 @@ fn plain(text: &str, most: usize) -> String {
 
 // ---- the views
 
+/// For a question. A long one is shortened in the middle, since it is the end that tells what kind of file it is and whose site.
+fn asked(text: &str, most: usize) -> String {
+    // Some signs look like nothing, or like a space that would not be counted as one.
+    let sign = |c: char| match c {
+        '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{2800}'
+        | '\u{3164}' | '\u{ffa0}' => ' ',
+        '\u{180b}'..='\u{180f}'
+        | '\u{200b}'..='\u{200d}'
+        | '\u{2060}'..='\u{206f}'
+        | '\u{fe00}'..='\u{fe0f}'
+        | '\u{feff}'
+        | '\u{fff0}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e0fff}' => ' ',
+        c if c.is_whitespace() => ' ',
+        c => c,
+    };
+    let text = plain(&text.chars().map(sign).collect::<String>(), usize::MAX);
+    let all: Vec<char> = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect();
+    if all.len() <= most {
+        return all.into_iter().collect();
+    }
+    let end = most / 2;
+    let start = all[..most - end - 1].iter().collect::<String>();
+    start + "…" + &all[all.len() - end..].iter().collect::<String>()
+}
 /// Whose a view is, and what the windows that its page opens get too.
 #[derive(Clone)]
 struct Of {
@@ -893,11 +923,11 @@ fn download(
         (path, from, args.GetDeferral()?, args.DownloadOperation()?)
     };
     let name = path.rsplit(['\\', '/']).next().unwrap_or("");
-    let name = plain(name, 120);
+    let name = asked(name, 80);
     let host = Url::parse(&from).ok();
-    let host = plain(
+    let host = asked(
         host.as_ref().and_then(Url::host_str).unwrap_or("A page"),
-        120,
+        80,
     );
     let tell = {
         let (of, name) = (of.clone(), name.clone());
