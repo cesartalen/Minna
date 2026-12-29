@@ -263,7 +263,7 @@ Changing notes:
 
 - `await minna.notes.create("# A walk\n\nIt snowed.", "Diary")` makes a note in a folder and answers `{ ok, id }`. "" is the top, and without a folder it is the inbox. (`minna.core.create` does it without a step for Ctrl Z.) Its date is today. For another day, begin the text with `---\ndate: 2026-10-14\n---\n`. The first line names the file, or `title:` between the `---` lines. For a day in the diary, let the title be the date: `---\ntitle: 2026-10-14\n---\n`.
 - `const [now] = await minna.core.read([id])` gives the note as it is in this moment, `{ text, head }`, or nothing if it is gone. `await minna.notes.save(id, wholeText, now.head)` saves what you made of it. If the answer has `ok: false`, somebody else was first: read again and do it over. This also works while the person writes in the note: both are kept.
-- Change notes only when the person asked for it by pressing something, or in a hook. They can undo it with Ctrl Z, or for a plugin with a hook under "What changed".
+- Change notes only when the person asked for it by pressing something, or in a hook. They can undo it with Ctrl Z, or for a plugin with a hook or the power `listen` under "What changed".
 
 Keeping things:
 
@@ -276,13 +276,13 @@ Keeping things:
 
 `minna.change` and `minna.remember` are for small things: all that one plugin puts there may be 100 kB. More than that, and they throw. What is larger belongs in files of your own in `.minna/data/my-id/`, written with `minna.core.write`, or in `minna.log`.
 
-All plugins and Minna share one page. The functions of arrays, texts, `JSON` and `Object` cannot be replaced there: an old library that tries fails to load, or goes on with those that are there. New names can be added.
+All plugins and Minna share one page. The functions of arrays, texts, `JSON` and `Object` cannot be replaced there: `Array.prototype.map = ...` does nothing. New names can be added, and a list or a class of your own can have a `map` of its own.
 
 `minna.core` has everything the app itself can do. All types are in the app's source, `src/types.ts` and `src/core.ts`.
 
 ## Outside Minna: the internet, programs, the disk, the desktop and secrets
 
-These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]`, `["disk"]`, `["desktop"]`, `["secrets"]` or several. The person is told what each one means when they turn the plugin on, and again when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
+These need a power. Name it in `plugin.json`: `"powers": ["internet"]`, `["programs"]`, `["disk"]`, `["desktop"]`, `["secrets"]`, `["listen"]` or several. The person is told what each one means when they turn the plugin on, and again when you add one. So ask only for what you use, and tell them why. Without it the call fails with the code `power`.
 
 ```js
 // "internet"
@@ -358,6 +358,22 @@ const key = await minna.secrets.get("key"); // null if there is none
 
 - Keys, passwords and tokens belong here and nowhere else: not in notes, not in `minna.remember` or `minna.log`, and not in the plugin's files. Windows keeps them for this person on this computer, at most 2,560 bytes each, and shows them in Credential Manager as `Minna/<your id>/<name>`. Capital letters make no difference in a name. The store is one for all of this person's notes folders on this computer: the same plugin in another folder has the same secrets, and changes them there too. They do not follow the notes to another computer.
 - They stay when the plugin is turned off or removed, so offer the person a way to take them away. Never show one, and never put one in an error.
+
+```js
+// "listen": other programs on this computer ask your plugin, over HTTP
+const server = await minna.listen(async (question) => {
+  const { pathname } = new URL(question.url);
+  if (question.method === "GET" && pathname === "/notes") return Response.json(minna.notes.all.map(({ id, title }) => ({ id, title })));
+  return new Response("There is no such thing here.\n", { status: 404 });
+}, { port: 27200 });
+server.url; server.key; server.stop();
+```
+
+- `question` is an ordinary `Request` and you give a `Response`. Minna refuses pages in a browser, and whoever does not send `Authorization: Bearer <key>`, before you hear of it. Nothing on the network can ask, only programs on this computer.
+- Show the person `server.key` and never put it in a note, a file or an error: whoever has it can do all that you answer. It is the same each time and in all the person's folders. `{ port, newKey: true }` makes another one, and the old is refused.
+- Let the person turn it on, and let writing be a choice of its own that is off at first. Keep both with `minna.remember`, not in settings, which any program that can write in the folder can change.
+- What a plugin with this power changes in notes and files is listed under "What changed" with its name, and undone there, as with a hook.
+- A question has at most 10 MB, 40 MB for all at once, and an answer may take two minutes. `port` is from 1024 to 65535. The code `taken` means that another program has it.
 
 At most 250 things go on at once for one plugin, and 50 of them programs. More than that fails with the code `big`. A few programs start at a time, and the others wait for their turn.
 

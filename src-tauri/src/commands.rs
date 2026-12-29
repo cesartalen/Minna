@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     borrow::Cow,
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -106,8 +107,9 @@ pub struct App {
     events: Arc<Events>,
     /// What plugins have going outside Minna.
     pub powers: Powers,
-    /// Held while a person is asked. How many times in a row they have said no.
-    asked: tokio::sync::Mutex<u8>,
+    /// Held while a person is asked. How many times in a row they have said no to each plugin that made Minna ask, and when last.
+    /// "": to what was pressed in Settings.
+    asked: tokio::sync::Mutex<HashMap<String, (u8, Instant)>>,
     /// Held while they choose a file or folder for a plugin.
     choosing: tokio::sync::Mutex<()>,
     /// A thread is waiting for the folder to come back.
@@ -480,6 +482,7 @@ impl App {
         self: &Arc<App>,
         id: String,
         offer: String,
+        by: String,
         ask: impl FnOnce(String) -> Answer,
     ) -> R<PluginInfo> {
         let asks = {
@@ -489,7 +492,7 @@ impl App {
         };
         let yes = asks.is_some();
         if let Some(asks) = asks {
-            self.asks(&id, ask(asks)).await?;
+            self.asks(&id, by, ask(asks)).await?;
         }
         let app = self.clone();
         let allow = move |c: &mut Core| {
@@ -527,21 +530,32 @@ impl App {
         powers::off(move || app.change(off)).await.map(|_| ())
     }
 
-    /// One question at a time, and after three noes in a row none at all.
-    async fn asks(self: &Arc<App>, id: &str, answer: impl Future<Output = Option<bool>>) -> R<()> {
+    /// One question at a time. A plugin that has got three noes in a row can ask no more. That takes nothing from the person, who can
+    /// always turn one on: after three noes only a minute has to go, since anything in the page can press what is in Settings.
+    async fn asks(
+        self: &Arc<App>,
+        id: &str,
+        by: String,
+        answer: impl Future<Output = Option<bool>>,
+    ) -> R<()> {
         let not = |why: &str| fail(Code::Power, why).about(id);
-        let mut refused = self
+        let mut asked = self
             .asked
             .try_lock()
             .map_err(|_| not("Another question waits for your answer."))?;
-        if *refused >= 3 {
+        let person = by.is_empty();
+        let (refused, last) = asked.entry(by).or_insert((0, Instant::now()));
+        if *refused >= 3 && !person {
+            return Err(not("It has got no for an answer three times."));
+        }
+        if *refused >= 3 && last.elapsed() < Duration::from_secs(60) {
             return Err(not(
-                "You have said no three times. Minna asks again after it has been restarted.",
+                "You have said no three times. Wait a minute, and press again.",
             ));
         }
         let said = answer.await;
         if said != Some(true) {
-            *refused += 1;
+            (*refused, *last) = (refused.saturating_add(1), Instant::now());
             if said.is_some() {
                 self.keep_off(id.into()).await?;
             }
@@ -559,6 +573,7 @@ impl App {
         self: &Arc<App>,
         id: String,
         on: bool,
+        by: String,
         ask: impl FnOnce(String) -> Answer,
     ) -> R<PluginInfo> {
         if on {
@@ -567,7 +582,7 @@ impl App {
                 let reader = folder.reader();
                 plugins::making_question(&reader.db, &folder.root, &id)?
             };
-            self.asks(&id, ask(question)).await?;
+            self.asks(&id, by, ask(question)).await?;
         }
         let app = self.clone();
         let make = move |c: &mut Core| {
@@ -944,8 +959,9 @@ pub async fn plugin_allow(
     window: WebviewWindow,
     id: String,
     offer: String,
+    by: Option<String>,
 ) -> R<PluginInfo> {
-    app.allow(id, offer, async |question| {
+    app.allow(id, offer, by.unwrap_or_default(), async |question| {
         ask::ask(&window, question).await
     })
     .await
@@ -957,9 +973,12 @@ pub async fn plugin_make(
     window: WebviewWindow,
     id: String,
     on: bool,
+    by: Option<String>,
 ) -> R<PluginInfo> {
-    app.make(id, on, async |question| ask::ask(&window, question).await)
-        .await
+    app.make(id, on, by.unwrap_or_default(), async |question| {
+        ask::ask(&window, question).await
+    })
+    .await
 }
 
 /// A picture of the window in `.minna/shot.png`, for whoever makes this plugin.

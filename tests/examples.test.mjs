@@ -747,6 +747,10 @@ test("local-server: off until it is turned on, answers with the notes, and write
   assert.equal(now.status, 200);
   assert.equal((await put("over it", one.headers.etag)).status, 412);
   assert.match((await ask(`/note?path=${encodeURIComponent(path)}`)).text, /More\.\n$/);
+  // It is not the person who wrote, so it is told and undone where such things are.
+  const told = await page.evaluate(async () => (await minna.core.changes(0, "outside")).list.map(({ plugin, note }) => [plugin, note]));
+  assert.ok(told.some(([plugin, note]) => plugin === "local-server" && note === path), JSON.stringify(told));
+  assert.ok(!(await page.evaluate(() => minna.app.steps.map((s) => s.say))).some((say) => /Writing/.test(say)));
   await says(/^Asked \d+ times/);
   await box.getByRole("button", { name: "Make a new key" }).click();
   await says("new-key");

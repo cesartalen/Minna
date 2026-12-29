@@ -448,3 +448,15 @@ test("one that goes round and is not caught keeps nothing from the file, and the
   await saves("in the middle of it");
   assert.ok((await page.evaluate(() => told)) < 20, `asked ${await page.evaluate(() => told)} times`);
 });
+
+test("what a plugin goes on with when it is off is written down for whoever makes it, and not told to the person", async () => {
+  await allow("hello", `window.reads = 0; const ask = () => minna.core.read(["Diary/2026-12-20"]).then(() => reads++); setInterval(ask, 20); minna.signal.addEventListener("abort", () => Promise.resolve().then(() => { throw minna.signal.reason; }));
+    for (let i = 0; i < 400; i++) ask();`);
+  await until(() => reads > 400);
+  await page.evaluate(() => { const { read } = minna.core; minna.core.read = (...all) => new Promise((ok) => setTimeout(ok, 200)).then(() => read(...all)); });
+  await deny("hello");
+  const before = await page.evaluate(() => reads);
+  await until((before) => reads > before + 3, before);
+  assert.equal(await page.getByText(/has a problem|without reason/).count(), 0);
+  expected = /is not on any more/;
+});

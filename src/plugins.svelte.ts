@@ -122,10 +122,13 @@ const owners = new WeakMap<object, string>();
 /** Otherwise a plugin's own address is in the error, or in what the browser says about it. */
 export const whose = (e: unknown, file = "") => owners.get(e as object) ?? /\/plugins\/([a-z0-9-]+)\//.exec(`${(e as Error)?.stack} ${file}`)?.[1];
 
+/** What those that have stopped are told. It is for whoever makes the plugin, and nothing that the person can do anything about. */
+const over = new WeakSet<object>();
 /** What nobody caught. */
 export function uncaught(e: unknown, file?: string) {
   const id = whose(e, file);
-  if (id) failed(id, e);
+  if (id && over.has(e as object)) note(id, shown(e, id));
+  else if (id) failed(id, e);
 }
 /** The page's rules stopped something, such as `style="..."` in HTML. Nothing is thrown then. */
 function blocked({ sourceFile, effectiveDirective, blockedURI, lineNumber }: SecurityPolicyViolationEvent) {
@@ -299,6 +302,10 @@ async function start(some: PluginInfo[], patience?: number) {
 const ROOM = 100_000;
 const weigh = (x: unknown) => JSON.stringify(x)?.length ?? 0;
 
+/** Whether what it does is told in "What changed", by its name: it may do it by itself, or for another program. A plugin can never have it
+ *  the other way, and what it does then is not the person's own. */
+const byItself = (id: string) => registry.has("hook", id) || untrack(() => plugins.list.some((p) => p.id === id && p.powers.includes("listen")));
+
 /** What only reads. */
 const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read", "others", "readOther"]);
 /** Outside Minna nothing is read either. */
@@ -312,7 +319,7 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => {
         if (!signal.aborted || reads.has(key)) {
-          const answer: unknown = as({ id, listed: registry.has("hook", id), signal }, () => value.apply(from, args));
+          const answer: unknown = as({ id, listed: byItself(id), signal }, () => value.apply(from, args));
           // Given on with its error, so that the page still hears of one that the plugin does not catch.
           return answer instanceof Promise ? answer.catch((e) => {
             if (e && typeof e === "object") owners.set(e, id);
@@ -601,7 +608,8 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
       console.error(e);
       say("A plugin did not stop cleanly.", { title: "Reload", run: () => location.reload() });
     }
-    abort.abort();
+    abort.abort(new DOMException(`the plugin ${name} is not on any more, but something in it goes on: end that in what start gives back`, "AbortError"));
+    over.add(abort.signal.reason);
     hand.hooks = hand.hooks?.filter((h) => h.id !== id);
     clear(); // and what its clean-up added
     questions.know(null, id);
@@ -634,12 +642,22 @@ export async function refresh() {
 /** A person has said yes to it, also when its files have changed since. */
 export const allowed = (p: PluginInfo) => p.state === "on" || (p.state === "changed" && !!p.url);
 /** What all in the page share stays as it is: one old library with a "map" of its own, and nothing that anybody writes is saved any more.
- *  Whoever tries fails, by name, or is not heard. What is not there yet can be added, but no `toJSON`, which changes what is saved too. */
+ *  Whoever tries is not heard. A list or a class of one's own can have its own "push", as everywhere: were these only read-only, that would
+ *  fail too. What is not there yet can be added, but no `toJSON`, which changes what is saved. */
 function firm() {
-  for (const it of [Array.prototype, String.prototype, JSON, Object])
-    for (const [key, { value }] of Object.entries(Object.getOwnPropertyDescriptors(it)))
-      if (typeof value === "function" && !/^(constructor|toString)$/.test(key)) Object.defineProperty(it, key, { writable: false, configurable: false });
-  for (const it of [Array.prototype, String.prototype]) Object.defineProperty(it, "toJSON", { value: undefined });
+  const { defineProperty } = Object;
+  for (const it of [Array.prototype, String.prototype, JSON, Object]) {
+    const keep = (key: string, value: unknown) =>
+      defineProperty(it, key, {
+        configurable: false,
+        get: () => value,
+        set(own) {
+          if (this !== it) defineProperty(this, key, { value: own, writable: true, enumerable: true, configurable: true });
+        },
+      });
+    for (const [key, { value }] of Object.entries(Object.getOwnPropertyDescriptors(it))) if (typeof value === "function" && !/^(constructor|toString)$/.test(key)) keep(key, value);
+    if ("concat" in it) keep("toJSON", undefined);
+  }
 }
 export async function open(safe: boolean) {
   if (!import.meta.env.DEV) firm(); // while one develops Svelte has some of its own
