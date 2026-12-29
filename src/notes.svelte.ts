@@ -1,5 +1,6 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
 import { app, backInTurn, inTurn, keep, spaceOf, step, trouble, where } from "./state.svelte.ts";
+import { set } from "./front.ts";
 import type { Deed } from "./types.ts";
 import { isPicture } from "./ui.ts";
 import { as, who, type Who } from "./who.ts";
@@ -188,6 +189,18 @@ class Notes {
       }
       return saved;
     });
+  };
+  /** Changes one thing in the front matter. Whoever writes in the note keeps what they have written. */
+  set = async (id: NoteId, key: string, value: Parameters<typeof set>[2], at = where()): Promise<Saved> => {
+    const by = who();
+    for (let i = 0; i < 9; i++) {
+      const [now] = await core.read([this.get(id)?.id ?? id]);
+      if (!now) break;
+      const text = set(now.text, key, value);
+      const saved = text === now.text ? ({ ...now, ok: true, change: "", seq: 0 } as Saved) : await as(by, () => this.save(now.id, text, now.head, "", at));
+      if (saved.ok) return saved;
+    }
+    throw this.get(id) ? { code: "changed", message: `“${this.get(id)!.title}” is changed all the time, so “${key}” was not` } : { code: "missing", message: `there is no note “${id}”` };
   };
   /** Not placed yet, so it goes to the inbox. */
   create = (text: string, folder = "inbox", at = where()) => {

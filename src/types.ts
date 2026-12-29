@@ -264,6 +264,9 @@ export interface Minna extends Powers {
   remember(key: string, value: Json): void;
   /** A message at the foot of the window. */
   say(text: string, ...actions: Message["actions"]): void;
+  /** What is dragged can be let go of on `el`. `over` is asked in each frame what that would do: `what` is "note:<id>", "part:<id>" and so on.
+   *  It shows `says` after the name, and a frame around `at` (or `el`). Nothing: it is the page's. */
+  drop(el: HTMLElement, over: (what: string, x: number, y: number) => { says: string; at?: Element; drop(): void } | null | undefined): () => void;
   readonly notes: {
     /** Newest first. */
     readonly all: Note[];
@@ -284,6 +287,8 @@ export interface Minna extends Powers {
     search(query: string): Promise<Found>;
     /** `head` is that of the text it was made from: without it, the one `text` gave last. */
     save(id: NoteId, text: string, head?: number): Promise<Saved>;
+    /** One thing in the front matter, such as "read", and nothing else: `null` takes it away. For a note that somebody writes in too. */
+    set(id: NoteId, key: string, value: string | number | boolean | string[] | null): Promise<Saved>;
     /** Without a folder it goes to the inbox. */
     create(text: string, folder?: string): Promise<Saved>;
     /** To another name or folder. What leads to it follows. */

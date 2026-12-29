@@ -396,6 +396,101 @@ test("the search offers a plugin's commands, except those that wait for an argum
   await can.waitFor({ state: "detached" });
 });
 
+test("one thing in the front matter is changed while somebody writes in the note, as one step", async () => {
+  await own("");
+  await show("Well");
+  const was = await inFolder();
+  await write();
+  await page.keyboard.type(" begun");
+  const steps = () => page.evaluate(() => minna.app.steps.length);
+  assert.equal(await page.evaluate(async (id) => (await M.notes.set(id, "read", true)).ok, boiler), true);
+  await page.keyboard.type(" and done");
+  await has("Well begun and done");
+  const now = await inFolder();
+  assert.match(now, /^---\n(?:.*\n)*?read: true\n(?:.*\n)*?---\n/);
+  assert.equal(now.replace("read: true\n", "").replace(" begun and done", "").replace(/^---\n---\n/, "").trimEnd(), was.trimEnd());
+  await until((id) => minna.notes.get(id).meta.read === "true", boiler);
+  const before = await steps();
+  await page.evaluate(async (id) => { await M.notes.set(id, "read", true); }, boiler);
+  assert.equal(await steps(), before, "the same again is no step");
+  await page.evaluate(async (id) => { await M.notes.set(id, "stars", 4); }, boiler);
+  assert.equal(await steps(), before + 1);
+  await page.evaluate(() => minna.undo());
+  await until((id) => minna.notes.get(id).meta.stars === undefined, boiler);
+  assert.ok((await inFolder()).includes("read: true"));
+  // Many at once do not lose each other.
+  await page.evaluate(async (id) => { await Promise.all(["a", "b", "c", "d"].map((x) => M.notes.set(id, x, x))); }, boiler);
+  const all = await inFolder();
+  for (const x of ["a", "b", "c", "d"]) assert.ok(all.includes(`\n${x}: ${x}\n`), x);
+  assert.equal(await page.evaluate(() => M.notes.set("Nowhere/None", "a", 1).catch((e) => e.code)), "missing");
+});
+
+test("what is dragged can be let go of in a form of a plugin's, which says what it would do", async () => {
+  await own(`minna.add("form", { id: "hello-f", title: "Shelves", mount(el) {
+    el.innerHTML = '<button class="row">One</button><div class="hello-a">A</div><div class="hello-b">B</div>';
+    for (const d of el.querySelectorAll("div")) d.style.height = "120px";
+    el.firstChild.dataset.note = minna.notes.all[0].id;
+    window.got = [];
+    const stop = minna.drop(el, (what, x, y) => {
+      const on = document.elementsFromPoint(x, y).find((e) => /^hello-[ab]$/.test(e.className));
+      if (window.bad) throw new Error("no shelf");
+      return on && what.startsWith("note:") && { says: "to shelf " + on.textContent, at: on, drop: () => got.push([what.slice(5), on.textContent]) };
+    });
+    return { stop };
+  } });`);
+  await page.evaluate(() => minna.go("form:hello-f"));
+  const row = page.locator("main .row", { hasText: "One" });
+  await row.waitFor();
+  await page.waitForTimeout(400);
+  const pull = async (to) => {
+    const [a, b] = [await row.boundingBox(), await page.locator(to).boundingBox()];
+    await page.mouse.move(a.x + 20, a.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 });
+    await page.waitForTimeout(100);
+    return b;
+  };
+  const b = await pull(".hello-b");
+  assert.match(await page.locator(".card").innerText(), /to shelf B/);
+  await page.waitForTimeout(200);
+  const slot = await page.locator(".slot").boundingBox();
+  assert.ok(Math.abs(slot.y - b.y) < 2 && Math.abs(slot.height - b.height) < 2, JSON.stringify([slot, b]));
+  await page.mouse.up();
+  const first = await page.evaluate(() => minna.notes.all[0].id);
+  assert.deepEqual(await page.evaluate(() => got), [[first, "B"]]);
+  assert.equal(await page.locator(beside).count(), 0, "it was no press");
+  await pull(".hello-a");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.equal(await page.evaluate(() => got.length), 1);
+  // One that throws is told of once, and the drag goes on without it.
+  await page.evaluate(() => (window.bad = true));
+  await pull(".hello-a");
+  await page.mouse.up();
+  await reported("no shelf");
+  assert.equal(await page.evaluate(() => got.length), 1);
+  errors.splice(0);
+});
+
+test("Ctrl Z in an empty field undoes what was done last, but brings back what was emptied in it", async () => {
+  await own(`minna.add("form", { id: "hello-f", title: "Add", mount(el) { const i = el.appendChild(document.createElement("input")); i.id = "hello-i"; i.onkeydown = async (e) => { if (e.key !== "Enter") return; const { value } = i; i.value = ""; await minna.notes.create("# " + value, "Diary"); window.made = value; }; } });`);
+  await page.evaluate(() => minna.go("form:hello-f"));
+  await page.locator("#hello-i").focus();
+  await page.keyboard.type("Zork");
+  await page.keyboard.press("Enter");
+  await until(() => window.made === "Zork" && minna.notes.all.some((n) => n.title === "Zork"));
+  await page.keyboard.press("Control+z");
+  await until(() => !minna.notes.all.some((n) => n.title === "Zork"));
+  await page.keyboard.press("Control+y");
+  await until(() => minna.notes.all.some((n) => n.title === "Zork"));
+  await page.keyboard.type("abc");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Control+z");
+  await until(() => document.querySelector("#hello-i").value === "abc");
+  assert.ok(await page.evaluate(() => minna.notes.all.some((n) => n.title === "Zork")));
+});
+
 test("words chosen with the pointer to a drawing or from it: nothing below it goes with them", async () => {
   await own(`minna.add("drawing", { id: "hello-d", fits: (b) => b.name === "box", mount(el) { el.append(Object.assign(document.createElement("div"), { className: "hd", style: "height: 80px", textContent: "drawn words" })); } });`);
   await show("above words\n\n\`\`\`box\none\ntwo\n\`\`\`\n\nbelow words");

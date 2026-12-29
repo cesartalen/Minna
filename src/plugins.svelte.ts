@@ -2,6 +2,7 @@ import { flushSync, untrack } from "svelte";
 import { core, type CoreError, type PluginInfo } from "./core.ts";
 import { files } from "./files/files.svelte.ts";
 import { changes, notes, questions } from "./notes.svelte.ts";
+import { into } from "./page/drag.svelte.ts";
 import { powers } from "./powers.ts";
 import * as registry from "./registry.svelte.ts";
 import * as settings from "./settings.svelte.ts";
@@ -514,6 +515,7 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
     },
     choose,
     remember,
+    drop: (el, over) => own(into(el, over, (e) => failed(id, e))),
     say: (text, ...actions) => say(`${text}`, ...actions.map(({ title, run }) => ({ title: `${title}`, run }))),
     notes,
     files,
