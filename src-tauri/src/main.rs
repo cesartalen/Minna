@@ -31,6 +31,11 @@ mod types;
 mod underway;
 mod wait;
 mod watch;
+#[cfg(windows)]
+mod web;
+#[cfg(not(windows))]
+#[path = "web_none.rs"]
+mod web;
 mod when;
 mod whose;
 
@@ -415,6 +420,10 @@ fn main() {
             commands::desktop_copy,
             commands::desktop_copied,
             commands::desktop_open,
+            commands::web_open,
+            commands::web_place,
+            commands::web_act,
+            commands::web_cover,
             commands::secret_get,
             commands::secret_set,
             commands::power_read,
@@ -474,6 +483,7 @@ fn main() {
                 return;
             };
             match event {
+                tauri::WindowEvent::Moved(_) => web::moved(),
                 tauri::WindowEvent::ThemeChanged(theme) => {
                     paint_as_kept(&window, &window.state::<Arc<App>>(), *theme);
                 }

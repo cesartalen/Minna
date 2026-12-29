@@ -48,6 +48,11 @@ const POWERS: &[(&str, &str, &str)] = &[
         "It can see everything you copy, also passwords, and a window that it shows can look like another program's.",
     ),
     (
+        "web",
+        "show web pages in Minna's window",
+        "It can open any address by itself, and so send your notes to anybody. It sees the address and a picture of every page in it, also where you have logged in, and sites remember you there.",
+    ),
+    (
         "secrets",
         "keep passwords and keys on this computer",
         "Windows keeps the passwords and keys for you alone, but every program that you run can read them.",

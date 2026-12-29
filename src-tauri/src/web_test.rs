@@ -1,0 +1,140 @@
+use super::*;
+
+#[test]
+fn a_page_is_never_one_of_our_own() {
+    for good in [
+        "https://example.com/",
+        "http://localhost:8080/x",
+        "about:blank",
+        "https://tauri.localhost.example.com/",
+        "https://notauri.localhost/",
+    ] {
+        assert!(allowed(good), "{good}");
+    }
+    for bad in [
+        "http://tauri.localhost/",
+        "https://TAURI.localhost:81/index.html",
+        "http://tauri.localhost./",
+        "http://tauri.localhost../",
+        "http://x.ipc.localhost/start",
+        "http://ta%75ri.localhost/",
+        "http://ｔauri.localhost/",
+        "http://asset.localhost/C:/",
+        "tauri://localhost/",
+        "file:///C:/Windows/win.ini",
+        "javascript:alert(1)",
+        "data:text/html,x",
+        "about:srcdoc",
+        "edge://settings",
+        "blob:https://example.com/x",
+        "view-source:https://example.com",
+        "minna",
+        "",
+    ] {
+        assert!(!allowed(bad), "{bad}");
+    }
+    assert!(address("javascript:1").is_err());
+    assert_eq!(
+        address("HTTPS://Example.com").unwrap(),
+        "https://example.com/"
+    );
+}
+
+#[test]
+fn a_key_is_never_one_that_somebody_writes_with() {
+    assert_eq!(key("Ctrl Shift t").unwrap(), (CTRL | SHIFT, 0x54));
+    assert_eq!(key("Escape").unwrap(), (0, 27));
+    assert_eq!(key("F5").unwrap(), (0, 0x74));
+    assert_eq!(key("Ctrl +").unwrap(), (CTRL, 0xbb));
+    for bad in [
+        "a",
+        "Shift a",
+        "Enter",
+        "Tab",
+        "Ctrl",
+        "",
+        "Ctrl å",
+        "Ctrl T",
+        "F25",
+        "F0",
+        "ctrl t",
+        "Ctrl Alt e",
+        "Backspace",
+        "Ctrl  t",
+    ] {
+        assert!(key(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn a_site_can_say_that_the_wheel_turned_and_nothing_else() {
+    assert_eq!(
+        wheel("-3 0.5 2"),
+        Some(json!({ "by": -3.0, "x": 0.5, "y": 1.0 }))
+    );
+    assert_eq!(wheel("1e300 0 0").unwrap()["by"], 1000.0);
+    for bad in [
+        "",
+        "1",
+        "1 2",
+        "1 2 3 4",
+        "NaN 0 0",
+        "inf 0 0",
+        "{\"by\":1}",
+        "key Ctrl",
+        &"1".repeat(300),
+    ] {
+        assert_eq!(wheel(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn what_is_told_does_not_grow_with_what_a_page_does() {
+    let told = Told::default();
+    for n in 0..10_000 {
+        told.tell("title", json!(n));
+        told.tell("wheel", json!({ "by": 1.0, "x": 0.0, "y": 0.0 }));
+        told.tell("refused", json!(n));
+        told.tell("key", json!("F5"));
+        told.tell("download", json!(n));
+    }
+    let all = lock(&told.all);
+    assert!(all.len() <= 100, "{}", all.len());
+    assert!(all.contains(&("title", json!(9999))));
+}
+
+#[test]
+fn only_what_is_inside_the_cut_is_seen() {
+    let at = [10, 20, 110, 220];
+    assert_eq!(frame(at, None), (at, [0, 0, 100, 200]));
+    let (seen, inner) = frame(at, Some([50, 0, 90, 100]));
+    assert_eq!(seen, [50, 20, 90, 100]);
+    assert_eq!(inner, [-40, 0, 60, 200]);
+    // Outside altogether it is nothing, and never less.
+    assert_eq!(
+        frame(at, Some([500, 500, 600, 600])).0,
+        [500, 500, 500, 500]
+    );
+    let odd = Rect {
+        x: f64::NAN,
+        y: 1e300,
+        width: -5.0,
+        height: f64::INFINITY,
+    };
+    let [x, y, right, bottom] = edges(&odd, 1.5);
+    assert!(x <= right && y <= bottom);
+}
+
+#[test]
+fn no_site_may_have_the_camera_or_the_place() {
+    use PermissionKind::*;
+    for what in [
+        Camera,
+        Microphone,
+        Geolocation,
+        Notifications,
+        ClipboardRead,
+    ] {
+        assert!(!may(what));
+    }
+}
