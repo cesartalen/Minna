@@ -318,13 +318,22 @@ test("what is taken hold of near the window's edge stays put, and the wall rolls
   await drag(grips, [0, 12], { hold: async () => { await page.waitForTimeout(400); assert.equal(await where(), before); } });
   // Pulled there, it rolls, and not away at once.
   const again = await handle("news");
-  await drag(again, [s.x + s.width - 2 - again[0], 0], { hold: async () => {
-    await page.waitForTimeout(150);
-    const slow = before - (await where());
-    assert.ok(slow >= 0 && slow < 60, `${slow}`);
-    await page.waitForTimeout(900);
-    assert.ok(before - (await where()) > slow + 60);
-  } });
+  // By the page's own clock: the test may hear of it much later.
+  await page.evaluate(() => {
+    window.went = [];
+    requestAnimationFrame(function look(now) {
+      const at = new DOMMatrix(document.querySelector(".layer").style.transform).e;
+      if (window.went.length || at !== window.last) window.went.push([now, at]);
+      window.last ??= at;
+      if (at === window.last) window.went = [];
+      requestAnimationFrame(look);
+    });
+  });
+  await drag(again, [s.x + s.width - 2 - again[0], 0], { hold: () => page.waitForFunction(() => window.went.at(-1)?.[0] - window.went[0]?.[0] > 1000) });
+  const went = await page.evaluate(() => window.went);
+  const after = (ms) => before - went.findLast(([now]) => now - went[0][0] <= ms)[1];
+  assert.ok(after(150) >= 0 && after(150) < 60, `${after(150)}`);
+  assert.ok(after(1000) > after(150) + 60);
 });
 
 test("what is written on the wall is there after a reload, and becomes that very note", async () => {
