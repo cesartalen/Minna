@@ -367,6 +367,21 @@ test("Escape leaves nothing over the words, and a list goes with its plugin", as
   assert.equal(await page.evaluate(() => window.ran), undefined);
 });
 
+test("after Escape a list comes again for what is begun anew, however fast it was written", async () => {
+  await own(`minna.add("suggest", { id: "hello-s", offer: (before) => (/:\\w*$/.test(before) ? { instead: "", options: [{ title: "runs" }] } : null) });`);
+  await show("Well");
+  await write();
+  await page.keyboard.type(" :s");
+  await page.getByRole("listbox").waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  assert.equal(await page.getByRole("listbox").count(), 0);
+  // The page has no time for a picture before all of it is written.
+  await page.evaluate(() => { const frame = window.requestAnimationFrame; let last = performance.now(); window.requestAnimationFrame = (run) => frame(function wait(t) { performance.now() - last < 400 ? frame(wait) : run(t); }); addEventListener("keydown", () => (last = performance.now()), true); });
+  await page.keyboard.type(" and :s");
+  await page.getByRole("listbox").waitFor();
+});
+
 test("words chosen with the pointer to a drawing or from it: nothing below it goes with them", async () => {
   await own(`minna.add("drawing", { id: "hello-d", fits: (b) => b.name === "box", mount(el) { el.append(Object.assign(document.createElement("div"), { className: "hd", style: "height: 80px", textContent: "drawn words" })); } });`);
   await show("above words\n\n\`\`\`box\none\ntwo\n\`\`\`\n\nbelow words");
