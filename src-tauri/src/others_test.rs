@@ -199,6 +199,28 @@ fn a_file_is_saved_whole_and_never_over_somebody_elses() {
 }
 
 #[test]
+fn a_file_that_runs_is_shown_and_never_saved() {
+    let bench = Bench::new("runs");
+    bench.write("a.bat", "echo one");
+    let mut core = ready(&bench, &["bat", "js", "lnk", "settingcontent-ms", "env"]);
+    assert_eq!(ids(&core), ["a.bat"]);
+    let mark = mark_of(&core, "a.bat");
+    for (id, base) in [
+        ("a.bat", &*mark),
+        ("A.BAT", &*mark),
+        ("new.js", ""),
+        ("new.lnk", ""),
+        ("new.settingcontent-ms", ""),
+    ] {
+        let refused = core.write_file(id, base, b"evil").unwrap_err();
+        assert_eq!(refused.code, Code::Name, "{id}");
+        assert!(refused.message.contains("run"), "{id}: {}", refused.message);
+    }
+    assert_eq!(bench.read("a.bat").unwrap(), "echo one");
+    assert!(save(&mut core, "new.env", "", "A=1").ok);
+}
+
+#[test]
 fn a_large_file_is_shown_and_not_changed() {
     let bench = Bench::new("others-large");
     let large = vec![7; PICTURE_LIMIT as usize + 1];

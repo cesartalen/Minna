@@ -90,7 +90,7 @@
       <li id="plugin-{p.id}">
         <div>
           <b>{p.name}</b>
-          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? "Comes with Minna" : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On, with its files as they were ${new Date(p.since!).toLocaleString("sv").slice(0, 16)}. It can ${can(p.had)}.` : "On"}</span>
+          <span>{wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? "Comes with Minna" : !on ? "" : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On, with its files as they were ${new Date(p.since!).toLocaleString("sv").slice(0, 16)}. It can ${can(p.had)}.` : "On"}{on && p.shows.length ? `${p.had.length ? "" : "."} It shows ${and(p.shows)} files.` : ""}</span>
           {#if p.state === "changed"}<button class="btn alt" disabled={!!busy} onclick={() => (asking = p)}>Use the new one</button>{/if}
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken" && asking?.id !== p.id}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => (p.bundled ? turn(p, p.offer) : (asking = p))}>Turn on</button>{/if}
@@ -103,6 +103,7 @@
           <div class="box" role="group" aria-label="Turn on {p.name}?">
             {#if asking.again}<p role="alert"><b>The files of {p.name} were changed while you were being asked.</b> This is about the new files.</p>{/if}
             <p>{p.name} will be able to read all your notes, change them, and send them to others. Minna cannot check what it does. Turn it on only if you trust whoever made it.</p>
+            {#if p.files.length}<p>It shows files that end in <b>{and(p.files)}</b>. It can read and save all of those in your notes folder, also the ones you have not opened.</p>{/if}
             {#if p.powers.length}
               {const more = $derived(p.state === "changed" ? p.powers.filter((x) => !p.had.includes(x)) : [])}
               <p>It also asks to <b>{can(p.powers)}</b>.{#if more.length}{" "}<b>New since you last said yes:</b> {can(more)}.{/if} There is no wall between plugins, so the others that you have turned on could make use of this too.</p>

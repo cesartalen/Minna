@@ -319,6 +319,9 @@ export interface PluginInfo {
   powers: string[];
   /** What the approved copy that runs has. With `state` changed it may differ from what the new one asks for. */
   had: string[];
+  /** The endings in "files" in plugin.json, such as ".canvas", as `powers` and `had`. */
+  files: string[];
+  shows: string[];
   /** A person has said that it is being made: what is saved in its folder is to run at once. */
   making: boolean;
   /** When a picture of the window was asked for last, by saving `shot.txt` in its folder. Only while it is being made. */
@@ -397,7 +400,7 @@ export interface Core {
   /** Its mark, a line end, and then its bytes. Errors: missing, big (100 MB). */
   readOther(id: string): Promise<Uint8Array<ArrayBuffer>>;
   /** As `write`, for all of a file. `mark` is that of what it was made from, and "" for a new file. ok false: somebody else was first, nothing
-   *  is written, and `mark` is of what is there. Errors: name (an ending that nobody shows), big (10 MB before or after, since there must be a
+   *  is written, and `mark` is of what is there. Errors: name (an ending that nobody shows, or a file that runs, such as .bat), big (10 MB before or after, since there must be a
    *  way back), busy, readonly, full. */
   writeOther(id: string, mark: string, bytes: Uint8Array): Promise<Done & { ok: boolean; mark: string; change: string }>;
   /** All of them. About 1 MB for 5,000 questions: ask once, and again when `stale.questions`. */

@@ -17,6 +17,14 @@ use std::{collections::BTreeSet, fs, io::Read, path::Path};
 const LIMIT: u64 = 100 << 20;
 const MOST: &str = "a file may be 100 MB to be shown, and 10 MB to be changed";
 
+/// Files that do something when they are opened, or that programs load as code. A plugin may show them, but not save them: that
+/// would be a way around the power to start programs. Texts with macros are among them, web pages are not.
+const RUN: &str = " ade adp ahk apk app appimage application appref-ms appx appxbundle bas bash bat cab chm cjs cmd com command \
+    cpl crx dll diagcab docm dotm drv elf exe fish fon gadget hlp hta img inf ins iso isp jar jnlp js jse jsx ksh lnk mam mjs msc \
+    msh msi msix msixbundle msp mst ocx odc osax pif pl potm ppam ppsm pptm prg ps1 ps1xml ps2 ps2xml psc1 psc2 psd1 psm1 py pyc \
+    pyd pyw pyz pyzw rb reg rdp scf scpt scr sct search-ms settingcontent-ms library-ms sh shb shs sldm slk so sys theme themepack \
+    ts url vb vbe vbs vhd vhdx vxd webloc website workflow ws wsc wsf wsh xbap xlam xll xlm xlsm xltm zsh ";
+
 /// Between them they name a file's bytes: `copy` when it is known, else its time and size.
 fn mark(copy: &str, mtime: i64, size: u64) -> String {
     match copy {
@@ -78,13 +86,18 @@ pub fn read(root: &Path, id: &str) -> R<Vec<u8>> {
     Ok(out)
 }
 
+/// An ending, without its dot, that is neither a note's nor a picture's.
+pub fn may_show(ending: &str) -> bool {
+    let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
+    let ours = ending == "md" || files::is_picture(&format!("x.{ending}"));
+    !ours && !ending.is_empty() && ending.len() <= 20 && ending.chars().all(good)
+}
+
 impl Core {
     /// What the plugins that are on show now. The next look meets their files.
     pub fn show_endings(&mut self, endings: Vec<String>) -> R<()> {
-        let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
         for one in &endings {
-            let ours = one == "md" || files::is_picture(&format!("x.{one}"));
-            if ours || one.is_empty() || one.len() > 20 || !one.chars().all(good) {
+            if !may_show(one) {
                 return Err(fail(
                     Code::Name,
                     format!("not an ending for a plugin: {one:?}"),
@@ -104,6 +117,10 @@ impl Core {
         names::check(id)?;
         if id.starts_with('.') || !self.pictures.endings.contains(&files::ending(id)) {
             return Err(fail(Code::Name, "no plugin that is on shows such files").about(id));
+        }
+        if RUN.contains(&format!(" {} ", files::ending(id))) {
+            let why = "a plugin may show files that run, but not make or change them";
+            return Err(fail(Code::Name, why).about(id));
         }
         let size = bytes.len() as u64;
         let big = || Err(fail(Code::Big, MOST).about(id));

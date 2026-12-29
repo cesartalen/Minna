@@ -1,1 +1,1 @@
-{ "id": "bytes", "name": "Bytes", "api": 1 }
+{ "id": "bytes", "name": "Bytes", "api": 1, "files": [".bin", ".canvas"] }

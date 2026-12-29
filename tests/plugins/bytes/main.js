@@ -12,5 +12,5 @@ export function start(minna) {
       return { stop: () => (stop(), box.remove()) };
     },
   });
-  for (const id of [".bin", ".canvas", ".md", ".png", "bin"]) minna.add("file", show(id));
+  for (const id of [".bin", ".canvas", ".md", ".png", "bin", ".env"]) minna.add("file", show(id));
 }

@@ -4,7 +4,7 @@
 use crate::{
     encoding, files,
     format::cut,
-    names,
+    names, others,
     store::clock,
     types::{Code, PluginInfo, R, fail},
     wait,
@@ -80,6 +80,9 @@ struct About {
     api: i64,
     #[serde(default)]
     powers: Vec<String>,
+    /// Endings: [".canvas"].
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 /// The files of one plugin, or in plain words why it cannot be used.
@@ -127,6 +130,16 @@ fn read_now(root: &Path, id: &str) -> Result<(About, Files), String> {
             "It asks for \"{}\", which this Minna does not have.",
             cut(odd, 40)
         ));
+    }
+    let ending = |f: &&String| !f.strip_prefix('.').is_some_and(others::may_show);
+    if let Some(odd) = about.files.iter().find(ending) {
+        return Err(format!(
+            "It wants to show files that end in \"{}\". It must be like \".canvas\", and may not be \".md\" or a picture.",
+            cut(odd, 40)
+        ));
+    }
+    if about.files.len() > 20 {
+        return Err("It wants to show more than 20 kinds of files.".into());
     }
     if !about.powers.is_empty() {
         let has = POWERS.iter().map(|p| p.0);
@@ -220,6 +233,13 @@ fn powers(files: &Files) -> Vec<String> {
     has.map(String::from).collect()
 }
 
+/// The endings that its `plugin.json` tells of.
+fn shows(files: &Files) -> Vec<String> {
+    let about = files.get("plugin.json");
+    let about = about.and_then(|a| serde_json::from_slice::<About>(a).ok());
+    about.map_or(vec![], |a| a.files)
+}
+
 /// Has a person said yes to this power for this plugin? Asked before each use, of the approved copy and never of the folder.
 pub fn may(db: &Connection, id: &str, power: &str) -> R<()> {
     let not = |why: String| Err(fail(Code::Power, why).about(id));
@@ -274,6 +294,7 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
         Files::new()
     };
     out.had = powers(&copy);
+    out.shows = shows(&copy);
     if let Some(known) = known.as_ref().filter(|k| k.on) {
         out.url = Some(format!("/plugins/{id}/{}/", known.rev));
         out.since = known.since;
@@ -309,6 +330,7 @@ fn info(db: &Connection, root: &Path, id: &str) -> R<PluginInfo> {
             }
             out.api = api;
             out.powers = powers(&files);
+            out.files = shows(&files);
             out.state = match known {
                 None => "new",
                 Some(_) if !on => "off",
@@ -683,6 +705,38 @@ mod tests {
             Some("/plugins/lamp/3/")
         );
         assert_eq!(deny(db, root, "nobody").unwrap_err().code, Code::Missing);
+    }
+
+    #[test]
+    fn which_files_a_plugin_shows_is_told_before_the_yes() {
+        let bench = Bench::new("shows");
+        let asks = |files: &str| {
+            lamp(&bench, "one");
+            let about = format!(r#"{{"name":"Lamp","api":1,"files":{files}}}"#);
+            bench.write(".minna/plugins/lamp/plugin.json", about);
+        };
+        let core = bench.open();
+        let (db, root) = (&core.db, &core.root);
+        asks(r#"[".canvas"]"#);
+        let p = get(list(db, root), "lamp");
+        assert_eq!((&*p.files, &*p.shows), (&[".canvas".into()][..], &[][..]));
+        assert_eq!(allow(db, root, "lamp", &p.offer).unwrap().shows, p.files);
+        // What runs shows what the person was told of.
+        asks(r#"[".canvas", ".env"]"#);
+        let p = get(list(db, root), "lamp");
+        assert_eq!((p.files.len(), p.shows.len(), &*p.state), (2, 1, "changed"));
+        for bad in [
+            r#"[".md"]"#,
+            r#"["canvas"]"#,
+            r#"[".Canvas"]"#,
+            r#"[".png"]"#,
+            r#"[""]"#,
+        ] {
+            asks(bad);
+            let p = get(list(db, root), "lamp");
+            assert!(p.error.starts_with("It wants to show"), "{bad} {}", p.error);
+            assert_eq!(p.shows, [".canvas"], "the one that runs goes on");
+        }
     }
 
     #[test]

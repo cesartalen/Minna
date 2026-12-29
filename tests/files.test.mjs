@@ -152,7 +152,7 @@ test("two plugins want the same ending: the last wins, the person can choose, an
   await page.getByText("2: 1 2").waitFor();
   await run("open", "The house/Kitchen plan.canvas");
   await page.locator(beside + ".bytes", { hasText: "123 34 110" }).waitFor();
-  await until(() => window.report?.includes('".md" is not an ending') && window.report.includes('".png" is not') && window.report.includes('"bin" is not'));
+  await until(() => window.report?.includes('".md" is not an ending') && window.report.includes('".png" is not') && window.report.includes('"bin" is not') && window.report.includes('".env" is not in "files" in plugin.json'));
   await run("settings");
   await page.getByRole("dialog").getByText("Bytes .canvas").or(page.getByRole("dialog").getByText("Canvas", { exact: true })).first().waitFor();
   await page.keyboard.press("Escape");
@@ -171,6 +171,15 @@ test("on a phone the name of the file is above it", async () => {
   await run("open", "The house/Kitchen plan.canvas");
   await card("Buy flour").waitFor();
   assert.ok(await page.locator(beside + "h2", { hasText: "Kitchen plan.canvas" }).isVisible());
+});
+
+test("which files a plugin shows is said before it is turned on, and afterwards", async () => {
+  await run("settings");
+  const box = page.getByRole("dialog");
+  await box.getByRole("button", { name: "Turn on Bytes" }).click();
+  await box.getByText("It shows files that end in .bin and .canvas. It can read and save all of those in your notes folder, also the ones you have not opened.").waitFor();
+  await box.getByRole("button", { name: "I trust it, turn it on" }).click();
+  await box.getByText("On. It shows .bin and .canvas files.").waitFor();
 });
 
 test("a new canvas is made from the page's menu, and undone it is gone", async () => {

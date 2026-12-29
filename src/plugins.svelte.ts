@@ -293,7 +293,7 @@ function checkKey(id: string, { id: command, key }: Entries["command"]) {
   }
 }
 
-function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
+function run({ id, url, shows }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
   stop(id);
   // What the last version said, also when it stopped.
   wrong.delete(id);
@@ -328,6 +328,10 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
         nothing(`add("file"): "${entry.id}" is not an ending like ".canvas", or is Minna's own`);
         return () => {};
       }
+      if (kind === "file" && !shows.includes(entry.id)) {
+        nothing(`add("file"): "${entry.id}" is not in "files" in plugin.json, so the person has not been told of it`);
+        return () => {};
+      }
       const end = own(registry.add(kind, entry, id));
       if (away.get(id)?.delete(`${kind} "${entry.id}"`)) tell();
       if (kind === "command") checkKey(id, entry as Entries["command"]);
@@ -351,7 +355,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       untrack(() => compare(id));
       return app;
     },
-    get writing() { return (!hand.hooks?.includes(id) && hand.now?.()) || null; },
+    get writing() { return (!hand.hooks?.some((h) => h.id === id) && hand.now?.()) || null; },
     change,
     undo,
     redo,
@@ -404,6 +408,7 @@ function run({ id, url }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
       say("A plugin did not stop cleanly.", { title: "Reload", run: () => location.reload() });
     }
     abort.abort();
+    hand.hooks = hand.hooks?.filter((h) => h.id !== id);
     clear(); // and what its clean-up added
     questions.know(null, id);
     link?.remove();

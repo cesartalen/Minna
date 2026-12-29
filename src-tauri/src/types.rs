@@ -527,6 +527,9 @@ pub struct PluginInfo {
     /// What it asks for, or has when it is on, and what the approved copy that runs has.
     pub powers: Vec<String>,
     pub had: Vec<String>,
+    /// The endings of the files that it shows, in the same way.
+    pub files: Vec<String>,
+    pub shows: Vec<String>,
     /// Somebody is making it: what is saved in its folder runs at once.
     pub making: bool,
     /// Only while it is being made: when a picture of the window was asked for last.
