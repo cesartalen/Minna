@@ -834,6 +834,23 @@ test("what nobody takes is refused, on the bar, on a plugin's form and beside a 
   assert.deepEqual(await give("drop", await middle(".taker"), { file: "a.pdf" }).then((x) => x.drop), true);
   assert.deepEqual(await page.evaluate(() => took), [["Files"]]);
   assert.ok(page.url().startsWith(app.url));
+  // The small window refuses the same.
+  await page.goto(new URL("capture.html", app.url).href);
+  assert.deepEqual(await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "a.pdf"));
+    return ["dragover", "drop"].map((what) => !document.body.dispatchEvent(new DragEvent(what, { dataTransfer: data, bubbles: true, cancelable: true })));
+  }), [true, true]);
+});
+
+test("a plugin that shows pages takes over the cards with an address", async () => {
+  await twelve();
+  const heading = sheet("t0").getByRole("link");
+  await heading.waitFor();
+  const off = await page.evaluateHandle(() => minna.add("form", { id: "web", title: "Page", mount(el, sheet) { el.append(Object.assign(document.createElement("p"), { className: "living", textContent: JSON.stringify(sheet) })); } }, "test"));
+  await sheet("t0").locator(".living").getByText("https://example.org/0").waitFor();
+  await page.evaluate((off) => off(), off);
+  await heading.waitFor();
 });
 
 test("several are chosen by a frame, by presses and by keys, and moved as one step that undo takes back", async () => {

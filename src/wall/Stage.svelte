@@ -13,7 +13,7 @@
   import type { Json, Leaf, Page } from "../types.ts";
   import { nameOf as link } from "../write/links.ts";
   import { notes } from "../notes.svelte.ts";
-  import { again, asOne, box as boxOf, brought, keepCopy, type Load, MARK } from "./bring.ts";
+  import { again, asOne, brought, keepCopy, type Load, MARK } from "./bring.ts";
   import { begin, WRITING } from "./here.ts";
   import * as wall from "./wall.ts";
   import { Looking, STEPS } from "./view.svelte.ts";

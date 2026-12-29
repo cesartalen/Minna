@@ -1,11 +1,11 @@
-import { layouts, type Rect } from "../page/tree.ts";
+import { layouts } from "../page/tree.ts";
 import { plain } from "../page/offers.ts";
 import { head } from "../page/sheets.ts";
 import { uid } from "../state.svelte.ts";
 import type { Leaf, Sheet } from "../types.ts";
 import { web } from "../write/html.ts";
 import { keepPicture } from "../write/links.ts";
-import { around, type Area, type Free, GAP } from "./wall.ts";
+import { type Area, type Free, GAP } from "./wall.ts";
 
 /** What is put on a wall together, with places of its own that begin anywhere. */
 export interface Load { leaves: Leaf[]; free: Free }
@@ -63,4 +63,3 @@ function row(all: (Thing | undefined)[]): Load | undefined {
   return leaves.length ? { leaves, free } : undefined;
 }
 export const asOne = ({ leaves }: Load) => (leaves.length > 1 ? layouts["Even grid"]!(leaves) : leaves[0]!);
-export const box = ({ free }: Load): Rect => around(Object.values(free.at))!;
