@@ -235,10 +235,11 @@ minna.add("settings", { id: "tide-table", fields: [          // the plugin's own
 minna.watch(() => minna.settings.get("place"), (place) => console.log(place));   // now, and at every change
 ```
 
-- Minna draws them in Settings, folded away under the plugin's name, so make no page of your own. `minna.run("settings", minna.id)` opens them: give a view with nothing to show yet a button for it. Types: `text`, `number` (`min`, `max`, `step`), `switch`, `choice`, `list` (texts), `note` (an id) and `folder`; the last two may be "". `value` is the standard and is needed.
+- Minna draws them in Settings, folded away under the plugin's name, so make no page of your own. `minna.run("settings", minna.id)` opens them: give a view with nothing to show yet a button for it. Types: `text`, `number` (`min`, `max`, `step`), `switch`, `choice`, `list` (texts), `note` (an id), `folder` and `secret`; a note and a folder may be "". `value` is the standard and is needed.
 - Add them in `start` before you read them. `get` always gives a value that fits. A chosen note may be gone since.
-- `await minna.settings.set(id, value)`, one step to undo, for when they choose it in your own view. `undefined` is the standard again.
-- They lie in `.minna/data/tide-table/settings.json`, only what differs: `{ "place": "Porto" }`. Write there when the person asks you to set something; it is heard at once. Never keys or passwords.
+- `await minna.settings.set(id, value)`, one step to undo, for when they choose it in your own view. `undefined` is the standard again. For a list that others may write in too, give a function, as for `notes.change`: `minna.settings.set("places", (now) => now.filter((one) => one !== "Porto"))`.
+- They lie in `.minna/data/tide-table/settings.json`, only what differs: `{ "place": "Porto" }`. Write there when the person asks you to set something; it is heard at once. It is plain text, with a history: a key, a password or the address of a private calendar is a `secret`, and never one of the other types.
+- A `secret` needs the power `secrets` and has no `value`. Windows keeps it, and it is never in the file or shown again. `minna.settings.get(id)` gives only a mark: undefined until it is known, "" when there is none, and another text each time it is changed. So `watch` it, and read the secret with `await minna.secrets.get(id)`. Set it with `minna.secrets.set(id, text)`: `settings.set` refuses, and there is no undo. One line. `examples/agenda` does so.
 
 ## How it should look
 

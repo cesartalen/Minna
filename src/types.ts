@@ -139,9 +139,9 @@ export interface Field {
   /** A sentence below the title. */
   more?: string;
   /** `switch` is true or false, `list` some texts, `note` the id of a note, and `folder` one such as "The house/Papers". The last two may be "". */
-  type: "text" | "number" | "switch" | "choice" | "list" | "note" | "folder";
-  /** The standard value: until a person has chosen, and when what is kept does not fit. */
-  value: string | number | boolean | string[];
+  type: "text" | "number" | "switch" | "choice" | "list" | "note" | "folder" | "secret";
+  /** The standard value: until a person has chosen, and when what is kept does not fit. A `secret` has none. */
+  value?: string | number | boolean | string[];
   /** For a choice: ["small", "large"], or with what a person sees [["s", "Small"], ["l", "Large"]]. */
   options?: (string | [value: string, title: string])[];
   /** For a number. */
@@ -226,10 +226,13 @@ export interface Minna extends Powers {
   readonly id: string;
   /** The fields that it has added with the kind `settings`. */
   readonly settings: {
-    /** Always a value of the right type. `watch` follows it. */
+    /** Always a value of the right type. `watch` follows it.
+     *  For a `secret` never what it is, only a mark that is another each time it is changed: "" when there is none, undefined until that is
+     *  known. `await minna.secrets.get(id)` gives what it is. */
     get(id: string): any;
-    /** One undo step. undefined: the standard value again. */
-    set(id: string, value: Json | undefined): Promise<void>;
+    /** One undo step. undefined: the standard value again. A function gets what is there just when it is written, which
+     *  another may have changed since you read it. Not for a `secret`: `minna.secrets.set(id, text)`, which has no undo. */
+    set(id: string, value: Json | undefined | ((now: any) => Json | undefined)): Promise<void>;
   };
   /** Aborted when the plugin has stopped. From then on it can still read, and everything else below does nothing and gives a promise that fails. */
   readonly signal: AbortSignal;

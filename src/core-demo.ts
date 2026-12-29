@@ -359,6 +359,7 @@ async function next<T>(id: string, look: (g: Going) => T | undefined, timeout = 
 const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 /** What tests look at and press, in place of the computer's own: nothing here touches the real clipboard, keys or windows. */
 const outside = {
+  site: undefined as ((url: string, headers: Record<string, string>) => { status?: number; headers?: Record<string, string>; body?: string } | undefined) | undefined,
   /** As after an upgrade. */
   upgraded(id: string) {
     world.waits = id;
@@ -366,7 +367,8 @@ const outside = {
   },
   windows: {} as Record<string, string>,
   copied: "",
-  secrets: {} as Record<string, string>,
+  /** `kept`: from before this page. */
+  secrets: ((globalThis as { kept?: object }).kept ?? {}) as Record<string, string>,
   said: [] as string[],
   opened: [] as string[],
   press(key: string) {
@@ -502,8 +504,9 @@ export const demo: Core = {
   async create(folder, text) {
     const day = new Date().toLocaleDateString("sv-SE"); // 2026-12-22
     const line = (titled(text) ?? body(text).split("\n")[0]!).replace(/^#+ /, "").replace(/[<>:"/\\|?*]/g, "").slice(0, 80).replace(/[. ]+$/, "") || "Note";
-    let id = `${folder}/${line}`;
-    for (let i = 2; noteOf(id); i++) id = `${folder}/${line} ${i}`;
+    const at = folder && `${folder}/`;
+    let id = at + line;
+    for (let i = 2; noteOf(id); i++) id = `${at}${line} ${i}`;
     const whole = text.startsWith("---\n") ? text : `---\ndate: ${day}\n---\n${text}`;
     const after = { note: { ...written({ ...blank(id), date: day }, whole), head: 1 }, text: whole };
     const change = make(null, after).id;
@@ -605,6 +608,12 @@ export const demo: Core = {
   async http({ plugin, id, url, method, headers, timeout }, body) {
     may(plugin, "internet");
     const g = hold(id);
+    // What a test says is there: its own answer to each question.
+    const site = outside.site?.(url, Object.fromEntries(headers));
+    if (site) {
+      g.pieces[""] = [letters(site.body ?? ""), null].filter((piece) => !piece || piece.length);
+      return { status: site.status ?? 200, text: "", url, headers: Object.entries(site.headers ?? {}) };
+    }
     if (url.endsWith("/never")) await next(id, () => undefined, timeout);
     if (url.endsWith(".png")) {
       g.pieces[""] = url.endsWith("/huge.png") ? Array.from({ length: 200 }, () => new Uint8Array(1 << 16)) : [Uint8Array.from(atob(DOT), (c) => c.charCodeAt(0)), null];
@@ -666,7 +675,7 @@ export const demo: Core = {
   desktopCopied: async (plugin) => (may(plugin, "desktop"), outside.copied),
   desktopOpen: async (plugin, what) => (may(plugin, "desktop"), void outside.opened.push(what)),
   secretGet: async (plugin, name) => (may(plugin, "secrets"), outside.secrets[`${plugin}/${name}`] ?? null),
-  secretSet: async (plugin, name, value) => (may(plugin, "secrets"), void (value === null ? delete outside.secrets[`${plugin}/${name}`] : (outside.secrets[`${plugin}/${name}`] = value))),
+  secretSet: async (plugin, name, value) => (may(plugin, "secrets"), (value?.length ?? 0) > 2560 && fail("big", "a secret is at most 2,560 bytes"), void (value === null ? delete outside.secrets[`${plugin}/${name}`] : (outside.secrets[`${plugin}/${name}`] = value))),
   async powerRead(id, which, timeout) {
     const look = (g: Going) => g.pieces[which]!.shift() ?? (g.url?.endsWith("/cut") ? fail("outside", "the answer was cut off") : undefined);
     // Written so that null, the end, is not taken for nothing.

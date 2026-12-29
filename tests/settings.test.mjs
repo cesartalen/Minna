@@ -199,6 +199,14 @@ test("others change the file: what fits is taken at once, the rest is the standa
     await now("place", "Sines");
   }
   await until(() => window.report?.includes("settings.json: it cannot be read, so all have their standard values"));
+  // Whatever the browser says is wrong, nothing of what is written there is told on.
+  for (const broken of ['{ "place": https://a.test/private-1 }', '{ "place": "https://a.test/private-1', 'private-1']) {
+    await page.evaluate(() => (window.report = ""));
+    await put(`{ "place": "Sines" }`);
+    await put(broken);
+    await until(() => window.report?.includes("it cannot be read"));
+    assert.ok(!(await page.evaluate(() => report)).includes("private"));
+  }
 });
 
 test("a plugin sets its own, many at once, and what it describes wrongly is said and left out", async () => {
@@ -331,4 +339,48 @@ test("a plugin opens its own settings for the person", async () => {
   await page.waitForTimeout(100);
   const box = await its.locator("summary").boundingBox();
   assert.ok(box.y > 0 && box.y < 800, `${box.y}`);
+});
+
+test("a secret: Windows keeps it, and it is neither shown, nor in the file, nor in what is said", async () => {
+  await allow("outside", `minna.add("settings", { id: "outside", fields: [{ id: "key", title: "Key", type: "secret" }, { id: "place", type: "text", value: "" }] });
+    minna.watch(() => minna.settings.get("key"), (mark) => (window.marks ??= []).push(mark));`);
+  await until(() => marks?.at(-1) === "");
+  await page.evaluate(() => minna.run("settings"));
+  const own = page.locator("#plugin-outside");
+  await own.locator("summary").click();
+  const field = own.getByLabel("Key", { exact: true });
+  await field.fill("  pass word-1 ");
+  await page.keyboard.press("Tab");
+  await until(() => marks.at(-1));
+  assert.deepEqual([await field.inputValue(), await field.getAttribute("placeholder"), await field.getAttribute("type")], ["", "Kept, and not shown", "password"]);
+  assert.equal(await page.evaluate(() => M.outside.secrets.get("key")), "pass word-1");
+  // Another one gives another mark, also when the plugin does it itself.
+  const first = await page.evaluate(() => marks.at(-1));
+  await page.evaluate(() => M.outside.secrets.set("key", "word-2"));
+  assert.notEqual(await page.evaluate(() => marks.at(-1)), first);
+  assert.match(await tried(() => M.outside.settings.set("key", "word-3")), /use minna.secrets.set/);
+  // Escape drops what is half typed.
+  await page.getByLabel("Key", { exact: true }).pressSequentially("half");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => M.outside.secrets.get("key")), "word-2");
+  if (!(await page.getByRole("dialog").count())) {
+    await page.evaluate(() => minna.run("settings"));
+    await page.locator("details", { has: page.getByLabel("Key", { exact: true }) }).locator("summary").click();
+  }
+  // What somebody writes in the file is not taken for one, and it is said without what it is.
+  await page.evaluate(() => minna.core.write(".minna/data/outside/settings.json", 0, JSON.stringify({ key: "word-4", place: "Sines" }), ""));
+  await until(() => M.outside.settings.get("place") === "Sines" && window.report?.includes('"key" takes nothing here'));
+  const all = await page.evaluate(() => [report, document.body.innerHTML, JSON.stringify(localStorage), JSON.stringify(sessionStorage), JSON.stringify(M.outside.state.remembered), marks.join()].join());
+  assert.doesNotMatch(all, /word-[123]/);
+  await own.getByRole("button", { name: "Take away Key" }).click();
+  await until(() => marks.at(-1) === "");
+  assert.equal(await page.evaluate(() => M.outside.secrets.get("key")), null);
+  assert.ok(await field.evaluate((e) => e === document.activeElement));
+  // A function gets what is there just then.
+  await page.evaluate(() => Promise.all([M.outside.settings.set("place", "a"), M.outside.settings.set("place", (now) => `${now}b`)]));
+  assert.equal(await page.evaluate(() => M.outside.settings.get("place")), "ab");
+  // Without the power there is no such field.
+  await allow("hello", `minna.add("settings", { id: "hello", fields: [{ id: "key", type: "secret" }] });`);
+  await until(() => window.report?.includes('"secrets" is not among "powers"'));
 });

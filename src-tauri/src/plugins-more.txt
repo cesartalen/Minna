@@ -112,7 +112,7 @@ if (!answer.ok) throw new Error(`The site said ${answer.status}`);
 const tides = await answer.json();
 ```
 
-- `fetch(url, { method, headers, body, signal, timeout, redirect })` gives an ordinary `Response`, and `cookies`, what it sets (none are kept). No site can refuse it for where it comes from, and any header may be sent. `timeout` is the longest silence, 60000 ms unless you say, 0 for any; `signal: AbortSignal.timeout(5000)` limits the whole. `redirect: "manual"` stops at the first answer. Sent on to another site, your keys and cookies do not go along, but the body does (307, 308). A site on the internet cannot send you on to this computer or the network at home: code `outside`. You may ask there yourself.
+- `fetch(url, { method, headers, body, signal, timeout, redirect })` gives an ordinary `Response`, and `cookies`, what it sets (none are kept). No site can refuse it for where it comes from, and any header may be sent. `timeout` is the longest silence, 60000 ms unless you say, 0 for any; `signal: AbortSignal.timeout(5000)` limits the whole. `redirect: "manual"` stops at the first answer. Sent on to another site, your keys and cookies do not go along, but the body does (307, 308). A site on the internet cannot send you on to this computer or the network at home: code `outside`, but not behind a proxy on the computer or that network. You may ask there yourself.
 - Many servers, such as those with maps, want a `User-Agent` of your own with a way to reach its maker, and that nothing is fetched twice: read their rules. Keep what you can fetch again with `const store = await caches.open("my-id")`, `store.match(url)` and `store.put(url, new Response(bytes, { headers }))`. Nothing in it goes by itself, so take the old away. `examples/places/tiles.js` does all that.
 - Bit by bit: `for await (const text of answer.body.pipeThrough(new TextDecoderStream())) { }`. A piece can end in the middle of a line. `break` ends the request.
 - `img.src = await minna.internet.picture("https://...")`, at most 10 MB. The picture is in what you get, so keep that.
@@ -132,7 +132,7 @@ for await (const text of program.out.pipeThrough(new TextDecoderStream())) conso
 - `run(file, args, { input, folder, env, signal })` waits for the end. A `code` other than 0 is no error here, so look at it. What the program left behind is ended too.
 - `start(file, args, { folder, env, signal })` gives `out`, `err` (streams of bytes: read or cancel both, or it stops at a megabyte), `write(textOrBytes)`, `end()`, `exit` (a promise of its number, null if stopped), `stop()` and `pid`.
 - `file` is a name Windows finds or a path, with the ending if it is `.cmd`: `npm.cmd`. There is no shell: `|`, `>` and `%PATH%` mean nothing. Never let words from notes or the internet become a program's name or an option. The person chooses which program to run: ask, show it where it is run, and keep it with `minna.remember`.
-- It works in an empty folder of Minna's unless you give another `folder`: a whole path, or one from the notes folder, which itself is `"."`. **Take care with that one.** Notes are shared, and Windows looks for programs in the folder it works in first, so a `git.exe` among the notes would run instead of the real one, and agents obey an `AGENTS.md` there. Better write the notes to its input, or give it their whole path. What it changes there is told under "What changed".
+- It works in an empty folder of Minna's, cleared the next time Minna starts, unless you give another `folder`: a whole path, or one from the notes folder, which itself is `"."`. **Take care with that one.** Notes are shared, and Windows looks for programs in the folder it works in first, so a `git.exe` among the notes would run instead of the real one, and agents obey an `AGENTS.md` there. Better write the notes to its input, or give it their whole path. What it changes there is told under "What changed".
 - It may never end, or leave something that keeps `out` open: show that it works, give a way to stop it, limit what you keep, and call `stop()` a moment after `exit`. Many write colours and half signs for a terminal: `examples/ask-agent/plain.js` makes plain text of that. A program that is not installed fails with `missing`.
 
 ```js
@@ -167,7 +167,7 @@ await minna.secrets.set("key", "what they typed"); // null takes it away
 const key = await minna.secrets.get("key"); // null if there is none
 ```
 
-- Keys and passwords belong here and nowhere else. Windows keeps them, at most 2,560 bytes each. They stay when the plugin is removed, so offer a way to take them away. Never show one, or put one in an error.
+- Keys and passwords belong here and nowhere else. Windows keeps them for this person on this computer, at most 2,560 bytes each. A plugin has the same ones in all of the person's notes folders here, and they do not follow the notes to another computer. Capital letters in a name make no difference. They stay when the plugin is removed, so offer a way to take them away. Never show one, or put one in an error.
 
 ## Minna's own views inside yours
 

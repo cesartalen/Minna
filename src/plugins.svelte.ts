@@ -361,7 +361,7 @@ function checkKey(id: string, { id: command, key }: Entries["command"]) {
 /** Ends when a tool is taken away. */
 const cuts = new WeakMap<object, AbortSignal>();
 
-function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
+function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
   stop(id);
   // What the last version said, also when it stopped.
   wrong.delete(id);
@@ -408,6 +408,7 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
     if (!f) nothing(`settings: there is no "${key}" in the fields it has added`);
     return f;
   };
+  const outside = powers(id, abort.signal);
   let bye: (() => void) | void;
   const mine = new Set<() => unknown>();
   leaves.set(id, mine);
@@ -447,6 +448,10 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
           try {
             const f = settings.plain(field);
             if (good.some((x) => x.id === f.id)) throw new Error(`"${f.id}" is there twice`);
+            if (f.type === "secret") {
+              if (!can.includes("secrets")) throw new Error(`"${f.id}" is a secret, but "secrets" is not among "powers" in plugin.json`);
+              settings.look(id, f.id).catch((e) => note(id, e.message));
+            }
             good.push(f);
           } catch (e) {
             nothing(`add("settings"): ${(e as Error)?.message ?? e}`);
@@ -538,7 +543,8 @@ function run({ id, name, url, shows }: PluginInfo, code: Plugin, link?: HTMLLink
       },
     },
     core,
-    ...powers(id, abort.signal),
+    ...outside,
+    secrets: { ...outside.secrets, set: (key, text) => settings.hide(id, key, text) },
   }, id, abort.signal);
   // Newest first. The page changes over to what was under its entries before the plugin's own clean-up runs.
   const clear = () => [...ends].reverse().forEach((end) => end());
