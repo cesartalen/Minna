@@ -745,6 +745,8 @@ test("text of any size: the frame follows, and nothing is cut or outside the win
     await page.setViewportSize({ width, height });
     const within = async (what) => {
       await page.waitForTimeout(300);
+      // On a busy computer a menu may still be on its way in.
+      await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime < Infinity).map((a) => a.finished.catch(() => {}))));
       const out = await page.evaluate(() => [...document.querySelectorAll("main > .slot > .bar button, main > .slot > .bar input, .menu, .menu .mi, dialog, dialog button, .message")].filter((e) => e.checkVisibility()).flatMap((e) => {
         const r = e.getBoundingClientRect();
         return r.left < -1 || r.right > innerWidth + 1 || (e.matches(".menu, dialog, .message") && (r.top < -1 || r.bottom > innerHeight + 1)) ? [e.ariaLabel ?? e.innerText ?? e.className] : [];
