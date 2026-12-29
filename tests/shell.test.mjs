@@ -730,6 +730,41 @@ test("text of any size: the frame follows, and nothing is cut or outside the win
   for (const [i, small] of (await bars()).entries()) assert.ok(large[i] > small * 1.12, `${i}: ${small} and ${large[i]}`);
 });
 
+test("words of the app are not marked, but what one reads, and what a plugin shows, are", async () => {
+  await start();
+  const marked = async (what, options) => {
+    await what.dblclick(options);
+    return page.evaluate(() => String(getSelection()).trim());
+  };
+  assert.equal(await marked(page.locator("aside").getByText("Minna", { exact: true }).first()), "");
+  await page.evaluate(() => {
+    minna.add("piece", { id: "help", title: "Help", mount: (el) => void (el.textContent = "Theirs") }, "test");
+    minna.run("help");
+  });
+  assert.equal(await marked(page.getByText("Theirs", { exact: true }), { position: { x: 20, y: 10 } }), "Theirs");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => minna.run("open", "The house/Boiler service"));
+  await page.locator("section.beside").waitFor();
+  await page.waitForTimeout(500);
+  const { x, y } = await page.locator("section.beside .ed p").first().boundingBox();
+  await page.mouse.move(x + 1, y + 12);
+  await page.mouse.down();
+  await page.mouse.move(x + 200, y + 12, { steps: 5 });
+  await page.mouse.up();
+  const words = await page.evaluate(() => String(getSelection()).trim());
+  assert.match(words, /^The boiler showed/);
+  await page.evaluate(() => addEventListener("copy", () => (window.copied = String(getSelection()).trim())));
+  await page.keyboard.press("Control+c");
+  assert.equal(await page.evaluate(() => window.copied), words);
+  await page.mouse.click(120, 540); // beside it, among the app's own
+  assert.equal(await page.evaluate(() => String(getSelection())), "");
+  await page.keyboard.press("Control+a");
+  assert.doesNotMatch(await page.evaluate(() => String(getSelection())), /Make it yours|Settings/);
+  await page.evaluate(() => minna.run("settings"));
+  assert.equal(await marked(page.getByText("Plugins change what Minna")), "");
+  assert.notEqual(await marked(page.locator("dialog .path")), "");
+});
+
 test("what comes with Minna is turned off and on again", async () => {
   await start();
   const quiz = button("Five questions").first();

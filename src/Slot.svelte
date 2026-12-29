@@ -40,7 +40,7 @@
 </script>
 
 {#key entry}
-  {#if entry}<div class={["slot", { text: ownerOf(entry) !== "minna" }]} {@attach put(entry)}></div>{/if}
+  {#if entry}<div class={["slot", { theirs: ownerOf(entry) !== "minna" }]} {@attach put(entry)}></div>{/if}
 {/key}
 
 <style>

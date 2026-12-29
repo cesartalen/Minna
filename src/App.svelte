@@ -77,9 +77,13 @@
     e.preventDefault();
     command.run();
   }
+  /** What is marked is let go of by a press beside it, which the browser does only where words can be marked. */
+  function onmousedown(e: MouseEvent) {
+    if (!e.defaultPrevented && getComputedStyle(e.target as Element).userSelect === "none") getSelection()?.removeAllRanges();
+  }
 </script>
 
-<svelte:window {onkeydown} {onkeydowncapture} {oninputcapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
+<svelte:window {onkeydown} {onmousedown} {onkeydowncapture} {oninputcapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
 
 <Slot kind="piece" id="shell" />
 
@@ -117,7 +121,7 @@
 
 <style>
   /* `--ui`: a message or menu in here is as large as this already. */
-  dialog { --ui: 1; zoom: var(--tz); margin: auto; width: min(var(--across, 560px), calc((100vw - 32px) / var(--tz))); max-height: calc((100dvh - 32px) / var(--tz)); overflow: auto; padding: 28px 32px; border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 24px 80px #0006; }
+  dialog { user-select: none; --ui: 1; zoom: var(--tz); margin: auto; width: min(var(--across, 560px), calc((100vw - 32px) / var(--tz))); max-height: calc((100dvh - 32px) / var(--tz)); overflow: auto; padding: 28px 32px; border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 24px 80px #0006; }
   .wide { --across: 680px; }
   dialog:focus-visible { outline: 0; }
   .sq { float: right; position: sticky; z-index: 1; top: -12px; margin: -12px -16px 0 8px; background: var(--bg); }
