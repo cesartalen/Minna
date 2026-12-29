@@ -56,6 +56,23 @@ const has = async (words) => {
   assert.fail(`“${words}” never reached the file: ${await text()}`);
 };
 
+test("a plugin that is off until the person says yes has no hook and no timer, and one that is turned off neither", async () => {
+  await page.clock.install();
+  await page.evaluate(() => (window.hooks = { "hook-a": { every: 10 } }));
+  await page.evaluate(() => computer.upgraded("hook-a"));
+  await until(() => minna.plugins.list.find((p) => p.id === "hook-a").waits);
+  await outside("\nOne line more\n");
+  await page.clock.runFor(30_000);
+  assert.deepEqual(await told(), []);
+  await allow("hook-a");
+  await page.clock.runFor(12_000);
+  assert.deepEqual([...new Set((await told()).map((t) => t[1]))], ["tick"]);
+  await deny("hook-a");
+  await outside("\nAnd one more\n");
+  await page.clock.runFor(30_000);
+  assert.deepEqual(await told(), []);
+});
+
 test("a hook changes what was written, in its own name, and it can be undone where it is told", async () => {
   await hook("hook-a", `{ before: (d) => d.text?.replaceAll("teh", "the") }`);
   await write("\nteh boiler ");
