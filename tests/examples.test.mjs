@@ -620,3 +620,78 @@ test("git-backup: begun, backed up, sent, and what stands against each other is 
     rmSync(base, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test("terminal: started when it is pressed, drawn, typed in, pasted with care, and no code reaches the clipboard", async () => {
+  await page.evaluate(() => {
+    // The clipboard may be that of whoever runs this, so it is never touched, and every try is written down.
+    window.copied = [];
+    for (const how of ["read", "readText", "write", "writeText"]) navigator.clipboard[how] = async (...what) => void copied.push([how, ...what]);
+    document.execCommand = (how) => (copied.push([how]), true);
+    const { core } = minna, letters = (text) => new TextEncoder().encode(text);
+    const it = (window.it = { asked: [], got: "", sizes: [], out: [], wake: () => {}, say: (text) => (it.out.push(letters(text)), it.wake()), end: null, opened: [] });
+    core.program = async (plugin, id, what) => (it.asked.push(what), (it.end = null), 7);
+    core.powerRead = async (id, which) => {
+      if (which === "err") return new Uint8Array();
+      while (!it.out.length && it.end === null) await new Promise((go) => (it.wake = go));
+      return it.out.shift() ?? new Uint8Array();
+    };
+    core.powerWrite = async (id, how, bytes) => { const text = new TextDecoder().decode(bytes); how === "size" ? it.sizes.push(JSON.parse(text)) : (it.got += text); };
+    core.powerWait = async () => { while (it.end === null) await new Promise((go) => setTimeout(go, 20)); return it.end; };
+    core.powerStop = async () => { it.end ??= 1; it.wake(); };
+    addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (a) (e.preventDefault(), e.stopPropagation(), it.opened.push(a.href)); }, true);
+  });
+  await allow("terminal");
+  await go("form:terminal");
+  const box = page.locator("main .terminal"), seen = () => box.locator(".xterm-rows").innerText();
+  await box.getByRole("button", { name: "Command Prompt" }).waitFor();
+  assert.equal(await page.evaluate(() => it.asked.length), 0, "nothing starts by itself");
+  await box.getByRole("button", { name: "Command Prompt" }).click();
+  await until(() => it.asked.length === 1 && it.sizes.length);
+  const [asked, size] = await page.evaluate(() => [it.asked[0], it.sizes.at(-1)]);
+  assert.deepEqual([asked.file, asked.folder, asked.size.length], ["cmd.exe", ".", 2]);
+  assert.ok(size[0] > 60 && size[1] > 15, size.join());
+  await page.evaluate(() => { document.title = "Minna"; it.say("\x1b[31mred\x1b[m \x1b[38;2;200;30;160mtrue\x1b[m å ä ö 日本\r\nhttps://a.test/page here\r\n"); it.say("\x1b]52;c;c3RvbGVu\x07\x1b]0;stolen title\x07\x1b]8;;https://evil.test/\x07https://bank.test\x1b]8;;\x07\r\n"); });
+  await until(() => document.querySelector(".xterm-rows")?.textContent.includes("bank.test"));
+  assert.match(await seen(), /red true å ä ö 日本/);
+  assert.equal(await page.evaluate(() => getComputedStyle([...document.querySelectorAll(".xterm-rows span")].find((one) => one.textContent === "true")).color), "rgb(200, 30, 160)");
+  assert.equal(await page.title(), "Minna");
+  assert.deepEqual(await page.evaluate(() => copied), []);
+  // Typed. The keys of the terminal are its own, and Shift Escape leaves it.
+  await page.keyboard.type("dir å");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+k");
+  await until(() => it.got === "dir å\r\x0b");
+  await page.keyboard.press("Shift+Escape");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "End");
+  // Pasted: a text of several lines is asked about, and what would end the pasting is taken out.
+  const paste = (text) => page.evaluate((text) => { it.got = ""; const data = new DataTransfer(); data.setData("text/plain", text); document.querySelector(".xterm-helper-textarea").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); }, text);
+  await paste("one \x1b[201~line");
+  assert.equal(await page.evaluate(() => it.got), "one [201~line");
+  await paste("one\ntwo\n");
+  await box.getByText("2 lines are done one by one").waitFor();
+  assert.equal(await page.evaluate(() => it.got), "");
+  await box.getByRole("button", { name: "Paste" }).click();
+  await until(() => it.got === "one\rtwo\r");
+  await page.evaluate(() => it.say("\x1b[?2004h."));
+  await page.waitForTimeout(100);
+  await paste("one\ntwo\n");
+  assert.equal(await page.evaluate(() => it.got), "\x1b[200~one\rtwo\r\x1b[201~");
+  // A link is opened by a press, and one that leads somewhere else than it says shows where first.
+  const row = async (text) => { const at = await box.locator(".xterm-rows > div", { hasText: text }).first().boundingBox(); await page.mouse.move(at.x + 30, at.y + at.height / 2); await page.waitForTimeout(150); await page.mouse.click(at.x + 32, at.y + at.height / 2); };
+  await row("a.test/page");
+  await until(() => it.opened.join() === "https://a.test/page");
+  await row("bank.test");
+  await box.getByText("https://evil.test/").waitFor();
+  assert.equal(await page.evaluate(() => it.opened.length), 1);
+  // It goes on while another page is open, and ends when it is told.
+  await go("notes");
+  await page.evaluate(() => it.say("while away\r\n"));
+  await go("form:terminal");
+  await until(() => document.querySelector("main .xterm-rows")?.textContent.includes("while away"));
+  await page.evaluate(() => { it.end = 3; it.wake(); });
+  await box.getByText("It has ended, with the number 3.").waitFor();
+  await box.getByRole("button", { name: "Windows PowerShell" }).click();
+  await until(() => it.asked.length === 2);
+  await box.getByRole("button", { name: "End" }).click();
+  await box.getByText(/ended/).waitFor();
+});
