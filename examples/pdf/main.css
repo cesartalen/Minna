@@ -1,0 +1,48 @@
+.pdf { position: relative; display: flex; flex-direction: column; height: 100%; font: 13px/18px var(--face); }
+.pdf-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 0 var(--p) 6px; zoom: var(--tz); }
+.pdf-bar input { box-sizing: border-box; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--ink); font: inherit; padding: 0 6px; }
+.pdf-number { width: 44px; text-align: right; }
+.pdf-of, .pdf-count { color: var(--sub); white-space: nowrap; }
+.pdf-of { margin-right: 8px; }
+.pdf-word { flex: 0 1 180px; min-width: 90px; margin-left: auto; }
+.pdf-pages { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 0 12px; background: color-mix(in srgb, var(--ink) 7%, var(--bg)); outline-offset: -2px; }
+.pdf-page { position: relative; width: max-content; min-width: 100%; padding: 6px 0; }
+.pdf-paper { position: relative; margin: 0 auto; background: #fff; box-shadow: 0 0 0 1px var(--line); --scale-round-x: 1px; --scale-round-y: 1px; }
+.wide .pdf-page { display: grid; grid-template-columns: 1fr max-content var(--margin) 1fr; column-gap: 12px; }
+.wide .pdf-paper { grid-column: 2; margin: 0; }
+.wide .pdf-margin { position: relative; }
+.pdf-paper canvas { position: absolute; width: 100%; height: 100%; }
+.pdf-broken { position: absolute; inset: 40% 0 auto; text-align: center; color: #555; }
+
+/* The words over the picture, as pdf.js wants them. */
+.pdf-text { position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; letter-spacing: normal; word-spacing: normal; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; user-select: text; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.pdf-text :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0; user-select: text; }
+.pdf-text > :not(.markedContent), .pdf-text .markedContent span:not(.markedContent) { --font-height: 0; --scale-x: 1; --rotate: 0deg; font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.pdf-text .markedContent { display: contents; }
+.pdf-text[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.pdf-text[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdf-text[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+/* A page is white in the dark too, so these do not follow the look. */
+.pdf-text ::selection { background: rgb(0 90 255 / 0.28); }
+::highlight(pdf-quote) { background: rgb(255 205 0 / 0.38); }
+::highlight(pdf-found) { background: rgb(0 170 120 / 0.28); }
+::highlight(pdf-now) { background: rgb(255 110 0 / 0.5); }
+
+.pdf-note { display: block; box-sizing: border-box; width: 100%; padding: 6px 8px; border: 0; border-left: 2px solid var(--blue); border-radius: 0 6px 6px 0; background: var(--bg); color: var(--ink); font: 14px/19px var(--read); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+button.pdf-note { cursor: pointer; max-height: 200px; overflow: hidden; }
+button.pdf-note:hover { background: var(--hover); }
+.pdf-note.only { color: var(--sub); font-style: italic; }
+.pdf-note textarea { display: block; box-sizing: border-box; width: 100%; field-sizing: content; min-height: 60px; max-height: 300px; margin-bottom: 4px; border: 0; background: none; color: inherit; font: inherit; resize: none; outline: none; }
+.pdf-note .link { margin-right: 12px; font: 13px/18px var(--face); }
+.wide .pdf-note { position: absolute; left: 0; }
+.pdf-note.open { z-index: 1; }
+.pdf-note.over { position: absolute; left: 12px; width: calc(100% - 24px); max-width: 420px; box-shadow: 0 0 0 1px var(--line), 0 6px 20px rgb(0 0 0 / 0.18); }
+:not(.wide) > .pdf-page > .pdf-margin { display: grid; gap: 6px; max-width: calc(100vw - 40px); padding-top: 6px; position: sticky; left: 0; }
+:not(.wide) > .pdf-page > .pdf-margin:empty { display: none; }
+
+.pdf-pill { position: absolute; z-index: 3; display: flex; flex-wrap: wrap; max-width: calc(100% - 8px); padding: 3px; border-radius: 9px; background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 6px 20px rgb(0 0 0 / 0.18); }
+.pdf-pill[hidden], .pdf-bad[hidden] { display: none; }
+.pdf-bad { position: absolute; inset: 44px 0 0; padding: 20px var(--p); background: var(--bg); color: var(--sub); zoom: var(--tz); font-size: 15px; line-height: 22px; }
+.pdf-bad input { height: 32px; margin-right: 8px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--ink); font: inherit; }
+.pdf.small .pdf-bar, .pdf.small .pdf-margin { display: none; }
+@media (max-width: 760px) { .pdf-bar .tool, .pdf-bar input, .pdf-pill .tool { min-height: 40px; min-width: 40px; } .pdf-word { flex-basis: 110px; } }
