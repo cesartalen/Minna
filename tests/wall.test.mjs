@@ -557,8 +557,11 @@ test("a place that grows for a note makes room for itself, and from afar its who
   assert.ok(a.x + a.w <= at.house.x, JSON.stringify([a, at.house]));
   for (const id of ["news", "house"]) assert.ok(!a.has.includes(id));
   await set({ news: [0, 0, 592, 276], house: [24, 360, 540, 300], rest: [4000, 3000, 400, 300] }, [place("a", "At home", 0, 336, 592, 348, ["house"])]);
+  // As far away as one can come. Nothing can be read there but large places, so the rest is asked a little closer.
   await zoom([700, 400], 200, 12);
-  assert.equal(await tool(/percent/).innerText(), "15%");
+  assert.equal(await tool(/percent/).innerText(), "5%");
+  while (parseInt(await tool(/percent/).innerText()) < 15) await tool("Larger").click();
+  await rest();
   const [t, f] = [await page.locator(".tab").boundingBox(), await page.locator(".area").boundingBox()];
   assert.ok(t.x + t.width <= f.x + f.width + 1);
   for (const id of ["news", "house"]) {

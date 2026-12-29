@@ -2,7 +2,7 @@
 for (const what of ["dragover", "drop"] as const)
   addEventListener(what, (e) => {
     const files = e.dataTransfer?.types.includes("Files");
-    if (e.defaultPrevented || (!files && (e.target as Element).closest?.("input, textarea"))) return;
+    if (e.defaultPrevented || (!files && ((e.target as HTMLElement).isContentEditable || (e.target as Element).closest?.("input, textarea")))) return;
     e.preventDefault();
     e.dataTransfer!.dropEffect = "none";
   });
