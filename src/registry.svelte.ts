@@ -25,6 +25,10 @@ export const list = <K extends Kind>(kind: K): Entries[K][] =>
 /** The commands that are offered here. */
 export const placed = (at: Place) => list("command").filter((c) => [c.at].flat().includes(at));
 
+const NAMES: Record<string, string> = { arrowleft: "←", arrowright: "→", arrowup: "↑", arrowdown: "↓", escape: "Esc" };
+/** "Ctrl Alt ←", as a person reads it. */
+export const keys = (key: string) => key.split(" ").map((k) => NAMES[k.toLowerCase()] ?? (k.length === 1 ? k.toUpperCase() : k)).join(" ");
+
 export const run = (command: string, arg?: unknown) => get("command", command)?.run(arg);
 
 /** Where more than one has added the same thing: { "piece:shell": ["minna", "atlas"] }. */

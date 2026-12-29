@@ -333,7 +333,8 @@ function plain(entry: any) {
   if (typeof one.title === "string") one.title = one.title.slice(0, 100);
   for (const x of DOES) {
     const run = entry[x];
-    if (typeof run === "function") one[x] = (...args: unknown[]) => run.apply(entry, args);
+    // The search offers no command that waits for an argument, so its number is kept.
+    if (typeof run === "function") one[x] = Object.defineProperty((...args: unknown[]) => run.apply(entry, args), "length", { value: run.length });
   }
   return one;
 }

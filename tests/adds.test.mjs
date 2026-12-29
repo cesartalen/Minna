@@ -382,6 +382,20 @@ test("after Escape a list comes again for what is begun anew, however fast it wa
   await page.getByRole("listbox").waitFor();
 });
 
+test("the search offers a plugin's commands, except those that wait for an argument", async () => {
+  await own(`minna.add("command", { id: "hello-a", title: "Greet all", run() { window.greeted = this.title; } }); minna.add("command", { id: "hello-b", title: "Greet one", run(who) {} });`);
+  await page.locator("#find").fill("greet");
+  const can = page.getByRole("group", { name: "What can be done" });
+  await can.waitFor();
+  assert.deepEqual(await can.getByRole("button").allInnerTexts(), ["Greet all"]);
+  await can.getByRole("button").click();
+  await until(() => window.greeted === "Greet all");
+  await page.locator("#find").fill("greet");
+  await can.waitFor();
+  await deny("hello");
+  await can.waitFor({ state: "detached" });
+});
+
 test("words chosen with the pointer to a drawing or from it: nothing below it goes with them", async () => {
   await own(`minna.add("drawing", { id: "hello-d", fits: (b) => b.name === "box", mount(el) { el.append(Object.assign(document.createElement("div"), { className: "hd", style: "height: 80px", textContent: "drawn words" })); } });`);
   await show("above words\n\n\`\`\`box\none\ntwo\n\`\`\`\n\nbelow words");
