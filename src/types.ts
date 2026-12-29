@@ -230,8 +230,9 @@ export interface Minna extends Powers {
      *  For a `secret` never what it is, only a mark that is another each time it is changed: "" when there is none, undefined until that is
      *  known. `await minna.secrets.get(id)` gives what it is. */
     get(id: string): any;
-    /** One undo step. undefined: the standard value again. Not for a `secret`: `minna.secrets.set(id, text)`, which has no undo. */
-    set(id: string, value: Json | undefined): Promise<void>;
+    /** One undo step. undefined: the standard value again. A function gets what is there just when it is written, which
+     *  another may have changed since you read it. Not for a `secret`: `minna.secrets.set(id, text)`, which has no undo. */
+    set(id: string, value: Json | undefined | ((now: any) => Json | undefined)): Promise<void>;
   };
   /** Aborted when the plugin has stopped. From then on it can still read, and everything else below does nothing and gives a promise that fails. */
   readonly signal: AbortSignal;

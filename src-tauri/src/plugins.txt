@@ -206,10 +206,12 @@ minna.add("settings", { id: "tide-table", fields: [          // the plugin's own
 minna.watch(() => minna.settings.get("place"), (place) => draw(place));   // at once, and at every change
 ```
 
-- Minna draws them in Settings, below your plugin, so make no page of your own for them. `value` is the standard value and is needed. The types are `text`, `number` (`min`, `max`, `step`), `switch` (true or false), `choice` (`options`), `list` (some texts), `note` (its id) and `folder` (`"The house/Papers"`). The last two may be "".
+- Minna draws them in Settings, below your plugin, so make no page of your own for them. `value` is the standard value and is needed. The types are `text`, `number` (`min`, `max`, `step`), `switch` (true or false), `choice` (`options`), `list` (some texts), `note` (its id), `folder` (`"The house/Papers"`) and `secret`. A note and a folder may be "".
 - `minna.settings.get(id)` always gives a value that fits the field. If what is kept is wrong, or from an older version of yours, it gives the standard value, and it is said in the errors. A note may have been removed since, so look whether `minna.notes.get` finds it. Add the fields in `start`, before you read them. What was chosen is there from the beginning.
 - `await minna.settings.set(id, value)` when the person chooses it somewhere else, such as in your form. It is one step to undo, like what they choose in Settings. `undefined` is the standard value again.
-- What is chosen lies as plain text in the notes folder, in `.minna/data/<your id>/settings.json`, and Minna's history keeps what it was before. So a key or a password is no setting: ask for it in your own form and keep it with `minna.secrets`. If something is only half a secret, such as the address of a private calendar, say in `more` where it lies, and never put it in an error or in `minna.log`. `examples/agenda` does so.
+- What is chosen lies as plain text in the notes folder, in `.minna/data/<your id>/settings.json`, and Minna's history keeps what it was before. So a key, a password or the address of a private calendar is a `secret`, and never one of the other types.
+- A `secret` needs the power `secrets` and has no `value`. Windows keeps it, and it is never in the file, in the history or shown again: the person sees that something is kept, and can take it away. `minna.settings.get(id)` gives only a mark: `undefined` until it is known, `""` when there is none, and another text each time it is changed, so `watch` it and read the secret itself with `await minna.secrets.get(id)`. Set it with `minna.secrets.set(id, text)`; `minna.settings.set` refuses, and there is no undo. It is one line of at most 2,560 bytes. `examples/agenda` does so.
+- To change a list that others may write in too, give a function: `minna.settings.set("places", (now) => now.filter((one) => one !== "Porto"))`. It gets what is there just when it is written.
 - They are kept in the notes folder, in `.minna/data/tide-table/settings.json`: `{ "place": "Porto" }`, only what differs from the standard. You can read and write that file when the person asks you to set something, and it is heard at once. What you write there is not listed under "What changed". Never put keys or passwords there.
 
 ## Let other plugins use yours
@@ -350,7 +352,7 @@ await minna.secrets.set("key", typed); // null takes it away
 const key = await minna.secrets.get("key"); // null if there is none
 ```
 
-- Keys, passwords and tokens belong here and nowhere else: not in notes, not in `minna.remember` or `minna.log`, and not in the plugin's files. Windows keeps them for this person on this computer, at most 2,560 bytes each, and shows them in Credential Manager as `Minna/<your id>/<name>`. Capital letters make no difference in a name.
+- Keys, passwords and tokens belong here and nowhere else: not in notes, not in `minna.remember` or `minna.log`, and not in the plugin's files. Windows keeps them for this person on this computer, at most 2,560 bytes each, and shows them in Credential Manager as `Minna/<your id>/<name>`. Capital letters make no difference in a name. The store is one for all of this person's notes folders on this computer: the same plugin in another folder has the same secrets, and changes them there too. They do not follow the notes to another computer.
 - They stay when the plugin is turned off or removed, so offer the person a way to take them away. Never show one, and never put one in an error.
 
 At most 250 things go on at once for one plugin, and 50 of them programs. More than that fails with the code `big`. A few programs start at a time, and the others wait for their turn.
