@@ -662,6 +662,16 @@ test("what is written from afar keeps something else in sight, undo takes it all
   assert.equal(await page.locator("[data-leaf]").count(), 6, "an empty one is gone again");
 });
 
+test("a sheet that is taken away before what is in it has followed its frame asks for nothing more", async () => {
+  await page.evaluate(async () => {
+    minna.changePage("Wider", (p) => { for (const r of Object.values(p.data.free.at)) r.w += 60; });
+    await new Promise((done) => setTimeout(done)); // the frames follow at once, what is in them with the next picture
+    minna.changePage("Fewer", (p) => void (p.root = p.root.kids[0]));
+    await new Promise((done) => setTimeout(done, 300));
+  });
+  assert.deepEqual(errors, []);
+});
+
 test("all sheets become names at the same closeness", async () => {
   for (const [z, names] of [[0.45, 0], [0.4, 5]]) {
     await page.evaluate((zoom) => minna.remember("wall", { today: { x: 0, y: 0, zoom } }), z);
