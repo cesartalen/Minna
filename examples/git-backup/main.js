@@ -4,6 +4,7 @@ import { PRIVATE, repo } from "./git.js";
 const MOST = 200; // files that are listed
 const make = (tag, name, text = "", more = {}) => Object.assign(document.createElement(tag), { className: name, textContent: text }, more);
 const several = (n, what) => `${n.toLocaleString("en")} ${what}${n === 1 ? "" : "s"}`;
+const some = (paths) => `${paths.slice(0, 5).join(", ")}${paths.length > 5 ? ` and ${paths.length - 5} more` : ""}`;
 const clock = (at) => {
   const day = new Date(at), today = day.toDateString() === new Date().toDateString();
   return day.toLocaleString("en-GB", today ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -25,7 +26,7 @@ export function start(minna) {
   }));
   const forms = new Set(), tell = () => forms.forEach((draw) => draw());
   // `is`: what is shown. "": it is being looked at, "none": no Git, "new": no history here, "ask": one that is not ours yet, "ready"
-  const now = { is: "", look: null, against: [], error: "", who: false, doing: "", done: "" };
+  const now = { is: "", look: null, against: [], error: "", who: false, join: false, doing: "", done: "" };
   const who = () => ({ name: settings.get("name"), mail: settings.get("mail") }), data = () => settings.get("data");
 
   let last = Promise.resolve(), running = 0;
@@ -38,11 +39,11 @@ export function start(minna) {
       if (doing) tell();
       try {
         await work();
-        if (doing) [now.error, now.who] = ["", false];
+        if (doing) [now.error, now.who, now.join] = ["", false, false];
       } catch (e) {
         if (minna.signal.aborted) return;
         if (e?.code === "missing") now.is = "none";
-        else [now.error, now.who, now.done] = [e?.message || "Git could not be run.", !!e?.who, ""];
+        else [now.error, now.who, now.join, now.done] = [e?.message || "Git could not be run.", !!e?.who, !!e?.join, ""];
       }
       now.doing = "";
     }).finally(() => { running--; tell(); });
@@ -61,23 +62,23 @@ export function start(minna) {
     const all = { date: at.toLocaleDateString("sv"), time: `${two(at.getHours())}:${two(at.getMinutes())}`, count: String(files) };
     return (settings.get("message").trim() || "Notes, {date} {time}").replace(/\{(date|time|count)\}/g, (_, one) => all[one]);
   }
-  /** `both`: where the two stand against each other, both are kept. */
-  const backup = ({ words, both } = {}) => turn("Backing up", async () => {
+  /** `both`: where the two stand against each other, both are kept. `join`: also when they have nothing in common. */
+  const backup = ({ words, both, join } = {}) => turn("Backing up", async () => {
     await see();
     if (now.is !== "ready") return;
-    const made = await git.commit(words?.trim() || named(now.look.files.length), { data: data(), who: who() });
-    now.done = made ? `Backed up ${clock(Date.now())}.` : "Nothing had changed.";
+    const keep = (words) => git.commit(words || named(now.look.files.length), { data: data(), who: who() }), { made, held } = await keep(words?.trim());
+    now.done = `${made ? `Backed up ${clock(Date.now())}.` : held.length ? "" : "Nothing had changed."}${held.length ? ` Not backed up, since another program holds ${held.length > 1 ? "them" : "it"}: ${some(held)}.` : ""}`.trim();
     if (!settings.get("send") || !now.look.remote || now.look.part) return see();
     now.doing = "Fetching and sending";
     tell();
     try {
-      now.against = await git.sync(who(), both);
+      now.against = await git.sync(who(), { both, join, again: () => keep() });
     } finally {
       const { against } = now;
       await see();
       now.against = against;
     }
-    if (!now.against.length) now.done += ` Here and in ${now.look.remote} it is the same.`;
+    if (!now.against.length && !now.look.files.length && !now.look.missed.length) now.done += ` Here and in ${now.look.remote} it is the same.`;
   });
   const begin = () => turn("Beginning", async () => {
     if (now.is === "new") await git.begin();
@@ -142,16 +143,18 @@ export function start(minna) {
         : is === "ask" ? `${at.part ? "Your notes folder is a part of a larger one with Git history. Only the notes are backed up, and nothing is sent or fetched." : "Your notes folder has Git history already."} Its own settings can make Git run other programs, so use it only if you know where it comes from.`
         : !ready ? (error ? "" : "Looking …")
         : at.stuck ? at.stuck
-        : files ? `${several(files, "file")} not backed up yet.` : at.first ? "There is nothing to back up." : against.length || (at.ahead && settings.get("send")) ? "Everything is backed up here, but not sent." : "Everything is backed up.";
+        : files ? `${several(files, "file")} not backed up yet.` : at.missed.length ? "Not everything is backed up." : at.first ? "There is nothing to back up." : against.length || (at.ahead && settings.get("send")) ? "Everything is backed up here, but not sent." : "Everything is backed up.";
       const all = [];
-      if (error) all.push(line("error", error, ...(now.who ? [set()] : [])));
+      if (error) all.push(line("error", error, ...(now.who ? [set()] : now.join ? [button("Join them", () => press({ join: true }))] : [])));
       else if (done && !doing) all.push(line("done", done));
       if (ready) {
         if (at.stuck) all.push(line("more", "It is not touched here, so that nothing in it is lost. Do that with Git in a terminal."));
-        if (at.own.length) all.push(line("more", `${at.own.length > 1 ? "These have" : "This has"} Git history of ${at.own.length > 1 ? "their" : "its"} own, and ${at.own.length > 1 ? "are" : "is"} not backed up here: ${at.own.slice(0, 5).join(", ")}${at.own.length > 5 ? ` and ${at.own.length - 5} more` : ""}`));
+        if (at.own.length) all.push(line("more", `${at.own.length > 1 ? "These have" : "This has"} Git history of ${at.own.length > 1 ? "their" : "its"} own, and ${at.own.length > 1 ? "are" : "is"} not backed up here: ${some(at.own)}`));
+        if (at.links.length) all.push(line("more", `${at.links.length > 1 ? "These are links" : "This is a link"} to another place, and what is there is not backed up: ${some(at.links)}`));
+        if (at.missed.length) all.push(line("error", `Git could not read this, so it is not backed up: ${some(at.missed)}`));
         if (against.length) {
           const box = make("section", "git-backup-against");
-          box.append(make("h3", "", `Changed in the same places here and in ${at.remote}`), listed(against.map(({ path, ours, theirs }) => [!ours ? "removed here" : !theirs ? "removed there" : "both", path])),
+          box.append(make("h3", "", `Changed in the same places here and in ${at.remote}`), listed(against.map(({ path, ours, theirs, same }) => [same ? `here ${same}` : !ours ? "removed here" : !theirs ? "removed there" : "both", path])),
             line("more", "Nothing has been changed. If you keep both, the ones here stay as they are, and the others are laid beside them under names of their own. What only one has removed stays."),
             button("Keep both", () => press({ both: true }), "btn"));
           all.push(box);

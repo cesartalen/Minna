@@ -1,7 +1,7 @@
 // The guide for plugins and the examples it leads to do what they say.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
@@ -608,6 +608,24 @@ test("git-backup: begun, backed up, sent, and what stands against each other is 
     const all = readdirSync(at).filter((name) => name.endsWith(".md")).sort();
     assert.deepEqual([all.length, ...all.map((name) => readFileSync(join(at, name), "utf8")).sort()], [2, "ours\n", "theirs\n"]);
     assert.doesNotMatch((await git(between, ["log", "--all", "--name-only", "--format="])).out, /data/);
+    // Another computer that has begun a history of its own, and a link that leads out of the notes.
+    const [third, apart] = [join(base, "third"), join(base, "apart.git")];
+    for (const folder of [third, apart]) mkdirSync(folder);
+    await git(apart, ["init", "-q", "--bare"]);
+    await git(third, ["init", "-q"]);
+    writeFileSync(join(third, "Third.md"), "third\n");
+    await git(third, ["add", "."]);
+    await git(third, ["commit", "-qm", "third"]);
+    await git(third, ["push", "-q", apart, "main"]);
+    await git(at, ["remote", "set-url", "origin", apart]);
+    symlinkSync(third, join(at, "Link"), "junction");
+    await press("Back up now");
+    await says("each have a history of their own");
+    await says("This is a link to another place, and what is there is not backed up: Link");
+    await press("Join them");
+    await says("Here and in origin it is the same.");
+    assert.equal(readFileSync(join(at, "Third.md"), "utf8"), "third\n");
+    assert.match((await git(apart, ["ls-tree", "-r", "--name-only", "main"])).out, /One\.md/);
     // A folder that has history already, on a computer where nobody has said that it is to be used.
     await page.evaluate(() => { minna.remember("git-backup/uses", false); minna.go("notes"); });
     await go("form:git-backup");
