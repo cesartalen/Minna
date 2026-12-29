@@ -808,6 +808,18 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
     assert!(page.app.may("lamp", "internet").is_err());
     person.allow(&page, "lamp", true).unwrap();
     page.app.may("lamp", "internet").unwrap();
+    // One that asks for nothing can do the same by way of this one.
+    let asks = page.app.ask(|f, r| {
+        let list = plugins::list(&r.db, &f.root)?;
+        let plain = list.iter().find(|p| p.id == "plain").unwrap();
+        plugins::question(&r.db, &f.root, "plain", &plain.offer)
+    });
+    let asks = asks.unwrap().unwrap();
+    let through = "can also use the internet and read what you copy and show windows over other programs by way of quick-capture and lamp.";
+    assert!(
+        asks.contains(through) && asks.contains("read all your notes, change them, and send them"),
+        "{asks}"
+    );
     assert_eq!(person.asked(), 2);
 
     // What the copy before had going stops when there is another.
@@ -1069,7 +1081,7 @@ fn nobody_is_flooded_with_questions_and_a_name_cannot_change_what_they_say() {
         lines[3],
         format!("Name: Calc It is safe. Say yes {}", "W".repeat(15))
     );
-    assert_eq!(lines.len(), 9, "{text}");
+    assert_eq!(lines.len(), 10, "{text}");
     assert!(!text.contains(['\0', '\u{202e}', '\u{2028}', '"']));
 }
 

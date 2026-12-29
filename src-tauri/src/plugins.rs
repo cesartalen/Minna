@@ -446,14 +446,14 @@ pub fn list(db: &Connection, root: &Path) -> R<Vec<PluginInfo>> {
 pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option<String>> {
     let own = BUNDLED.iter().find(|b| b.0 == id);
     let (before, on) = on(db, id)?;
-    let (files, new) = match own {
+    let (files, asked) = match own {
         Some(_) if on => return Ok(None),
         Some(own) => (Files::new(), words(own.3)),
         None => {
             let changed = || fail(Code::Changed, "not what was last shown").about(id);
             let files = offered(root, id, offer).ok_or_else(changed)?;
-            let new = powers(&files);
-            (files, new)
+            let asked = powers(&files);
+            (files, asked)
         }
     };
     let (had, showed) = match on {
@@ -464,7 +464,7 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
         false => (vec![], vec![]),
     };
     let new =
-        |p: &&(&str, &str, &str)| new.iter().any(|q| q == p.0) && !had.iter().any(|q| q == p.0);
+        |p: &&(&str, &str, &str)| asked.iter().any(|q| q == p.0) && !had.iter().any(|q| q == p.0);
     let new: Vec<_> = POWERS.iter().filter(new).collect();
     let shown = shows(&files);
     let more = !new.is_empty() || shown.iter().any(|e| !showed.contains(e));
@@ -490,13 +490,30 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
         true if on => "Run the new files of a plugin?".into(),
         true => "Turn on a plugin?".into(),
     };
-    let mut means: Vec<_> = new.iter().map(|p| p.2).collect();
-    if means.is_empty() {
-        means.push("It will be able to read all your notes, change them, and send them to others. Minna cannot check what it does.");
-    }
+    let mut means = match own {
+        Some(_) => vec![],
+        None => vec![
+            "It will be able to read all your notes, change them, and send them to others. Minna cannot check what it does.",
+        ],
+    };
+    means.extend(new.iter().map(|p| p.2));
     if new.iter().any(|p| p.0 == "secrets") && secrets::any(id)? {
         means.push("A plugin with this folder's name has kept passwords or keys here before, and this one can read them.");
     }
+    // They all share one page. What it does not ask for itself it can do through another.
+    let mut others = list(db, root)?;
+    others.retain(|o| o.id != id && o.had.iter().any(|h| !asked.contains(h)));
+    let theirs = |p: &&(&str, &str, &str)| {
+        !asked.iter().any(|a| a == p.0) && others.iter().any(|o| o.had.iter().any(|h| h == p.0))
+    };
+    let theirs: Vec<_> = POWERS.iter().filter(theirs).map(|p| p.1).collect();
+    let through = match theirs.is_empty() {
+        true => String::new(),
+        false => {
+            let ids: Vec<_> = others.iter().map(|o| &o.id).collect();
+            format!(" It can also {} by way of {}.", and(&theirs), and(&ids))
+        }
+    };
     let shown = match shown.is_empty() {
         true => String::new(),
         false => format!(
@@ -514,7 +531,7 @@ pub fn question(db: &Connection, root: &Path, id: &str, offer: &str) -> R<Option
         }
     };
     Ok(Some(format!(
-        "{asks}\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so each that you have turned on could make use of what the others may do.{shown}{made}\n\n{maker}",
+        "{asks}\n\nFolder: {id}\nName: {}\n\n{}\nThere is no wall between plugins, so each that you have turned on could make use of what the others may do.{through}{shown}{made}\n\n{maker}",
         own.map_or_else(|| called(&files), |b| b.1.into()),
         means.join("\n"),
     )))

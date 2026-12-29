@@ -414,7 +414,7 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
   let held = 0;
   /** Refused here, by name, and not when it is to be kept. */
   const room = (size: number) => {
-    if (size > ROOM) throw new Error(`the plugin ${id} wants Minna to remember too much. ${ROOM / 1000} kB is the most: put it in a file or in minna.log`);
+    if (size > ROOM) throw new Error(`the plugin ${id} wants Minna to remember too much. ${ROOM / 1000} kB is the most: put it in .minna/data/${id} or in minna.log`);
     return size;
   };
   const fits = (now: unknown, was: unknown) => (held = room(held + weigh(now) - weigh(was)));

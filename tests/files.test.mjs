@@ -263,12 +263,10 @@ test("on a phone the name of the file is above it", async () => {
   assert.ok(await page.locator(beside + "h2", { hasText: "Kitchen plan.canvas" }).isVisible());
 });
 
-test("which files a plugin shows is said before it is turned on, and afterwards", async () => {
+test("which files a plugin shows is said in Settings", async () => {
   await run("settings");
   const box = page.getByRole("dialog");
   await box.getByRole("button", { name: "Turn on Bytes" }).click();
-  await box.getByText("It shows files that end in .bin and .canvas. It can read and save all of those in your notes folder, also the ones you have not opened.").waitFor();
-  await box.getByRole("button", { name: "I trust it, turn it on" }).click();
   await box.getByText("On. It shows .bin and .canvas files.").waitFor();
 });
 

@@ -64,7 +64,6 @@ async function start(options) {
     minna.run("settings");
   });
   await button("Turn on Hello").click();
-  await button("I trust it, turn it on").click();
   await until(() => window.runs?.length === 1);
   return (next, file = {}) => {
     code = next;
@@ -195,7 +194,6 @@ test("one that waits for ever at its top holds up no other, nor the next save, n
   await page.keyboard.press("Escape");
   await page.evaluate(() => { minna.run("settings"); });
   await button("Turn on Another list").click();
-  await button("I trust it, turn it on").click();
   await until(() => minna.plugins.running.includes("clash"));
   await told("the new files did not start");
   await told("main.js has not come to its end in 10 seconds");
@@ -442,7 +440,6 @@ test("of a plugin with powers it is said how old its files are", async () => {
   await page.evaluate(() => { Object.assign(window.file, { powers: ["programs"], had: ["programs"] }); return minna.refresh(); });
   await save("export function start() { window.runs.push(3); }", { powers: ["programs"] });
   await button("Use the new one").click();
-  await button("I trust it, turn it on").click();
   await until(() => window.runs.at(-1) === 3);
   assert.match(await row().innerText(), /On, with its files as they were \d{4}-\d\d-\d\d \d\d:\d\d\. It can start programs/);
 });
