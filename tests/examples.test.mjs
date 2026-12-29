@@ -153,3 +153,72 @@ test("with all of them on, sheets can still be moved, resized and brought back",
   await page.evaluate(() => { minna.undo(); minna.undo(); });
   await until((first) => JSON.stringify(minna.app.arrangement.pages.find((p) => p.id === "today").root) === first, first);
 });
+
+test("ask my agent: nothing runs before a program is chosen, the note goes in by its input, and the answer into the note only when asked", async () => {
+  await allow("ask-agent");
+  await page.evaluate(() => {
+    window.runs = [];
+    const { program, powerWrite } = minna.core;
+    minna.core.program = (plugin, id, how) => (runs.push([how.file, how.args]), program(plugin, id, how));
+    minna.core.powerWrite = (id, how, bytes) => (how === "end" && window.endless ? Promise.resolve() : powerWrite(id, how, bytes));
+  });
+  const id = "The house/Boiler service";
+  await page.evaluate((id) => minna.run("open", id), id);
+  const box = page.locator(".ask-agent"), press = (name) => box.getByRole("button", { name, exact: true }).click();
+  const before = await page.evaluate((id) => minna.core.read([id]).then(([n]) => n.text), id);
+  assert.equal(await box.isVisible(), false);
+  await page.locator("section.beside").getByRole("button", { name: "Ask my agent" }).click();
+  assert.equal(await box.getByRole("button", { name: "Ask", exact: true }).isVisible(), false);
+  await page.keyboard.type("echo");
+  await box.getByLabel("What it is started with").fill("-p\n\ntwo words\n");
+  await press("Use this program");
+  assert.match(await box.locator("code").textContent(), /^echo -p "two words"$/);
+  assert.deepEqual(await page.evaluate(() => runs), []);
+  // Enter asks. The question holds signs for a terminal, which the stand-in says back.
+  await page.keyboard.insertText("Make it \x1b[31mshort\x1b[0m & \"calm\" | %PATH%");
+  await page.keyboard.press("Enter");
+  await box.getByText("Done.").waitFor();
+  assert.deepEqual(await page.evaluate(() => runs), [["echo", ["-p", "two words"]]]);
+  const said = await box.locator(".ask-agent-text").textContent();
+  assert.ok(said.includes('["-p","two words"]') && said.includes('Make it short & "calm" | %PATH%\n\nThe note:\n\n') && said.includes(before.trim()), said);
+  assert.ok((await box.locator(".ask-agent-side").textContent()).includes("MAKE IT"));
+  const text = () => page.evaluate((id) => minna.core.read([id]).then(([n]) => n.text), id);
+  assert.equal(await text(), before);
+  await press("Put at the end of the note");
+  await until(([id, before]) => minna.core.read([id]).then(([n]) => n.text.startsWith(before.trimEnd()) && n.text.includes("Make it short")), [id, before]);
+  await page.locator("section.beside h1").first().click();
+  await page.keyboard.press("Control+z");
+  await until(([id, before]) => minna.core.read([id]).then(([n]) => n.text === before), [id, before]);
+
+  // Also while one writes in the note: what was just typed stays, and Ctrl Z takes the answer first.
+  await page.evaluate((id) => minna.run("edit", id), id);
+  await page.locator("section.beside .ed[contenteditable=true] p").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Typed now.");
+  await press("Put at the end of the note");
+  await until((id) => minna.core.read([id]).then(([n]) => n.text.includes("Typed now.") && n.text.includes("Make it short")), id);
+  await page.locator("section.beside .ed[contenteditable=true] p", { hasText: "Typed now." }).first().click();
+  await page.keyboard.press("Control+z");
+  await until((id) => minna.core.read([id]).then(([n]) => n.text.includes("Typed now.") && !n.text.includes("Make it short")), id);
+  await page.keyboard.press("Escape");
+
+  // One that never ends: it can be stopped, also when its note has been closed and opened again.
+  await page.evaluate(() => (window.endless = true));
+  await press("Ask");
+  await box.getByText("It answers.").waitFor();
+  assert.ok(await box.getByRole("button", { name: "Ask", exact: true }).isDisabled());
+  await page.evaluate(() => minna.run("close-note"));
+  await box.waitFor({ state: "detached" });
+  await page.evaluate((id) => minna.run("open", id), id);
+  await press("Stop");
+  await box.getByText("Stopped.").waitFor();
+  assert.ok(await box.locator("textarea").last().evaluate((e) => e === document.activeElement));
+  // One that is not there.
+  await press("Change");
+  await box.getByLabel("Program", { exact: true }).fill("C:/no/such one.exe");
+  await press("Use this program");
+  await press("Ask");
+  await box.getByText(/There is no program called "C:\/no\/such one.exe"/).waitFor();
+  await press("Close Ask my agent");
+  await box.waitFor({ state: "hidden" });
+});

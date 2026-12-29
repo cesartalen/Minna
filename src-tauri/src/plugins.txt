@@ -224,7 +224,7 @@ Everything here is plain data. Read it, and never edit it: an edit is lost, or m
 Changing notes:
 
 - `await minna.core.create("Diary", "# A walk\n\nIt snowed.")` makes a note in a folder and answers `{ ok, id }`. Its date is today. For another day, begin the text with `---\ndate: 2026-10-14\n---\n`. The first line names the file, or `title:` between the `---` lines. For a day in the diary, let the title be the date: `---\ntitle: 2026-10-14\n---\n`.
-- `await minna.notes.save(id, wholeText)`. If the answer has `ok: false`, somebody else was first: read again and do it over.
+- `const [now] = await minna.core.read([id])` gives the note as it is in this moment, `{ text, head }`, or nothing if it is gone. `await minna.notes.save(id, wholeText, now.head)` saves what you made of it. If the answer has `ok: false`, somebody else was first: read again and do it over. This also works while the person writes in the note: both are kept.
 - Change notes only when the person asked for it by pressing something, or in a hook. They can undo it with Ctrl Z, or for a plugin with a hook under "What changed".
 
 Keeping things:
@@ -268,6 +268,9 @@ for await (const text of program.out.pipeThrough(new TextDecoderStream())) show(
 - `run(file, args, { input, folder, env, signal })` waits until the program has ended, and gives its number and all it wrote as text. What it has started and left behind is ended too: use `start` for what goes on. A number other than 0 is no error here: look at `code`.
 - `start(file, args, { folder, env, signal })` gives `out` and `err` (streams of bytes), `write(textOrBytes)`, `end()` when there is no more to write, `exit` (a promise of its number, null if it was stopped), `stop()` and `pid`. Read both `out` and `err`: a program waits when a megabyte is unread.
 - `file` is a name that Windows finds, or a path. What ends with `.cmd` needs its ending: `npm.cmd`. There is no shell, so `args` is a list, each reaches the program as it is, and `|`, `>` and `%PATH%` mean nothing. Never put words from notes or from the internet where they become a program's name or an option.
+- Many programs write for a terminal: colours (`\x1b[31m`), a line that is written over after `\r`, half a sign at the end of a piece. `examples/ask-agent/plain.js` makes plain text of it.
+- A program may never end, or end and leave something behind that keeps `out` open. Show that it works, give the person a way to stop it, put a limit on how much you keep, and call `stop()` a moment after `exit`: that ends all it has started.
+- Which program to run is the person's choice, and so is what it is started with: ask for it, show it where it is run, and keep it with `minna.remember`, which stays on this computer.
 - It works in the notes folder unless you give another `folder`. A program that writes there changes notes as any other program does: it is listed under "What changed" and can be undone.
 - The program may not be installed. Then the code is `missing`: say so to the person in plain words.
 
@@ -377,4 +380,4 @@ Whoever makes a plugin can be spared from pressing "Use the new one" each time. 
 - It works in a small sheet, in the dark, and with the largest text.
 - Tell the person in one or two sentences what it does, and how to turn it on.
 
-Six whole plugins to learn from: https://github.com/cesartalen/Minna/tree/main/examples
+Whole plugins to learn from: https://github.com/cesartalen/Minna/tree/main/examples
