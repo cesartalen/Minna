@@ -123,7 +123,9 @@ pub fn clear(data: &Path) {
     let inside = is_folder(&all).then(|| fs::read_dir(&all).ok()).flatten();
     for one in inside.into_iter().flatten().flatten() {
         let name = one.file_name();
-        let ours = name.to_str().is_some_and(|n| n.parse::<u64>().is_ok());
+        let ours = name
+            .to_str()
+            .is_some_and(|name| name.parse::<u64>().is_ok_and(|n| n.to_string() == name));
         if ours
             && is_folder(&one.path())
             && let Some(own) = Own::reserve(one.path())

@@ -755,7 +755,9 @@ fn the_folders_that_programs_work_in_are_found_and_cleared_whatever_lies_there()
     link(&all.join("2"), &bench.base.join("nowhere"));
     link(&all.join("3/sub/link"), &kept);
     link(&all.join("4"), &kept);
-    fs::create_dir_all(all.join("notes")).unwrap();
+    for theirs in ["notes", "01", "007", "+1"] {
+        fs::create_dir_all(all.join(theirs)).unwrap();
+    }
     let powers = Powers::default();
     let start = |id: &str, args: &[&str], path: Option<&str>| {
         let env = path.map(|p| ("Path".to_string(), Some(p.to_string())));
@@ -777,7 +779,10 @@ fn the_folders_that_programs_work_in_are_found_and_cleared_whatever_lies_there()
     // It still runs, so its folder stays, and so does what we have not made and what links lead to.
     crate::programs::clear(&data);
     assert!(all.join("5").is_dir() && all.join("1").is_file());
-    assert!(all.join("notes").is_dir() && kept.join("mine.md").exists());
+    for theirs in ["notes", "01", "007", "+1"] {
+        assert!(all.join(theirs).is_dir(), "{theirs}");
+    }
+    assert!(kept.join("mine.md").exists());
     assert!(!all.join("3").exists());
     assert!(fs::symlink_metadata(all.join("4")).is_ok());
     // An empty part at the front of PATH, which cmd would else stop at.
