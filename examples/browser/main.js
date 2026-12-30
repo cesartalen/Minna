@@ -1,5 +1,5 @@
 // The web as sheets. An address on a page becomes the page itself, beside notes and pictures, and what is opened there gets a card of its own.
-import { addressOf, clean, link, short, SITES, words } from "./address.js";
+import { addressOf, brief, clean, link, short, SITES, words } from "./address.js";
 import { LEAST, start as begin } from "./pages.js";
 
 const KEYS = ["Ctrl l", "Ctrl f", "Ctrl r", "F5", "Alt ArrowLeft", "Alt ArrowRight", "Ctrl s", "Ctrl Shift s"];
@@ -81,8 +81,10 @@ export function start(minna) {
 
   /** The page as a note: its name, where it is, how it looks and what it says. One press, and one step to undo. */
   async function keepPage(p) {
-    if (!/^http/.test(p.at.address) || p.saving) return;
+    if (!/^http/.test(p.at.address)) return minna.say("There is no page to save yet.");
+    if (p.saving) return;
     p.saving = true;
+    const slow = setTimeout(() => minna.say("The page is being saved…"), 700);
     try {
       const front = p.view && p.place === "front";
       const read = (front && await p.view.read().catch(() => null)) || { text: "", whole: false };
@@ -99,7 +101,10 @@ export function start(minna) {
       const { id } = await minna.notes.create([`# ${words(name)}`, link(short(address), address), file && `![Picture of the page](../${file})`, text].filter(Boolean).join("\n\n") + "\n");
       const lacks = [!text ? "its words" : !read.whole && "the last of its words", !file && "a picture"].filter(Boolean).join(" and ");
       minna.say(`The page is a note now, in your inbox${lacks && `, but without ${lacks}`}.`, { title: "Open", run: () => minna.run("open", id) });
+    } catch (e) {
+      minna.say(`The page could not be saved: ${e.message ?? e}`);
     } finally {
+      clearTimeout(slow);
       p.saving = false;
     }
   }
@@ -114,11 +119,13 @@ export function start(minna) {
       const address = clean(read.url) || p.at.address;
       let what;
       await minna.together("Putting words from a page beside it", async () => {
-        const { id } = await minna.notes.create(`${read.text}\n\n${link(read.title || short(address), address)}\n`);
+        const { id } = await minna.notes.create(`---\ntitle: ${JSON.stringify(brief(read.text) || short(address))}\n---\n${read.text}\n\n${link(read.title || short(address), address)}\n`);
         what = JSON.stringify({ form: "note", note: id, from: p.id });
         minna.run("put", { what, beside: leaf, still: true });
       });
       minna.say("The words are a note now, beside the page.", { title: "Show", run: () => minna.run("put", what) });
+    } catch (e) {
+      minna.say(`The words could not be saved: ${e.message ?? e}`);
     } finally {
       p.saving = false;
     }
@@ -146,6 +153,17 @@ export function start(minna) {
       else p.card?.hear(what, more);
     },
   });
+
+  // The keys, also when the sheet around the page has the focus, or nothing has it and a page was used last. Else they are not for a page.
+  addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || !e.ctrlKey || e.altKey || e.key.toLowerCase() !== "s") return;
+    const on = document.activeElement, leaf = on?.closest("[data-leaf]");
+    if (!leaf && on && on !== document.body && !on.matches(".stage")) return;
+    const p = leaf ? pages.find((p) => leaf.contains(p.card.place)) : pages.last();
+    if (!p) return;
+    e.preventDefault();
+    void (e.shiftKey ? keepChosen(p) : keepPage(p));
+  }, { signal: minna.signal });
 
   // ---------------------------------------------------------------- a card
 
@@ -259,10 +277,6 @@ export function start(minna) {
           if (finds) look(false);
           field.blur();
           if (p.view) pages.touch(p);
-        } else if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "s") {
-          e.preventDefault();
-          e.stopPropagation();
-          void (e.shiftKey ? keepChosen(p) : keepPage(p));
         } else if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f" && p.view) {
           e.preventDefault();
           e.stopPropagation();
@@ -306,7 +320,8 @@ export function start(minna) {
       if (waiting) pages.adopt(p, waiting);
       void draw();
       void pages.kept.then(draw);
-      if (props.opened && !p.at.address) requestAnimationFrame(() => field.focus());
+      // Somebody has just put it here, or gone to it, and has something to write.
+      if (!p.at.address) setTimeout(() => (props.opened || (el.closest("[data-leaf]")?.contains(document.activeElement) && !el.contains(document.activeElement))) && field.focus(), 60);
       const given = clean(s.data?.address);
       if (given && p.at.address !== given && !sheet(s.id)) pages.go(p, given); // `minna.go("form:web", { address })`
       const stop = minna.watch(() => [wall(), minna.settings.get("links"), minna.settings.get("alive")], () => { void p.view?.links(p.way()).catch(() => {}); void draw(); pages.soon(); });

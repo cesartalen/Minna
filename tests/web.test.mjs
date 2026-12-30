@@ -317,6 +317,7 @@ test("the browser: what is chosen lies beside its page as a note, and only when 
   assert.equal(await page.evaluate(() => minna.notes.all.length), had + 1, "pressed three times quickly it is one note");
   const [sheet] = (await tabs()).filter((s) => s.form === "note");
   assert.equal((await page.evaluate((id) => minna.core.read([id]), sheet.note))[0].text.replace(FRONT, ""), "It runs *uphill*.\n\nEvery day.\n\n[Tram](https://a.test/tram)\n");
+  assert.equal(await page.evaluate((id) => minna.notes.byId.get(id)?.title ?? minna.notes.all.find((n) => n.id === id).title, sheet.note), "It runs uphill.");
   assert.equal(sheet.from, (await tabs()).find((s) => s.form === "web").id);
   await page.waitForTimeout(300);
   await shot("web-chosen");
@@ -399,6 +400,7 @@ test("the words of a page: what is seen is there, and what is hidden is not", as
   assert.equal(await read(`<h2 style="background:linear-gradient(90deg,#f00,#00f);${clip};color:transparent">SEEN <b>too</b></h2>`), "PLAIN SEEN too");
   assert.equal(await read(`<h2 style="background:linear-gradient(90deg,#f00,#00f);${clip};-webkit-text-fill-color:transparent">SEEN</h2>`), "PLAIN SEEN");
   assert.equal(await read(`<h2 style="background:#fff;${clip};color:transparent">HIDDEN</h2>`), "PLAIN");
+  assert.equal(await read(`<h2>History<span class="mw-editsection">[edit]</span></h2>`), "PLAIN History");
   assert.equal(await read(`<p style="color:#fff;-webkit-text-stroke:1px #000">SEEN</p>`), "PLAIN SEEN");
   assert.equal(await read(`<p style="color:transparent">HIDDEN</p><p style="color:#fff">HIDDEN</p><p style="-webkit-text-fill-color:#fff">HIDDEN</p>`), "PLAIN");
   // The browser's own dark paper, behind a page that has none of its own.
@@ -541,4 +543,32 @@ test("the browser: from afar a page has its name and icon, and its picture whole
   assert.ok(Math.abs(sheet.x - picture.x) < 2 && Math.abs(sheet.w - picture.w) < 2, JSON.stringify([sheet, picture]));
   assert.ok(Math.abs(picture.w / picture.h - 1.6) < 0.05, "it keeps its shape");
   await shot("web-afar");
+});
+
+test("the browser: a new card is ready to write in, and Ctrl S is never silent", async () => {
+  await page.evaluate(() => minna.allow("browser", "1"));
+  await pages([], "free");
+  await page.evaluate(() => minna.changePage("", (p) => (p.root = null)));
+  await page.evaluate(() => minna.run("browser"));
+  await until(() => document.activeElement.matches(".browser input"));
+  await page.keyboard.type("a.test/tram");
+  await page.keyboard.press("Control+s");
+  await page.locator(".message", { hasText: "no page to save yet" }).waitFor();
+  await page.keyboard.press("Enter");
+  await until(() => computer.web.some(([what]) => what === "show"));
+  await says("https://a.test/tram", address("https://a.test/tram"), ["loading", { on: false, ok: true }]);
+  await page.evaluate(() => (computer.words.page = { html: "<p>Good words</p>", plain: "", title: "Tram" }));
+  // The sheet around the page has the focus, as after a press on its name.
+  await page.locator("[data-leaf] [data-drag]").first().focus();
+  await page.keyboard.press("Control+s");
+  const message = page.locator(".message", { hasText: "is a note now" });
+  await message.waitFor();
+  const [over, tools] = [await message.boundingBox(), await page.locator(".near").boundingBox()];
+  assert.ok(over.y + over.height <= tools.y, JSON.stringify([over, tools]));
+  await page.waitForTimeout(6500);
+  assert.equal(await message.count(), 1);
+  await page.evaluate(() => (minna.notes.create = () => Promise.reject(new Error("the folder is gone"))));
+  await page.evaluate(() => minna.app.message = null);
+  await page.keyboard.press("Control+s");
+  await page.locator(".message", { hasText: "could not be saved: the folder is gone" }).waitFor();
 });

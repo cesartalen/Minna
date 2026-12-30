@@ -294,6 +294,9 @@ export function start(minna, { told, there, keys }) {
     page,
     kept,
     adopt,
+    find: (is) => [...pages.values()].find((p) => p.card && is(p)),
+    /** The one in sight that somebody was in last. */
+    last: () => [...pages.values()].filter((p) => p.card && p.used && p.place === "front").sort((a, b) => b.used - a.used)[0],
     turned,
     soon,
     /** For the wall from afar. */

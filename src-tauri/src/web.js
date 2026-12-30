@@ -175,7 +175,7 @@
 
   // ---------------------------------------------------------------- the words of the page, when the person asks for them
 
-  const SKIPPED = "script, style, template, noscript, iframe, object, embed, svg, math, canvas, video, audio, button, input, select, textarea, nav, aside, footer, dialog, [aria-hidden=true], [role=navigation]";
+  const SKIPPED = "script, style, template, noscript, iframe, object, embed, svg, math, canvas, video, audio, button, input, select, textarea, nav, aside, footer, dialog, .mw-editsection, .listing-metadata, [aria-hidden=true], [role=navigation]";
   const colour = (text) => {
     const [r, g, b, a = 1] = (text.match(/[\d.]+/g) ?? []).map(Number);
     return /^rgb/.test(text) ? { r, g, b, a } : undefined;
