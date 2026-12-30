@@ -1218,7 +1218,7 @@ mod tests {
     }
 
     #[test]
-    fn bundled_ones_are_on_until_turned_off() {
+    fn bundled_ones_are_off_until_turned_on() {
         let bench = Bench::new("bundled");
         let core = bench.open();
         // None until the first one is in `src/plugins`.
@@ -1226,10 +1226,12 @@ mod tests {
             return;
         };
         let (db, root) = (&core.db, &core.root);
+        assert_eq!(list(db, root).unwrap()[0].state, "off");
+        assert_eq!(allow(db, root, id, "").unwrap().state, "on");
         assert_eq!(list(db, root).unwrap()[0].state, "on");
         assert_eq!(deny(db, root, id).unwrap().state, "off");
         assert_eq!(list(db, root).unwrap()[0].state, "off");
-        assert_eq!(allow(db, root, id, "").unwrap().state, "on");
+        allow(db, root, id, "").unwrap();
         assert!(!any_on(db).unwrap());
         // One that asks for more of the computer waits for its person.
         let capture = "quick-capture";

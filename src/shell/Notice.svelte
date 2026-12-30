@@ -45,7 +45,7 @@
     <p><b>Your notes folder is away.</b> <span>Perhaps a drive is not connected. What you see is from last time.</span>
       <button class="tool" onclick={() => (app.dialog = "settings")}>Look for it</button></p>
   {:else if lost}
-    <p><b>Something you wrote was not saved{notes.unsaved.length > 1 ? ` (${notes.unsaved.length})` : ""}.</b> <span class="words">“{lost.text.replace(/^---\n[^]*?\n---\n/, "").trim().slice(0, 120)}”</span>
+    <p><b>Something you wrote was not saved{notes.unsaved.length > 1 ? ` (${notes.unsaved.length})` : ""}.</b> <span class="words text">“{lost.text.replace(/^---\n[^]*?\n---\n/, "").trim().slice(0, 120)}”</span>
       <button class="tool" disabled={busy} onclick={() => once(rescue, lost)}>Keep it as a note</button>
       <button class="tool" disabled={busy} onclick={() => once(forget, lost)}>I do not need it</button></p>
   {:else if reading}

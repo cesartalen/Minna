@@ -684,6 +684,7 @@ test("the buttons for a table stand just above it, never over its words, and at 
 });
 
 test("the chosen words become the answer to a question, and the caret waits for it", async () => {
+  await page.evaluate(() => minna.allow("flashcards", ""));
   await show(boiler);
   await page.locator("section.beside").getByRole("button", { name: "Edit" }).click();
   await page.locator("section.beside .ed p").first().dblclick({ position: { x: 60, y: 12 } });

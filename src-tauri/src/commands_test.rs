@@ -436,6 +436,31 @@ fn what_was_typed_is_given_to_each_page_until_it_is_saved() {
 }
 
 #[test]
+fn it_is_told_when_what_is_typed_cannot_be_read_or_kept() {
+    let bench = Bench::new("typed-bad");
+    fs::create_dir_all(bench.data()).unwrap();
+    fs::write(bench.data().join("drafts.json"), "{").unwrap();
+    let (page, _) = Page::new(App::new(bench.data(), false));
+    let said = |words: &str| {
+        page.until("trouble", |v| {
+            v["message"].as_str().unwrap().contains(words)
+        })
+    };
+    page.app.begun().unwrap();
+    said("could not be read");
+    fs::create_dir_all(bench.data().join("drafts.json.tmp")).unwrap();
+    let draft = Draft {
+        id: None,
+        base: String::new(),
+        text: "one".into(),
+        folder: "inbox".into(),
+        head: 0,
+    };
+    assert!(page.app.typed_now("b".into(), Some(draft)).is_err());
+    said("cannot be kept");
+}
+
+#[test]
 fn a_start_that_never_finished_is_followed_by_a_safe_one() {
     let bench = Bench::new("safe");
     let app = App::new(bench.data(), false);

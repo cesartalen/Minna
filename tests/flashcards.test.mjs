@@ -15,6 +15,7 @@ beforeEach(async () => {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(app.url);
   await page.locator("[data-leaf]").first().waitFor();
+  await page.evaluate(() => minna.allow("flashcards", "")); // off until somebody wants it
 });
 afterEach(async () => {
   await context.close();
