@@ -217,7 +217,7 @@ list.stop();
 ```
 
 - It fills `el`, so give `el` a size. Forms: `list`, `newspaper`, `phrasebook`, `year`, `index`, `note` (`sheet.note`), `write`, `night` (what changed), `quiz`, and your own.
-- Always use this `editor` for a person's text, never a field of your own for a whole note. `flow: true`: it takes the height it needs. `editing: false`: it only reads. `onleave()`: Escape was pressed. `onmoved(id)`: the note has another id. It takes the focus when it opens.
+- Always use this `editor` for a person's text, never a field of your own for a whole note. `flow: true`: it takes the height it needs. `editing: false`: it only reads. `onleave()`: Escape was pressed. `onmoved(id)`: the note has another id. It takes the focus when it opens, with the caret at the end of the text, which it scrolls to, or where the hand was a moment ago. `top: true`: it stays at the top, with the caret below the title.
 
 ## Looks, pieces and layouts
 

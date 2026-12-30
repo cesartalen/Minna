@@ -1460,3 +1460,87 @@ test("what is not kept on this device is not said to be", async () => {
   await page.keyboard.type(" two");
   await say("What you wrote is only in this window. Copy it somewhere safe.");
 });
+
+/** The editor in a box of a plugin's own, 300 high, over the page. */
+const embed = (note, props = {}, at = "") =>
+  page.evaluate(([note, props, at]) => {
+    window.stopped?.();
+    const box = document.body.appendChild(document.createElement("div"));
+    box.className = "embedded";
+    box.style.cssText = `position: fixed; inset: 0 auto auto 0; width: 500px; height: 300px; z-index: 99; background: var(--bg); ${at}`;
+    const shown = minna.get("piece", "editor").mount(box, { note, ...props });
+    window.stopped = () => (shown.stop(), box.remove());
+  }, [note, props, at]);
+const box = ".embedded .ed";
+const inBox = async () => {
+  await page.locator(box).waitFor();
+  await page.waitForFunction((box) => document.activeElement === document.querySelector(box), box);
+  await page.waitForTimeout(150);
+};
+const long = `# Long\n\n${Array.from({ length: 40 }, (_, i) => `Paragraph ${i}.`).join("\n\n")}\n`;
+
+test("a note with only a title, opened by a plugin: one writes below the title", async () => {
+  for (const [text, want] of [["# Only a title\n\n", /# Only a title\n\nWords\s*$/], ["---\nx: 1\n---\n# Another", /# Another\n\nWords\s*$/]]) {
+    const id = await page.evaluate(async (text) => (await minna.notes.create(text, "Diary")).id, text);
+    const before = await inFolder(id);
+    await embed(id);
+    await inBox();
+    assert.equal(await inFolder(id), before, "opening changes nothing");
+    await page.keyboard.type("Words");
+    await folderHas(id, "Words");
+    assert.match(await inFolder(id), want);
+  }
+});
+
+test("a plugin opens a note at the top, where one writes below the title, or where the hand was", async () => {
+  const id = await page.evaluate(async (text) => (await minna.notes.create(text, "Diary")).id, long);
+  const top = () => page.evaluate((box) => document.querySelector(box).closest(".alone").scrollTop, box);
+  await embed(id);
+  await inBox();
+  assert.ok((await top()) > 500, "at the end, as before");
+  await embed(id, { top: true });
+  await inBox();
+  assert.equal(await top(), 0);
+  await page.keyboard.type("Here. ");
+  await folderHas(id, "# Long\n\nHere. Paragraph 0.");
+  // Once more, after the hand was at the end.
+  await page.keyboard.press("Control+End");
+  await page.waitForTimeout(100);
+  assert.ok((await top()) > 500);
+  await embed(id, { top: true });
+  await inBox();
+  assert.equal(await top(), 0);
+  // Where something around it scrolls, that stays where it is.
+  await embed(id, { top: true, flow: true }, "overflow: auto");
+  await inBox();
+  assert.equal(await page.evaluate(() => document.querySelector(".embedded").scrollTop), 0);
+  const only = await page.evaluate(async () => (await minna.notes.create("# Bare", "Diary")).id);
+  await embed(only, { top: true });
+  await inBox();
+  await page.keyboard.type("Below");
+  await folderHas(only, "# Bare\n\nBelow");
+});
+
+test("in the dark a line drawing is light, and one in colours keeps them", async () => {
+  await page.evaluate(() => {
+    const svg = (inside) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90">${inside}</svg>`)}`;
+    const all = {
+      "lines.svg": svg('<path d="M9 9L80 80M9 80L80 9" stroke="#000" stroke-width="3"/>'),
+      "sun.svg": svg('<rect width="90" height="90" fill="#cfe4f5"/><circle cx="45" cy="45" r="30" fill="#d22"/><path d="M0 80H90" stroke="#111" stroke-width="4"/>'),
+      "spot.svg": svg('<circle cx="45" cy="45" r="30" fill="#d22"/>'),
+      "both.svg": svg('<path d="M9 9L80 80M9 80L80 9" stroke="#000" stroke-width="3"/><circle cx="45" cy="45" r="10" fill="#d22"/>'),
+    };
+    const { pictures } = minna.core;
+    minna.core.pictures = async (of) => { const own = await pictures(of); return of.map((o, i) => all[o.link] ?? own[i]); };
+    document.documentElement.dataset.theme = "dark";
+  });
+  const id = await page.evaluate(async () => (await minna.notes.create("# D\n\n![](lines.svg)\n\n![](sun.svg)\n\n![](spot.svg)\n\n![](both.svg)\n", "Diary")).id);
+  await embed(id);
+  await page.waitForFunction((box) => [...document.querySelectorAll(`${box} img`)].filter((i) => i.naturalWidth).length === 4, box);
+  await page.waitForTimeout(300);
+  const filters = await page.locator(`${box} img`).evaluateAll((all) => all.map((i) => getComputedStyle(i).filter));
+  assert.match(filters[0], /invert/);
+  assert.equal(filters[1], "none");
+  assert.equal(filters[2], "none");
+  assert.match(filters[3], /invert.*hue-rotate/, "its lines are seen, and its red is red");
+});

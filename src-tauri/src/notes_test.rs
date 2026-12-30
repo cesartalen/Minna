@@ -195,10 +195,16 @@ impl Core {
     }
     /// A save in a sitting that goes on. Again when the computer is so busy that nobody could wait for it, as the page does.
     pub fn set(&mut self, id: &str, text: &str) -> crate::types::Saved {
+        self.patiently(|core| {
+            let head = core.head_of(id);
+            let on = core.change_of(head).ok();
+            core.write_on(id, head, text, on)
+        })
+    }
+    /// Again while another program has the file, as the page does. For what then has done nothing.
+    pub fn patiently<T>(&mut self, mut run: impl FnMut(&mut Core) -> R<T>) -> T {
         for _ in 0..20 {
-            let head = self.head_of(id);
-            let on = self.change_of(head).ok();
-            match self.write_on(id, head, text, on) {
+            match run(self) {
                 Err(e) if e.code == Code::Busy => {
                     over(&self.root);
                     wait::forgive(&self.root);
@@ -207,7 +213,28 @@ impl Core {
                 result => return result.unwrap(),
             }
         }
-        panic!("{id} is still busy");
+        panic!("still busy");
+    }
+    /// `look_now` until no file was held by somebody else, or did not answer, when it was to be read.
+    pub fn look_well(&mut self) {
+        for _ in 0..200 {
+            let plan = self.plan(&Default::default(), usize::MAX).unwrap();
+            let got = plan.read();
+            let busy = |e: &std::io::Error| {
+                matches!(e.raw_os_error(), Some(32 | 33))
+                    || e.kind() == std::io::ErrorKind::TimedOut
+            };
+            let held = got.iter().any(|g| g.as_ref().is_err_and(busy));
+            self.take_in(plan, got, false).unwrap();
+            if !held {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+            over(&self.root);
+            wait::forgive(&self.root);
+            self.finish_late().unwrap();
+        }
+        panic!("still busy");
     }
     /// The number that a query gives.
     pub fn count(&self, sql: &str) -> i64 {
@@ -291,6 +318,37 @@ impl Core {
         assert_eq!(files, self.files);
         assert_eq!(earlier, self.earlier);
     }
+}
+
+/// The unsteady tests stand on this: another program has a file for longer than the app waits, and then lets go.
+#[cfg(windows)]
+#[test]
+fn a_test_waits_for_a_file_that_somebody_holds_but_not_for_a_real_difference() {
+    let bench = Bench::new("patient");
+    bench.write("a.md", "one");
+    let mut core = bench.ready();
+    let held = |name: &str, ms: u64| {
+        let file = bench.hold(name, 0);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            drop(file);
+        })
+    };
+    let free = held("a.md", 3000);
+    let head = core.head_of("a");
+    assert!(core.patiently(|c| c.write_on("a", head, "two", None)).ok);
+    free.join().unwrap();
+    // A note that is there, but was never read.
+    bench.write("b.md", "new");
+    let free = held("b.md", 300);
+    core.look_well();
+    free.join().unwrap();
+    assert_eq!(core.text("b"), "new");
+    core.check_all();
+    // What nobody holds is not waited for: it is told.
+    bench.write("b.md", "changed since");
+    let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.check_all()));
+    assert!(told.is_err());
 }
 
 #[test]
@@ -383,7 +441,7 @@ fn crash((create, stop, out_at, out, after, again): Case) -> Vec<&'static str> {
     drop(core);
     let mut core = bench.open();
     core.recover().unwrap();
-    core.look_now().unwrap();
+    core.look_well();
 
     let have = core.all_texts();
     let has = |t: &str| have.contains(t.as_bytes());
@@ -1217,6 +1275,7 @@ pub struct Stuck {
 #[cfg(windows)]
 impl Stuck {
     pub fn new(path: &Path) -> Stuck {
+        wait::as_in_the_app(path);
         use std::{
             ffi::c_void,
             os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
@@ -1271,6 +1330,7 @@ fn slow<'a>(
     gate: &'a Mutex<()>,
 ) -> std::sync::MutexGuard<'a, ()> {
     let held = gate.lock().unwrap();
+    wait::as_in_the_app(&core.root);
     core.test.slow_at = step;
     let answer = match core.files.contains_key(&key(&names::path(id))) {
         true => core.write(id, core.head_of(id), "typed first"),
@@ -1339,6 +1399,7 @@ fn after_two_late_saves_the_page_is_not_in_conflict_with_itself() {
     let head = core.head_of("n");
     for text in ["typed 1", "typed 2"] {
         let held = gate.lock().unwrap();
+        wait::as_in_the_app(&core.root);
         core.test.slow_at = 4;
         let answer = core.write("n", head, text);
         assert_eq!(answer.unwrap_err().code, Code::Busy);
@@ -1407,8 +1468,9 @@ fn a_new_note_that_comes_late_is_there_once() {
     assert!(!core.finish_late().unwrap());
     assert_eq!(bench.read("A new one.md"), None, "called off");
     assert_eq!(waiting(&core).len(), 1);
-    assert!(core.create("", "A new one").unwrap().ok);
+    assert!(core.patiently(|c| c.create("", "A new one")).ok);
     assert_eq!(waiting(&core), [""; 0]);
+    core.look_well();
     core.check_all();
 }
 

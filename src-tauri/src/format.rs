@@ -2060,6 +2060,15 @@ mod tests {
             "---\nTags: [x, 'y z']\nreading time: 5\nurl: https://a.b/c\nempty:\nsaid: \"a\" and \"b\"\n---\n",
         );
         let one = |s: &str| Meta::One(s.into());
+        // As the guide for plugins says: a link alone stays as it is written, and in a list it is what it leads to.
+        let links = note(
+            "---\na: [[X/Y]]\nb: ['[[X/Y]]', \"[[Z|z]]\", B]\nc:\n  - \"[[Y]]\"\n  - [[Z]]\nd: \"[[Y]]\"\n---\n",
+        );
+        let many = |all: &[&str]| Meta::Many(all.iter().map(|s| s.to_string()).collect());
+        assert_eq!(links.meta["a"], one("[[X/Y]]"));
+        assert_eq!(links.meta["b"], many(&["X/Y", "Z", "B"]));
+        assert_eq!(links.meta["c"], many(&["Y", "Z"]));
+        assert_eq!(links.meta["d"], one("Y"));
         assert_eq!(n.meta["tags"], Meta::Many(vec!["x".into(), "y z".into()]));
         assert_eq!(
             (&n.meta["reading time"], &n.meta["url"]),

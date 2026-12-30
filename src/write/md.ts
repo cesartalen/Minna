@@ -14,7 +14,7 @@ export interface Run {
   c?: string;
   /** A link's address with its brackets. */
   a?: string;
-  /** The note that a [[link]] leads to. */
+  /** The note that a [[link]] leads to, and after it "|" or "||" where `named` says so. */
   w?: string;
 }
 export type Mark = "b" | "i" | "s" | "c" | "a" | "w";
@@ -368,6 +368,23 @@ const PIECES = new RegExp(
 );
 const ENTITY: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&nbsp;": "\u00a0", "&#32;": " ", "&#9;": "\t" };
 export const MARKS: Mark[] = ["b", "i", "s", "c", "a", "w"];
+/** The note alone, as it is written in a link. In a table the sign after it may be escaped. */
+export const linked = (w: string) => w.replace(/\\?\|+$/, "").replace(/\\$/, "");
+/** What a link without a name of its own shows: the name of the note, and not the folders it lies in. */
+const leaf = (note: string) => (note.includes("://") ? note : note.replace(/^[^#]*\/(?=[^\s/])/, ""));
+/**
+ * `w` as it has to be for what the link shows. "a/b|" is [[a/b]], which shows "b", and "a|" + "|" is [[a|a]]. Everything else is
+ * written from what is shown: [[a]], or [[a/b|c]].
+ */
+function named(r: Run): Run {
+  if (!r.w) return r;
+  const to = r.w.replace(/\|+$/, "");
+  const [as, short] = [r.w.slice(to.length), leaf(to)];
+  const now = r.t === to && (as === "||" || short !== to) ? "||" : r.t === short && short !== to && as === "|" ? "|" : "";
+  return now === as ? r : { ...r, w: to + now };
+}
+/** A [[link]], as it is written. */
+const written = ({ t, w }: Run) => (w!.endsWith("||") ? `[[${w!.slice(0, -1)}${t}]]` : w!.endsWith("|") ? `[[${w!.slice(0, -1)}]]` : w === t ? `[[${w}]]` : `[[${w}|${t}]]`);
 const same = (x: Run, y: Run) => MARKS.every((k) => x[k] === y[k]);
 /** Adds a run, joined with the one before when nothing tells them apart. */
 export function push(out: Run[], r: Run) {
@@ -418,7 +435,7 @@ export function runs(text: string, kind: Kind, eol = "\n", far?: string): Run[] 
       else if (entity) push(out, { ...marks, t: ENTITY[entity]!, e: entity });
       else if (ticks) push(out, { ...marks, t: code!, c: ticks });
       else if (picture) push(out, { ...marks, t: PICTURE, e: picture });
-      else if (note) push(out, { ...marks, t: name || note, w: note });
+      else if (note) push(out, { ...marks, t: name || leaf(note), w: note + (name ? (name === note ? "||" : "") : leaf(note) === note ? "" : "|") });
       else if (label) inner(label, { ...marks, a: address! });
       else if (mark && k) {
         inner(s.slice(from, to), { ...marks, [k]: mark });
@@ -470,7 +487,7 @@ function write(rs: Run[], escape = false) {
       open.push(mark);
     }
     if (r.e) out += r.e;
-    else if (r.w) out += r.w === r.t ? `[[${r.w}]]` : `[[${r.w}|${r.t}]]`;
+    else if (r.w) out += written(r);
     else if (r.c) {
       const ticks = r.t.match(/`+/g) ?? [];
       const fence = ticks.some((t) => t.length === r.c!.length) ? "`".repeat(Math.max(...ticks.map((t) => t.length)) + 1) : r.c;
@@ -528,9 +545,20 @@ function fit(rs: Run[], kind: Kind) {
     if (!apart) add(r);
     else r.t.split(apart).forEach((t, i) => add(i % 2 ? { ...r, t, w: undefined, c: undefined, a: undefined } : { ...r, t }));
   }
-  return out;
+  return out.map(named);
 }
 
+/** Something between $$ and $$, which is a formula for others who read the file, and its own source here. */
+export const isFormula = (t: string) => /^\$\$(?!\$)/.test(t) && /[^\s$]\s*\$\$$/.test(t) && !/\n\s*\n/.test(t);
+/** A paragraph that was written as a formula, sign for sign: an escape in it would be a part of the formula. Otherwise nothing. */
+export function formula(b: Block, eol: string): Block | undefined {
+  const rs = b.type === "p" && b.depth === undefined && b.live && /^\\?\$\$/.test(b.text) ? b.live.rs : [];
+  // One that was escaped in the file is meant to be seen as it is.
+  if (rs.some((r) => r.e && !isBreak(r)) || !isFormula(letters(rs))) return;
+  return { type: "raw", pre: "", text: write(rs).replace(/\r?\n/g, eol), post: "", sep: b.sep, fresh: true };
+}
+/** What was typed, also the signs that made something bold. */
+export { write as signs };
 const BLOCKISH = /^( {4}| {0,3}(\t|#{1,6}([ \t]|$)|>|```|~~~|[-*+][ \t]|(\+|\d+[.)])([ \t]|$)|([-*_])([ \t]*\6)*[ \t]*$|=+[ \t]*$|<[a-z!/?]|\$\$|\[[^\]]+\]:|\[[ x]\]([ \t]|$)|[-:|][-:| \t]*$))/i;
 const shield = (line: string) =>
   !BLOCKISH.test(line) ? line : /^( {4}| *\t)/.test(line) ? (line[0] === "\t" ? "&#9;" : "&#32;") + line.slice(1) : line.replace(/^( *)(\d+)?/, "$1$2\\");
