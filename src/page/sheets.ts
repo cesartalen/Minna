@@ -24,7 +24,8 @@ export const formOf = (sheet: Sheet): Form | undefined =>
 /** What it is called in its `data`. A page on the web without a title is its address. */
 function own({ data }: Sheet) {
   const { title, address } = (data ?? {}) as { title?: string; address?: string };
-  return [title, address].find((x) => x && typeof x === "string")?.replace(/^https?:\/\/(www\.)?|\/$/g, "");
+  // Nor what stands before an @ in an address, which hides where it leads.
+  return [title, address].find((x) => x && typeof x === "string")?.replace(/^https?:[\\/]+([^\\/?#]*@)?(www\.)?|\/$/gi, "");
 }
 export const nameOf = (sheet: Sheet): string =>
   own(sheet) ||
