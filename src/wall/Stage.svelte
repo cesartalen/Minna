@@ -90,8 +90,13 @@
       let next = base;
       if (begins) next = wall.put(base, all.length === 1 ? { [all[0]!.id]: { x: 0, y: 0, w: roomy(all[0]!)[0], h: roomy(all[0]!)[1] } } : wall.first(page.root, [W, H - 52]));
       else for (const l of fresh) {
-        const from = next.at[origin(l)?.id ?? ""];
-        next = wall.put(next, { [l.id]: wall.spot(next, from ? [from.w, from.h] : roomy(l), from ?? look.window) });
+        const by = origin(l)?.id ?? "";
+        const from = next.at[by];
+        const size = from ? ([from.w, from.h] as [number, number]) : roomy(l);
+        // In the frame that its page is in, or the one that is looked at, which grows if it must.
+        const area = from ? next.areas.find((a) => a.has.includes(by)) : wall.areaSeen(next.areas, look.window);
+        if (area) next = wall.parted(wall.put(next, { [l.id]: wall.spotIn(next, area.id, size, from ?? look.window) }, area.id), area.id, area);
+        else next = wall.put(next, { [l.id]: wall.spot(next, size, from ?? look.window) });
       }
       if (begins) look.now = wall.centred(view, wall.extent(next), room);
       else if (fresh[0]!.id !== stage.still) look.show(next.at[fresh[0]!.id]!);

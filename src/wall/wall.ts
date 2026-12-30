@@ -116,6 +116,28 @@ export function spot(free: Free, [w, h]: Size, seen: Rect): Rect {
   return open.sort((a, b) => far(a) - far(b))[0] ?? { ...middles, w, h };
 }
 
+/** A spot in a frame, in line with something there and as near the middle of `by` as can be. Where there is no room the frame has to grow: rather to the right and downwards. */
+export function spotIn(free: Free, id: string, [w, h]: Size, by: Rect): Rect {
+  const area = free.areas.find((a) => a.id === id)!;
+  const [mine, others] = [true, false].map((is) => Object.entries(free.at).flatMap(([x, p]) => (area.has.includes(x) === is ? [p] : []))) as [Place[], Place[]];
+  // What lies on the frame without belonging to it does not move when it grows.
+  const taken = [...mine, ...others.filter((p) => !apart(p, area, 0))];
+  const some = taken.flatMap((r) => [
+    { x: r.x + r.w + GAP, y: r.y }, { x: r.x, y: r.y + r.h + GAP }, { x: r.x - w - GAP, y: r.y }, { x: r.x, y: r.y - h - GAP },
+  ]);
+  const open = [{ x: area.x + MARGIN, y: area.y + MARGIN }, ...some].map((p) => ({ ...p, w, h })).filter((r) => taken.every((t) => apart(r, t, GAP)));
+  const [x, y] = middle(by);
+  const far = (r: Rect) => {
+    const [a, b] = middle(r);
+    const [left, up, right, down] = [area.x - r.x, area.y - r.y, r.x + r.w - area.x - area.w, r.y + r.h - area.y - area.h].map((d) => Math.max(0, d)) as [number, number, number, number];
+    return Math.hypot(a - x, b - y) + (left || up || right || down ? 1e5 : 0) + 3 * (left + up) + right + down;
+  };
+  return open.sort((a, b) => far(a) - far(b))[0] ?? { x: area.x + area.w, y: area.y + MARGIN, w, h };
+}
+/** The frame that one looks at: more than half of what is seen is in it. */
+export const areaSeen = (areas: Area[], seen: Rect) =>
+  areas.find((a) => Math.max(0, Math.min(a.x + a.w, seen.x + seen.w) - Math.max(a.x, seen.x)) * Math.max(0, Math.min(a.y + a.h, seen.y + seen.h) - Math.max(a.y, seen.y)) > (seen.w * seen.h) / 2);
+
 /** Only what is on the page. */
 export function kept(free: Free, ids: Set<string>): Free {
   const at = Object.fromEntries(Object.entries(free.at).filter(([id]) => ids.has(id)));

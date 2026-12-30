@@ -240,6 +240,35 @@ test("the browser: the wheel over a page that somebody has pressed does not move
   assert.equal(await at(), was);
 });
 
+test("the browser: chosen words, a link and an address that is written come into the frame that one reads in", async () => {
+  await page.evaluate(() => minna.allow("browser", "1"));
+  await pages(["https://a.test/0", "https://b.test/1"], "free");
+  await until(() => computer.web.filter(([what]) => what === "show").length === 2);
+  await page.evaluate(() => minna.changePage("Frames", (p) => (p.data.free = {
+    at: { leaf0: { x: 24, y: 24, w: 560, h: 420, z: 1 }, leaf1: { x: 700, y: 24, w: 560, h: 420, z: 2 } },
+    areas: [{ id: "k", name: "Food", x: 0, y: 0, w: 608, h: 468, has: ["leaf0"] }, { id: "m", name: "Days", x: 676, y: 0, w: 608, h: 468, has: ["leaf1"] }],
+  })));
+  await page.waitForTimeout(700);
+  await page.evaluate(() => (computer.words.chosen = { html: "<p>Fish soup.</p>", plain: "Fish soup.", title: "Food" }));
+  await says("https://a.test/0", address("https://a.test/0"), ["loading", { on: false, ok: true }], ["chosen", true]);
+  await page.locator('[data-leaf="leaf0"]').getByRole("button", { name: "Put what is chosen beside the page (Ctrl Shift S)" }).click();
+  const food = (n) => until((n) => minna.openPage().data.free.areas.find((a) => a.id === "k").has.length === n, n);
+  await food(2);
+  await says("https://a.test/0", ["new", { id: "other", url: "https://a.test/link" }]);
+  await food(3);
+  const now = await page.evaluate(() => minna.openPage().data.free);
+  assert.deepEqual([now.at.leaf0.x, now.at.leaf0.y], [24, 24], "the page that is read has not moved");
+  assert.deepEqual(now.areas[1].has, ["leaf1"]);
+  // Written while one looks at it.
+  await page.evaluate(() => { const { x, y, w, h } = minna.openPage().data.free.areas[0]; minna.remember("wall", { [minna.app.page]: { x: x + w / 2 - 300, y: y + h / 2 - 200, zoom: 1.5 } }); });
+  await page.reload();
+  await page.locator('[data-leaf="leaf0"]').waitFor();
+  await page.waitForTimeout(700);
+  await page.evaluate(() => minna.run("put", JSON.stringify({ form: "web", data: { address: "https://c.test/written" } })));
+  await food(4);
+  await shot("web-frame");
+});
+
 test("the browser: an address is kept although the title never rests", async () => {
   await one();
   await says("https://a.test/0", address("https://a.test/new"));
