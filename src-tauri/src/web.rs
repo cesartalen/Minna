@@ -54,6 +54,9 @@ const MOST_TOLD: u32 = 1000;
 const APART: Duration = Duration::from_millis(300);
 /// After so many noes to downloads a page may not ask again, until the plugin sends it somewhere.
 const NOES: u8 = 2;
+/// Of files that nobody has said yes to, in bytes, and how often that is looked at.
+const MOST_UNASKED: u64 = 100 << 20;
+const LOOK: Duration = Duration::from_secs(1);
 const DRAWN: Duration = Duration::from_millis(300);
 const PICTURE: Duration = Duration::from_secs(1);
 /// For the words of a page, which may be a whole book.
@@ -316,6 +319,8 @@ struct File {
     to: RefCell<Option<PathBuf>>,
     /// Its browser has ended.
     lost: Cell<bool>,
+    /// It became large before the answer.
+    paused: Cell<bool>,
 }
 thread_local! {
     static VIEWS: RefCell<HashMap<u64, Rc<View>>> = RefCell::default();
@@ -475,14 +480,17 @@ pub fn end(data: &Path) {
     let _ = gone.join();
     clear(&unasked, true);
 }
+/// None if the folder is a link, which leads to files that are not ours.
+fn within(unasked: &Path) -> Vec<PathBuf> {
+    let link = fs::symlink_metadata(unasked).is_ok_and(|m| m.is_symlink());
+    let all = fs::read_dir(unasked).ok().filter(|_| !link);
+    let all = all.into_iter().flatten().flatten();
+    all.map(|file| file.path()).collect()
+}
 /// Nothing of what nobody said yes to is left when Minna starts and when it stops. Without `all`, what is still on its way stays: the person
 /// may be reading the question about it.
 fn clear(unasked: &Path, all: bool) {
-    if fs::symlink_metadata(unasked).is_ok_and(|m| m.is_symlink()) {
-        return; // a link leads to files that are not ours
-    }
-    for file in fs::read_dir(unasked).into_iter().flatten().flatten() {
-        let path = file.path();
+    for path in within(unasked) {
         let going = path
             .extension()
             .is_some_and(|end| end == "tmp" || end == "crdownload");
@@ -490,6 +498,59 @@ fn clear(unasked: &Path, all: bool) {
             let _ = fs::remove_file(path); // one that is held goes the next time
         }
     }
+}
+
+/// What of a file comes before the person has said yes lies in `unasked`, and one whose window is gone can go on for ever there, with nothing
+/// that stops it alone. So somebody looks at how much there is, for as long as Minna runs. A file with a question waits for the answer when
+/// it has become large. If there is still more after that, the browser is ended, and its pages with it.
+fn guard(app: AppHandle, unasked: PathBuf) {
+    static ON: AtomicBool = AtomicBool::new(false);
+    if ON.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    thread::spawn(move || {
+        let mut waits = 0; // what the files with a question have taken
+        loop {
+            clear(&unasked, false);
+            let now = size(&unasked);
+            waits = now.min(waits);
+            if now - waits > MOST_UNASKED {
+                if pause(&app) {
+                    thread::sleep(LOOK); // for what was on its way to the disk
+                    waits = size(&unasked);
+                } else {
+                    browser::end(unasked.parent().unwrap_or(&unasked), Duration::ZERO);
+                    clear(&unasked, true);
+                    waits = size(&unasked); // one that cannot be taken away is no reason to end the next browser
+                    let why = "a web page went on with a large file that nobody had asked for, so all web pages were closed";
+                    let app = app.state::<Arc<App>>();
+                    app.events.trouble(fail(Code::Big, why));
+                }
+            }
+            thread::sleep(LOOK);
+        }
+    });
+}
+fn size(unasked: &Path) -> u64 {
+    // Not from the list of the folder, which knows an open file only as it was.
+    let size = |path: PathBuf| fs::metadata(path).map_or(0, |m| m.len());
+    within(unasked).into_iter().map(size).sum()
+}
+/// Whether there was a file that waits for an answer and had not been stopped already.
+fn pause(app: &AppHandle) -> bool {
+    let (tell, hear) = std::sync::mpsc::channel();
+    let stop = move || {
+        let all = FILES.with_borrow(|all| all.values().cloned().collect::<Vec<_>>());
+        let some = all.iter().filter(|it| it.to.borrow().is_none());
+        let some = some.filter(|it| !it.lost.get() && !it.paused.replace(true));
+        // SAFETY: on the thread of the view.
+        let _ = tell.send(
+            some.filter(|it| unsafe { it.going.Pause() }.is_ok())
+                .count(),
+        );
+    };
+    let _ = app.run_on_main_thread(stop);
+    hear.recv_timeout(STILL).is_ok_and(|n| n > 0)
 }
 
 /// What sites may have without anybody being asked: nothing. Several downloads are let through, since each is asked about anyway, and a
@@ -572,7 +633,7 @@ fn make(mut of: Of, builder: WebViewBuilder) -> R<(Web, ICoreWebView2)> {
         let to = HSTRING::from(unasked.as_path());
         profile.SetDefaultDownloadFolderPath(&to).map_err(inside)?;
     }
-    thread::spawn(move || clear(&unasked, false));
+    guard(of.app.clone(), unasked);
     listen(&of, &view, pressed).map_err(inside)?;
     BROWSERS.set(Some(view.environment()));
     let web = Web {
@@ -1122,6 +1183,7 @@ fn download(
         going,
         to: RefCell::default(),
         lost: Cell::default(),
+        paused: Cell::default(),
     };
     FILES.with_borrow_mut(|all| all.insert(number, Rc::new(it)));
     if alone {
@@ -1158,6 +1220,10 @@ fn answered(number: u64, yes: bool) {
     let begun = yes && !it.lost.get() && it.begin(number).is_ok();
     // SAFETY: on the thread of the view.
     let told = unsafe { it.args.SetCancel(!begun).and(it.wait.Complete()) };
+    if begun && it.paused.get() {
+        // SAFETY: as above.
+        let _ = unsafe { it.going.Resume() };
+    }
     if !begun || told.is_err() {
         if yes {
             it.tell("broken");

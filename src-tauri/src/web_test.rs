@@ -201,9 +201,11 @@ fn a_file_goes_over_no_other_and_what_nobody_wanted_is_cleared() {
     put(".x");
     assert_eq!(next(".x", &[]), ".x (1)");
     put("b.tmp");
+    std::fs::write(folder.join("c.crdownload"), [0; 3000]).unwrap();
+    assert_eq!(size(&folder), 3003);
     let left = || std::fs::read_dir(&folder).unwrap().count();
     clear(&folder, false);
-    assert_eq!(left(), 1);
+    assert_eq!(left(), 2);
     clear(&folder, true);
     assert_eq!(left(), 0);
     clear(&folder.join("nothing"), true);
@@ -212,5 +214,6 @@ fn a_file_goes_over_no_other_and_what_nobody_wanted_is_cleared() {
     std::fs::write(theirs.join("kept.txt"), "x").unwrap();
     bench.junction("link", &theirs);
     clear(&bench.root().join("link"), true);
+    assert_eq!(size(&bench.root().join("link")), 0);
     assert!(theirs.join("kept.txt").exists());
 }
