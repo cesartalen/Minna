@@ -1,5 +1,5 @@
 /** What is pasted from other places, as blocks. */
-import { DEEPEST, END, letters, make, type Plan, type Run, stringify, type Type } from "./md.ts";
+import { DEEPEST, END, letters, make, type Plan, type Run, stepped, stringify, type Type } from "./md.ts";
 
 export function safe(address: string) {
   try {
@@ -42,22 +42,24 @@ function trim(some: Run[], code: boolean) {
   const rs = some.map((r) => ({ ...r }));
   const first = code ? /^\s*\n/ : /^\s+/; // the first line of code may be indented
   while (rs[0] && !(rs[0].t = rs[0].t.replace(first, ""))) rs.shift();
-  while (rs.length && !(rs.at(-1)!.t = rs.at(-1)!.t.replace(/\s+$/, ""))) rs.pop();
+  while (rs.length && !(rs.at(-1)!.t = rs.at(-1)!.t.trimEnd())) rs.pop();
   return rs;
 }
 
+/** Cells in a row that merged ones are followed through, and cells in a table. Nobody reads a larger one, and a few signs of HTML can ask for millions. */
+const WIDEST = 100, CELLS = 20_000;
 /** Puts an empty cell in `cells` wherever one that is merged with others reaches, so that the rest stand in their columns. */
 function spread(rows: HTMLTableRowElement[], cells: Run[][][]) {
   const ends: number[] = []; // the row where each column is free again
   rows.forEach((row, i) => {
-    for (let j = 0, n = 0; n < row.cells.length; j++) {
+    for (let j = 0, n = 0; n < row.cells.length && j < WIDEST; j++) {
       if (ends[j]! > i) {
         cells[i]!.splice(j, 0, []);
         continue;
       }
       const { colSpan, rowSpan } = row.cells[n++]!;
       for (let k = 0; k < colSpan; k++) ends[j + k] = Math.max(ends[j + k] ?? 0, rowSpan ? i + rowSpan : END);
-      if (n < row.cells.length) cells[i]!.splice(j + 1, 0, ...Array.from({ length: colSpan - 1 }, () => []));
+      if (n < row.cells.length) cells[i]!.splice(j + 1, 0, ...Array.from({ length: Math.min(colSpan, WIDEST) - 1 }, () => []));
       j += colSpan - 1;
     }
   });
@@ -70,11 +72,15 @@ function spread(rows: HTMLTableRowElement[], cells: Run[][][]) {
  */
 export const fromHtml = (html: string, plain = "") =>
   collect(new DOMParser().parseFromString(html, "text/html").body, { text: plain.replace(/\s+/g, " ").toLowerCase(), at: 0 }).map(make);
+/** Signs that nobody sees: they turn the direction of the text, or say something only to a program that reads it. */
+export const UNSEEN = /[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu;
+const MOST = 200_000;
 /** Words from a page on the web as Markdown. Nothing in it is HTML, and not even a line that looks like one is a question to practise. */
 export function asText(html: string, plain: string) {
   let fence = "";
   const parts: { code: boolean; lines: string[] }[] = [];
-  for (const line of stringify({ front: "", blocks: fromHtml(html, plain), end: "", eol: "\n" }).split("\n")) {
+  const blocks = fromHtml(html.replace(UNSEEN, ""), plain.replace(UNSEEN, ""));
+  for (const line of stringify({ front: "", blocks, end: "", eol: "\n" }).split("\n")) {
     const [, mark = "", more = ""] = /^(?:[\s>]|[-*+]\s|\d+[.)]\s)*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
     const code = !!(fence || mark);
     if (!fence) fence = mark;
@@ -82,14 +88,16 @@ export function asText(html: string, plain: string) {
     if (parts.at(-1)?.code !== code) parts.push({ code, lines: [] });
     parts.at(-1)!.lines.push(line);
   }
-  return parts.map(({ code, lines }) => {
+  const all = parts.map(({ code, lines }) => {
     const text = lines.join("\n");
     if (code) return text;
-    return text.replace(/ ::(?= )/g, " \\::")
-      .replace(/^((?:[\s>]|[-*+]\s|\d+[.)]\s|#+\s|\[[ x]\]\s)*[QA]):/gim, "$1\\:")
-      // Not in code, which begins and ends with the same marks. Those that are only letters have a \ before them.
-      .replace(/(\\[^]|(`+)(?!`)[^]*?(?<!`)\2(?!`))|<(?=[a-z!/?])/gi, (_, whole) => whole || "\\<");
+    const words = text.replace(/ ::(?= )/g, " \\::").replace(/^((?:[\s>]|[-*+]\s|\d+[.)]\s|#+\s|\[[ x]\]\s)*[QA]):/gim, "$1\\:");
+    return stepped(words, (sign, at) => (sign === "<" && /[a-z!/?]/i.test(words[at + 1] ?? "") ? "\\<" : sign));
   }).join("\n");
+  if (all.length <= MOST) return all;
+  // Between two paragraphs, or else between two lines.
+  const end = all.lastIndexOf("\n\n", MOST);
+  return all.slice(0, end > 0 ? end : Math.max(all.lastIndexOf("\n", MOST), 0) || MOST);
 }
 function collect(root: Element, plain: { text: string; at: number }): Found[] {
   const out: Found[] = [];
@@ -167,7 +175,7 @@ function collect(root: Element, plain: { text: string; at: number }): Found[] {
         const cells = found.map((r) => r.map((some) => some.flatMap((b) => (b.cells?.flat() ?? [b.rs]).flatMap((rs) => [{ t: " " }, ...rs]).slice(b === some[0] ? 1 : 0))));
         spread([...rows], cells);
         const wide = Math.max(...cells.map((r) => r.length));
-        if (cells.length > 1 && wide > 1) out.push({ type: "table", cells, rs: [] });
+        if (cells.length > 1 && wide > 1 && cells.length * wide <= CELLS) out.push({ type: "table", cells, rs: [] });
         // One row is a line, and one column is a line for each. With more than words in them they are only places on a page.
         else if (found.flat().some((some) => some[1] || (some[0]?.type ?? "p") !== "p")) out.push(...found.flat(2));
         else now = { type: c.type ?? "p", ...c.at, rs: cells.flat().filter((rs) => rs.length).flatMap((rs, i) => (i ? [{ t: wide > 1 ? " | " : "\n" }, ...rs] : rs)) };

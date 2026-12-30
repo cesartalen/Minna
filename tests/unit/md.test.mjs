@@ -162,3 +162,22 @@ test("a link shows its other name, or without one the name of the note without i
   assert.equal(inline([{ t: "b", w: "a/b" }], "p"), "[[a/b|b]]");
   assert.equal(inline([{ t: "a/b", w: "a/b" }], "p"), "[[a/b|a/b]]");
 });
+
+test("hostile text takes no time: nothing in it is looked for again from each place where it could begin", () => {
+  const long = (some) => some.repeat(Math.ceil(100_000 / some.length));
+  let ticks = "";
+  for (let i = 1; ticks.length < 100_000; i++) ticks += "`".repeat(i) + " x ";
+  const at = performance.now();
+  for (const text of [ticks, long("` x"), long("`"), long("[["), long("[[a|"), long("!["), long("![]("), long("x ***a "), long("*"), `**a${" ".repeat(100_000)}b**`, long("#")]) {
+    assert.equal(runs(text, "p").map((r) => r.e ?? r.t).join("").length > 0, true);
+    assert.ok(inline([{ t: text }], "p").length >= text.length);
+  }
+  // It took minutes. The computer may be busy.
+  assert.ok(performance.now() - at < 60_000, `${performance.now() - at} ms`);
+});
+
+test("code ends at as many ticks as it began with, in the same line", () => {
+  const code = (text) => runs(text, "p").filter((r) => r.c).map((r) => [r.c, r.t]);
+  assert.deepEqual(code("`a` ``b`c`` `d\n` ```e``"), [["`", "a"], ["``", "b`c"], ["``", "e"]]);
+  assert.deepEqual(code("\\`a` b"), []);
+});
