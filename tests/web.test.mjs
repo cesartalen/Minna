@@ -1,5 +1,6 @@
 // Web pages in views of their own, as a plugin with the power "web" shows them. The views themselves are only in the real window.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { open } from "./browser.mjs";
 
@@ -169,11 +170,30 @@ test("the browser: a link lies beside the page it came from, with a line between
   assert.equal(await page.evaluate(() => computer.pages()), 5);
 });
 
+test("the browser: pages in sight that have been seen before wake by themselves, as many as may be alive", async () => {
+  await page.evaluate(() => new Promise((ok) => {
+    const store = indexedDB.open("browser-pages", 1);
+    store.onupgradeneeded = () => store.result.createObjectStore("pictures");
+    store.onsuccess = () => {
+      const all = store.result.transaction("pictures", "readwrite");
+      for (let i = 0; i < 9; i++) all.objectStore("pictures").put({ picture: "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=", at: Date.now() }, `page${i}`);
+      all.oncomplete = () => (store.result.close(), ok());
+    };
+  }));
+  await page.setViewportSize({ width: 1900, height: 1300 });
+  await page.evaluate(() => minna.allow("browser", "1"));
+  await pages(Array.from({ length: 9 }, (_, i) => `https://b.test/${i}`), "free");
+  await until(() => computer.pages() === 5);
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => computer.pages()), 5);
+  assert.equal((await web("open")).length, 5, "none of them comes and goes");
+});
+
 const SHOTS = process.env.SHOTS;
 const shot = (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
 const says = (url, ...all) => page.evaluate(([url, all]) => computer.happens(url, ...all), [url, all]);
 const address = (url) => ["address", { url, back: false, forward: false }];
-const at = async () => (await tabs()).filter((s) => s.form === "web").map((s) => s.data?.address);
+const addresses = async () => (await tabs()).filter((s) => s.form === "web").map((s) => s.data?.address);
 /** One page on a wall, and it has loaded. */
 async function one(url = "https://a.test/0") {
   await page.evaluate(() => minna.allow("browser", "1"));
@@ -182,6 +202,31 @@ async function one(url = "https://a.test/0") {
   await says(url, address(url), ["loading", { on: false, ok: true }]);
 }
 
+test("the browser: a page goes along when its card fills the page and comes back, also in a hurry", async () => {
+  await one();
+  const fill = () => page.locator("[data-leaf]").getByRole("button", { name: "Fill the page" }).first().click(), back = () => page.keyboard.press("Escape");
+  /** It is seen in the whole of the card's place, with nothing cut away. */
+  const follows = (wide) => until((wide) => {
+    const r = [...document.querySelectorAll(".browser-place")].at(-1).getBoundingClientRect(), last = computer.web.findLast(([what]) => what === "place")[1][0];
+    return (r.width > 1000) === wide && last.cut && ["x", "y", "width", "height"].every((k) => Math.abs(last.cut[k] - r[k]) < 2 && Math.abs(last[k] - r[k]) < 2);
+  }, wide);
+  await fill();
+  await follows(true);
+  await back();
+  await follows(false);
+  for (let i = 0; i < 4; i++) {
+    await page.evaluate(() => minna.run("fill", document.querySelector("[data-leaf]:has(.browser)").dataset.leaf));
+    await page.waitForTimeout(80);
+    await back();
+    await page.waitForTimeout(80);
+  }
+  await page.waitForTimeout(1200);
+  await follows(false);
+  await fill();
+  await follows(true);
+  assert.equal((await web("open")).length, 1, "it was never made anew");
+});
+
 test("the browser: an address is kept although the title never rests", async () => {
   await one();
   await says("https://a.test/0", address("https://a.test/new"));
@@ -189,20 +234,20 @@ test("the browser: an address is kept although the title never rests", async () 
     await says("https://a.test/0", ["title", `Left ${i}`]);
     await page.waitForTimeout(300);
   }
-  assert.deepEqual(await at(), ["https://a.test/new"]);
+  assert.deepEqual(await addresses(), ["https://a.test/new"]);
 });
 
 test("the browser: a new address is kept when it is turned off at once, and one that is too long never", async () => {
   await one();
   await says("https://a.test/0", address(`https://a.test/${"x".repeat(2000)}`));
   await page.waitForTimeout(1000);
-  assert.deepEqual(await at(), ["https://a.test/0"]);
+  assert.deepEqual(await addresses(), ["https://a.test/0"]);
   await says("https://a.test/0", address("https://a.test/last"));
   await until(() => document.querySelector(".browser input").value === "a.test/last");
   await page.evaluate(() => minna.run("settings"));
   await page.locator("#plugin-browser").getByRole("button", { name: "Turn off" }).click();
   await until(() => !document.querySelector(".browser"));
-  assert.deepEqual(await at(), ["https://a.test/last"]);
+  assert.deepEqual(await addresses(), ["https://a.test/last"]);
 });
 
 test("the browser: nothing before an @ hides where a page is, whoever gives the address, and only the web is opened", async () => {
@@ -217,7 +262,7 @@ test("the browser: nothing before an @ hides where a page is, whoever gives the 
   await until(() => computer.web.some(([what]) => what === "go"));
   assert.equal((await web("go")).at(-1), "https://a.test/three");
   await page.waitForTimeout(1000);
-  assert.deepEqual(await at(), ["https://a.test/three"]);
+  assert.deepEqual(await addresses(), ["https://a.test/three"]);
   // As an agent may write it.
   await pages(["javascript:alert(1)"], "free");
   await page.waitForTimeout(500);
@@ -279,6 +324,8 @@ test("the browser: a page becomes a note in one press and one step, and nothing 
 test("the browser: what is chosen lies beside its page as a note, and only when somebody asks", async () => {
   await one("https://a.test/tram");
   const button = page.getByRole("button", { name: "Put what is chosen beside the page (Ctrl Shift S)" });
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.waitForTimeout(500);
   await page.evaluate(() => (computer.words.chosen = { html: "<p>It runs <i>uphill</i>.</p><p>Every day.</p>", plain: "It runs uphill.\n\nEvery day.", title: "Tram" }));
   assert.equal(await button.count(), 0);
   const was = await page.evaluate(() => JSON.stringify(minna.app.arrangement));
@@ -288,15 +335,25 @@ test("the browser: what is chosen lies beside its page as a note, and only when 
   await page.waitForTimeout(1500);
   assert.equal(await page.evaluate(() => minna.notes.all.length), had, "a page does nothing by itself");
   assert.equal((await web("read")).length, 0);
+  const wall = await page.evaluate(() => JSON.stringify(minna.app.remembered.wall));
   await button.evaluate((b) => [1, 2, 3].forEach(() => b.click()));
   await until(() => document.querySelectorAll("[data-leaf]").length === 2);
   await page.waitForTimeout(500);
   assert.equal(await page.evaluate(() => minna.notes.all.length), had + 1, "pressed three times quickly it is one note");
   const [sheet] = (await tabs()).filter((s) => s.form === "note");
   assert.equal((await page.evaluate((id) => minna.core.read([id]), sheet.note))[0].text.replace(FRONT, ""), "It runs *uphill*.\n\nEvery day.\n\n[Tram](https://a.test/tram)\n");
+  assert.equal(await page.evaluate((id) => minna.notes.all.find((n) => n.id === id).title, sheet.note), "It runs uphill.");
   assert.equal(sheet.from, (await tabs()).find((s) => s.form === "web").id);
   await page.waitForTimeout(300);
   await shot("web-chosen");
+  // Whoever reads goes on reading: the wall stands still, and the message leads to the note.
+  assert.equal(await page.evaluate(() => JSON.stringify(minna.app.remembered.wall)), wall);
+  assert.equal(await page.evaluate((id) => document.activeElement.closest("[data-leaf]") === document.querySelectorAll("[data-leaf]")[1], sheet.id), false);
+  await page.locator(".message", { hasText: "beside the page" }).getByRole("button", { name: "Show" }).click();
+  await until((was) => JSON.stringify(minna.app.remembered.wall) !== was, wall);
+  await page.waitForTimeout(400);
+  const [note, box] = await page.evaluate(() => [[...document.querySelectorAll("[data-leaf]")].find((l) => l.innerText.includes("uphill")), document.querySelector(".stage")].map((e) => e.getBoundingClientRect().toJSON()));
+  assert.ok(note.left >= box.left - 1 && note.right <= box.right + 1, JSON.stringify([note, box]));
   // One step for both, and the keys do the same.
   await page.evaluate(() => minna.run("undo"));
   await until((had) => minna.notes.all.length === had && document.querySelectorAll("[data-leaf]").length === 1, had);
@@ -351,4 +408,192 @@ test("words from the web: hostile ones take no time, and are bounded", async () 
   assert.ok(Date.now() - from < 120_000);
   assert.ok(sizes.every(([n]) => n > 1000 && n <= 200_300), JSON.stringify(sizes));
   assert.match((await kept("<p>one\u202e two\u{e0041}\u200b three</p>"))[1], /one two three\n/);
+});
+
+test("the words of a page: what is seen is there, and what is hidden is not", async () => {
+  const script = await readFile("src-tauri/src/web.js", "utf8");
+  const words = "Plain words that anybody can read. ".repeat(10);
+  const read = async (html, dark) => {
+    const page = await context.newPage();
+    await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+    await page.setContent(`<article><p>${words}</p>${html}</article>`);
+    const { html: got } = await page.evaluate(`(() => { ${script}; return minnaRead("page"); })()`);
+    await page.close();
+    return got.replaceAll(/<[^>]*>/g, " ").replaceAll(words, "PLAIN").split(/\s+/).filter(Boolean).join(" ");
+  };
+  const clip = "background-clip:text;-webkit-background-clip:text";
+  assert.equal(await read(`<h2 style="background:linear-gradient(90deg,#f00,#00f);${clip};color:transparent">SEEN <b>too</b></h2>`), "PLAIN SEEN too");
+  assert.equal(await read(`<h2 style="background:linear-gradient(90deg,#f00,#00f);${clip};-webkit-text-fill-color:transparent">SEEN</h2>`), "PLAIN SEEN");
+  assert.equal(await read(`<h2 style="background:#fff;${clip};color:transparent">HIDDEN</h2>`), "PLAIN");
+  assert.equal(await read(`<h2>History<span class="mw-editsection">[edit]</span></h2>`), "PLAIN History");
+  assert.equal(await read(`<p style="color:#fff;-webkit-text-stroke:1px #000">SEEN</p>`), "PLAIN SEEN");
+  assert.equal(await read(`<p style="color:transparent">HIDDEN</p><p style="color:#fff">HIDDEN</p><p style="-webkit-text-fill-color:#fff">HIDDEN</p>`), "PLAIN");
+  // The browser's own dark paper, behind a page that has none of its own.
+  const both = `<p style="color:#fff">WHITE</p><p style="color:#121212">BLACK</p>`;
+  for (const [how, dark, seen] of [
+    [`<meta name="color-scheme" content="dark">`, false, "PLAIN WHITE"],
+    [`<meta name="color-scheme" content="light dark">`, true, "PLAIN WHITE"],
+    [`<meta name="color-scheme" content="light dark">`, false, "PLAIN BLACK"],
+    [`<style>:root { color-scheme: dark; }</style>`, false, "PLAIN WHITE"],
+    [`<style>:root { color-scheme: dark; } body { background: #fff; }</style>`, false, "BLACK"], // all other words are white too,
+    ["", true, "PLAIN BLACK"],
+  ])
+    assert.equal(await read(how + both, dark), seen, `${how} ${dark}`);
+});
+
+test("the place one reads at is found again when the page is wider, longer or made anew, and nobody who scrolls is held", async () => {
+  const script = await readFile("src-tauri/src/web.js", "utf8");
+  const words = (n) => Array.from({ length: 40 }, (_, i) => `word${(n * 7 + i * i) % 97}`).join(" ");
+  const article = (from = 0) => Array.from({ length: 80 }, (_, n) => `<p>${n % 9 ? "" : "The same beginning. "}<b>Part ${n + from}.</b> ${words(n)}</p>`).join("");
+  const styles = "<style>body { margin: 0; font: 16px/1.5 serif; } header { position: sticky; top: 0; height: 40px; background: #eee; }</style>";
+  const web = await app.context();
+  let html = "";
+  await web.route("https://a.test/**", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html>${html}` }));
+  const open = async (width, body) => {
+    html = body;
+    const page = await web.newPage();
+    await page.setViewportSize({ width, height: 500 });
+    await page.addInitScript(script);
+    await page.goto("https://a.test/");
+    return page;
+  };
+  /** Which part is the first to be seen under the header, and how far down. */
+  const seen = (page) => page.evaluate(() => {
+    const p = [...document.querySelectorAll("p")].find((p) => p.getBoundingClientRect().bottom > 60);
+    return p.querySelector("b").textContent;
+  });
+  const next = (page) => page.evaluate(() => minnaNext("here"));
+  const rest = (page) => page.waitForTimeout(1400);
+  /** By hand, so that the script hears of it as it does in a view. */
+  const roll = async (page, by) => (await page.mouse.move(100, 200), await page.mouse.wheel(0, by), await page.waitForTimeout(500));
+
+  const page = await open(700, `${styles}<header>The menu that stays</header>${article()}`);
+  assert.equal(await next(page), "here 0");
+  await roll(page, 4100);
+  const at = await next(page), part = await seen(page);
+  assert.match(at, /^place \d+ \d+ \d+ -?[\d.]+ 4100$/);
+  assert.notEqual(part, "Part 0.");
+  // Zoomed out and in again, in steps, as when the wall is seen from further away.
+  for (const width of [520, 380, 300, 260]) await page.setViewportSize({ width, height: 500 }), await page.waitForTimeout(60);
+  await page.waitForTimeout(300);
+  assert.equal(await seen(page), part);
+  for (const width of [300, 380, 520, 700]) await page.setViewportSize({ width, height: 500 }), await page.waitForTimeout(60);
+  await rest(page);
+  assert.equal(await seen(page), part);
+  assert.ok(Math.abs(await page.evaluate(() => scrollY) - 4100) < 3);
+
+  // Made anew, narrower, with more before it, and more still that comes late.
+  const numbers = at.split(" ").slice(1).map(Number);
+  const other = await open(420, `${styles}<header>The menu that stays</header>${article(100).slice(0, 3000)}${article()}`);
+  await other.evaluate((to) => minnaPlace(to), numbers);
+  assert.equal(await seen(other), part);
+  await other.evaluate(() => document.querySelector("header").insertAdjacentHTML("afterend", "<div style='height: 900px'></div>"));
+  await other.waitForTimeout(400);
+  assert.equal(await seen(other), part);
+  // The hand on the wheel decides, also while things still come.
+  await other.evaluate((to) => minnaPlace(to), numbers);
+  await roll(other, 1500);
+  await other.setViewportSize({ width: 420, height: 501 });
+  assert.notEqual(await seen(other), part);
+  const now = await seen(other);
+  await rest(other);
+  assert.equal(await seen(other), now);
+
+  // What rolls in a box of its own, and a page where the text is gone.
+  const box = await open(500, `${styles}<div class="box" style="height: 100vh; overflow: auto"><header>x</header>${article()}</div>`);
+  await next(box);
+  await roll(box, 2000);
+  const [inBox, there] = [await next(box), await seen(box)];
+  const again = await open(400, `${styles}<div class="box" style="height: 100vh; overflow: auto"><header>x</header>${article()}</div>`);
+  await again.evaluate((to) => minnaPlace(to), inBox.split(" ").slice(1).map(Number));
+  assert.equal(await seen(again), there);
+  const gone = await open(700, `${styles}${article(500).replaceAll("word", "other")}`);
+  await gone.evaluate((to) => minnaPlace(to), numbers);
+  assert.equal(await gone.evaluate(() => scrollY), 4100);
+  // Back to the top is no place.
+  await roll(page, -9000);
+  assert.match(await next(page), /^place 0 0 0 0 0$/);
+  // By back it is told that one has been there.
+  await page.goto("https://a.test/other");
+  await page.goBack();
+  assert.match(await next(page), /^(here 1|)$/);
+  await web.close();
+});
+
+test("the browser: the place in a page is kept beside its address, and given back to it when it is made anew", async () => {
+  const url = "https://a.test/0", at = [81920001, 0, 12, -3.5, 1200];
+  await one(url);
+  const given = async () => (await web("place")).filter((arg) => typeof arg === "string");
+  await says(url, ["here", { url, again: false }], ["place", { url, at }]);
+  await until(() => minna.openPage().root.tabs?.[0].data.place || minna.openPage().root.kids?.[0].tabs[0].data.place);
+  assert.deepEqual((await tabs())[0].data.place, at);
+  // Another page in the same card has none, and the first has its own when somebody goes back.
+  const two = "https://a.test/two";
+  await says(url, address(two), ["here", { url: two, again: false }]);
+  await until(() => !(minna.openPage().root.kids?.[0] ?? minna.openPage().root).tabs[0].data.place);
+  assert.deepEqual(await given(), []);
+  await says(url, address(url), ["here", { url, again: true }]);
+  await until(() => computer.web.some(([what, arg]) => what === "place" && typeof arg === "string"));
+  assert.deepEqual(await given(), [String(at)]);
+  // A press on a link to it begins at the top.
+  await says(url, address(two), ["here", { url: two, again: false }], address(url), ["here", { url, again: false }]);
+  await page.waitForTimeout(900);
+  assert.equal((await given()).length, 1);
+  assert.equal((await tabs())[0].data.place, undefined);
+  // A new view, as after a restart.
+  const three = "https://a.test/three";
+  await page.evaluate(([address, place]) => minna.changePage("", (p) => (p.root = { t: "leaf", id: "leaf9", on: 0, tabs: [{ id: "page9", form: "web", data: { address, place } }] })), [three, at]);
+  await until((url) => computer.web.some(([what, arg]) => what === "open" && arg === url), three);
+  await says(three, address(three), ["here", { url: three, again: false }], ["loading", { on: false, ok: true }]);
+  await until(() => computer.web.filter(([what, arg]) => what === "place" && typeof arg === "string").length === 2);
+});
+
+test("the browser: from afar a page has its name and icon, and its picture whole in its width", async () => {
+  await page.evaluate(() => {
+    const pen = Object.assign(document.createElement("canvas"), { width: 800, height: 500 });
+    pen.getContext("2d").fillRect(0, 0, 800, 500);
+    computer.picture = pen.toDataURL("image/png");
+    minna.core.webAct = ((was) => (id, what, arg) => (/picture|hide|rest/.test(what) ? Promise.resolve(computer.picture) : was(id, what, arg)))(minna.core.webAct);
+  });
+  await one("https://a.test/tram");
+  await says("https://a.test/tram", ["title", "Tram 28 through the old town"], ["icon", "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA="]);
+  await page.waitForTimeout(2500);
+  await page.locator(".stage").focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press("-");
+  const whole = page.locator("[data-leaf] .whole").first();
+  await whole.locator(".seen").waitFor();
+  assert.equal((await whole.locator("b").innerText()).trim(), "Tram 28 through the old town");
+  assert.equal(await whole.locator("b img").count(), 1);
+  const [sheet, picture] = await whole.evaluate((e) => [e.getBoundingClientRect(), e.querySelector(".seen").getBoundingClientRect()].map((r) => ({ x: r.x, w: r.width, h: r.height })));
+  assert.ok(Math.abs(sheet.x - picture.x) < 2 && Math.abs(sheet.w - picture.w) < 2, JSON.stringify([sheet, picture]));
+  assert.ok(Math.abs(picture.w / picture.h - 1.6) < 0.05, "it keeps its shape");
+  await shot("web-afar");
+});
+
+test("the browser: a new card is ready to write in, and Ctrl S is never silent", async () => {
+  await page.evaluate(() => minna.allow("browser", "1"));
+  await pages([], "free");
+  await page.evaluate(() => minna.changePage("", (p) => (p.root = null)));
+  await page.evaluate(() => minna.run("browser"));
+  await until(() => document.activeElement.matches(".browser input"));
+  await page.keyboard.type("a.test/tram");
+  await page.keyboard.press("Control+s");
+  await page.locator(".message", { hasText: "no page to save yet" }).waitFor();
+  await page.keyboard.press("Enter");
+  await until(() => computer.web.some(([what]) => what === "show"));
+  await says("https://a.test/tram", address("https://a.test/tram"), ["loading", { on: false, ok: true }]);
+  await page.evaluate(() => (computer.words.page = { html: "<p>Good words</p>", plain: "", title: "Tram" }));
+  // The sheet around the page has the focus, as after a press on its name.
+  await page.locator("[data-leaf] [data-drag]").first().focus();
+  await page.keyboard.press("Control+s");
+  const message = page.locator(".message", { hasText: "is a note now" });
+  await message.waitFor();
+  const [over, tools] = [await message.boundingBox(), await page.locator(".near").boundingBox()];
+  assert.ok(over.y + over.height <= tools.y, JSON.stringify([over, tools]));
+  await page.waitForTimeout(6500);
+  assert.equal(await message.count(), 1);
+  await page.evaluate(() => (minna.notes.create = () => Promise.reject(new Error("the folder is gone"))));
+  await page.evaluate(() => minna.app.message = null);
+  await page.keyboard.press("Control+s");
+  await page.locator(".message", { hasText: "could not be saved: the folder is gone" }).waitFor();
 });

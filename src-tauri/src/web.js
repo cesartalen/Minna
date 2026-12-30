@@ -34,11 +34,15 @@
 
   /** Where a pressed link opens: "beside", "here", or as the browser and the site have it. */
   let way = "";
-  let answers, wheel, chosen = false, told = false;
+  let answers, wheel, chosen = false, told = false, here = location.href !== "about:blank", moved = false, writes = 0;
   function tell() {
     if (!answers) return;
     let news;
-    if (chosen !== told) news = `chosen ${+(told = chosen)}`;
+    // Somebody has gone back or forward to this page, or loaded it again, and has a place in it. Else it is begun from its beginning.
+    if (here) here = !(news = `here ${+/^(back|reload)/.test(performance.getEntriesByType("navigation")[0]?.type)}`);
+    else if (moved) moved = !(news = `place ${place().join(" ")}`);
+    else if (writes === 1) writes = 2, news = "written";
+    else if (chosen !== told) news = `chosen ${+(told = chosen)}`;
     else if (wheel) [news, wheel] = [wheel.join(" "), undefined];
     else return;
     answers(news);
@@ -68,6 +72,8 @@
     else a.target = target;
   }, true);
 
+  addEventListener("input", (e) => e.isTrusted && !writes && (writes = 1, tell()), true);
+
   let soon;
   document.addEventListener("selectionchange", () => {
     soon ??= setTimeout(() => {
@@ -77,9 +83,102 @@
     }, 150);
   });
 
+  // ---------------------------------------------------------------- the place one reads at
+
+  // A letter in a text, and how far down in the window its line is seen, since a page is longer or shorter when its width is another. What is
+  // told of it is numbers and no words.
+  const [caret, walker, root, on, high, tall, roll] = [of(Document, "caretPositionFromPoint"), of(Document, "createTreeWalker"), of(Document, "scrollingElement"), of(Node, "isConnected"), of(Element, "scrollHeight"), of(Element, "clientHeight"), of(Element, "scrollBy")];
+  const ROWS = [6, 18, 32, 48, 66, 86, 110, 140, 180, 230, 290, 370, 470], COLUMNS = [0.5, 0.3, 0.7, 0.12, 0.88];
+  const line = new Range();
+  function lies(node, letter) {
+    letter = Math.min(letter, data(node).length - 1);
+    line.setStart(node, Math.max(0, letter));
+    line.setEnd(node, letter + 1);
+    return line.getBoundingClientRect();
+  }
+  /** What the text rolls in, or nothing if it stays in its place, as a menu along the top does. */
+  function rolls(node) {
+    for (let e = parent(node); e; e = parent(e)) {
+      if (e === root(document)) break;
+      const look = getComputedStyle(e);
+      if (/auto|scroll/.test(look.overflowY) && high(e) > tall(e) + 1 && !(matches(e, "body") && high(root(document)) > innerHeight + 1)) return e;
+      if (/fixed|sticky/.test(look.position)) return;
+    }
+    return root(document);
+  }
+  function atTop() {
+    for (const y of ROWS)
+      for (const x of COLUMNS) {
+        const { offsetNode: node, offset: letter } = (y < innerHeight && caret(document, innerWidth * x, y)) || {};
+        if (!node || type(node) !== 3 || !data(node).trim()) continue;
+        const { top, bottom, height } = lies(node, letter);
+        if (height && top <= y + 12 && bottom > 0 && bottom >= y - 12 && rolls(node)) return { node, letter, top, y: scrollY };
+      }
+    return { y: scrollY };
+  }
+  const length = (text) => Math.min(text.length, 4095);
+  function sign(text) {
+    let n = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) n = Math.imul(n ^ text.charCodeAt(i), 0x01000193);
+    return (n >>> 0) * 4096 + length(text);
+  }
+  /** The text with that sign, of those that are alike the one with that number. */
+  function text(code, number) {
+    const all = walker(document, document, NodeFilter.SHOW_TEXT);
+    for (let node; (node = all.nextNode()); ) if (code % 4096 === length(data(node)) && sign(data(node)) === code && !number--) return node;
+  }
+  function place() {
+    const { node, letter, top, y } = at ?? {};
+    const own = node && on(node) && rolls(node);
+    if (!own || (own === root(document) && scrollY < 2)) return [0, 0, 0, 0, scrollY];
+    let number = 0;
+    const all = walker(document, document, NodeFilter.SHOW_TEXT), words = data(node);
+    for (let one; (one = all.nextNode()) && one !== node; ) number += data(one) === words;
+    return [sign(words), number, letter, top, y];
+  }
+
+  /** `goal`: a place to be at, until the page has rested there or somebody does something in it. */
+  let at, goal, until = 0, begun = 0, keeps, tells;
+  function go() {
+    if (!goal.node || !on(goal.node)) goal.node = goal.code && text(goal.code, goal.number);
+    const { height, top } = goal.node ? lies(goal.node, goal.letter) : {};
+    if (height) {
+      if (Math.abs(top - goal.top) > 1) roll(rolls(goal.node) ?? root(document), { top: top - goal.top, behavior: "instant" });
+    } else if (document.readyState === "complete" && !goal.near) {
+      goal.near = true; // the text is not there
+      scrollTo({ top: goal.y, behavior: "instant" });
+    }
+  }
+  function rests() {
+    clearInterval(keeps);
+    keeps = goal = undefined;
+  }
+  /** Pictures and the site's own scripts move things for a while after it has come. */
+  function hold(to, ms) {
+    if (!goal) begun = performance.now(), to.near = false;
+    at = goal = to;
+    until = performance.now() + ms;
+    go();
+    keeps ??= setInterval(() => {
+      const now = performance.now();
+      if (document.readyState !== "complete") until = now + 1500;
+      go();
+      if (now > until || now - begun > 20_000) rests();
+    }, 200);
+  }
+  addEventListener("resize", () => (goal ?? at) && hold(goal ?? at, 1000));
+  document.addEventListener("scroll", () => {
+    if (goal) return;
+    at = atTop();
+    clearTimeout(tells);
+    tells = setTimeout(() => (moved = true, tell()), 250);
+  }, { capture: true, passive: true });
+  for (const what of ["wheel", "touchmove", "keydown", "pointerdown"]) addEventListener(what, (e) => goal && e.isTrusted && !(what === "wheel" && e.ctrlKey) && rests(), { capture: true, passive: true });
+  globalThis.minnaPlace = ([code, number, letter, top, y]) => hold({ code, number, letter, top, y }, 1500);
+
   // ---------------------------------------------------------------- the words of the page, when the person asks for them
 
-  const SKIPPED = "script, style, template, noscript, iframe, object, embed, svg, math, canvas, video, audio, button, input, select, textarea, nav, aside, footer, dialog, [aria-hidden=true], [role=navigation]";
+  const SKIPPED = "script, style, template, noscript, iframe, object, embed, svg, math, canvas, video, audio, button, input, select, textarea, nav, aside, footer, dialog, .mw-editsection, .listing-metadata, [aria-hidden=true], [role=navigation]";
   const colour = (text) => {
     const [r, g, b, a = 1] = (text.match(/[\d.]+/g) ?? []).map(Number);
     return /^rgb/.test(text) ? { r, g, b, a } : undefined;
@@ -98,14 +197,26 @@
   /** And its own words: no size, or the colour of what is behind them. What is in it may have another look. */
   function faint(look, back) {
     if (look.visibility !== "visible" || parseFloat(look.fontSize) < 3) return true;
-    const own = colour(look.color);
+    if (look.textShadow !== "none" || parseFloat(look.webkitTextStrokeWidth) > 0) return false; // an outline is seen without a colour
+    let own = colour(look.webkitTextFillColor);
+    if (own?.a < 0.05 && back?.ink) own = back.ink;
     return !!own && (own.a < 0.05 || (!!back && Math.abs(own.r - back.r) + Math.abs(own.g - back.g) + Math.abs(own.b - back.b) < 24));
   }
   /** The colour behind the words, or nothing when it cannot be told, as over a picture. */
   function behind(look, back) {
-    if (look.backgroundImage !== "none") return;
     const own = colour(look.backgroundColor);
+    // It fills the letters, and what is behind them is as before.
+    if (/text/.test(look.backgroundClip)) return { ...back, ink: look.backgroundImage === "none" ? own : { a: 1 } };
+    if (look.backgroundImage !== "none") return;
     return !own || (own.a > 0.05 && own.a < 1) ? undefined : own.a ? own : back;
+  }
+  /** The browser's own colour, behind a page that has none. */
+  function paper() {
+    const own = getComputedStyle(find(document, ":root")[0]).colorScheme;
+    const meta = find(document, "meta[name=color-scheme i]")[0];
+    const said = own === "normal" && meta ? get(meta, "content") : own;
+    const dark = /dark/i.test(said) && (!/light/i.test(said) || matchMedia("(prefers-color-scheme: dark)").matches);
+    return dark ? { r: 18, g: 18, b: 18 } : { r: 255, g: 255, b: 255 };
   }
   const around = new Range();
   function beside(text) {
@@ -138,7 +249,7 @@
     };
     // The words may be in the middle of a list or a link.
     if (range && type(root) === 3) root = parent(root);
-    let back = { r: 255, g: 255, b: 255 };
+    let back = paper();
     const above = [];
     for (let e = parent(root); e && above.length < 1000; e = parent(e)) above.unshift(e);
     for (const e of above) back = behind(getComputedStyle(e), back);

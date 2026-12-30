@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addressOf, clean, link, short, words } from "../../examples/browser/address.js";
+import { addressOf, brief, clean, link, short, words } from "../../examples/browser/address.js";
 
 test("what is written in the address field is an address, or a search for the words", () => {
   const search = (words) => `https://duckduckgo.com/?q=${encodeURIComponent(words)}`;
@@ -28,4 +28,18 @@ test("nothing in an address hides where it leads, and no password is kept", () =
 test("a name from the web is only words in a note", () => {
   assert.equal(words("<b>a</b> [[x]](y) *z* a :: b `c`"), "\\<b\\>a\\</b\\> \\[\\[x\\]\\](y) \\*z\\* a \\:: b \\`c\\`");
   assert.equal(link("a](javascript:1)", "https://a.test/x_(y)"), "[a\\](javascript:1)](https://a.test/x_%28y%29)");
+});
+
+test("what tells a site where somebody came from is taken away, and nothing else is touched", () => {
+  assert.equal(clean("https://a.test/x?utm_source=news&id=7&fbclid=abc#part"), "https://a.test/x?id=7#part");
+  assert.equal(clean("https://a.test/x?gclid=1"), "https://a.test/x");
+  for (const same of ["https://a.test/?q=a+b&c=%C3%A5&&d", "https://a.test/?utm=1&my_utm_source=2", "https://a.test/"]) assert.equal(clean(same), same);
+});
+
+test("the name of what was chosen is its first words", () => {
+  assert.equal(brief("The character of Bergen is defined by its location, surrounded by mountains.\n\nMore"), "The character of Bergen is defined by its…");
+  assert.equal(brief("## *Short* [words](https://a.test/x) \\*here\\*"), "Short words *here*");
+  assert.equal(brief("- 28 trams"), "28 trams");
+  assert.equal(brief("x".repeat(300)).length, 60);
+  assert.equal(brief("| | |"), "");
 });

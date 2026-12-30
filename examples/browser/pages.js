@@ -38,9 +38,9 @@ export function start(minna, { told, there, keys }) {
   // `afar` reads it, so that the wall is drawn again.
   const seen = () => minna.remember("browser/seen", (minna.state.remembered["browser/seen"] ?? 0) + 1);
 
-  /** `at`: { address, title, links }. */
+  /** `at`: { address, title, links, place }. `places`: where one was in each page that this one has shown, by its address. */
   function page(id, at) {
-    if (!pages.has(id)) pages.set(id, { id, at, view: undefined, card: undefined, used: 0, back: false, forward: false, on: false, place: "away", ...pictures.get(id) });
+    if (!pages.has(id)) pages.set(id, { id, at, places: new Map(at.place ? [[at.address, at.place]] : []), view: undefined, card: undefined, cards: new Set(), used: 0, back: false, forward: false, on: false, place: "away", ...pictures.get(id) });
     return pages.get(id);
   }
 
@@ -92,7 +92,7 @@ export function start(minna, { told, there, keys }) {
     if (!p.view) return;
     owners.delete(p.view.id);
     p.view.close();
-    Object.assign(p, { view: undefined, shown: undefined, place: "away", lies: undefined, focused: false, on: false, chosen: false });
+    Object.assign(p, { view: undefined, shown: undefined, place: "away", lies: undefined, focused: false, on: false, chosen: false, wrote: false });
   }
   function hear(p, what, more) {
     if (what === "title") p.at.title = more;
@@ -102,13 +102,23 @@ export function start(minna, { told, there, keys }) {
       // A view that has shown nothing yet is nowhere.
       if (more.url !== "about:blank" || !p.at.address) p.at.address = clean(more.url);
     }
+    else if (what === "here") {
+      p.wrote = false;
+      const address = clean(more.url), at = p.places.get(address);
+      if (!more.again && !p.returns) p.places.delete(address);
+      else if (at) void p.view.place(at).catch(() => {});
+    } else if (what === "place") {
+      p.places.delete(clean(more.url));
+      if (more.at) p.places.set(clean(more.url), more.at);
+      if (p.places.size > 50) p.places.delete(p.places.keys().next().value);
+    } else if (what === "written") p.wrote = true;
     else if (what === "chosen") p.chosen = more;
     else if (what === "loading") {
       p.on = more.on;
       if (more.on) p.chosen = false;
       if (!more.on) {
         p.loaded?.();
-        p.fresh = false;
+        p.returns = p.fresh = false;
         setTimeout(() => p.place === "front" && !p.on && shoot(p), 400);
       }
     } else if (what === "focus") {
@@ -138,7 +148,7 @@ export function start(minna, { told, there, keys }) {
     void view.links(p.way?.() ?? "here").catch(() => {});
   }
   async function wake(p) {
-    p.wakes = true;
+    p.wakes = p.returns = true;
     p.broken = undefined;
     const { address } = p.at;
     try {
@@ -157,7 +167,9 @@ export function start(minna, { told, there, keys }) {
   }
   async function sleep(p) {
     const { view } = p;
+    p.sleeps = true;
     if (p.place === "front") await shoot(p);
+    p.sleeps = false;
     if (p.view !== view) return;
     end(p);
     p.touched = false;
@@ -216,6 +228,7 @@ export function start(minna, { told, there, keys }) {
 
   // ---------------------------------------------------------------- which are alive
 
+  const byUse = (a, b) => !!a.wrote - !!b.wrote || a.used - b.used;
   function arrange() {
     const now = performance.now();
     const cards = [...pages.values()].filter((p) => p.card && p.at.address);
@@ -224,27 +237,31 @@ export function start(minna, { told, there, keys }) {
       const { place } = p.card;
       const r = place.getBoundingClientRect();
       if (r.width < LEAST[0] * 0.6 || r.height < LEAST[1] * 0.6 || !place.checkVisibility({ visibilityProperty: true })) continue;
-      if (r.right > 40 && r.bottom > 40 && r.x < innerWidth - 40 && r.y < innerHeight - 40) inSight.set(p, `${p.at_} ${p.card.zoom()}`);
+      if (r.right <= 40 || r.bottom <= 40 || r.x >= innerWidth - 40 || r.y >= innerHeight - 40) continue;
+      inSight.set(p, `${p.at_} ${p.card.zoom()}`);
+      p.shows = (Math.min(r.right, innerWidth) - Math.max(r.x, 0)) * (Math.min(r.bottom, innerHeight) - Math.max(r.y, 0));
     }
-    const few = inSight.size <= most();
-    // First those that somebody has used, then those that nobody has seen yet, and then the others while there is room.
-    const rank = (p) => (p.touched ? 1e9 + p.used : !p.picture ? 1e8 : p.view ? 1e7 : 0);
-    const alive = [...inSight.keys()].filter((p) => !p.broken && (p.view || p.wakes || p.touched || !p.picture || (few && now - moved > WAKES))).sort((a, b) => rank(b) - rank(a)).slice(0, most());
+    // First those that somebody has used, then those that nobody has seen yet, and then those of which most is seen. One that is here already
+    // stays before one that shows a little more.
+    const rank = (p) => (p.touched ? 1e10 + p.used : !p.picture ? 1e9 : p.shows * (p.view ? 1.5 : 1));
+    const alive = [...inSight.keys()].filter((p) => !p.broken && (p.view || p.wakes || p.touched || !p.picture || now - moved > WAKES)).sort((a, b) => rank(b) - rank(a)).slice(0, most());
     for (const p of cards) if (!alive.includes(p)) want(p, inSight.has(p) ? "away" : "rest");
-    let room = most() - [...pages.values()].filter((p) => p.view || p.wakes).length;
+    const living = () => [...pages.values()].filter((p) => (p.view || p.wakes) && !p.sleeps);
+    let room = most() - living().length;
     for (const p of alive) {
       want(p, "front", inSight.get(p));
       if (p.view || p.wakes) continue;
       if (room-- <= 0) {
-        // Whoever has been away from sight, or unused, for the longest.
-        const [last] = [...pages.values()].filter((o) => o.view && !alive.includes(o)).sort((a, b) => a.used - b.used);
+        // Whoever has been away from sight, or unused, for the longest. One where something is half written goes last, and only for one
+        // that somebody wants to be in.
+        const [last] = living().filter((o) => o.view && !alive.includes(o) && (p.touched || !p.picture || !o.wrote)).sort(byUse);
         if (!last) continue;
         void sleep(last);
       }
       void wake(p);
     }
-    const over = [...pages.values()].filter((p) => p.view && !alive.includes(p)).sort((a, b) => a.used - b.used);
-    for (let n = [...pages.values()].filter((p) => p.view || p.wakes).length; n > most() && over.length; n--) void sleep(over.shift());
+    const over = living().filter((p) => p.view && !alive.includes(p)).sort(byUse);
+    for (let n = living().length; n > most() && over.length; n--) void sleep(over.shift());
   }
 
   let moved = 0, looked = 0, frame = 0, due = false;
@@ -279,10 +296,17 @@ export function start(minna, { told, there, keys }) {
     page,
     kept,
     adopt,
+    find: (is) => [...pages.values()].find((p) => p.card && is(p)),
+    /** The one in sight that somebody was in last. */
+    last: () => [...pages.values()].filter((p) => p.card && p.used && p.place === "front").sort((a, b) => b.used - a.used)[0],
     turned,
     soon,
     /** For the wall from afar. */
-    small: (id) => (void minna.state.remembered["browser/seen"], pages.get(id)?.small ?? pictures.get(id)?.small),
+    small(id) {
+      void minna.state.remembered["browser/seen"];
+      const { small: picture, icon } = pages.get(id) ?? pictures.get(id) ?? {};
+      return { picture, ...(icon && { icon }) };
+    },
     /** Somebody wants to be in it. */
     touch(p, asks = true) {
       Object.assign(p, { used: performance.now(), touched: true, asks, broken: undefined });
@@ -292,6 +316,7 @@ export function start(minna, { told, there, keys }) {
     go(p, address, asks = true) {
       Object.assign(p.at, { address });
       p.broken = undefined;
+      p.returns = false;
       p.view?.go(address).catch(console.log);
       this.touch(p, asks);
     },
