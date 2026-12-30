@@ -7,7 +7,7 @@ import { powers } from "./powers.ts";
 import * as registry from "./registry.svelte.ts";
 import * as settings from "./settings.svelte.ts";
 import Slot from "./Slot.svelte";
-import { app, atEnd, atLeave, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
+import { app, atEnd, atLeave, change, choose, go, redo, remember, say, together, trouble, undo } from "./state.svelte.ts";
 import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
 import { held, isPicture } from "./ui.ts";
 import { as } from "./who.ts";
@@ -310,7 +310,7 @@ const byItself = (id: string) => registry.has("hook", id) || untrack(() => plugi
 /** What only reads. */
 const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read", "others", "readOther"]);
 /** Outside Minna nothing is read either. */
-const POWERS = new Set<unknown>(["internet", "programs", "disk", "desktop", "web", "secrets", "listen"]);
+const POWERS = new Set<unknown>(["internet", "programs", "disk", "desktop", "web", "webwords", "secrets", "listen"]);
 /** The one place that decides what a plugin can still do when it has stopped: read. All other functions fail, also those that are added later. */
 function guarded<T extends object>(what: T, id: string, signal: AbortSignal, deep = true, reads = READS): T {
   return new Proxy(what, {
@@ -554,6 +554,7 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
       return app;
     },
     get writing() { return (!hand.hooks?.some((h) => h.id === id) && hand.now?.()) || null; },
+    together: (what, run) => together(`${what}`, run),
     change: (what, edit) => change(`${what || ""}`, (draft) => (edit(draft), fits(draft, app.arrangement), undefined)),
     undo,
     redo,

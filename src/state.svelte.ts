@@ -206,7 +206,7 @@ export function sharing<T>(was: T, draft: T): T {
 }
 
 /** A page that an agent has suggested. `by` stands for its name and `mark` for exactly what was suggested. */
-export interface Offer { page: Page; by: string; mark: string; why: string }
+export interface Offer { page: Page; by: string; mark: string; why: string; /** The wall that it is suggested for, as it is now: `page` is that one with more on it. */ onto?: Page }
 /** Like "part:diary" they join `pages` when they are first changed, and that is a yes. `page/offers.svelte.ts` knows which there are. */
 export const offers: { get(id: string): Offer | undefined; /** The open one, as it lies now. */ hold(page: Page): void } = { get: () => undefined, hold() {} };
 /** What was answered stays answered: by the name, every version that was. */
@@ -216,6 +216,7 @@ export const answer = (draft: Arrangement, { by, mark }: Offer) => void (draft.a
 export function change(say: string, edit: (draft: Arrangement) => void) {
   const { arrangement: was, page } = app;
   const draft = structuredClone(was);
+  let onto: Page | undefined;
   const offer = offers.get(page);
   if (offer) draft.pages.push(structuredClone(offer.page));
   edit(draft);
@@ -224,13 +225,22 @@ export function change(say: string, edit: (draft: Arrangement) => void) {
     const now = allPages(draft).find((p) => p.id === page);
     const other = now && JSON.stringify(now) !== JSON.stringify(offer.page);
     if (now && other && !say) offers.hold(now);
-    if (now && (draft.answered?.[offer.by]?.includes(offer.mark) || (other && say))) answer(draft, offer);
-    else for (const s of [draft, ...(draft.spaces ?? [])]) s.pages &&= s.pages.filter((p) => p.id !== page);
+    const yes = now && (draft.answered?.[offer.by]?.includes(offer.mark) || (other && say));
+    if (yes) answer(draft, offer);
+    // What was suggested for a wall is on it from now on, and is no page of its own.
+    onto = yes && offer.onto ? allPages(draft).find((p) => p.id === offer.onto!.id) : undefined;
+    if (onto) [onto.root, onto.data] = [now!.root, now!.data];
+    if (!yes || onto) for (const s of [draft, ...(draft.spaces ?? [])]) s.pages &&= s.pages.filter((p) => p.id !== page);
   }
   if (JSON.stringify(draft) === JSON.stringify(was)) return;
   lay(sharing(was, draft));
   if (say) step({ say, page, space: was.space, was });
   else keepSoon();
+  if (!onto) return;
+  // It is seen from where one was.
+  const { [page]: view, ...views } = (app.remembered.wall ?? {}) as Record<string, Json>;
+  if (view) remember("wall", { ...views, [onto.id]: view });
+  go(onto.id);
 }
 
 /** Makes one undo step of all that `run` does, such as a new part and the page it is put on. */

@@ -1,1 +1,1 @@
-{ "id": "browser", "name": "Browser", "api": 1, "powers": ["web"] }
+{ "id": "browser", "name": "Browser", "api": 1, "powers": ["web", "webwords"] }

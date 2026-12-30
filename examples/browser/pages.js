@@ -92,7 +92,7 @@ export function start(minna, { told, there, keys }) {
     if (!p.view) return;
     owners.delete(p.view.id);
     p.view.close();
-    Object.assign(p, { view: undefined, shown: undefined, place: "away", lies: undefined, focused: false, on: false });
+    Object.assign(p, { view: undefined, shown: undefined, place: "away", lies: undefined, focused: false, on: false, chosen: false });
   }
   function hear(p, what, more) {
     if (what === "title") p.at.title = more;
@@ -102,8 +102,10 @@ export function start(minna, { told, there, keys }) {
       // A view that has shown nothing yet is nowhere.
       if (more.url !== "about:blank" || !p.at.address) p.at.address = clean(more.url);
     }
+    else if (what === "chosen") p.chosen = more;
     else if (what === "loading") {
       p.on = more.on;
+      if (more.on) p.chosen = false;
       if (!more.on) {
         p.loaded?.();
         p.fresh = false;

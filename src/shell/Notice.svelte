@@ -57,7 +57,7 @@
       <button class="tool" onclick={() => remember("later", `${waits.id} ${waits.powers}`)}>Not now</button></p>
   {/if}
   {#if offer}
-    <p><b>An agent suggests this page.</b> <span>{#if offer.why}<q>{offer.why}</q>{" "}{/if}It is yours if you keep it or change anything on it.</span>
+    <p><b>An agent suggests {offer.onto ? `this for ${offer.onto.name}` : "this page"}.</b> <span>{#if offer.why}<q>{offer.why}</q>{" "}{/if}{offer.onto ? "It is put there" : "It is yours"} if you keep it or change anything on it.</span>
       {#if suggested.newer}<button class="tool" onclick={() => go(suggested.newer!.page.id)}>See the newer one</button>{/if}
       <button class="tool" onclick={() => run("keep-page")}>Keep it</button>
       <button class="tool" onclick={() => run("decline-page")}>No thanks</button></p>

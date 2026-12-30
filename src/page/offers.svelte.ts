@@ -2,7 +2,7 @@ import { core } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { get, watch } from "../registry.svelte.ts";
 import { allPages, answer, app, atEnd, change, go, type Offer, offers as asked, say } from "../state.svelte.ts";
-import type { Json, Leaf, Sheet } from "../types.ts";
+import type { Json, Leaf, Page, Sheet } from "../types.ts";
 import { extent, frame, type Free, GAP, LEAST, put, spot } from "../wall/wall.ts";
 import { isPicture } from "../ui.ts";
 import { web } from "../write/html.ts";
@@ -10,7 +10,7 @@ import { find, target } from "../write/links.ts";
 import { hash, lays, plain, read, type Section, type Thing, WALL, written } from "./offers.ts";
 import { undoing } from "./open.svelte.ts";
 import { fits, roomy } from "./sheets.ts";
-import { leaves } from "./tree.ts";
+import { leaves, neat } from "./tree.ts";
 
 const FILE = ".minna/pages";
 /** They are for writing and reading in, and mean nothing by themselves. */
@@ -44,6 +44,12 @@ function sheetOf({ what, form }: Thing): Omit<Sheet, "id"> | string {
   return !as?.title || EMPTY.includes(form) ? `there is no form "${form}"` : fits(as, part.id) ? { part: part.id, form } : `"${part.title}" has too little to be shown as "${form}"`;
 }
 
+/** What it is that lies there, whatever it is called or has been told since. */
+const stuff = ({ form, part, note, data }: Omit<Sheet, "id">) => {
+  const { address, picture } = (data ?? {}) as Record<string, string | undefined>;
+  return JSON.stringify([note || address || picture ? "" : form, part, note, address, picture]);
+};
+
 interface Told { name: string; says: string; faults: string[] }
 let before: { list: Offer[]; told: Told[] } = { list: [], told: [] };
 
@@ -56,10 +62,13 @@ const all = $derived.by(() => {
     const sheets = s.things.map(sheetOf);
     // What is shown on it, and not why: other words about the same page are no other page. Then how it was written, and for each line
     // whether there was such a thing: what has only been taken away since makes no other page either, but what has come does.
-    const [by, shown, text] = [s.name, JSON.stringify([s.lay, [...new Set(sheets.flatMap((x) => (typeof x === "string" ? [] : JSON.stringify(x))))]]), JSON.stringify([s.lay, s.things.map((t) => [t.what, t.form])]).toLowerCase()].map((x, i) => hash(i ? x : x.toLowerCase())) as [string, string, string];
+    const [by, shown, text] = [s.name, JSON.stringify([s.to ? `${WALL} ${s.to}` : s.lay, [...new Set(sheets.flatMap((x) => (typeof x === "string" ? [] : JSON.stringify(x))))]]), JSON.stringify([s.lay, s.things.map((t) => [t.what, t.form])]).toLowerCase()].map((x, i) => hash(i ? x : x.toLowerCase())) as [string, string, string];
     const there = sheets.map((x) => (typeof x === "string" ? 0 : 1)).join("");
     const mark = [shown, text, there].join(".");
-    const kept = (mark = "") => allPages(app.arrangement).some((p) => p.id.startsWith(`offer-${by}-${mark.split(".")[0]}`));
+    const kept = (mark = "") => {
+      const own = `offer-${by}-${mark.split(".")[0]}`;
+      return allPages(app.arrangement).some((p) => p.id.startsWith(own) || leaves(p.root).some((l) => l.id.startsWith(own)));
+    };
     // One from before has only how it was written, and counts for that as it did then.
     const answered = app.arrangement.answered?.[by]?.find((one) => {
       const [was, written = was, had] = one.split(".");
@@ -69,6 +78,9 @@ const all = $derived.by(() => {
     now.told.push(told);
     // Another page for everything else that is suggested under that name, so that it never takes the place of one that was kept.
     const id = `offer-${by}-${shown}`;
+    const walls = app.arrangement.pages.filter((p) => p.layout === "free");
+    const onto = s.to === undefined ? undefined : walls.find((p) => same(p.name, s.to!));
+    const lies = new Set(answered ? [] : leaves(onto?.root ?? null).flatMap((l) => l.tabs.map(stuff)));
     const some: Leaf[] = [];
     const places: Record<string, NonNullable<Thing["at"]>> = {};
     const frames: Thing[] = [];
@@ -78,9 +90,11 @@ const all = $derived.by(() => {
       // Twice in different places is meant so.
       if (thing.at && s.lay === WALL && some.some((l) => l.id === leaf)) leaf += `-${i}`;
       const bad = (why: string) => void told.faults.push(`line ${thing.line}: ${why}`);
-      if (/^frame(\s|$)/.test(thing.what)) thing.at && s.lay === WALL ? frames.push(thing) : bad(`a frame needs a page with lay: ${WALL}, and a place, such as: - frame Hotels at 0 0 900 500`);
+      const there = (/^frame(\s|$)/.test(thing.what) && onto && !answered && (onto.data?.free as unknown as Free | undefined)?.areas.some((a) => same(a.name, named(thing)))) || false;
+      if (there) bad("a frame with this name is on the wall already");
+      else if (/^frame(\s|$)/.test(thing.what)) thing.at && s.lay === WALL ? frames.push(thing) : bad(`a frame needs a page with lay: ${WALL}, and a place, such as: - frame Hotels at 0 0 900 500`);
       else if (typeof sheet === "string") bad(sheet);
-      else if (some.some((l) => l.id === leaf)) bad("this is on the page already");
+      else if (some.some((l) => l.id === leaf) || lies.has(stuff(sheet))) bad("this is on the page already");
       else {
         some.push({ t: "leaf", id: leaf, on: 0, tabs: [{ id: leaf, ...sheet }] });
         if (thing.at && s.lay === WALL) places[leaf] = thing.at;
@@ -91,12 +105,20 @@ const all = $derived.by(() => {
       told.says = kept(answered) ? "is kept. It belongs to the person now, and changes in the file no longer reach it" : "is not wanted. Do not suggest it again unless you are asked to";
       continue;
     }
+    if (s.to !== undefined && !onto) {
+      told.says = `is not shown to the person, since no wall in the open space is called "${s.to}". There are: ${walls.map((p) => p.name).join(", ").slice(0, 300) || "none"}`;
+      continue;
+    }
     if (!some.length) {
       told.says = "is not shown to the person, since there is nothing on it";
       continue;
     }
     told.says = `is shown to the person, who has not answered${kept() ? ". Another page with this name, from before, is kept" : ""}`;
-    now.list.push({ by, mark, why: s.why, page: {
+    if (onto) {
+      const free = walled(some, places, frames, onto);
+      const all = lays["even grid"]!(some);
+      now.list.push({ by, mark, why: s.why, onto, page: { ...onto, id, name: s.name, root: onto.root ? neat({ t: "row", size: [0.5, 0.5], kids: [onto.root, all] }) : all, data: { ...onto.data, free: free as unknown as Json } } });
+    } else now.list.push({ by, mark, why: s.why, page: {
       id,
       name: s.name,
       layout: s.lay === WALL ? "free" : "tidy",
@@ -108,20 +130,27 @@ const all = $derived.by(() => {
   return JSON.stringify(now) === JSON.stringify(before) ? before : (before = now);
 });
 
-/** What has a place lies there. The others come where there is room. */
-function walled(some: Leaf[], places: Record<string, NonNullable<Thing["at"]>>, frames: Thing[]): Free {
-  let free: Free = { at: {}, areas: [] };
+/** "Same as before" is a name. */
+const named = ({ what, form }: Thing) => plain(what.slice(5) + (form ? ` as ${form}` : ""), 60);
+/** What has a place lies there. The others come where there is room. `onto`: a wall with things on it, which stay where they are. */
+function walled(some: Leaf[], places: Record<string, NonNullable<Thing["at"]>>, frames: Thing[], onto?: Page): Free {
+  let free = (onto?.data?.free as unknown as Free | undefined) ?? { at: {}, areas: [] };
   for (const l of some) if (places[l.id]) {
     const [x, y, w, h] = places[l.id]!;
     free = put(free, { [l.id]: { x, y, w: Math.max(LEAST[0], w), h: Math.max(LEAST[1], h) } });
   }
-  frames.forEach(({ what, form, at }, i) => {
-    const [x, y, w, h] = at!;
-    const id = `frame-${i}`;
+  frames.forEach((f, i) => {
+    const [x, y, w, h] = f.at!;
+    const id = onto ? `${some[0]!.id}-frame-${i}` : `frame-${i}`;
+    const was = free;
     free = frame(free, id, { x, y, w: Math.max(200, w), h: Math.max(140, h) });
-    free.areas.at(-1)!.name = plain(what.slice(5) + (form ? ` as ${form}` : ""), 60); // "Same as before" is a name
+    const area = free.areas.at(-1)!;
+    area.name = named(f);
+    // What the person has stays where it belongs, also when an agent's frame lies around it.
+    if (onto) free = { ...free, areas: [...was.areas, { ...area, has: area.has.filter((id) => some.some((l) => l.id === id)) }] };
   });
-  for (const l of some) if (!free.at[l.id]) free = put(free, { [l.id]: spot(free, roomy(l), { x: 0, y: 0, w: 1200, h: 800 }) });
+  for (const l of some) if (!free.at[l.id]) free = put(free, { [l.id]: spot(free, roomy(l), (onto && extent(free)) || { x: 0, y: 0, w: 1200, h: 800 }) });
+  if (onto) return free;
   // Begun in its upper left corner, where one looks first.
   const { x, y } = extent(free)!;
   for (const p of [...Object.values(free.at), ...free.areas]) [p.x, p.y] = [p.x - x + GAP, p.y - y + GAP];
@@ -144,9 +173,9 @@ export const offers = {
   keep() {
     const offer = asked.get(app.page);
     if (!offer) return;
-    const { page } = offer;
-    change(`Keeping the page ${page.name}`, (draft) => answer(draft, offer));
-    say(`${page.name} is your page now.`, undoing);
+    const { page, onto } = offer;
+    change(onto ? `Adding ${page.name} to ${onto.name}` : `Keeping the page ${page.name}`, (draft) => answer(draft, offer));
+    say(onto ? `It is on ${onto.name} now.` : `${page.name} is your page now.`, undoing);
   },
   decline() {
     const offer = asked.get(app.page);
@@ -157,7 +186,7 @@ export const offers = {
       answer(draft, offer);
     });
     go(null);
-    say(`${page.name} is gone. You will not be asked about it again.`, undoing);
+    say(`${page.name} is gone.${offer.onto ? ` ${offer.onto.name} is as it was.` : ""} You will not be asked about it again.`, undoing);
   },
 };
 
@@ -167,6 +196,8 @@ let open: Offer | undefined;
 let turned = $state(0);
 function held(id = app.page) {
   void turned;
+  // A wall that has been changed meanwhile is shown as it is now, with what is suggested for it.
+  if (open?.onto && !app.arrangement.pages.includes(open.onto)) return;
   return open?.page.id === id && !app.arrangement.answered?.[open.by]?.includes(open.mark) ? open : undefined;
 }
 asked.get = (id) => {

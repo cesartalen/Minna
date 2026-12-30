@@ -260,6 +260,8 @@ export interface Minna extends Powers {
    *    remember   where they were, such as what is open or half written. The latest is all there is
    *    log        what has happened and is never changed, such as every answer. Counted together when needed */
   change(say: string, edit: (draft: Arrangement) => void): void;
+  /** Makes one undo step of all that `run` does, such as a new note and the sheet it is put in. */
+  together(say: string, run: () => Promise<void>): Promise<void>;
   undo(): void;
   redo(): void;
   /** `data` is given to the sheet that a page such as "form:quiz" is made of. null goes back to the page before, with its data.

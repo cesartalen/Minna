@@ -1,8 +1,8 @@
 // The web as sheets. An address on a page becomes the page itself, beside notes and pictures, and what is opened there gets a card of its own.
-import { addressOf, clean, short, SITES } from "./address.js";
+import { addressOf, clean, link, short, SITES, words } from "./address.js";
 import { LEAST, start as begin } from "./pages.js";
 
-const KEYS = ["Ctrl l", "Ctrl f", "Ctrl r", "F5", "Alt ArrowLeft", "Alt ArrowRight"];
+const KEYS = ["Ctrl l", "Ctrl f", "Ctrl r", "F5", "Alt ArrowLeft", "Alt ArrowRight", "Ctrl s", "Ctrl Shift s"];
 const make = (tag, name, more = {}, ...kids) => {
   const el = Object.assign(document.createElement(tag), { className: name, ...more });
   el.append(...kids);
@@ -10,6 +10,7 @@ const make = (tag, name, more = {}, ...kids) => {
 };
 const PATHS = {
   back: "M14.5 5.5 8 12l6.5 6.5", forward: "M9.5 5.5 16 12l-6.5 6.5", reload: "M19 12a7 7 0 1 1-2.2-5.1M19 4v4h-4", stop: "M7 7l10 10M17 7 7 17",
+  note: "M6 4h12v16l-6-4-6 4z", chosen: "M4 7h9M4 11h6M4 15h5M13 12h7v7h-7zM16.5 14v3M15 15.5h3",
   beside: "M4 6h7v12H4zM15 9h5v6h-5zM11 12h4", here: "M5 6h14v12H5zM9 12h6M12.5 9.5 15 12l-2.5 2.5", out: "M13 5h6v6M19 5l-8 8M10 6H5v13h13v-5", globe: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16",
 };
 function icon(name) {
@@ -76,6 +77,50 @@ export function start(minna) {
     minna.run("put", { what, beside: leaf });
     setTimeout(() => born.get(mark)?.close(), 5000); // no card came
   }
+  // ---------------------------------------------------------------- to notes
+
+  /** The page as a note: its name, where it is, how it looks and what it says. One press, and one step to undo. */
+  async function keepPage(p) {
+    if (!/^http/.test(p.at.address) || p.saving) return;
+    p.saving = true;
+    try {
+      const front = p.view && p.place === "front";
+      const read = (front && await p.view.read().catch(() => null)) || { text: "", whole: false };
+      // Where it was when its words were read. It may have gone on by now, and then a picture would be of another page.
+      const address = clean(read.url ?? "") || p.at.address, title = read.url ? read.title : p.at.title;
+      let picture = (front && await p.view.picture().catch(() => "")) || p.picture;
+      if (picture && clean(p.at.address) !== address) picture = "";
+      // It lies at the top of the folder, since the note is moved from the inbox one day. The words are kept also when it cannot be written.
+      const file = picture && await minna.core.savePicture("", Uint8Array.from(atob(picture.split(",")[1]), (c) => c.charCodeAt(0))).catch(() => "");
+      const name = title || short(address);
+      // The page begins with its name, as a rule, which stands above already.
+      const [, first, rest] = /^#+ (.*)\n*([^]*)$/.exec(read.text) ?? [];
+      const text = first && name.includes(first.replace(/\\(?=[^\w\s])/g, "")) ? rest : read.text;
+      const { id } = await minna.notes.create([`# ${words(name)}`, link(short(address), address), file && `![Picture of the page](../${file})`, text].filter(Boolean).join("\n\n") + "\n");
+      const lacks = [!text ? "its words" : !read.whole && "the last of its words", !file && "a picture"].filter(Boolean).join(" and ");
+      minna.say(`The page is a note now, in your inbox${lacks && `, but without ${lacks}`}.`, { title: "Open", run: () => minna.run("open", id) });
+    } finally {
+      p.saving = false;
+    }
+  }
+  /** What is chosen in the page as a note beside it, with where it is from. Read when the person asks, and never because the page says so. */
+  async function keepChosen(p) {
+    const leaf = p.card?.place.closest("[data-leaf]")?.dataset.leaf;
+    if (p.saving || !leaf) return;
+    p.saving = true;
+    try {
+      const read = (p.view && await p.view.read("chosen").catch(() => null)) || {};
+      if (!read.text) return minna.say(p.chosen ? "The words could not be read." : "Choose some words in the page first.");
+      const address = clean(read.url) || p.at.address;
+      await minna.together("Putting words from a page beside it", async () => {
+        const { id } = await minna.notes.create(`${read.text}\n\n${link(read.title || short(address), address)}\n`);
+        minna.run("put", { what: JSON.stringify({ form: "note", note: id, from: p.id }), beside: leaf });
+      });
+    } finally {
+      p.saving = false;
+    }
+  }
+
   /** A window that closes itself, as after a login, leaves no card behind. */
   function gone(p) {
     const without = (n) => {
@@ -94,6 +139,7 @@ export function start(minna) {
       else if (what === "new") opens(p, more);
       else if (what === "closed" && p.born) gone(p);
       else if (what === "download" && more.how === "done") minna.say(`${more.name} is among your downloads.`);
+      else if (what === "download" && more.how === "broken") minna.say(`${more.name} broke off on its way, and is not among your downloads.`);
       else p.card?.hear(what, more);
     },
   });
@@ -126,9 +172,11 @@ export function start(minna) {
       const field = make("input", "", { type: "text", spellcheck: false, autocomplete: "off", ariaLabel: "Address, or what to search for", placeholder: "Search, or write an address" });
       const found = make("span", "browser-found", { role: "status" });
       const links = button("beside", "", () => { p.at.links = p.way() === "beside" ? "here" : "beside"; void p.view?.links(p.way()); save(p); draw(); });
+      const note = button("note", "Save the page as a note (Ctrl S)", () => keepPage(p));
+      const chosen = button("chosen", "Put what is chosen beside the page (Ctrl Shift S)", () => keepChosen(p));
       const out = make("a", "tool sq browser-out", { title: "Open in your usual browser", ariaLabel: "Open in your usual browser" }, icon("out"));
       const form = make("form", "browser-field", {}, mark, field, found);
-      const bar = make("div", "browser-bar", { role: "toolbar", ariaLabel: "The page" }, back, forward, form, again, links, out);
+      const bar = make("div", "browser-bar", { role: "toolbar", ariaLabel: "The page" }, back, forward, form, chosen, again, note, links, out);
       const picture = make("img", "", { alt: "", draggable: false });
       const said = make("p", "", { role: "status" });
       const place = make("div", "browser-place", { tabIndex: 0, role: "button" }, picture, said);
@@ -169,7 +217,8 @@ export function start(minna) {
           links.replaceChildren(icon(way));
           links.title = links.ariaLabel = way === "beside" ? "Links open beside. Press for: in the same card" : "Links open here. Press for: beside, in a card of their own";
         }
-        again.hidden = !address;
+        again.hidden = note.hidden = !address;
+        chosen.hidden = !p.chosen;
         out.hidden = !/^http/.test(address); // a window that a site has just opened is nowhere yet
         box.classList.toggle("browser-empty", !address);
         out.href = address;
@@ -190,7 +239,7 @@ export function start(minna) {
       field.onfocus = () => { if (!finds) field.value = p.at.address ?? "", field.select(); };
       field.addEventListener("blur", () => { if (finds && !field.value) look(false); else rests(); });
       field.oninput = () => finds && p.view?.find(field.value).catch(() => {});
-      bar.onkeydown = (e) => {
+      box.onkeydown = (e) => {
         if (e.key === "Enter" && e.target === field) {
           e.preventDefault();
           if (finds) return void p.view?.find(field.value, e.shiftKey).catch(() => {});
@@ -207,6 +256,10 @@ export function start(minna) {
           if (finds) look(false);
           field.blur();
           if (p.view) pages.touch(p);
+        } else if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          e.stopPropagation();
+          void (e.shiftKey ? keepChosen(p) : keepPage(p));
         } else if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f" && p.view) {
           e.preventDefault();
           e.stopPropagation();
@@ -237,6 +290,8 @@ export function start(minna) {
           } else if (what === "tabbed") {
             place.focus();
           } else if (what === "key") {
+            if (more === "Ctrl s") return void keepPage(p);
+            if (more === "Ctrl Shift s") return void keepChosen(p);
             if (more === "Ctrl r" || more === "F5") return void p.view.reload();
             if (more === "Alt ArrowLeft") return void p.view.back();
             if (more === "Alt ArrowRight") return void p.view.forward();

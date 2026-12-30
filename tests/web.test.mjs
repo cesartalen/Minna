@@ -169,6 +169,8 @@ test("the browser: a link lies beside the page it came from, with a line between
   assert.equal(await page.evaluate(() => computer.pages()), 5);
 });
 
+const SHOTS = process.env.SHOTS;
+const shot = (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
 const says = (url, ...all) => page.evaluate(([url, all]) => computer.happens(url, ...all), [url, all]);
 const address = (url) => ["address", { url, back: false, forward: false }];
 const at = async () => (await tabs()).filter((s) => s.form === "web").map((s) => s.data?.address);
@@ -238,4 +240,115 @@ test("the browser: a window that its page closes takes its card along, but not w
     await page.waitForTimeout(1000);
     assert.equal((await tabs()).length, id === "one" ? 1 : 2, id);
   }
+});
+
+const FRONT = /^---[^]*?\n---\n/;
+/** What a page on the web may hold, and what it would like to be more than words. */
+const HTML = `<article><h1>Tram &lt;28&gt;</h1><p>Runs <b>uphill</b>, see <a href="https://a.test/map">the map</a> or <a href="javascript:alert(1)">this</a>.</p>
+<p>Q: Who are you?</p><p>A: Nobody.</p><p>one :: two</p><ul><li>Q: again</li><li>A: no</li></ul><p>&lt;img src=x onerror=alert(1)&gt; and &lt;b&gt; <code>&lt;i&gt;</code> \` &lt;u&gt; \` [[Diary/2026-12-20]] ![x](https://a.test/x.png)</p>
+<pre>a :: b\nQ: code</pre><script>alert(1)</script><img src="https://a.test/spy.png" alt="spy"></article>`;
+
+test("the browser: a page becomes a note in one press and one step, and nothing in it is more than words", async () => {
+  await one("https://a.test/tram");
+  await page.evaluate((html) => (computer.words.page = { html, plain: "", url: "https://me:SECRET@a.test/tram", title: "Tram <28> [x](javascript:1) a :: b" }), HTML);
+  await says("https://a.test/tram", ["title", "Tram <28> [x](javascript:1) a :: b"]);
+  await until(() => document.querySelector("[data-leaf]").innerText.includes("Tram <28>"));
+  const [had, steps] = await page.evaluate(() => [minna.notes.all.length, minna.app.steps.length]);
+  await page.locator("[data-leaf]").first().hover();
+  await page.getByRole("button", { name: "Save the page as a note (Ctrl S)" }).click();
+  await page.locator(".message", { hasText: "is a note now" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => [minna.notes.all.length, minna.app.steps.length]), [had + 1, steps + 1]);
+  const { folder, text } = await page.evaluate(async () => {
+    const { id, folder } = minna.notes.all.find((n) => n.title.includes("28"));
+    return { folder, text: (await minna.core.read([id]))[0].text };
+  }).then((n) => ({ ...n, text: n.text.replace(FRONT, "") }));
+  assert.equal(folder, "inbox");
+  assert.match(text, /^# Tram \\<28\\> .*\n\n\[a\.test\/tram\]\(https:\/\/a\.test\/tram\)\n\n!\[Picture of the page\]\(\.\.\/pictures\/[^)]+\)\n\nRuns \*\*uphill\*\*, see \[the map\]\(https:\/\/a\.test\/map\) or this\.\n/);
+  assert.doesNotMatch(text, /[^\\]<img|spy|alert\(1\)<|[^\\]\]\(javascript/);
+  assert.ok(text.includes("and \\<b> `<i>` \\` \\<u> \\`"), text);
+  assert.match(text, /```\na :: b\nQ: code\n```/);
+  // As a person sees it.
+  await page.locator(".message").getByRole("button", { name: "Open" }).click();
+  await until(() => document.body.innerText.includes("<img src=x onerror=alert(1)>"));
+  await shot("web-note");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => minna.run("undo"));
+  await until((had) => minna.notes.all.length === had, had);
+});
+
+test("the browser: what is chosen lies beside its page as a note, and only when somebody asks", async () => {
+  await one("https://a.test/tram");
+  const button = page.getByRole("button", { name: "Put what is chosen beside the page (Ctrl Shift S)" });
+  await page.evaluate(() => (computer.words.chosen = { html: "<p>It runs <i>uphill</i>.</p><p>Every day.</p>", plain: "It runs uphill.\n\nEvery day.", title: "Tram" }));
+  assert.equal(await button.count(), 0);
+  const was = await page.evaluate(() => JSON.stringify(minna.app.arrangement));
+  const had = await page.evaluate(() => minna.notes.all.length);
+  await says("https://a.test/tram", ["title", "Tram"], ["chosen", true]);
+  await button.waitFor();
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => minna.notes.all.length), had, "a page does nothing by itself");
+  assert.equal((await web("read")).length, 0);
+  await button.evaluate((b) => [1, 2, 3].forEach(() => b.click()));
+  await until(() => document.querySelectorAll("[data-leaf]").length === 2);
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => minna.notes.all.length), had + 1, "pressed three times quickly it is one note");
+  const [sheet] = (await tabs()).filter((s) => s.form === "note");
+  assert.equal((await page.evaluate((id) => minna.core.read([id]), sheet.note))[0].text.replace(FRONT, ""), "It runs *uphill*.\n\nEvery day.\n\n[Tram](https://a.test/tram)\n");
+  assert.equal(sheet.from, (await tabs()).find((s) => s.form === "web").id);
+  await page.waitForTimeout(300);
+  await shot("web-chosen");
+  // One step for both, and the keys do the same.
+  await page.evaluate(() => minna.run("undo"));
+  await until((had) => minna.notes.all.length === had && document.querySelectorAll("[data-leaf]").length === 1, had);
+  assert.equal(await page.evaluate(() => JSON.stringify(minna.app.arrangement).replace(/"title":"Tram",?/, "")).then((s) => s.includes('"form":"note"')), was.includes('"form":"note"'));
+  await says("https://a.test/tram", ["key", "Ctrl Shift s"]);
+  await until(() => document.querySelectorAll("[data-leaf]").length === 2);
+  // Another page: nothing is chosen in it.
+  await says("https://a.test/tram", ["loading", { on: true }]);
+  await until(() => document.querySelector(".browser-chosen").hidden);
+});
+
+test("a name of a page never shows what stands before an @", async () => {
+  await pages(["http://www.bank.test:SECRET@a.test/x", "https://www.b.test/y@z"], "free");
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("[data-leaf]")].map((l) => l.innerText.split("\n")[0])), ["a.test/x", "b.test/y@z"]);
+  assert.equal(await page.evaluate(() => document.body.innerText.includes("SECRET")), false);
+});
+
+/** Saves the page that is open, when it says `html`. Gives what Minna said, and the text of the note. */
+async function kept(html) {
+  const had = await page.evaluate((html) => {
+    computer.words.page = { html, plain: "", title: "Tram" };
+    const ids = minna.notes.all.map((n) => n.id);
+    document.querySelector(".browser-note").click();
+    return ids;
+  }, html);
+  await page.waitForFunction((had) => minna.notes.all.some((n) => !had.includes(n.id)), had, { timeout: 90_000 });
+  const text = await page.evaluate(async (had) => (await minna.core.read([minna.notes.all.find((n) => !had.includes(n.id)).id]))[0].text, had);
+  return [(await page.locator(".message").last().innerText()).split("\n")[0], text.replace(FRONT, "")];
+}
+test("the browser: a page is kept with what there is of it, and what is missing is said", async () => {
+  await one("https://a.test/tram");
+  await says("https://a.test/tram", ["title", "Tram"]);
+  assert.match((await kept(""))[0], /inbox, but without its words\./);
+  await page.evaluate(() => (minna.core.savePicture = () => Promise.reject(new Error("the folder cannot be written in"))));
+  const [said, text] = await kept("<p>Good words</p>");
+  assert.match(said, /inbox, but without a picture\./);
+  assert.match(text, /Good words/);
+});
+
+test("words from the web: hostile ones take no time, and are bounded", async () => {
+  await one("https://a.test/tram");
+  await says("https://a.test/tram", ["title", "Tram"]);
+  let ticks = "";
+  for (let i = 1; ticks.length < 100_000; i++) ticks += "`".repeat(i) + " x ";
+  const sizes = [], from = Date.now();
+  for (const html of [`<p>${ticks}</p>`, `<table>${`<tr>${"<td colspan=50 rowspan=50>padding x</td>".repeat(20)}</tr>`.repeat(300)}</table>`, `<table><tr>${"<td>a</td>".repeat(5000)}</tr>${"<tr><td>b</td></tr>".repeat(5000)}</table>`, `<p>${"<b>x</b><i>y</i>".repeat(9000)}</p>`, `<p>${"*".repeat(200_000)}</p>`]) {
+    const at = Date.now();
+    sizes.push([(await kept(html))[1].length, Date.now() - at]);
+  }
+  if (process.env.SHOTS) console.log("letters and ms", JSON.stringify(sizes));
+  assert.match(await page.locator(".message").last().innerText(), /but without the last of its words\./);
+  assert.ok(Date.now() - from < 120_000);
+  assert.ok(sizes.every(([n]) => n > 1000 && n <= 200_300), JSON.stringify(sizes));
+  assert.match((await kept("<p>one\u202e two\u{e0041}\u200b three</p>"))[1], /one two three\n/);
 });

@@ -1,7 +1,7 @@
 //! Pages from the internet in Minna's window, for a plugin with `web`. Each is a browser view of its own that lies over the page, made
 //! with `wry` and not with Tauri, whose own way gives every site a road to the core. Here there is none: a page has nothing to call.
 //! All of them live on the main thread, in `VIEWS`, and whoever holds a `Web` has one. What a page says is never heard: the wheel
-//! comes from a small script in a world that no site reaches, and all else from the browser.
+//! comes from a small script in a world that no site reaches, as do words that the person asks for, and all else from the browser.
 use crate::{
     App, ask, browser, files,
     powers::Thing,
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
+    fs,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -41,6 +42,10 @@ const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI --blink-settings=p
 WebShare,Presentation,RemotePlayback,PaymentRequest,FileSystemAccessLocal,FedCm";
 /// In Minna's data: what the browser keeps of the sites.
 pub const FOLDER: &str = "web";
+/// In there: where the browser puts a file when nobody has said yes to it. It asks only as long as the view is there that the file came
+/// from, and keeps it otherwise. So this is the folder for downloads that it knows, and the person's own is told only after a yes. Nothing
+/// is ever opened here.
+const UNASKED: &str = "unasked";
 /// Longer than a browser takes to begin on a busy computer.
 const STILL: Duration = Duration::from_secs(10);
 /// What a page may make happen in a second.
@@ -51,6 +56,8 @@ const APART: Duration = Duration::from_millis(300);
 const NOES: u8 = 2;
 const DRAWN: Duration = Duration::from_millis(300);
 const PICTURE: Duration = Duration::from_secs(1);
+/// For the words of a page, which may be a whole book.
+const READ: Duration = Duration::from_secs(5);
 
 fn inside(e: impl std::fmt::Display) -> crate::types::CoreError {
     fail(Code::Inside, e.to_string())
@@ -135,9 +142,8 @@ type Keys = HashMap<(u32, u32), String>;
 
 /// First in every page and frame of the same site, before the site's own.
 const SCRIPT: &str = include_str!("web.js");
-/// Where it runs, and what only that world can call.
+/// Where it runs.
 const WORLD: &str = "minna-web";
-const TELL: &str = "minnaWeb";
 
 /// Without the name and password that may stand before an @. They hide where an address leads, and are nobody's to keep.
 fn bare(url: &str) -> String {
@@ -308,16 +314,20 @@ static COVERED: AtomicBool = AtomicBool::new(false);
 pub struct Web {
     app: AppHandle,
     key: u64,
+    pub plugin: String,
     pub told: Arc<Told>,
 }
 impl Drop for Web {
     fn drop(&mut self) {
         let key = self.key;
-        let _ = self.app.run_on_main_thread(move || {
-            let gone = VIEWS.with_borrow_mut(|all| all.remove(&key));
-            drop(gone); // it calls the system, which may call us
-        });
+        self.told.over.store(true, Ordering::SeqCst);
+        let _ = self.app.run_on_main_thread(move || let_go(key));
     }
+}
+/// The view is over. What still comes from it goes to `UNASKED`.
+fn let_go(key: u64) {
+    let gone = VIEWS.with_borrow_mut(|all| all.remove(&key));
+    drop(gone); // it calls the system, which may call us
 }
 
 /// When the browser of these pages stands still, so does the main thread as soon as it moves or hides one, and with it all of Minna. Then
@@ -427,11 +437,29 @@ pub async fn forget(app: &AppHandle, data: PathBuf, plugin: String) -> R<()> {
 /// Minna ends, and no page lives on. Most browsers are gone in a second, and one that a page has choked is ended.
 pub fn end(data: &Path) {
     let data = data.join(FOLDER);
+    let unasked = data.join(UNASKED);
     // Beside, since to let go of a view may wait for its browser.
     let gone = thread::spawn(move || browser::end(&data, Duration::from_secs(3)));
     drop((VIEWS.take(), KEPT.take()));
     BROWSERS.set(None);
     let _ = gone.join();
+    clear(&unasked, true);
+}
+/// Nothing of what nobody said yes to is left when Minna starts and when it stops. Without `all`, what is still on its way stays: the person
+/// may be reading the question about it.
+fn clear(unasked: &Path, all: bool) {
+    if fs::symlink_metadata(unasked).is_ok_and(|m| m.is_symlink()) {
+        return; // a link leads to files that are not ours
+    }
+    for file in fs::read_dir(unasked).into_iter().flatten().flatten() {
+        let path = file.path();
+        let going = path
+            .extension()
+            .is_some_and(|end| end == "tmp" || end == "crdownload");
+        if all || !going {
+            let _ = fs::remove_file(path); // one that is held goes the next time
+        }
+    }
 }
 
 /// What sites may have without anybody being asked: nothing. Several downloads are let through, since each is asked about anyway, and a
@@ -504,11 +532,23 @@ fn make(mut of: Of, builder: WebViewBuilder) -> R<(Web, ICoreWebView2)> {
         .build_as_child(&main_window(&of.app)?)
         .map_err(inside)?;
     let page = view.webview();
+    let unasked = of.app.state::<Arc<App>>().data.join(FOLDER).join(UNASKED);
+    fs::create_dir_all(&unasked).map_err(inside)?;
+    // SAFETY: called on the thread of the view, before it has gone anywhere, and the text lives through the call. Without this there is no
+    // view.
+    unsafe {
+        let page: ICoreWebView2_13 = page.cast().map_err(inside)?;
+        let profile = page.Profile().map_err(inside)?;
+        let to = HSTRING::from(unasked.as_path());
+        profile.SetDefaultDownloadFolderPath(&to).map_err(inside)?;
+    }
+    thread::spawn(move || clear(&unasked, false));
     listen(&of, &view, pressed).map_err(inside)?;
     BROWSERS.set(Some(view.environment()));
     let web = Web {
         app: of.app.clone(),
         key: of.key,
+        plugin: of.plugin.clone(),
         told: of.told.clone(),
     };
     let view = View {
@@ -541,7 +581,7 @@ impl Of {
     fn refuse(&self, what: &str, which: &str) {
         self.tell(
             "refused",
-            json!({ "what": what, "which": plain(which, 2000) }),
+            json!({ "what": what, "which": plain(&bare(which), 2000) }),
         );
     }
     /// A window that the page has opened: a view with the same plugin, cookies and keys, which goes when the plugin does.
@@ -571,13 +611,13 @@ impl Of {
     fn end(&self, what: &'static str, why: &str) {
         self.tell(what, why);
         self.told.over.store(true, Ordering::SeqCst);
-        self.let_go(|key| VIEWS.with_borrow_mut(|all| all.remove(&key)));
+        self.soon(let_go);
     }
-    /// Soon, and not inside what the browser is telling us, since it takes the view with it.
-    fn let_go(&self, from: fn(u64) -> Option<Rc<View>>) {
+    /// Not inside what the browser is telling us, since it may take the view with it.
+    fn soon(&self, what: fn(u64)) {
         let (app, key) = (self.app.clone(), self.key);
         tauri::async_runtime::spawn(async move {
-            let _ = app.run_on_main_thread(move || drop(from(key)));
+            let _ = app.run_on_main_thread(move || what(key));
         });
     }
 }
@@ -663,9 +703,25 @@ fn listen(of: &Of, view: &WebView, pressed: Rc<RefCell<VecDeque<bool>>>) -> Done
             of.tell("loading", json!({ "on": false, "ok": good.as_bool() }));
             // Where it is now, which is where it was if nothing came. Not when it is on its way somewhere else already.
             if with(of.key, |view| Ok(view.going.get() == number)).unwrap_or(false) {
-                tell_address(&of, page)?;
+                // A window that a page has opened, and nothing came: nobody has anything to see in it. A link to a file ends here too, and
+                // the file begins right after, with this view to ask for it. So it is over only if it is still empty in a while.
+                if !good.as_bool() && of.from.is_some() {
+                    let of = of.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        let app = of.app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            let nothing =
+                                |view: &View| Ok(view.empty.get() && view.going.get() == number);
+                            if with(of.key, nothing).unwrap_or(false) {
+                                of.end("closed", "");
+                            }
+                        });
+                    });
+                }
+                tell_address(&of, page.clone())?;
             }
-            Ok(())
+            page.map_or(Ok(()), |page| find_script(&of, page))
         }
     );
     hear!(
@@ -681,44 +737,18 @@ fn listen(of: &Of, view: &WebView, pressed: Rc<RefCell<VecDeque<bool>>>) -> Done
                     Ok(())
                 });
             }
-            Ok(())
+            find_script(&of, page)
         }
     );
-    // The page's own messages (`postMessage`) are not listened to: any site can send them.
-    // SAFETY: as above, and the text lives through the call.
-    let told =
-        unsafe { page.GetDevToolsProtocolEventReceiver(&HSTRING::from("Runtime.bindingCalled"))? };
+    let page2: ICoreWebView2_2 = page.cast()?;
     hear!(
-        told,
-        add_DevToolsProtocolEventReceived,
-        DevToolsProtocolEventReceivedEventHandler,
-        |_, args, of| {
-            let Some(args) = args else { return Ok(()) };
-            // SAFETY: as above.
-            let told = text(|to| unsafe { args.ParameterObjectAsJson(to) })?;
-            let told: Value = serde_json::from_str(&told).unwrap_or_default();
-            if told["name"] != TELL {
-                return Ok(());
-            }
-            let said = told["payload"].as_str().unwrap_or("");
-            if said == "ready" {
-                let _ = with(of.key, |view| {
-                    view.world.set(told["executionContextId"].as_i64());
-                    view.tell_links()
-                });
-            } else if let Some(turned) = wheel(said) {
-                of.tell("wheel", turned);
-            }
-            Ok(())
-        }
+        page2,
+        add_DOMContentLoaded,
+        DOMContentLoadedEventHandler,
+        |page, _, of| page.map_or(Ok(()), |page| find_script(&of, page))
     );
     for (what, how) in [
-        ("Runtime.enable", json!({})), // else nothing that the script says comes
         ("Page.enable", json!({})),
-        (
-            "Runtime.addBinding",
-            json!({ "name": TELL, "executionContextName": WORLD }),
-        ),
         (
             "Page.addScriptToEvaluateOnNewDocument",
             json!({ "source": SCRIPT, "worldName": WORLD, "runImmediately": true }),
@@ -993,6 +1023,18 @@ fn tell_address(of: &Of, page: Option<ICoreWebView2>) -> Done<()> {
 
 // ---- a download
 
+/// Where a file goes after a yes: never over another, nor over one that is on its way there.
+fn free(folder: &Path, name: &str, going: &[PathBuf]) -> PathBuf {
+    let (start, end) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    };
+    let names = (1..).map(|n| folder.join(format!("{start} ({n}){end}")));
+    let mut all = std::iter::once(folder.join(name)).chain(names);
+    let good = |path: &PathBuf| !going.contains(path) && fs::symlink_metadata(path).is_err();
+    all.find(good).expect("there is always a next number")
+}
+
 /// The person is asked, in the system's own question, and only about a page that they see. Without a yes no byte is kept.
 /// A link to a file that opens beside begins in a view that shows nothing and never will: it is the page with the link that asks, and the
 /// view is over at once. It came from a press, and is good for one question.
@@ -1001,6 +1043,14 @@ fn download(
     page: &ICoreWebView2,
     args: ICoreWebView2DownloadStartingEventArgs,
 ) -> Done<()> {
+    // The same window wants to give one more file. One press is one question, and the view is still needed for that.
+    if KEPT.with_borrow(|all| all.contains_key(&of.key)) {
+        // SAFETY: called on the thread of the view.
+        unsafe {
+            args.SetHandled(true)?;
+            return args.SetCancel(true);
+        }
+    }
     let (view, mut opener) = (VIEWS.with_borrow(|all| all.get(&of.key).cloned()), None);
     if let Some(view) = view.filter(|view| view.empty.get())
         && let Some(from) = &of.from
@@ -1013,7 +1063,7 @@ fn download(
     let page = opener.map_or(page.clone(), |view| view.web.webview());
     let let_go = {
         let of = of.clone();
-        move || of.let_go(|key| KEPT.with_borrow_mut(|all| all.remove(&key)))
+        move || of.soon(|key| drop(KEPT.with_borrow_mut(|all| all.remove(&key))))
     };
     // SAFETY: called on the thread of the view, as is what `answer` does.
     let (path, from, wait, going) = unsafe {
@@ -1022,8 +1072,8 @@ fn download(
         let from = text(|to| page.Source(to))?;
         (path, from, args.GetDeferral()?, args.DownloadOperation()?)
     };
-    let name = path.rsplit(['\\', '/']).next().unwrap_or("");
-    let name = asked(name, 80);
+    let file = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
+    let name = asked(&file, 80);
     let host = Url::parse(&from).ok();
     let host = asked(
         host.as_ref().and_then(Url::host_str).unwrap_or("A page"),
@@ -1034,8 +1084,17 @@ fn download(
         move |how: &str| asks.tell("download", json!({ "name": name, "how": how }))
     };
     let answer = {
-        let (tell, key) = (tell.clone(), asks.key);
+        let (tell, key, app) = (tell.clone(), asks.key, of.app.clone());
         move |yes: bool| {
+            thread_local!(static GOING: RefCell<Vec<PathBuf>> = RefCell::default());
+            // Only now does the browser get to know the person's folder.
+            let to = yes.then(|| app.path().download_dir().ok()).flatten();
+            let to = to.map(|to| GOING.with_borrow(|all| free(&to, &file, all)));
+            let to = to.filter(|to| {
+                // SAFETY: on the thread of the view, and the text lives through the call.
+                unsafe { args.SetResultFilePath(&HSTRING::from(to.as_path())) }.is_ok()
+            });
+            let yes = to.is_some();
             let _ = with(key, |view| {
                 view.noes.set(if yes {
                     0
@@ -1045,9 +1104,8 @@ fn download(
                 Ok(())
             });
             tell(if yes { "yes" } else { "no" });
-            if !yes {
-                let_go();
-            } else {
+            if let Some(to) = to {
+                GOING.with_borrow_mut(|all| all.push(to.clone()));
                 let ended = StateChangedEventHandler::create(Box::new(move |going, _| {
                     let mut state = Default::default();
                     if let Some(going) = going {
@@ -1058,10 +1116,13 @@ fn download(
                         COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => tell("broken"),
                         _ => return Ok(()),
                     }
+                    GOING.with_borrow_mut(|all| all.retain(|path| *path != to));
                     let_go();
                     Ok(())
                 }));
                 let _ = unsafe { going.add_StateChanged(&ended, &mut 0) };
+            } else {
+                let_go();
             }
             let _ = unsafe { args.SetCancel(!yes) };
             let _ = unsafe { wait.Complete() };
@@ -1144,15 +1205,43 @@ fn frame(at: Edges, cut: Option<Edges>) -> (Edges, Edges) {
 }
 
 impl View {
-    /// Tells the page's small script, which begins anew with each page, and then asks. By way of the browser's tools: a message to the
-    /// page would count as a press in it, and then it could open windows.
-    fn tell_links(&self) -> R<()> {
+    /// Asks the page's small script what happens there, and tells it where links open. The answer comes when there is one, and then it is
+    /// asked again. By way of the browser's tools: a message to the page would count as a press in it, and then it could open windows. And
+    /// without the part of them that sends all that a page writes in its console, which can be made to choke the browser.
+    fn ask_script(&self) -> Done<()> {
         let Some(world) = self.world.get() else {
             return Ok(());
         };
-        let way = format!("minnaWay({:?})", self.links.get());
-        let how = json!({ "expression": way, "contextId": world, "userGesture": false });
-        ask_tools(&self.web.webview(), "Runtime.evaluate", &how, |_| ()).map_err(inside)
+        let next = format!("minnaNext({:?})", self.links.get());
+        let how = json!({ "expression": next, "contextId": world, "awaitPromise": true });
+        let of = self.of.clone();
+        ask_tools(
+            &self.web.webview(),
+            "Runtime.evaluate",
+            &how,
+            move |answer| {
+                let answer: Value = answer
+                    .ok()
+                    .and_then(|text| serde_json::from_str(&text).ok())
+                    .unwrap_or_default();
+                // Nothing: another has asked since, or the page is gone.
+                let said = answer["result"]["value"].as_str().unwrap_or("");
+                if let Some(on) = said.strip_prefix("chosen ") {
+                    of.tell("chosen", on == "1");
+                } else if let Some(turned) = wheel(said) {
+                    of.tell("wheel", turned);
+                } else {
+                    return;
+                }
+                if of.told.too_much() {
+                    return of.end("crashed", "it did too much at once");
+                }
+                let _ = with(of.key, |view| match view.world.get() == Some(world) {
+                    true => view.ask_script().map_err(inside),
+                    false => Ok(()),
+                });
+            },
+        )
     }
     fn is_seen(&self) -> bool {
         self.shown.get() && !COVERED.load(Ordering::SeqCst)
@@ -1277,6 +1366,27 @@ fn ask_tools(
     // SAFETY: this is the thread of the view, and the texts live through the call.
     unsafe { page.CallDevToolsProtocolMethod(&what, &how, &done) }
 }
+/// A page that has come has a world of its own for the small script, and it is asked there.
+fn find_script(of: &Of, page: ICoreWebView2) -> Done<()> {
+    let (of, at) = (of.clone(), page.clone());
+    let read = |answer: Done<String>| -> Value {
+        answer
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    };
+    ask_tools(&page, "Page.getFrameTree", &json!({}), move |answer| {
+        let frame = &read(answer)["frameTree"]["frame"]["id"];
+        let how = json!({ "frameId": frame, "worldName": WORLD });
+        let _ = ask_tools(&at, "Page.createIsolatedWorld", &how, move |answer| {
+            let world = read(answer)["executionContextId"].as_i64();
+            let _ = with(of.key, |view| {
+                view.world.set(world);
+                view.ask_script().map_err(inside)
+            });
+        });
+    })
+}
 /// Asks the browser's own tools for something in the page, for as long as `most`.
 async fn tool(
     app: &AppHandle,
@@ -1351,7 +1461,7 @@ impl Web {
                 on_main(app, move || {
                     with(key, |view| {
                         view.links.set(way);
-                        view.tell_links()
+                        view.ask_script().map_err(inside)
                     })
                 })
                 .await?;
@@ -1361,6 +1471,21 @@ impl Web {
                 on_main(app, move || with(key, |view| view.find(&arg, back))).await?;
             }
             "picture" => return Ok(picture(app, key).await?.into()),
+            "read" => {
+                let world = on_main(app, move || {
+                    with(key, |view| Ok(view.world.get().filter(|_| view.is_seen())))
+                });
+                let world = world
+                    .await?
+                    .ok_or_else(|| fail(Code::Missing, "only a page that is seen can be read"))?;
+                let read = format!(
+                    "minnaRead({:?})",
+                    if arg == "chosen" { "chosen" } else { "page" }
+                );
+                let how = json!({ "expression": read, "contextId": world, "returnByValue": true });
+                let mut answer = tool(app, key, "Runtime.evaluate", how, READ).await?;
+                return Ok(answer["result"]["value"].take());
+            }
             "show" => {
                 on_main(app, move || {
                     with(key, |view| {

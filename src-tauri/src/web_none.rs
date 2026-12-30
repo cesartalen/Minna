@@ -15,6 +15,7 @@ fn none<T>() -> R<T> {
 }
 pub type Spot = Value;
 pub struct Web {
+    pub plugin: String,
     pub told: Told,
 }
 pub struct Told;

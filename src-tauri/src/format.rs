@@ -333,6 +333,12 @@ struct Found<'a> {
     end: usize,
 }
 
+/// Whether the sign at `i` is only a sign, since there is a `\` before it that has none itself.
+fn shielded(l: &str, i: usize) -> bool {
+    let before = &l[..i];
+    (before.len() - before.trim_end_matches('\\').len()) % 2 == 1
+}
+
 /// `[[note]]`, `[[note|shown]]`, `[shown](note.md)`, and pictures with `!` before.
 fn marked(l: &str) -> Vec<Found<'_>> {
     let mut out = vec![];
@@ -342,9 +348,12 @@ fn marked(l: &str) -> Vec<Found<'_>> {
     let (mut from, mut wiki_ends) = (0, true);
     let last_round = l.rfind(')').unwrap_or(0);
     while let Some(i) = l[from..].find('[').map(|i| i + from) {
-        let image = l[..i].ends_with('!');
-        let start = if image { i - 1 } else { i };
         from = i + 1;
+        if shielded(l, i) {
+            continue;
+        }
+        let image = l[..i].ends_with('!') && !shielded(l, i - 1);
+        let start = if image { i - 1 } else { i };
         if wiki_ends && l[i..].starts_with("[[") {
             let Some(n) = l[i + 2..].find("]]") else {
                 wiki_ends = false;
@@ -366,10 +375,10 @@ fn marked(l: &str) -> Vec<Found<'_>> {
             });
             continue;
         }
-        let Some(n) = l[from..].find(['[', ']']) else {
+        let ends = l[from..].match_indices(['[', ']']).map(|(n, _)| from + n);
+        let Some(close) = ends.into_iter().find(|&n| !shielded(l, n)) else {
             break;
         };
-        let close = from + n;
         if last_round < close || !l[close..].starts_with("](") {
             from = if l[close..].starts_with('[') {
                 close
@@ -1952,6 +1961,34 @@ mod tests {
             }
         }
         assert!(done > 15_000, "{done}");
+    }
+
+    #[test]
+    fn a_link_with_a_backslash_is_none() {
+        let near = |text: &str| parse("a", text, "").note.near;
+        assert_eq!(
+            near(r"\[a\](Diary/x.md) \[a](Diary/x.md) [a\](Diary/x.md) \[\[y\]\] \[[z]\]").len(),
+            0
+        );
+        assert_eq!(near(r"\\[a](Diary/x.md)"), ["Diary/x"]);
+        assert_eq!(
+            near(r"[a \[b\] c](Diary/x.md) and \![d](Diary/y.md)"),
+            ["Diary/x", "Diary/y"]
+        );
+        assert!(parse("a", r"\![d](y.png)", "").note.picture.is_none());
+        // Many of them take no time.
+        parse("a", &r"\[".repeat(100_000), "");
+        parse("a", &"\\".repeat(200_000), "");
+    }
+
+    /// As the browser writes what a stranger's page says, with all that it would like to be.
+    #[test]
+    fn words_from_the_web_are_only_words() {
+        let text = "# Tram \\<28\\> a \\:: b\n\n![Picture of the page](../pictures/a.jpg)\n\nQ\\: Who?\nA\\: You.\n\none \\:: two\n\n- Q\\: again\n- A\\: no\n\n\\[\\[Diary/x\\]\\] and \\<b>\n\n```\na :: b\n```\n";
+        let read = parse("inbox/Tram", text, "2026-12-30");
+        assert_eq!(read.note.title, "Tram <28> a :: b");
+        assert_eq!((read.questions.len(), read.note.near.len()), (0, 0));
+        assert_eq!(read.note.picture.unwrap().link, "../pictures/a.jpg");
     }
 
     #[test]
