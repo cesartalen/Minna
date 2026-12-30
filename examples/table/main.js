@@ -113,9 +113,9 @@ function mount(el, props, minna) {
   }
   const labelled = (name, it) => { const label = make("label", ""); label.append(make("span", "", name), it); return label; };
   const input = (value, save, more = {}) => {
-    const it = make("input", "", "", { value, ...more });
+    const it = make("input", "", "", { value, was: value, ...more });
     if (more.names) it.setAttribute("list", known.id);
-    it.onchange = () => save(it.value.trim());
+    it.onchange = () => ((it.was = it.value), save(it.value.trim()));
     return it;
   };
   function chip(text, name, remove, more = []) {
@@ -133,14 +133,17 @@ function mount(el, props, minna) {
 
     const filters = make("div", "table-chips", "", { role: "group", ariaLabel: "Only notes where" });
     filters.append(...v.filter.map((f, k) => chip(filterOf(f) ? f : `${f} (not understood)`, f, () => set({ filter: v.filter.filter((_, j) => j !== k) }))));
-    const [column, test, value] = [make("input", "", "", { placeholder: "Column", ariaLabel: "Column to look at" }), make("select", "", "", { ariaLabel: "Condition" }), make("input", "", "", { placeholder: "Value", ariaLabel: "Value" })];
+    const [column, test, value] = [make("input", "", "", { was: "", placeholder: "Column", ariaLabel: "Column to look at" }), make("select", "", "", { ariaLabel: "Condition" }), make("input", "", "", { was: "", placeholder: "Value", ariaLabel: "Value" })];
     column.setAttribute("list", known.id);
     test.append(...TESTS.map((t) => new Option(t)));
+    test.was = test.value;
     test.onchange = () => (value.hidden = test.value.endsWith("empty"));
     const more = make("form", "table-more");
     more.onsubmit = (e) => {
       e.preventDefault();
-      if (column.value.trim()) set({ filter: [...v.filter, `${column.value.trim()} ${test.value}${value.hidden ? "" : ` ${value.value.trim()}`}`] });
+      if (!column.value.trim()) return;
+      for (const it of [column, test, value]) it.was = it.value; // it is not half written any more
+      set({ filter: [...v.filter, `${column.value.trim()} ${test.value}${value.hidden ? "" : ` ${value.value.trim()}`}`] });
     };
     more.append(column, test, value, make("button", "tool", "Add"));
     filters.append(more);
@@ -164,6 +167,28 @@ function mount(el, props, minna) {
       labelledGroup("Only where", filters),
       ...(views.length > 1 ? [make("button", "link table-remove", "Remove this view", { onclick: () => change((all, k) => void all.splice(k, 1)) })] : []),
     );
+  }
+  const fields = () => [...how.querySelectorAll("input, select, button")];
+  const called = (it) => it.ariaLabel || it.closest("label")?.firstChild.textContent || it.textContent;
+  /** Somebody else may change the file while one writes here. What is half written, and the caret in it, is there also when all is drawn anew. */
+  function drawHowAgain(state) {
+    const { name } = state.views[state.i];
+    const at = fields().indexOf(document.activeElement);
+    const old = how.dataset.view === name ? fields() : [];
+    how.dataset.view = name;
+    drawHow(state);
+    const now = fields();
+    for (const was of old.filter((it) => it.was !== undefined && it.value !== it.was)) {
+      const it = now.find((x) => called(x) === called(was));
+      if (!it) continue;
+      it.value = was.value;
+      if (it.localName === "select") it.onchange();
+    }
+    if (at < 0) return;
+    const was = old[at];
+    const it = was && now.find((x) => called(x) === called(was)) || now[at];
+    it?.focus();
+    if (was?.localName === "input" && it?.localName === "input") it.setSelectionRange(was.selectionStart, was.selectionEnd);
   }
   const labelledGroup = (name, it) => { const row = make("div", "table-wide"); row.append(make("span", "", name), it); return row; };
 
@@ -220,11 +245,11 @@ function mount(el, props, minna) {
     if (signs === last) return;
     last = signs;
     const focus = document.activeElement;
-    const [held, sorted, inHow] = [focus?.closest?.(".table-list td"), focus?.dataset?.sort, how.contains(focus) && [...how.querySelectorAll("input, select, button")].indexOf(focus)];
+    const [held, sorted] = [focus?.closest?.(".table-list td"), focus?.dataset?.sort];
     const [x, y] = [list.scrollLeft, list.scrollTop];
 
     drawHead(state);
-    if (!how.hidden) drawHow(state);
+    if (!how.hidden) drawHowAgain(state);
     known.replaceChildren(...[...new Set(["title", "folder", "date", "words", ...names(minna.notes.all)])].slice(0, 200).map((n) => new Option(n)));
     const parts = [];
     if (state.bad) parts.push(make("p", "table-none", `${FILE} cannot be read, so all notes are shown: ${state.bad}`));
@@ -241,7 +266,6 @@ function mount(el, props, minna) {
     if (cells.length) (same ?? cells[0]).tabIndex = 0;
     if (held) (same ?? cells[0] ?? head.firstChild).focus();
     else if (sorted) list.querySelector(`[data-sort="${CSS.escape(sorted)}"]`)?.focus();
-    else if (inHow >= 0 && inHow !== false) [...how.querySelectorAll("input, select, button")][inHow]?.focus();
   }
   const again = () => {
     room = STEP;
