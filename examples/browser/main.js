@@ -23,7 +23,7 @@ function icon(name) {
 }
 
 export function start(minna) {
-  minna.add("settings", { id: "browser", fields: [
+  minna.add("settings", { id: "browser", more: "Press Add and choose Browser, or paste an address on a free wall.", fields: [
     { id: "search", title: "Search with", more: "For what you write in the address field that is no address.", type: "choice", value: "duckduckgo", options: Object.entries(SITES).map(([id, [title]]) => [id, title]) },
     { id: "links", title: "Links on a free wall open", more: "Each page has a button to change it, and Ctrl does the other.", type: "choice", value: "beside", options: [["beside", "Beside, as a card of their own"], ["here", "In the same card"]] },
     { id: "alive", title: "Pages alive at once", more: "The others are pictures until you press them. More pages need more memory.", type: "number", value: 5, min: 1, max: 15 },
@@ -149,6 +149,7 @@ export function start(minna) {
   minna.add("form", {
     id: "web",
     title: "Browser",
+    more: "A web page from the internet",
     least: [420, 340],
     sizes: [["Picture", 0, 0], ["Page", 300, 240]],
     afar: (s) => pages.small(s.id),

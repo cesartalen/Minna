@@ -226,6 +226,18 @@ test("a plugin sets its own, many at once, and what it describes wrongly is said
   assert.equal(await page.evaluate(() => M.hello.settings.get("a") ?? "none"), "none");
 });
 
+test("a plugin says in Settings how one begins, as long as it is on", async () => {
+  const line = page.locator("#plugin-hello").getByText("Press Add and choose Tides.");
+  await allow("hello", `minna.add("settings", { id: "hello", more: "Press Add and choose Tides.", fields: [] });`);
+  await page.evaluate(() => minna.run("settings"));
+  await line.waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-begin.png` });
+  await deny("hello");
+  await line.waitFor({ state: "detached" });
+  await allow("hook-b", `minna.add("settings", { id: "hook-b", more: { no: 1 }, fields: [] });`);
+  await until(() => window.report?.includes('"more" must be a text'));
+});
+
 test("whatever is wrong with what a plugin says, Settings opens and it can be turned off", async () => {
   const bad = {
     '"x" has the same option twice': `{ id: "x", type: "choice", value: "a", options: ["a", "a"] }`,
