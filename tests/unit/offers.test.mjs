@@ -310,6 +310,11 @@ test("an agent's frame takes nothing out of the person's, and comes once", async
   go(offers.list[0].page.id);
   offers.keep();
   assert.deepEqual(areas().map(([name]) => name), ["Home", "Around"]);
+  // A new sheet inside both belongs to one of them, or it would move twice when both are pulled.
+  await suggest("## More\nadd to: Mine\n- frame Inner at 0 0 640 230\n- https://example.org/e at 100 50 300 200\n");
+  go(offers.list[0].page.id);
+  offers.keep();
+  assert.deepEqual(areas(), [["Home", 2], ["Around", 2], ["Inner", 1]]);
   await suggest("");
 });
 

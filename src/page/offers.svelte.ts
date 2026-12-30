@@ -142,12 +142,15 @@ function walled(some: Leaf[], places: Record<string, NonNullable<Thing["at"]>>, 
   frames.forEach((f, i) => {
     const [x, y, w, h] = f.at!;
     const id = onto ? `${some[0]!.id}-frame-${i}` : `frame-${i}`;
-    const was = free;
+    const was = free.areas;
     free = frame(free, id, { x, y, w: Math.max(200, w), h: Math.max(140, h) });
     const area = free.areas.at(-1)!;
     area.name = named(f);
     // What the person has stays where it belongs, also when an agent's frame lies around it.
-    if (onto) free = { ...free, areas: [...was.areas, { ...area, has: area.has.filter((id) => some.some((l) => l.id === id)) }] };
+    if (onto) {
+      const has = area.has.filter((id) => some.some((l) => l.id === id));
+      free = { ...free, areas: [...was.map((a) => ({ ...a, has: a.has.filter((id) => !has.includes(id)) })), { ...area, has }] };
+    }
   });
   for (const l of some) if (!free.at[l.id]) free = put(free, { [l.id]: spot(free, roomy(l), (onto && extent(free)) || { x: 0, y: 0, w: 1200, h: 800 }) });
   if (onto) return free;
