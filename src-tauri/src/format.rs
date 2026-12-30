@@ -1954,6 +1954,16 @@ mod tests {
         assert!(done > 15_000, "{done}");
     }
 
+    /// As the browser writes what a stranger's page says, with all that it would like to be.
+    #[test]
+    fn words_from_the_web_are_only_words() {
+        let text = "# Tram \\<28\\> a \\:: b\n\n![Picture of the page](../pictures/a.jpg)\n\nQ\\: Who?\nA\\: You.\n\none \\:: two\n\n- Q\\: again\n- A\\: no\n\n\\[\\[Diary/x\\]\\] and \\<b>\n\n```\na :: b\n```\n";
+        let read = parse("inbox/Tram", text, "2026-12-30");
+        assert_eq!(read.note.title, "Tram <28> a :: b");
+        assert_eq!((read.questions.len(), read.note.near.len()), (0, 0));
+        assert_eq!(read.note.picture.unwrap().link, "../pictures/a.jpg");
+    }
+
     #[test]
     fn titles_and_beginnings() {
         for (text, title, untitled, start) in [

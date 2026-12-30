@@ -7,7 +7,7 @@ import { powers } from "./powers.ts";
 import * as registry from "./registry.svelte.ts";
 import * as settings from "./settings.svelte.ts";
 import Slot from "./Slot.svelte";
-import { app, atEnd, atLeave, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
+import { app, atEnd, atLeave, change, choose, go, redo, remember, say, together, trouble, undo } from "./state.svelte.ts";
 import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
 import { held, isPicture } from "./ui.ts";
 import { as } from "./who.ts";
@@ -554,6 +554,7 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
       return app;
     },
     get writing() { return (!hand.hooks?.some((h) => h.id === id) && hand.now?.()) || null; },
+    together: (what, run) => together(`${what}`, run),
     change: (what, edit) => change(`${what || ""}`, (draft) => (edit(draft), fits(draft, app.arrangement), undefined)),
     undo,
     redo,

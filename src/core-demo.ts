@@ -390,6 +390,8 @@ const outside = {
     for (const [what, more] of all) if (what === "new") hold((more as { id: string }).id, { "": [] }).url = (more as { url: string }).url;
     for (const g of going.values()) if (g.url === url) (g.pieces[""]!.push(letters(JSON.stringify(all))), woken(g));
   },
+  /** What is in a web page: "page" and "chosen". */
+  words: {} as Record<string, unknown>,
   /** Web pages that are there now. */
   pages: () => [...going.values()].filter((g) => g.url).length,
   copied: "",
@@ -737,7 +739,7 @@ export const demo: Core = {
     outside.web.push(["open", url]);
   },
   webPlace: async (spots) => void outside.web.push(["place", spots.map(([, spot]) => spot)]),
-  webAct: async (id, what, arg) => (going.has(id) || gone(), outside.web.push([what, arg]), /picture|hide|rest/.test(what) ? `data:image/png;base64,${DOT}` : null),
+  webAct: async (id, what, arg) => (going.has(id) || gone(), outside.web.push([what, arg]), /picture|hide|rest/.test(what) ? `data:image/png;base64,${DOT}` : what === "read" ? (outside.words[arg] ?? null) : null),
   webCover: async (on) => void outside.web.push(["cover", on]),
   webForget: async (plugin) => void outside.web.push(["forget all", plugin]),
   secretGet: async (plugin, name) => (may(plugin, "secrets"), outside.secrets[`${plugin}/${name}`] ?? null),

@@ -1,5 +1,5 @@
 /** What is pasted from other places, as blocks. */
-import { DEEPEST, END, letters, make, type Plan, type Run, type Type } from "./md.ts";
+import { DEEPEST, END, letters, make, type Plan, type Run, stringify, type Type } from "./md.ts";
 
 export function safe(address: string) {
   try {
@@ -70,6 +70,27 @@ function spread(rows: HTMLTableRowElement[], cells: Run[][][]) {
  */
 export const fromHtml = (html: string, plain = "") =>
   collect(new DOMParser().parseFromString(html, "text/html").body, { text: plain.replace(/\s+/g, " ").toLowerCase(), at: 0 }).map(make);
+/** Words from a page on the web as Markdown. Nothing in it is HTML, and not even a line that looks like one is a question to practise. */
+export function asText(html: string, plain: string) {
+  let fence = "";
+  const parts: { code: boolean; lines: string[] }[] = [];
+  for (const line of stringify({ front: "", blocks: fromHtml(html, plain), end: "", eol: "\n" }).split("\n")) {
+    const [, mark = "", more = ""] = /^(?:[\s>]|[-*+]\s|\d+[.)]\s)*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    const code = !!(fence || mark);
+    if (!fence) fence = mark;
+    else if (mark.startsWith(fence) && !more.trim()) fence = "";
+    if (parts.at(-1)?.code !== code) parts.push({ code, lines: [] });
+    parts.at(-1)!.lines.push(line);
+  }
+  return parts.map(({ code, lines }) => {
+    const text = lines.join("\n");
+    if (code) return text;
+    return text.replace(/ ::(?= )/g, " \\::")
+      .replace(/^((?:[\s>]|[-*+]\s|\d+[.)]\s|#+\s|\[[ x]\]\s)*[QA]):/gim, "$1\\:")
+      // Not in code, which begins and ends with the same marks. Those that are only letters have a \ before them.
+      .replace(/(\\[^]|(`+)(?!`)[^]*?(?<!`)\2(?!`))|<(?=[a-z!/?])/gi, (_, whole) => whole || "\\<");
+  }).join("\n");
+}
 function collect(root: Element, plain: { text: string; at: number }): Found[] {
   const out: Found[] = [];
   let now: Found | null = null;
