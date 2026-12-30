@@ -34,13 +34,14 @@
 
   /** Where a pressed link opens: "beside", "here", or as the browser and the site have it. */
   let way = "";
-  let answers, wheel, chosen = false, told = false, here = location.href !== "about:blank", moved = false;
+  let answers, wheel, chosen = false, told = false, here = location.href !== "about:blank", moved = false, writes = 0;
   function tell() {
     if (!answers) return;
     let news;
     // Somebody has gone back or forward to this page, or loaded it again, and has a place in it. Else it is begun from its beginning.
     if (here) here = !(news = `here ${+/^(back|reload)/.test(performance.getEntriesByType("navigation")[0]?.type)}`);
     else if (moved) moved = !(news = `place ${place().join(" ")}`);
+    else if (writes === 1) writes = 2, news = "written";
     else if (chosen !== told) news = `chosen ${+(told = chosen)}`;
     else if (wheel) [news, wheel] = [wheel.join(" "), undefined];
     else return;
@@ -70,6 +71,8 @@
     if (target === null) a.removeAttribute("target");
     else a.target = target;
   }, true);
+
+  addEventListener("input", (e) => e.isTrusted && !writes && (writes = 1, tell()), true);
 
   let soon;
   document.addEventListener("selectionchange", () => {

@@ -1393,6 +1393,8 @@ impl View {
                         of.tell("place", json!({ "url": view.address(), "at": at }));
                         Ok(())
                     });
+                } else if said == "written" {
+                    of.tell("written", Value::Null);
                 } else if let Some(turned) = wheel(said) {
                     of.tell("wheel", turned);
                 } else {

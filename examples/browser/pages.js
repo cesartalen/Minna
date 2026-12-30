@@ -5,8 +5,6 @@ import { keep, load } from "./store.js";
 
 /** How long a place has been still before its page comes back, and before one that sleeps wakes by itself. */
 const STILL = 130, WAKES = 600;
-/** One that somebody has used, and not for so long, makes room for others in sight. Before that something may be half written in it. */
-const IDLE = 5 * 60_000;
 /** Smaller than this a page cannot be used, only seen. */
 export const LEAST = [260, 170];
 /** Smaller, for a wall that is seen from afar. */
@@ -94,7 +92,7 @@ export function start(minna, { told, there, keys }) {
     if (!p.view) return;
     owners.delete(p.view.id);
     p.view.close();
-    Object.assign(p, { view: undefined, shown: undefined, place: "away", lies: undefined, focused: false, on: false, chosen: false });
+    Object.assign(p, { view: undefined, shown: undefined, place: "away", lies: undefined, focused: false, on: false, chosen: false, wrote: false });
   }
   function hear(p, what, more) {
     if (what === "title") p.at.title = more;
@@ -105,6 +103,7 @@ export function start(minna, { told, there, keys }) {
       if (more.url !== "about:blank" || !p.at.address) p.at.address = clean(more.url);
     }
     else if (what === "here") {
+      p.wrote = false;
       const address = clean(more.url), at = p.places.get(address);
       if (!more.again && !p.returns) p.places.delete(address);
       else if (at) void p.view.place(at).catch(() => {});
@@ -112,7 +111,8 @@ export function start(minna, { told, there, keys }) {
       p.places.delete(clean(more.url));
       if (more.at) p.places.set(clean(more.url), more.at);
       if (p.places.size > 50) p.places.delete(p.places.keys().next().value);
-    } else if (what === "chosen") p.chosen = more;
+    } else if (what === "written") p.wrote = true;
+    else if (what === "chosen") p.chosen = more;
     else if (what === "loading") {
       p.on = more.on;
       if (more.on) p.chosen = false;
@@ -228,6 +228,7 @@ export function start(minna, { told, there, keys }) {
 
   // ---------------------------------------------------------------- which are alive
 
+  const byUse = (a, b) => !!a.wrote - !!b.wrote || a.used - b.used;
   function arrange() {
     const now = performance.now();
     const cards = [...pages.values()].filter((p) => p.card && p.at.address);
@@ -251,14 +252,15 @@ export function start(minna, { told, there, keys }) {
       want(p, "front", inSight.get(p));
       if (p.view || p.wakes) continue;
       if (room-- <= 0) {
-        // Whoever has been away from sight, or unused, for the longest.
-        const [last] = living().filter((o) => o.view && !alive.includes(o) && (p.touched || !p.picture || !o.touched || now - o.used > IDLE)).sort((a, b) => a.used - b.used);
+        // Whoever has been away from sight, or unused, for the longest. One where something is half written goes last, and only for one
+        // that somebody wants to be in.
+        const [last] = living().filter((o) => o.view && !alive.includes(o) && (p.touched || !p.picture || !o.wrote)).sort(byUse);
         if (!last) continue;
         void sleep(last);
       }
       void wake(p);
     }
-    const over = living().filter((p) => p.view && !alive.includes(p)).sort((a, b) => a.used - b.used);
+    const over = living().filter((p) => p.view && !alive.includes(p)).sort(byUse);
     for (let n = living().length; n > most() && over.length; n--) void sleep(over.shift());
   }
 
