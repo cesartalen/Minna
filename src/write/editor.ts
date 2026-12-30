@@ -1,5 +1,5 @@
 import {
-  cells, cut, DEEPEST, depthIn, END, farIn, inline, isEmpty, kind, letters, make, MARKS, parse, PICTURE, placed, reshape, runs, settled, source, stringify, textOf, withText,
+  cells, cut, DEEPEST, depthIn, END, farIn, formula, inline, isEmpty, isFormula, kind, letters, linked, make, MARKS, parse, PICTURE, placed, reshape, runs, settled, signs, source, stringify, textOf, withText,
   type Block, type Kind, type Mark, type Plan, type Run, type Type,
 } from "./md.ts";
 import type { Block as Drawn } from "../types.ts";
@@ -50,8 +50,10 @@ export interface Editor {
   redo(): void;
   /** Off: the same page, only to read. Boxes can still be ticked. */
   edit(on: boolean): void;
-  /** The hand goes to the text: to a place it had before, or to the end. */
-  focus(at?: Caret): void;
+  /** The hand goes to the text: to a place it had before, or to the end. `follow`: the page scrolls to it. */
+  focus(at?: Caret, follow?: boolean): void;
+  /** Where one begins to write, seen from the top: below the title. */
+  top(): Caret;
   /** As if these keys had been pressed. A new line is Enter. */
   type(keys: string): void;
   /** Where the caret was last, also when the text is not on the page any more. */
@@ -130,6 +132,28 @@ const setDepth = (e: HTMLElement, { type, depth }: Block) => {
 };
 const ticked = (b: Block, check: boolean): Block => ({ ...b, check, pre: b.pre.replace(/\[[ xX]\]/, check ? "[x]" : "[ ]") });
 
+/**
+ * What a script commands with `document.execCommand` the browser does at once, without asking in `beforeinput`, and then the
+ * page is no longer what the blocks say. So it is asked here, and what the editor knows nothing of is not done.
+ */
+const COMMANDS: Record<string, string> = {
+  inserttext: "insertText", insertparagraph: "insertParagraph", insertlinebreak: "insertLineBreak", delete: "deleteContentBackward", forwarddelete: "deleteContentForward",
+  undo: "historyUndo", redo: "historyRedo", bold: "formatBold", italic: "formatItalic",
+};
+if (typeof Document !== "undefined") {
+  const command = Document.prototype.execCommand;
+  Document.prototype.execCommand = function (name, ui, value) {
+    const root = this.activeElement;
+    const does = () => command.call(this, name, ui, value);
+    if (!root?.matches(".ed[contenteditable=true]") || /^(copy|cut|paste|selectall)$/i.test(name)) return does();
+    const inputType = COMMANDS[name.toLowerCase()];
+    if (!inputType) return false;
+    const data = inputType === "insertText" ? String(value ?? "") : null;
+    // Not taken by the editor, it is plain typing.
+    return !root.dispatchEvent(new InputEvent("beforeinput", { inputType, data, bubbles: true, cancelable: true })) || (data !== null && does());
+  };
+}
+
 export function mount(root: HTMLElement, text: string, on: Options = {}): Editor {
   const file = parse(text);
   const blocks = file.blocks;
@@ -191,8 +215,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       if (!as) continue;
       const e = el(TAG[mark], {}, n);
       if (mark === "w") {
-        const id = on.find?.(as);
+        const id = on.find?.(linked(as));
         e.setAttribute("href", "#");
+        if (/[^|]\|$/.test(as)) e.title = linked(as); // only its name is shown
         if (id) e.dataset.note = id;
         else e.className = "nowhere";
       }
@@ -586,6 +611,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (b.type === "p" && short) return { ...make({ type: "h", rs, eol: file.eol }), sep: b.sep };
     return b.type === "h" && !short ? paragraph(rs, b.sep) : b;
   }
+  /** What a paragraph is by what is written in it now. */
+  const became = (b: Block, i: number) => (on.titled && !i ? titled(b) : (formula(b, file.eol) ?? b));
   /** The one way to change the text: `some` instead of `count` blocks at `i`. `how`: which letters, or between which places. */
   function change(i: number, count: number, some: Block[], to: Place | null, how?: Splice[] | { from: Place; to: Place }, typing = false) {
     cutAt = null;
@@ -595,7 +622,16 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     count += below + some.length;
     const old = blocks.slice(i, i + count);
     if (blocks.length - count + some.length === 0) some = [paragraph([])];
-    if (on.titled && !i && some[0]) some[0] = titled(some[0]);
+    some = some.map((b, k) => {
+      const now = became(b, i + k);
+      if (now.type === "raw" && b !== now) {
+        // Signs that had made something bold are there again.
+        const longer = (o: number) => signs(cut(read(b), 0, o)).length;
+        if (longer(END) !== size(read(b))) how = undefined;
+        if (to?.b === i + k) to = { ...to, o: longer(to.o) };
+      }
+      return now;
+    });
     if (how && !Array.isArray(how)) how = instead(i, old, some, how.from, how.to);
     const places = swap(i, count, some, how, typing);
     record({ i, old, put: some, before, after: to && [to, to], typing, how, places });
@@ -684,7 +720,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const old = blocks[i]!;
     let places: Places | undefined;
     if (!composing) {
-      if (on.titled && !i && titled(b) !== b) return change(0, 1, [b], s?.f ?? null, how, true);
+      if (became(b, i) !== b) return change(i, 1, [b], s?.f ?? null, how, true);
       const wrong = all.filter((line, c) => !whole || !isDrawn(line, read(b, c)));
       if (!whole) places = swap(i, 1, [b], how, true);
       else all.forEach((line, c) => wrong.includes(line) && fill(line, read(b, c)));
@@ -763,6 +799,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const now = blocks[s.from.b]!;
     const said = letters(read(now));
     if (isSource(now)) {
+      if (now.type === "raw" && s.empty && s.f.o === said.length && isFormula(said)) return below(s.f.b);
+      if (now.type === "raw" && s.empty && s.f.o === said.length && said.endsWith("\n")) return below(s.f.b, [put(now, 0, cut(read(now), 0, said.length - 1))]);
       // Enter once more after an empty last line is the way out.
       if (now.type === "code" && s.empty && s.f.o === said.length && said.endsWith("\n\n")) return below(s.f.b, [put(now, 0, cut(read(now), 0, said.length - 2))]);
       // The next line goes in as far as this one, or it would be something else.
@@ -772,6 +810,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (now.type === "table") return down(s.from);
     if (s.empty && !said && (now.type === "li" || now.type === "quote")) return change(s.from.b, 1, [now.depth ? shifted(now, -1, blocks.slice(0, s.from.b)) : plain(now)], s.from);
     if (s.empty && now.type === "p" && /^```\w*$/.test(said)) return change(s.f.b, 1, [{ ...make({ type: "code", eol: file.eol }), pre: said + file.eol, sep: now.sep }], { ...s.f, o: 0 });
+    // A formula on lines of its own ends with the $$ that ends it, or with an empty line. One goes on below it.
+    if (s.empty && now.type === "p" && /^\$\$(\n|$)/.test(said) && !said.endsWith("\n") && !read(now)[0]!.e) return insert([{ t: "\n" }], s);
     if (s.empty && now.type === "p" && /^\|([^|]+\|)+$/.test(said)) {
       const head = said.split("|").slice(1, -1).map((t) => [{ t: t.trim() }]);
       return change(s.f.b, 1, [{ ...make({ type: "table", cells: [head, []], eol: file.eol }), sep: now.sep }], { b: s.f.b, c: head.length, o: 0 });
@@ -1026,9 +1066,10 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const begin = before.length - to[0].length;
       const url = typed === ")" && safe(to[2]!);
       if ((typed === ")" && !url) || cut(rs, begin, before.length).some((r) => r.c || r.w || r.a || r.e)) return;
-      const t = url ? to[1]! : (to[2] ?? to[1]!);
+      const link = url ? { t: to[1]!, a: address(url) } : runs(to[0], kind(b))[0]!;
+      const { t } = link;
       lastTyped = 0;
-      change(s.f.b, 1, [put(b, s.f.c, [...cut(rs, 0, begin), { t, ...(url ? { a: address(url) } : { w: to[1]! }) }, ...cut(rs, before.length)])], { ...s.f, o: begin + t.length }, { from: { ...s.f, o: begin }, to: s.f });
+      change(s.f.b, 1, [put(b, s.f.c, [...cut(rs, 0, begin), link, ...cut(rs, before.length)])], { ...s.f, o: begin + t.length }, { from: { ...s.f, o: begin }, to: s.f });
       next = {};
       return;
     }
@@ -1057,6 +1098,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       return;
     }
     sync();
+    if (!e.isTrusted && points()) saw(); // a script means the place where it has just put the caret
     // What the browser means to change, unless it has lost the caret.
     const range = type !== "insertReplacementText" && hold() ? undefined : e.getTargetRanges()[0];
     let s = selection();
@@ -1259,7 +1301,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const m = marks.get(link)!;
     if (root.isContentEditable && !e.ctrlKey && !e.metaKey) return;
     e.preventDefault(); // never away from the app
-    if (m.mark === "w") on.onlink?.({ note: m.as });
+    if (m.mark === "w") on.onlink?.({ note: linked(m.as) });
     else if (link.href) on.onlink?.({ url: link.href });
   };
   listen("click", follows);
@@ -1598,10 +1640,11 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     queue = mine;
     return mine;
   }
-  function focus(at?: Caret) {
+  function focus(at?: Caret, follow = true) {
     root.focus({ preventScroll: true });
     const end = endOf(blocks.length - 1);
-    select(...(at ?? [end, end]));
+    const [a, f] = at ?? [end, end];
+    select(a, f, follow);
   }
 
   function edit(yes: boolean) {
@@ -1619,7 +1662,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   root.replaceChildren();
   checked(blocks, file.eol);
   if (on.titled) blocks[0] = titled(blocks[0]!);
-  if (on.below) blocks.push(paragraph([]));
+  // A title alone has an empty line below it, or what comes next would be written in the title.
+  if (on.below || (blocks.length === 1 && blocks[0]!.type === "h" && !on.titled)) blocks.push(paragraph([]));
   els.push(...blocks.map(draw));
   root.append(together());
   number(0, els.length);
@@ -1651,6 +1695,10 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     redo: () => travel(false),
     edit,
     focus,
+    top() {
+      const at = { b: Number(blocks[0]!.type === "h" && blocks.length > 1), c: 0, o: 0 };
+      return [at, at];
+    },
     type: (keys) =>
       keys.split("\n").forEach((t, i) => {
         if (i) enter();

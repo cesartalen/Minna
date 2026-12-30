@@ -115,14 +115,16 @@ const body = (text: string) => text.replace(/^---\n[^]*?\n---\n/, "").trim();
 /** The front matter, in its plain forms. */
 function metaOf(text: string) {
   const front = /^---\r?\n(?:([^]*?)\r?\n)?---(?:\r?\n|$)/.exec(text)?.[1];
-  const bare = (s: string) => s.trim().replace(/^(["'])(.*)\1$/, "$2");
+  const unquoted = (s: string) => s.trim().replace(/^(["'])(.*)\1$/, "$2");
+  // A link is what it leads to, but alone on its line it stays as it is written.
+  const bare = (s: string) => unquoted(s).replace(/^\[\[([^\]|#]+)[^\]]*\]\]$/, "$1");
   const meta: Note["meta"] = {};
   let name = "";
   for (const line of front?.split(/\r?\n/) ?? []) {
     const [, key, value = ""] = /^([\p{L}\p{N}_][\p{L}\p{N}_ -]*):(?!\/\/)(.*)$/u.exec(line) ?? [];
     const [, item] = /^\s*- (.*)$/.exec(line) ?? [];
     const list = /^\[(?!\[)(.*)\]$/.exec(value.trim())?.[1];
-    if (key) meta[(name = key.trim().toLowerCase())] = list === undefined ? bare(value) : list.split(",").map(bare).filter(Boolean);
+    if (key) meta[(name = key.trim().toLowerCase())] = list === undefined ? (/^\s*\[\[/.test(value) ? value.trim() : bare(value)) : list.split(",").map(bare).filter(Boolean);
     else if (item && name) meta[name] = [meta[name] || [], bare(item)].flat();
   }
   return front === undefined ? undefined : meta;

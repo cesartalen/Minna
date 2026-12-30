@@ -50,6 +50,8 @@
     editing?: boolean;
     /** Takes the height it needs, and somebody around it scrolls. */
     flow?: boolean;
+    /** Opens at the top, with the caret below the title, and not where the hand was last or at the end. */
+    top?: boolean;
     /** Hangs under the title, or stands first if the text begins without one. */
     under?: Snippet<[headed: boolean]>;
     /** The person is done, by Escape. */
@@ -57,7 +59,7 @@
     /** What is written here is another note now, because the one it was is gone. */
     onmoved?(to: NoteId): void;
   }
-  let { note, draft, editing = true, flow = false, under, onleave, onmoved }: Props = $props();
+  let { note, draft, editing = true, flow = false, top = false, under, onleave, onmoved }: Props = $props();
 
   const id = $derived(note && (notes.get(note)?.id ?? note));
   let last: Writing | undefined;
@@ -278,14 +280,14 @@
   // ---------------------------------------------------------------- the text
 
   /** Goes on where the hand was, in this sheet or another. */
-  function resume(ed: Editor, at = w?.caret?.(), tries = 90) {
+  function resume(ed: Editor, at = w?.caret?.(), tries = 90, follow = true) {
     hand = page;
     left = false;
-    ed.focus(at);
+    ed.focus(at, follow);
     const on = document.activeElement!;
     // A page that comes or goes takes no focus before it is seen. Letters wait until then.
     if (on !== page && tries && (on.matches("body, .place") || given.has(on)))
-      return void requestAnimationFrame(() => page?.isConnected && editing && hand === page && !left && resume(ed, at, tries - 1));
+      return void requestAnimationFrame(() => page?.isConnected && editing && hand === page && !left && resume(ed, at, tries - 1, follow));
     if (w) w.caret = ed.caret;
     const keys = w && arrived(w);
     if (keys) ed.type(keys);
@@ -365,9 +367,8 @@
         w.caret = editor.caret;
         hands.now = here;
       });
-      if (draft ? at || app.page === "form:write" : editing) {
-        resume(editor);
-      }
+      if (top) root.closest(".alone")?.scrollTo(0, 0);
+      if (draft ? at || app.page === "form:write" : editing) top ? resume(editor, editor.top(), 90, false) : resume(editor);
       return () => {
         clear();
         clearTimeout(later);
@@ -549,7 +550,8 @@
     .ed .picture img { display: block; max-width: 100%; max-height: 460px; border-radius: 4px; }
     .ed .picture img + span { display: block; font: 14px/20px var(--face); color: var(--sub); margin-top: 6px; }
     .ed .picture img[hidden] + span { display: inline; margin: 0; padding: 4px 8px; background: var(--col); border-radius: 5px; }
-    :root[data-theme="dark"] .ed .drawing { filter: invert(.93); }
+    /* Turned round, a colour is still that colour. */
+    :root[data-theme="dark"] img.lines { filter: invert(.93) hue-rotate(180deg); }
     /* A plugin draws it. The caret can still go into it, and then it is seen. */
     .ed [data-folded] { height: 0; margin-top: 0; padding-block: 0; border-block: 0; overflow: clip; opacity: 0; }
     .ed ::selection { background: color-mix(in oklab, var(--blue) 24%, transparent); }
