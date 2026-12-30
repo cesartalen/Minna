@@ -45,6 +45,8 @@ A: The water pressure is too low.
 
 ## Questions to practise
 
+Minna asks them once the person has turned on "Five questions" under Plugins in Settings. It is off from the start.
+
 - `Q:` and `A:` on two lines, straight after each other, below the paragraph the answer comes from. One line each.
 - `front :: back` on one line, with a space on both sides of `::`. Best for phrases and words:
 
@@ -110,7 +112,7 @@ lay: one large
 ```
 
 - The name comes after `##`. `why` is one sentence to the person.
-- Each `-` is one thing on the page: a note, a part by its `id` or name, in another form if you write `as`, or `form:` and one of `night` (what changed), `index`, `quiz` and `write`. Three to five are enough.
+- Each `-` is one thing on the page: a note, a part by its `id` or name, in another form if you write `as`, or `form:` and one of `night` (what changed), `index`, `write` and, if "Five questions" is on, `quiz`. Three to five are enough.
 - `lay` is `one large` (the first one is the large one), `large on top`, `side by side`, `even grid` or `wall`. On a wall each can have a place in pixels, from the left, from the top, wide and high: `- part:diary at 0 0 480 420`. The others are put where there is room.
 - A moment later `.minna/pages.txt` says what became of it: shown, kept or not wanted, and which lines were not understood. Mend those.
 - A page that is kept belongs to the person, and the file no longer changes it. What they said no to is not shown again unless other things are on it, or they lie in another way. Take away what is answered when you write in the file the next time.

@@ -33,7 +33,7 @@
     <!-- Whoever came here to make one begins to write. Who is choosing goes on choosing. -->
     <label class="wish">What would you like to change?<input bind:value={shell.wish} placeholder="Show my recipes as cards with big pictures" autocomplete="off" {@attach (el) => { if (!document.activeElement?.matches("[name=agent]")) el.focus(); }} /></label>
   {/if}
-  <blockquote>{prompt}</blockquote>
+  <blockquote class="text">{prompt}</blockquote>
   <button class="btn" disabled={shell.agent === "plugin" && !wish} onclick={copy}>Copy</button>
   <span role="status">{copied === prompt ? "Copied" : ""}</span>
 </article>
@@ -48,7 +48,7 @@
   .wish input { width: 100%; height: 40px; padding: 0 12px; box-shadow: inset 0 0 0 1px var(--line); font-weight: 400; }
   .wish input:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
   .wish input::placeholder { color: var(--sub); opacity: 1; }
-  blockquote { margin: 16px 0; padding: 14px 16px; border-radius: 6px; background: var(--soft); font-size: 16px; line-height: 25px; overflow-wrap: anywhere; user-select: text; }
+  blockquote { margin: 16px 0; padding: 14px 16px; border-radius: 6px; background: var(--soft); font-size: 16px; line-height: 25px; overflow-wrap: anywhere; }
   .btn:disabled { opacity: .5; }
   span { margin-left: 12px; font-weight: 600; }
 </style>

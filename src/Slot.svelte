@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { failed, fell } from "./plugins.svelte.ts";
-  import { get, later } from "./registry.svelte.ts";
+  import { get, later, ownerOf } from "./registry.svelte.ts";
   import type { Handle, View, ViewKind } from "./types.ts";
   import { asking } from "./write/hand.ts";
 
@@ -40,7 +40,7 @@
 </script>
 
 {#key entry}
-  {#if entry}<div class="slot" {@attach put(entry)}></div>{/if}
+  {#if entry}<div class={["slot", { theirs: ownerOf(entry) !== "minna" }]} {@attach put(entry)}></div>{/if}
 {/key}
 
 <style>

@@ -23,7 +23,7 @@
 </Form>
 
 <style>
-  .empty { height: 100%; overflow: hidden; padding: 4px var(--p) calc(var(--p) * .7); }
+  .empty { height: 100%; overflow: hidden; user-select: none; padding: 4px var(--p) calc(var(--p) * .7); }
   h2 { font-size: max(15px, clamp(22px, min(9cqi, 17cqh), 56px) * var(--k, 1)); line-height: 1.04; font-weight: 700; letter-spacing: -.04em; text-wrap: balance; }
   p { margin-top: 10px; max-width: 46ch; font-size: calc(17px * max(.8, var(--k, 1))); line-height: 1.5; color: var(--sub); text-wrap: pretty; }
   .btn { margin-top: 18px; height: auto; min-height: 40px; padding: 8px 18px; }

@@ -80,7 +80,7 @@
       <li id="plugin-{p.id}">
         <div>
           <b>{p.name}</b>
-          <span>{said}{more && !/\.$/.test(said) ? "." : ""}{more}</span>
+          <span class={{ text: wrong }}>{said}{more && !/\.$/.test(said) ? "." : ""}{more}</span>
           {#if p.state === "changed"}<button class="btn alt" disabled={!!busy} onclick={() => turn(p, p.offer)}>Use the new one</button>{/if}
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken"}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => turn(p, p.offer)}>Turn on</button>{/if}

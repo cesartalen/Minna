@@ -314,7 +314,7 @@
         {/if}
       </div>
     </header>
-    <div class="body" bind:this={body} hidden={at.h <= top + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} style:opacity={whole ? null : 0} {@attach marks}>
+    <div class="body text" bind:this={body} hidden={at.h <= top + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} style:opacity={whole ? null : 0} {@attach marks}>
       {#if drawn}{#key sheet.id}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
     </div>
   </div>

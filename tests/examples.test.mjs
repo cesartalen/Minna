@@ -170,7 +170,10 @@ test("reading room: another window, where one reads, writes and finds the way to
   await page.getByRole("button", { name: "Make it yours" }).click();
   await page.getByRole("button", { name: "Close" }).click();
   await until(() => minna.app.page.startsWith("note:"));
-  await page.evaluate(() => minna.go("form:quiz"));
+  const questions = page.getByRole("button", { name: "Questions", exact: true });
+  assert.equal(await questions.count(), 0);
+  await page.evaluate(() => minna.allow("flashcards", ""));
+  await questions.click();
   await page.locator(".reading-room-loose [data-panel], .reading-room-loose .panel").first().waitFor();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Turn off Reading room" }).click();

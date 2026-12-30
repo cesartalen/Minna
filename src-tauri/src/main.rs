@@ -197,7 +197,10 @@ fn own_window<'a, M: Manager<Wry>>(
         });
     match cfg!(debug_assertions) {
         true => window, // the page is on a server while one develops
-        false => window.additional_browser_args(BROWSER),
+        // Print, load again, find and the like belong to a browser. What edits text still works.
+        false => window
+            .browser_accelerator_keys(false)
+            .additional_browser_args(BROWSER),
     }
 }
 
