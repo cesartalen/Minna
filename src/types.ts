@@ -96,6 +96,8 @@ export interface Entries {
    *  as one does whenever the sheet or its size changes. So `update` must keep what somebody has written or begun. */
   form: View<{ sheet: Sheet; w: number; h: number; opened?: boolean }> & {
     fits?(notes: Note[]): boolean;
+    /** A few words below its title under "Add", which also finds it by them. */
+    more?: string;
     /** The smallest comfortable size, heading included. */
     least?: [w: number, h: number];
     /** What it shows at which size, smallest first, by the `w` and `h` it is given: [["Headline", 0, 0], ["Front page", 480, 458]].

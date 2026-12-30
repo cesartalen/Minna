@@ -149,6 +149,7 @@ export function start(minna) {
   minna.add("form", {
     id: "web",
     title: "Browser",
+    more: "A web page from the internet",
     least: [420, 340],
     sizes: [["Picture", 0, 0], ["Page", 300, 240]],
     afar: (s) => pages.small(s.id),

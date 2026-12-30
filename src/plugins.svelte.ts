@@ -340,7 +340,7 @@ const PLACES: Partial<Record<Kind, string[]>> = { command: ["bar", "page", "shee
 /** As App.svelte puts together what is pressed. */
 const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
 /** What an entry says about itself, and what it does. */
-const SAYS = ["id", "title", "key", "at", "least", "sizes", "vars", "dark", "values", "every"];
+const SAYS = ["id", "title", "more", "key", "at", "least", "sizes", "vars", "dark", "values", "every"];
 const DOES = ["mount", "run", "fits", "panel", "waits", "find", "offer", "before", "after", "tick"];
 /** An entry as it is kept: what it says is read here, once, as plain data, and never from the plugin again. So nothing that the plugin
  *  does with it later can stop Minna where it is drawn. */
@@ -352,7 +352,7 @@ function plain(entry: any) {
     if (data) one[x] = JSON.parse(data);
     else delete one[x];
   }
-  if (typeof one.title === "string") one.title = one.title.slice(0, 100);
+  for (const x of ["title", "more"]) if (typeof one[x] === "string") one[x] = one[x].slice(0, 100);
   for (const x of DOES) {
     const run = entry[x];
     // The search offers no command that waits for an argument, so its number is kept.
@@ -363,7 +363,7 @@ function plain(entry: any) {
 /** Said to whoever made it, instead of where it would be drawn. */
 function odd(kind: Kind, entry: any): string | undefined {
   if (typeof entry.id !== "string" || !entry.id) return '"id" must be a text';
-  const wrong = ["title", "key"].find((x) => entry[x] !== undefined && typeof entry[x] !== "string");
+  const wrong = ["title", "more", "key"].find((x) => entry[x] !== undefined && typeof entry[x] !== "string");
   if (wrong) return `"${entry.id}": "${wrong}" must be a text`;
   const numbers = (all: unknown, from: number) => Array.isArray(all) && all.length === from + 2 && all.slice(from).every(Number.isFinite);
   if (kind === "form" && entry.least && !numbers(entry.least, 0)) return `"${entry.id}": "least" must be like [260, 200]`;

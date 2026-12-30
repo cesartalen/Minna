@@ -1,8 +1,9 @@
 import { notes } from "../notes.svelte.ts";
 import { answered } from "../plugins.svelte.ts";
-import { get } from "../registry.svelte.ts";
+import { get, ownerOf } from "../registry.svelte.ts";
 import { app, openPage } from "../state.svelte.ts";
 import type { Entries, Leaf, Page, Pick, Sheet } from "../types.ts";
+import { web } from "../write/html.ts";
 import { leaves, shown, type Least } from "./tree.ts";
 
 type Form = Entries["form"];
@@ -20,6 +21,14 @@ export const fits = (form: Form, part: string) => answered("form", form, () => f
 /** The form a sheet is shown in: its own, else its part's, else a list. One that is gone or has too little to show is passed over. */
 export const formOf = (sheet: Sheet): Form | undefined =>
   [formNamed(sheet.form), formNamed(partOf(sheet)?.form)].find((form) => form && (!sheet.part || fits(form, sheet.part))) ?? formNamed("list");
+
+/** A plugin shows pages on the web in Minna's own form for an address, which itself is only a card with a link. */
+export const showsPages = () => ![undefined, "minna"].includes(ownerOf(formNamed("web")));
+/** What to put on a page for an address that is written somewhere, if such a plugin is on, and what the site is called. */
+export function pageAt(words: string) {
+  const address = showsPages() && web(words.trim().replace(/^www\./i, "https://$&"));
+  return address ? { what: JSON.stringify({ form: "web", data: { address } }), site: new URL(address).host.replace(/^www\./, "") } : undefined;
+}
 
 /** What it is called in its `data`. A page on the web without a title is its address. */
 function own({ data }: Sheet) {
