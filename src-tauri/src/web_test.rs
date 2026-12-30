@@ -207,4 +207,10 @@ fn a_file_goes_over_no_other_and_what_nobody_wanted_is_cleared() {
     clear(&folder, true);
     assert_eq!(left(), 0);
     clear(&folder.join("nothing"), true);
+    let theirs = bench.base.join("theirs");
+    std::fs::create_dir_all(&theirs).unwrap();
+    std::fs::write(theirs.join("kept.txt"), "x").unwrap();
+    bench.junction("link", &theirs);
+    clear(&bench.root().join("link"), true);
+    assert!(theirs.join("kept.txt").exists());
 }

@@ -448,6 +448,9 @@ pub fn end(data: &Path) {
 /// Nothing of what nobody said yes to is left when Minna starts and when it stops. Without `all`, what is still on its way stays: the person
 /// may be reading the question about it.
 fn clear(unasked: &Path, all: bool) {
+    if fs::symlink_metadata(unasked).is_ok_and(|m| m.is_symlink()) {
+        return; // a link leads to files that are not ours
+    }
     for file in fs::read_dir(unasked).into_iter().flatten().flatten() {
         let path = file.path();
         let going = path
