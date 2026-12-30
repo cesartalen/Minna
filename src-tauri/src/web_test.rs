@@ -182,3 +182,29 @@ fn a_question_shows_what_kind_of_file_it_is() {
     assert_eq!(long.chars().count(), 80);
     assert!(long.starts_with("Invoice.pdf") && long.contains('…') && long.ends_with("_.exe"));
 }
+
+#[test]
+fn a_file_goes_over_no_other_and_what_nobody_wanted_is_cleared() {
+    let bench = crate::notes::tests::Bench::new("downloads");
+    let folder = bench.data().join(FOLDER).join(UNASKED);
+    std::fs::create_dir_all(&folder).unwrap();
+    let put = |name: &str| std::fs::write(folder.join(name), "x").unwrap();
+    let next = |name: &str, going: &[std::path::PathBuf]| {
+        let path = free(&folder, name, going);
+        path.file_name().unwrap().to_str().unwrap().to_string()
+    };
+    assert_eq!(next("a.tar.gz", &[]), "a.tar.gz");
+    put("a.tar.gz");
+    assert_eq!(next("a.tar.gz", &[]), "a.tar (1).gz");
+    let going = [folder.join("a.tar (1).gz")];
+    assert_eq!(next("a.tar.gz", &going), "a.tar (2).gz");
+    put(".x");
+    assert_eq!(next(".x", &[]), ".x (1)");
+    put("b.tmp");
+    let left = || std::fs::read_dir(&folder).unwrap().count();
+    clear(&folder, false);
+    assert_eq!(left(), 1);
+    clear(&folder, true);
+    assert_eq!(left(), 0);
+    clear(&folder.join("nothing"), true);
+}
