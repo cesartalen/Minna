@@ -842,6 +842,23 @@ test("a note seen from half way says its first lines, or shows that it has some"
   await page.evaluate(() => minna.remember("wall", null));
 });
 
+test("a note made from words in another sheet is as large as they need", async () => {
+  await set({ news: [0, 0, 1000, 900] });
+  const sizes = await page.evaluate(async () => {
+    const from = minna.openPage().root.kids?.[0].tabs?.[0].id ?? minna.openPage().root.tabs[0].id, all = [];
+    for (const words of [4, 60, 900]) {
+      const { id } = await minna.notes.create(`# Quote ${words}\n\n${"word ".repeat(words)}`);
+      minna.run("put", { what: JSON.stringify({ form: "note", note: id, from }) });
+      await new Promise((ok) => setTimeout(ok, 400));
+      const { w, h } = Object.values(minna.openPage().data.free.at).at(-1);
+      all.push([w, h]);
+    }
+    return all;
+  });
+  assert.deepEqual([sizes[0], sizes[2]], [[400, 340], [400, 520]]);
+  assert.ok(sizes[1][1] > 440 && sizes[1][1] < 520, `${sizes[1]}`);
+});
+
 test("Read it all on a small note shows all of it", async () => {
   const id = await page.evaluate(() => {
     const { id } = minna.notes.all.find((n) => n.start && n.kind === "note");

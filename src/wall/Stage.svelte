@@ -6,7 +6,7 @@
   import { arrive, stands } from "../page/glide.ts";
   import { besideWidth, flash, opened, stage, undoing } from "../page/open.svelte.ts";
   import Sheet from "../page/Sheet.svelte";
-  import { belonging, formOf, head, itself, least, nameOf, roomy, sizeOf } from "../page/sheets.ts";
+  import { belonging, formOf, head, itself, least, NOTE, nameOf, roomy, sized, sizeOf } from "../page/sheets.ts";
   import Thread from "../page/Thread.svelte";
   import { bestSpot, drop, leaves, shown, without, type Rect } from "../page/tree.ts";
   import { answered } from "../plugins.svelte.ts";
@@ -92,7 +92,7 @@
       else for (const l of fresh) {
         const by = origin(l)?.id ?? "";
         const from = next.at[by];
-        const size = from ? ([from.w, from.h] as [number, number]) : roomy(l);
+        const size: [number, number] = !from ? roomy(l) : shown(l).note ? sized(l) : [from.w, from.h];
         // In the frame that its page is in, or the one that is looked at, which grows if it must.
         const area = from ? next.areas.find((a) => a.has.includes(by)) : wall.areaSeen(next.areas, look.window);
         if (area) next = wall.parted(wall.put(next, { [l.id]: wall.spotIn(next, area.id, size, from ?? look.window) }, area.id), area.id, area);
@@ -549,7 +549,6 @@
     void take(e.dataTransfer!, look.point(e));
   }
 
-  const NOTE: [number, number] = [400, 340];
   /** A new note at that point on the wall, in the place `into` if there is one there. */
   function write(x: number, y: number, into?: string) {
     const sheet = { id: uid(), form: "here" };
