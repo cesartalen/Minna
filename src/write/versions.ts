@@ -3,6 +3,31 @@ import { parse, source, stringify, type Block } from "./md.ts";
 
 /** `put` stands where a[from..to) was. `at` is where `put` is in b. */
 interface Hunk { from: number; to: number; at: number; put: string[] }
+/** What is there once on both sides, and in the same order: the longest such row. It splits what is too long to compare whole. */
+function anchors(a: string[], b: string[]) {
+  const once = (all: string[]) => {
+    const at = new Map<string, number>();
+    all.forEach((x, i) => at.set(x, at.has(x) ? -1 : i));
+    return at;
+  };
+  const [inA, inB] = [once(a), once(b)];
+  type Link = { i: number; j: number; before?: Link };
+  const ends: Link[] = []; // the last of the best row of each length
+  for (const [x, i] of inA) {
+    const j = inB.get(x) ?? -1;
+    if (i < 0 || j < 0) continue;
+    let [low, high] = [0, ends.length];
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (ends[mid]!.j < j) low = mid + 1;
+      else high = mid;
+    }
+    ends[low] = { i, j, before: ends[low - 1] };
+  }
+  const out: [number, number][] = [];
+  for (let link = ends.at(-1); link; link = link.before) out.push([link.i, link.j]);
+  return out.reverse();
+}
 export function hunks(a: string[], b: string[]): Hunk[] {
   let s = 0;
   let e = 0;
@@ -11,7 +36,16 @@ export function hunks(a: string[], b: string[]): Hunk[] {
   const x = a.slice(s, a.length - e);
   const y = b.slice(s, b.length - e);
   if (!x.length && !y.length) return [];
-  if (x.length * y.length > 4e6) return [{ from: s, to: s + x.length, at: s, put: y }];
+  if (x.length * y.length > 4e6) {
+    const same = anchors(x, y);
+    if (!same.length) return [{ from: s, to: s + x.length, at: s, put: y }];
+    let [i, j] = [s, s];
+    return [...same, [x.length, y.length] as const].flatMap(([p, q]) => {
+      const [f, g] = [i, j];
+      [i, j] = [s + p + 1, s + q + 1];
+      return hunks(a.slice(f, s + p), b.slice(g, s + q)).map((h) => ({ ...h, from: h.from + f, to: h.to + f, at: h.at + g }));
+    });
+  }
   // The longest common sequence.
   const len = Array.from({ length: x.length + 1 }, () => new Uint16Array(y.length + 1));
   for (let i = x.length - 1; i >= 0; i--)
