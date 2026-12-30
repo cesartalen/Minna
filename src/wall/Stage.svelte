@@ -243,6 +243,8 @@
     handing = false;
   }
 
+  /** When a press last came closer to a sheet. The second press of two only belongs to it: it begins no note, and fills nothing. */
+  let neared = -Infinity;
   function pullSheet(e: PointerEvent, id: string, sides: Sides) {
     const all = sides === wall.ALL ? together(id) : undefined;
     const start = all ?? base.at[id];
@@ -271,7 +273,10 @@
         chip = { ...at, text: called ?? `${r.w} by ${r.h}` };
       },
       (moved, ok) => {
-        if (!moved && ok && rects[id] && tiny(id)) look.zoomTo(1, look.inside(e));
+        if (!moved && ok && rects[id] && tiny(id)) {
+          look.near(base.at[id]!, look.inside(e));
+          neared = e.timeStamp;
+        }
         if (moved && ok && hold && byId.has(id)) commit(`${sides === wall.ALL ? "Moving" : "Sizing"} ${all ? said() : name(id)}`, hold);
         else hold = null;
       },
@@ -785,6 +790,7 @@
   {onpointerdown}
   onclickcapture={(e) => { if (e.detail && picks) [e.preventDefault(), e.stopPropagation()]; }}
   {onclick}
+  ondblclickcapture={(e) => e.timeStamp - neared < 900 && e.stopPropagation()}
   {ondblclick}
   {ondragover}
   {ondrop}

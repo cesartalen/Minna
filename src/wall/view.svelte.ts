@@ -68,6 +68,10 @@ export class Looking {
   zoomTo(zoom: number, at: [number, number] = [this.#room()[0] / 2, this.#room()[1] / 2]) {
     this.go(wall.centred(wall.zoomed(this.now, zoom, at), this.#all(), this.#room()));
   }
+  /** Full size, with `r` in sight. The point `at` in the window stays where it is, if it can. */
+  near(r: Rect, at: [number, number]) {
+    this.go(wall.shows(wall.centred(wall.zoomed(this.now, 1, at), this.#all(), this.#room()), r, this.#room()));
+  }
   closer = (way: 1 | -1) => {
     const { zoom } = this.now;
     this.zoomTo((way > 0 ? STEPS.find((s) => s > zoom + 0.01) : STEPS.findLast((s) => s < zoom - 0.01)) ?? zoom);

@@ -213,6 +213,29 @@ test("a sheet too small to use is a handle, and a click comes closer", async () 
   assert.equal(await tool(/percent/).innerText(), "100%");
 });
 
+test("a press on a far sheet brings all of it into sight, and a second press right after does nothing more", async () => {
+  await page.evaluate(() => minna.changePage("Far", (p) => void (p.data.free.at.news.x = -2500)));
+  for (const wait of [80, 400]) for (const side of [4, -4]) {
+    await rest();
+    await tool("See all").click();
+    await rest();
+    const far = await box("house");
+    await page.mouse.move(side > 0 ? far.x + side : far.x + far.w + side, far.y + far.h - 4);
+    for (const clickCount of [1, 2]) {
+      await page.mouse.down({ clickCount });
+      await page.mouse.up({ clickCount });
+      await page.waitForTimeout(wait);
+    }
+    await rest();
+    const [b, wall] = [await box("house"), await page.locator(".stage").boundingBox()];
+    assert.ok(b.x >= wall.x && b.y >= wall.y && b.x + b.w <= wall.x + wall.width && b.y + b.h <= wall.y + wall.height, JSON.stringify([wait, side, b, wall]));
+    assert.equal(await tool(/percent/).innerText(), "100%");
+    assert.equal((await says()).at(-1), "Far");
+    assert.equal(await page.evaluate(() => minna.app.remembered.open?.fill), undefined);
+  }
+  await shot("wall-near");
+});
+
 test("tidying up leaves nothing on top of anything", async () => {
   await drag(await handle("italian"), [-300, 100]);
   await tool("Tidy up").click();
