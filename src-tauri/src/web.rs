@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
+    fs,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -41,6 +42,10 @@ const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI --blink-settings=p
 WebShare,Presentation,RemotePlayback,PaymentRequest,FileSystemAccessLocal,FedCm";
 /// In Minna's data: what the browser keeps of the sites.
 pub const FOLDER: &str = "web";
+/// In there: where the browser puts a file when nobody has said yes to it. It asks only as long as the view is there that the file came
+/// from, and keeps it otherwise. So this is the folder for downloads that it knows, and the person's own is told only after a yes. Nothing
+/// is ever opened here.
+const UNASKED: &str = "unasked";
 /// Longer than a browser takes to begin on a busy computer.
 const STILL: Duration = Duration::from_secs(10);
 /// What a page may make happen in a second.
@@ -427,11 +432,26 @@ pub async fn forget(app: &AppHandle, data: PathBuf, plugin: String) -> R<()> {
 /// Minna ends, and no page lives on. Most browsers are gone in a second, and one that a page has choked is ended.
 pub fn end(data: &Path) {
     let data = data.join(FOLDER);
+    let unasked = data.join(UNASKED);
     // Beside, since to let go of a view may wait for its browser.
     let gone = thread::spawn(move || browser::end(&data, Duration::from_secs(3)));
     drop((VIEWS.take(), KEPT.take()));
     BROWSERS.set(None);
     let _ = gone.join();
+    clear(&unasked, true);
+}
+/// Nothing of what nobody said yes to is left when Minna starts and when it stops. Without `all`, what is still on its way stays: the person
+/// may be reading the question about it.
+fn clear(unasked: &Path, all: bool) {
+    for file in fs::read_dir(unasked).into_iter().flatten().flatten() {
+        let path = file.path();
+        let going = path
+            .extension()
+            .is_some_and(|end| end == "tmp" || end == "crdownload");
+        if all || !going {
+            let _ = fs::remove_file(path); // one that is held goes the next time
+        }
+    }
 }
 
 /// What sites may have without anybody being asked: nothing. Several downloads are let through, since each is asked about anyway, and a
@@ -504,6 +524,17 @@ fn make(mut of: Of, builder: WebViewBuilder) -> R<(Web, ICoreWebView2)> {
         .build_as_child(&main_window(&of.app)?)
         .map_err(inside)?;
     let page = view.webview();
+    let unasked = of.app.state::<Arc<App>>().data.join(FOLDER).join(UNASKED);
+    fs::create_dir_all(&unasked).map_err(inside)?;
+    // SAFETY: called on the thread of the view, before it has gone anywhere, and the text lives through the call. Without this there is no
+    // view.
+    unsafe {
+        let page: ICoreWebView2_13 = page.cast().map_err(inside)?;
+        let profile = page.Profile().map_err(inside)?;
+        let to = HSTRING::from(unasked.as_path());
+        profile.SetDefaultDownloadFolderPath(&to).map_err(inside)?;
+    }
+    thread::spawn(move || clear(&unasked, false));
     listen(&of, &view, pressed).map_err(inside)?;
     BROWSERS.set(Some(view.environment()));
     let web = Web {
@@ -993,6 +1024,18 @@ fn tell_address(of: &Of, page: Option<ICoreWebView2>) -> Done<()> {
 
 // ---- a download
 
+/// Where a file goes after a yes: never over another, nor over one that is on its way there.
+fn free(folder: &Path, name: &str, going: &[PathBuf]) -> PathBuf {
+    let (start, end) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    };
+    let names = (1..).map(|n| folder.join(format!("{start} ({n}){end}")));
+    let mut all = std::iter::once(folder.join(name)).chain(names);
+    let good = |path: &PathBuf| !going.contains(path) && fs::symlink_metadata(path).is_err();
+    all.find(good).expect("there is always a next number")
+}
+
 /// The person is asked, in the system's own question, and only about a page that they see. Without a yes no byte is kept.
 /// A link to a file that opens beside begins in a view that shows nothing and never will: it is the page with the link that asks, and the
 /// view is over at once. It came from a press, and is good for one question.
@@ -1022,8 +1065,8 @@ fn download(
         let from = text(|to| page.Source(to))?;
         (path, from, args.GetDeferral()?, args.DownloadOperation()?)
     };
-    let name = path.rsplit(['\\', '/']).next().unwrap_or("");
-    let name = asked(name, 80);
+    let file = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
+    let name = asked(&file, 80);
     let host = Url::parse(&from).ok();
     let host = asked(
         host.as_ref().and_then(Url::host_str).unwrap_or("A page"),
@@ -1034,8 +1077,17 @@ fn download(
         move |how: &str| asks.tell("download", json!({ "name": name, "how": how }))
     };
     let answer = {
-        let (tell, key) = (tell.clone(), asks.key);
+        let (tell, key, app) = (tell.clone(), asks.key, of.app.clone());
         move |yes: bool| {
+            thread_local!(static GOING: RefCell<Vec<PathBuf>> = RefCell::default());
+            // Only now does the browser get to know the person's folder.
+            let to = yes.then(|| app.path().download_dir().ok()).flatten();
+            let to = to.map(|to| GOING.with_borrow(|all| free(&to, &file, all)));
+            let to = to.filter(|to| {
+                // SAFETY: on the thread of the view, and the text lives through the call.
+                unsafe { args.SetResultFilePath(&HSTRING::from(to.as_path())) }.is_ok()
+            });
+            let yes = to.is_some();
             let _ = with(key, |view| {
                 view.noes.set(if yes {
                     0
@@ -1045,9 +1097,8 @@ fn download(
                 Ok(())
             });
             tell(if yes { "yes" } else { "no" });
-            if !yes {
-                let_go();
-            } else {
+            if let Some(to) = to {
+                GOING.with_borrow_mut(|all| all.push(to.clone()));
                 let ended = StateChangedEventHandler::create(Box::new(move |going, _| {
                     let mut state = Default::default();
                     if let Some(going) = going {
@@ -1058,10 +1109,13 @@ fn download(
                         COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => tell("broken"),
                         _ => return Ok(()),
                     }
+                    GOING.with_borrow_mut(|all| all.retain(|path| *path != to));
                     let_go();
                     Ok(())
                 }));
                 let _ = unsafe { going.add_StateChanged(&ended, &mut 0) };
+            } else {
+                let_go();
             }
             let _ = unsafe { args.SetCancel(!yes) };
             let _ = unsafe { wait.Complete() };
