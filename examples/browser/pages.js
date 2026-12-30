@@ -92,7 +92,7 @@ export function start(minna, { told, there, keys }) {
     if (!p.view) return;
     owners.delete(p.view.id);
     p.view.close();
-    Object.assign(p, { view: undefined, shown: undefined, place: "away", lies: undefined, focused: false, on: false, chosen: false, wrote: false });
+    Object.assign(p, { view: undefined, shown: undefined, place: "away", lies: undefined, focused: false, on: false, chosen: false, wrote: false, seeks: false });
   }
   function hear(p, what, more) {
     if (what === "title") p.at.title = more;
@@ -107,11 +107,13 @@ export function start(minna, { told, there, keys }) {
       const address = clean(more.url), at = p.places.get(address);
       if (!more.again && !p.returns) p.places.delete(address);
       else if (at) void p.view.place(at).catch(() => {});
+      if (!at || (!more.again && !p.returns)) p.seeks = false, p.loaded?.();
     } else if (what === "place") {
       p.places.delete(clean(more.url));
       if (more.at) p.places.set(clean(more.url), more.at);
       if (p.places.size > 50) p.places.delete(p.places.keys().next().value);
-    } else if (what === "written") p.wrote = true;
+    } else if (what === "there") p.seeks = false, p.loaded?.();
+    else if (what === "written") p.wrote = true;
     else if (what === "chosen") p.chosen = more;
     else if (what === "loading") {
       p.on = more.on;
@@ -154,6 +156,7 @@ export function start(minna, { told, there, keys }) {
     try {
       const view = await minna.web.open(address, { keys, on });
       p.on = true;
+      p.seeks = p.places.has(address);
       own(p, view);
       await view.links(p.way?.() ?? "here");
       if (p.at.address !== address) await view.go(p.at.address);
@@ -193,7 +196,8 @@ export function start(minna, { told, there, keys }) {
             await put(p, false);
             await view.show();
             p.shown = view;
-            if (p.on) await new Promise((ok) => { p.loaded = ok; setTimeout(ok, 5000); });
+            // One where somebody was reading comes when it is there again, and until then its picture shows that.
+            if (p.on || p.seeks) await new Promise((ok) => { p.loaded = () => p.seeks || ok(); setTimeout(ok, p.seeks ? 15_000 : 5000); });
             p.place = "away";
             if (p.wants !== "front" || p.spot !== spot) continue;
           }

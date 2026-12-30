@@ -112,7 +112,8 @@ export interface Entries {
     waits?(): number;
   };
   /** `key`: "Ctrl z", "Alt Shift ArrowLeft", "/ or Ctrl f". `at`: where Minna shows a button or a line in a menu for it. */
-  command: { id: string; title: string; key?: string; at?: Place | Place[]; run(arg?: unknown): void };
+  /** `more`: other words that "Find" knows it by. */
+  command: { id: string; title: string; more?: string; key?: string; at?: Place | Place[]; run(arg?: unknown): void };
   look: { id: string; title: string; vars?: Record<string, string>; dark?: Record<string, string>; values?: Partial<LookValues> };
   /** Something small beside what is there: under the text of every note that is open, or in the bar at the top. `note` is
    *  missing in the bar, and in a note that is just being begun. */

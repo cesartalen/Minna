@@ -292,6 +292,16 @@ test("the wheel right after a press on a far sheet is meant for that sheet, and 
   assert.notDeepEqual(await box("card"), near);
 });
 
+test("that a double click writes is said once on an empty wall, and not over what can be put there", async () => {
+  await page.evaluate(() => { minna.change("", (d) => d.pages.push({ id: "other", name: "Other", layout: "free", root: null })); minna.go("other"); });
+  await page.getByText("What goes on").waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => minna.app.message), null);
+  assert.equal(await page.getByText("Double click anywhere to write").count(), 1);
+  await page.evaluate(() => minna.run("put", "part:diary"));
+  await page.locator(".hint").waitFor();
+});
+
 test("tidying up leaves nothing on top of anything", async () => {
   await drag(await handle("italian"), [-300, 100]);
   await tool("Tidy up").click();

@@ -784,9 +784,16 @@ pub fn parse(id: &str, t: &str, born: &str) -> Parsed {
     };
     let (mut asked, places) = questions(t, f.body, title_line, folder);
 
-    // The title is the first line, but a very long line goes on after it.
+    // The title is the first line, but a very long line goes on after it, from the beginning of a word.
     let rest = match untitled {
-        true => title[cut(&title, 200).len()..].trim(),
+        true if cut(&title, 200).len() < title.len() => {
+            let most = cut(&title, 201);
+            title[most
+                .rfind(char::is_whitespace)
+                .unwrap_or(cut(&title, 200).len())..]
+                .trim()
+        }
+        true => "",
         false => "",
     };
     let start = beginning(rest, t, after, &places);
@@ -2043,8 +2050,9 @@ mod tests {
         let n = note(&long);
         assert_eq!(
             (n.title.chars().count(), n.start.chars().count()),
-            (200, 101)
+            (200, 150)
         );
+        assert!(note(&"word ".repeat(80)).start.starts_with("word "));
         assert_eq!(note(&format!("# x\n{long}")).start.chars().count(), 200);
         assert_eq!(note("One two, 3 -- four\n---").words, 4);
     }

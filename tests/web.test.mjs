@@ -504,7 +504,7 @@ test("the place one reads at is found again when the page is wider, longer or ma
     const p = [...document.querySelectorAll("p")].find((p) => p.getBoundingClientRect().bottom > 60);
     return p.querySelector("b").textContent;
   });
-  const next = (page) => page.evaluate(() => minnaNext("here"));
+  const next = (page) => page.evaluate(() => Promise.race([minnaNext("here"), new Promise((ok) => setTimeout(ok, 8000, "nothing"))]));
   const rest = (page) => page.waitForTimeout(1400);
   /** By hand, so that the script hears of it as it does in a view. */
   const roll = async (page, by) => (await page.mouse.move(100, 200), await page.mouse.wheel(0, by), await page.waitForTimeout(500));
@@ -550,8 +550,21 @@ test("the place one reads at is found again when the page is wider, longer or ma
   await again.evaluate((to) => minnaPlace(to), inBox.split(" ").slice(1).map(Number));
   assert.equal(await seen(again), there);
   const gone = await open(700, `${styles}${article(500).replaceAll("word", "other")}`);
+  await next(gone);
   await gone.evaluate((to) => minnaPlace(to), numbers);
   assert.equal(await gone.evaluate(() => scrollY), 4100);
+  assert.equal(await next(gone), "there");
+  // Only a picture is seen: the first text after it is what is remembered.
+  const tall = (h) => `${styles}${article(100).slice(0, 6000)}<div class="film" style="height: ${h}px; background: teal"></div>${article()}`;
+  const film = await open(500, tall(1500));
+  await next(film);
+  await film.evaluate(() => scrollTo(0, 0));
+  await roll(film, await film.evaluate(() => document.querySelector(".film").getBoundingClientRect().y + 100));
+  const top = (page) => page.evaluate(() => Math.round(document.querySelector(".film").getBoundingClientRect().bottom));
+  const [inFilm, bottom] = [await next(film), await top(film)];
+  const later = await open(500, tall(1500).replace("<div", "<div style='height: 300px'></div><div"));
+  await later.evaluate((to) => minnaPlace(to), inFilm.split(" ").slice(1).map(Number));
+  assert.ok(Math.abs(await top(later) - bottom) < 3, `${await top(later)} ${bottom}`);
   // Back to the top is no place.
   await roll(page, -9000);
   assert.match(await next(page), /^place 0 0 0 0 0$/);
@@ -560,6 +573,19 @@ test("the place one reads at is found again when the page is wider, longer or ma
   await page.goBack();
   assert.match(await next(page), /^(here 1|)$/);
   await web.close();
+});
+
+test("words that are chosen in a page are whole words", async () => {
+  const script = await readFile("src-tauri/src/web.js", "utf8");
+  await page.goto("about:blank");
+  await page.setContent("<article><p>There are some options. (Norwegian) food är nyttig.</p><p>And the most important.</p></article>");
+  const chosen = (a, from, b, to) => page.evaluate(`(() => { ${script}; const [a, b] = document.querySelectorAll("p"); getSelection().setBaseAndExtent([a, b][${a}].firstChild, ${from}, [a, b][${b}].firstChild, ${to}); const it = minnaRead("chosen"); return [it.plain, it.html.replace(/<[^>]+>/g, "|"), String(getSelection()).length]; })()`);
+  const [plain, html, still] = await chosen(0, 17, 1, 15);
+  assert.equal(plain.replace(/\s+/g, " "), "options. (Norwegian) food är nyttig. And the most important");
+  assert.match(html, /^\|*options\..*important\|*$/);
+  assert.ok(still < plain.length, "what is seen to be chosen is as it was");
+  assert.equal((await chosen(0, 0, 0, 5))[0], "There");
+  assert.equal((await chosen(0, 24, 0, 25))[0], "(");
 });
 
 test("the browser: the place in a page is kept beside its address, and given back to it when it is made anew", async () => {
@@ -588,6 +614,13 @@ test("the browser: the place in a page is kept beside its address, and given bac
   await until((url) => computer.web.some(([what, arg]) => what === "open" && arg === url), three);
   await says(three, address(three), ["here", { url: three, again: false }], ["loading", { on: false, ok: true }]);
   await until(() => computer.web.filter(([what, arg]) => what === "place" && typeof arg === "string").length === 2);
+  // It is loaded, but not yet where somebody was reading: until then its picture shows.
+  const seen = () => page.evaluate(() => computer.web.findLast(([what, arg]) => what === "place" && typeof arg !== "string")[1][0].cut.width > 0);
+  await page.waitForTimeout(700);
+  assert.equal(await seen(), false);
+  await says(three, ["there", null]);
+  await page.waitForTimeout(500);
+  assert.equal(await seen(), true);
 });
 
 test("the browser: from afar a page has its name and icon, and its picture whole in its width", async () => {

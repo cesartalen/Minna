@@ -1395,6 +1395,8 @@ impl View {
                     });
                 } else if said == "written" {
                     of.tell("written", Value::Null);
+                } else if said == "there" {
+                    of.tell("there", Value::Null);
                 } else if let Some(turned) = wheel(said) {
                     of.tell("wheel", turned);
                 } else {

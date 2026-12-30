@@ -34,13 +34,14 @@
 
   /** Where a pressed link opens: "beside", "here", or as the browser and the site have it. */
   let way = "";
-  let answers, wheel, chosen = false, told = false, here = location.href !== "about:blank", moved = false, writes = 0;
+  let answers, wheel, chosen = false, told = false, here = location.href !== "about:blank", moved = false, writes = 0, found = 0;
   function tell() {
     if (!answers) return;
     let news;
     // Somebody has gone back or forward to this page, or loaded it again, and has a place in it. Else it is begun from its beginning.
     if (here) here = !(news = `here ${+/^(back|reload)/.test(performance.getEntriesByType("navigation")[0]?.type)}`);
     else if (moved) moved = !(news = `place ${place().join(" ")}`);
+    else if (found === 1) found = 0, news = "there";
     else if (writes === 1) writes = 2, news = "written";
     else if (chosen !== told) news = `chosen ${+(told = chosen)}`;
     else if (wheel) [news, wheel] = [wheel.join(" "), undefined];
@@ -87,7 +88,7 @@
 
   // A letter in a text, and how far down in the window its line is seen, since a page is longer or shorter when its width is another. What is
   // told of it is numbers and no words.
-  const [caret, walker, root, on, high, tall, roll] = [of(Document, "caretPositionFromPoint"), of(Document, "createTreeWalker"), of(Document, "scrollingElement"), of(Node, "isConnected"), of(Element, "scrollHeight"), of(Element, "clientHeight"), of(Element, "scrollBy")];
+  const [caret, under, walker, root, on, high, tall, roll] = [of(Document, "caretPositionFromPoint"), of(Document, "elementFromPoint"), of(Document, "createTreeWalker"), of(Document, "scrollingElement"), of(Node, "isConnected"), of(Element, "scrollHeight"), of(Element, "clientHeight"), of(Element, "scrollBy")];
   const ROWS = [6, 18, 32, 48, 66, 86, 110, 140, 180, 230, 290, 370, 470], COLUMNS = [0.5, 0.3, 0.7, 0.12, 0.88];
   const line = new Range();
   function lies(node, letter) {
@@ -114,6 +115,14 @@
         const { top, bottom, height } = lies(node, letter);
         if (height && top <= y + 12 && bottom > 0 && bottom >= y - 12 && rolls(node)) return { node, letter, top, y: scrollY };
       }
+    // Pictures and films: then the first text after them, also if it is further down than one sees.
+    const all = walker(document, document, NodeFilter.SHOW_TEXT);
+    all.currentNode = under(document, innerWidth / 2, Math.min(60, innerHeight / 2)) ?? document;
+    for (let i = 0, node; i < 300 && (node = all.nextNode()); i++) {
+      if (!data(node).trim()) continue;
+      const { top, height } = lies(node, 0);
+      if (height && rolls(node)) return { node, letter: 0, top, y: scrollY };
+    }
     return { y: scrollY };
   }
   const length = (text) => Math.min(text.length, 4095);
@@ -144,10 +153,19 @@
     const { height, top } = goal.node ? lies(goal.node, goal.letter) : {};
     if (height) {
       if (Math.abs(top - goal.top) > 1) roll(rolls(goal.node) ?? root(document), { top: top - goal.top, behavior: "instant" });
+      arrived();
     } else if (document.readyState === "complete" && !goal.near) {
       goal.near = true; // the text is not there
       scrollTo({ top: goal.y, behavior: "instant" });
+      arrived();
     }
+  }
+  /** Told once: until then the page is better shown as it was last seen. */
+  function arrived() {
+    if (goal.told) return;
+    goal.told = true;
+    found = 1;
+    tell();
   }
   function rests() {
     clearInterval(keeps);
@@ -166,7 +184,7 @@
       if (now > until || now - begun > 20_000) rests();
     }, 200);
   }
-  addEventListener("resize", () => (goal ?? at) && hold(goal ?? at, 1000));
+  addEventListener("resize", () => (goal ?? at) && hold(Object.assign(goal ?? at, { told: true }), 1000));
   document.addEventListener("scroll", () => {
     if (goal) return;
     at = atTop();
@@ -272,8 +290,16 @@
     if (what === "chosen") {
       const some = getSelection();
       if (some.isCollapsed || !some.rangeCount) return it;
-      const range = some.getRangeAt(0);
-      return { ...it, ...copy(range.commonAncestorContainer, range), plain: some.toString().slice(0, 200_000) };
+      // A hand that begins or ends in the middle of a word meant all of it.
+      const range = some.getRangeAt(0).cloneRange(), letter = /[\p{L}\p{N}]/u;
+      let { startContainer: first, startOffset: from, endContainer: last, endOffset: to } = range;
+      const [was, had] = [from, to];
+      if (type(first) === 3 && letter.test(data(first)[from] ?? "")) while (from && letter.test(data(first)[from - 1])) from--;
+      if (type(last) === 3 && to && letter.test(data(last)[to - 1])) while (letter.test(data(last)[to] ?? "")) to++;
+      range.setStart(first, from);
+      range.setEnd(last, to);
+      const plain = (from < was ? data(first).slice(from, was) : "") + some.toString() + (to > had ? data(last).slice(had, to) : "");
+      return { ...it, ...copy(range.commonAncestorContainer, range), plain: plain.slice(0, 200_000) };
     }
     try {
       const root = about();

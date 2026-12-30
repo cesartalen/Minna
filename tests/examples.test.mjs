@@ -161,6 +161,8 @@ test("what a plugin has is found under Add by words of its own, and an address t
   await until(() => document.querySelectorAll("main .browser").length === 2);
   assert.equal(await fields.jot().inputValue(), "");
 
+  await fields.find().fill("web page");
+  await page.locator("#found").getByRole("button", { name: "Browser: a new page" }).waitFor();
   await fields.find().fill("https://example.org/three");
   await page.getByText("Open example.org as a page beside what is here.").waitFor();
   await shot("find-address");

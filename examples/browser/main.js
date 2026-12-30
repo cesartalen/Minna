@@ -351,7 +351,7 @@ export function start(minna) {
       };
     },
   });
-  minna.add("command", { id: "browser", title: "Browser: a new page", at: "page", run: () => minna.run("put", { what: JSON.stringify({ form: "web", data: { mark: `${Date.now()}` } }) }) });
+  minna.add("command", { id: "browser", title: "Browser: a new page", more: "a web page from the internet", at: "page", run: () => minna.run("put", { what: JSON.stringify({ form: "web", data: { mark: `${Date.now()}` } }) }) });
 
   return () => pages.stop();
 }

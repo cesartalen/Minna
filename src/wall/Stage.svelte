@@ -575,9 +575,9 @@
     const line = { x: view.x, y: view.y + (H - 60) / view.zoom, w: 430 / view.zoom, h: 60 / view.zoom };
     return [...Object.values(free.at), ...free.areas].every((r) => wall.apart(r, line, 0));
   });
-  /** Said until somebody has done it once, and on a wall that is nearly empty. */
+  /** Said until somebody has done it once, and on a wall that is nearly empty. One with nothing on it says it in large letters already. */
   const WROTE = "wall wrote";
-  const hint = $derived(!app.message && !naming && !placing && W > 700 && (all.length < 3 || !app.remembered[WROTE]) && clear);
+  const hint = $derived((!!page.root || !!base.areas.length) && !app.message && !naming && !placing && W > 700 && (all.length < 3 || !app.remembered[WROTE]) && clear);
   /** A double click begins a note there, or in the nearest free place when it lands on a sheet. */
   function ondblclick(e: MouseEvent) {
     const on = e.target as HTMLElement;
