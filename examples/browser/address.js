@@ -8,6 +8,9 @@ export const SITES = {
 };
 const OWN = /^(localhost|\d+(\.\d+){3}|\[[\da-f:]+\])(:\d+)?([/?#]|$)/i;
 
+/** A name with a dot in it. Quotes, commas and brackets are in no name, so those are words to search for. */
+const SITE = /^[\p{L}\p{M}\p{N}_.·-]+\.[\p{L}\p{M}][\p{L}\p{M}\p{N}·-]*([/?#:]|$)/u;
+
 /** What tells a site which letter or advert somebody came from. Nothing in the page needs it. */
 const TRACKS = /^(utm_\w+|fbclid|gclid|gbraid|wbraid|dclid|msclkid|yclid|twclid|ttclid|igshid|igsh|mc_[ce]id|_gl|_ga|_hsenc|_hsmi|mkt_tok|vero_id|oly_(anon|enc)_id)$/i;
 /** A page on the web, without the name and password that can stand before an @: they hide where it leads, and are not ours to keep. Else "". */
@@ -24,7 +27,7 @@ export function clean(address) {
 export function addressOf(words, site) {
   words = words.trim();
   if (!words) return "";
-  const written = /^https?:\/\//i.test(words) ? words : OWN.test(words) ? `http://${words}` : /^[^\s/?#@]+\.[^\s/?#@.\d][^\s/?#@.]*([/?#:]|$)/.test(words) && !/\s/.test(words) ? `https://${words}` : "";
+  const written = /^https?:\/\//i.test(words) ? words : OWN.test(words) ? `http://${words}` : SITE.test(words) && !/\s/.test(words) ? `https://${words}` : "";
   return clean(written) || (SITES[site] ?? SITES.duckduckgo)[1] + encodeURIComponent(words);
 }
 /** Words from a page or its title, written so that Markdown takes them for nothing but words. */
