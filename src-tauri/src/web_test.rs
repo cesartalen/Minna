@@ -41,6 +41,26 @@ fn a_page_is_never_one_of_our_own() {
 }
 
 #[test]
+fn nothing_before_an_at_sign_hides_where_a_page_is() {
+    for (from, to) in [
+        (
+            "http://www.mybank.example.com:account-login@127.0.0.1/",
+            "http://127.0.0.1/",
+        ),
+        (
+            "https://me@example.com/a@b?c=d@e",
+            "https://example.com/a@b?c=d@e",
+        ),
+        ("https://example.com/a@b", "https://example.com/a@b"),
+        ("about:blank", "about:blank"),
+        ("", ""),
+    ] {
+        assert_eq!(bare(from), to);
+    }
+    assert_eq!(address("https://me:pw@a.test").unwrap(), "https://a.test/");
+}
+
+#[test]
 fn a_key_is_never_one_that_somebody_writes_with() {
     assert_eq!(key("Ctrl Shift t").unwrap(), (CTRL | SHIFT, 0x54));
     assert_eq!(key("Escape").unwrap(), (0, 27));
@@ -67,7 +87,7 @@ fn a_key_is_never_one_that_somebody_writes_with() {
 }
 
 #[test]
-fn a_site_can_say_that_the_wheel_turned_and_nothing_else() {
+fn a_turn_of_the_wheel_is_three_numbers_and_nothing_else() {
     assert_eq!(
         wheel("-3 0.5 2"),
         Some(json!({ "by": -3.0, "x": 0.5, "y": 1.0 }))
