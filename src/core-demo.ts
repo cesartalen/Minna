@@ -134,7 +134,7 @@ function written(note: Note, text: string): Note {
   const heading = /^# +(.+)/m.exec(all);
   const named = titled(text) ?? heading?.[1];
   const title = named ?? all.split("\n")[0]!;
-  const start = (named ? all : all.slice(Math.min(title.length, 200))).replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const start = (named ? all : all.slice(title.length > 200 ? Math.max(title.lastIndexOf(" ", 200), 0) || 200 : title.length)).replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
   const day = /^\d{4}-\d\d-\d\d/.exec(note.id.split("/").pop()!)?.[0];
   const date = /^date: (.+)$/m.exec(text)?.[1] ?? day ?? note.date;
   return placed({ ...note, meta: metaOf(text) ?? note.meta, kind: day && note.kind === "note" ? "day" : note.kind, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !named, start, date, words: all.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length });

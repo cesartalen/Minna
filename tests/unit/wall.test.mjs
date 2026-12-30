@@ -77,6 +77,34 @@ test("a new sheet lands in the middle if it is free, else in line beside somethi
   }
 });
 
+test("what comes from a sheet in a frame lies close to it in the frame, which grows when it is full and pushes nothing together", () => {
+  // Room in it: beside the page, and the frame is as it was.
+  const roomy = free({ page: place(24, 24, 400, 300) }, [area("k", 0, 0, 1300, 800, ["page"])]);
+  assert.deepEqual(wall.spotIn(roomy, "k", [400, 300], roomy.at.page), { x: 24, y: 340, w: 400, h: 300 });
+  // Full, with another frame close by and a loose sheet: six more come, one after another.
+  let f = free({ page: place(24, 24, 400, 300), a: place(440, 24, 400, 300), far: place(1000, 100, 300, 200), loose: place(0, 420, 300, 200) }, [area("k", 0, 0, 864, 348, ["page", "a"]), area("m", 976, 76, 348, 248, ["far"])]);
+  const page = rect(f.at.page);
+  for (let n = 0; n < 6; n++) {
+    const was = f.areas.find((a) => a.id === "k");
+    f = wall.parted(wall.put(f, { [`n${n}`]: wall.spotIn(f, "k", [400, 300], f.at.page) }, "k"), "k", was);
+    const [k, m] = f.areas, all = Object.entries(f.at);
+    assert.deepEqual(rect(f.at.page), page, "the page that is read does not move");
+    assert.equal(k.has.length, 3 + n);
+    for (const id of k.has) { const p = f.at[id]; assert.ok(p.x >= k.x && p.y >= k.y && p.x + p.w <= k.x + k.w && p.y + p.h <= k.y + k.h, id); }
+    all.forEach(([, a], i) => all.slice(i + 1).forEach(([, b]) => assert.ok(!over(a, b), `${n}`)));
+    assert.ok(!over(k, m) && !over(k, f.at.loose));
+  }
+  const far = (id) => Math.hypot(f.at[id].x - page.x, f.at[id].y - page.y);
+  assert.ok(far("n0") < 500 && Math.max(...["n1", "n2", "n3"].map(far)) < 1000, "close to it");
+});
+
+test("the frame that is looked at has more than half of what is seen", () => {
+  const some = [area("k", 0, 0, 1000, 800), area("m", 1100, 0, 1000, 800)];
+  assert.equal(wall.areaSeen(some, { x: 100, y: 0, w: 900, h: 700 })?.id, "k");
+  assert.equal(wall.areaSeen(some, { x: 900, y: 0, w: 1100, h: 700 })?.id, "m");
+  assert.equal(wall.areaSeen(some, { x: 0, y: 0, w: 4000, h: 3000 }), undefined);
+});
+
 test("a sheet joins an area only when it is put down in it", () => {
   let f = free({ a: place(50, 80), b: place(900, 80) }, [area("k", 0, 50, 500, 400, ["a"])]);
   f = wall.moveArea(f, "k", 850, 0);

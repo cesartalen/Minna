@@ -88,7 +88,7 @@ export interface Powers {
  * "loading" ({ on, ok }), "new" ({ url, view }: its page has opened another, not seen yet), "closed" and "crashed" (it is over, or `reload()`
  * when `more` is ""), "wheel" (Ctrl and the wheel: { by, x, y }, the place from 0 to 1), "key" (its name), "focus" (has it the keyboard),
  * "tabbed" (Tab went out of it: true forwards), "found" ({ at, count }), "chosen" (are words chosen in it?), "here" ({ url, again }: a page has begun. again: by back, forward or `reload`), "place" ({ url, at }: somebody has scrolled, and `at` is
- * for `place()`: five numbers and no words, or null at the top), "written" (somebody has begun to write in it), "download" ({ name, how }), "refused" ({ what, which }) and "covered"
+ * for `place()`: five numbers and no words, or null at the top), "written" (somebody has begun to write in it), "there" (it is at the place that `place` asked for, or as near as it can be), "download" ({ name, how }), "refused" ({ what, which }) and "covered"
  * (something of Minna's lies over the page, so no view is seen: a picture to show meanwhile, or true if there is none. false: it is over).
  */
 export interface View {

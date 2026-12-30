@@ -32,7 +32,7 @@
   const commands = $derived.by(() => {
     const some = fold(words);
     return some.length < 2 ? [] : list("command")
-      .filter((c) => !c.run.length && works(c) && c.id !== wished?.run?.[0] && some.split(/\s+/).every((w) => ` ${fold(c.title)}`.includes(` ${w}`)))
+      .filter((c) => !c.run.length && works(c) && c.id !== wished?.run?.[0] && some.split(/\s+/).every((w) => ` ${fold(`${c.title} ${c.more ?? ""}`)}`.includes(` ${w}`)))
       .sort((a, b) => +!fold(a.title).startsWith(some) - +!fold(b.title).startsWith(some)).slice(0, 3);
   });
   const asked = $derived(wished && !acts(wished) && commands[0] ? null : wished);

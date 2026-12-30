@@ -19,6 +19,8 @@ export class Looking {
   /** Nobody has looked at it before. */
   first: boolean;
   box!: HTMLElement;
+  /** The sheet that a press last came closer to. For a moment the wheel over it is meant for it, also if it cannot take it yet, as a web page that is on its way. */
+  went = { id: "", when: -Infinity };
   #timer: ReturnType<typeof setTimeout> | undefined;
   #page: string;
   #room: () => [number, number];
@@ -75,7 +77,8 @@ export class Looking {
     this.go(wall.centred(wall.zoomed(this.now, zoom, at), this.#all(), this.#room()));
   }
   /** Full size, with `r` in sight. The point `at` in the window stays where it is, if it can. */
-  near(r: Rect, at: [number, number]) {
+  near(r: Rect, at: [number, number], id: string, when: number) {
+    this.went = { id, when };
     this.go(wall.shows(wall.centred(wall.zoomed(this.now, 1, at), this.#all(), this.#room()), r, this.#room()));
   }
   closer = (way: 1 | -1) => {
@@ -136,6 +139,7 @@ export class Looking {
     const onwheel = (e: WheelEvent) => {
       if (!e.ctrlKey && this.#rolls(e)) return;
       e.preventDefault();
+      if (!e.ctrlKey && e.timeStamp - this.went.when < 3000 && (e.target as Element).closest<HTMLElement>("[data-leaf]")?.dataset.leaf === this.went.id) return;
       this.set(e.ctrlKey ? this.#zoomed(this.now, this.now.zoom * Math.exp(-e.deltaY / 500), this.inside(e)) : this.roll(e.deltaX, e.deltaY));
     };
     el.addEventListener("wheel", onwheel, { passive: false });

@@ -227,6 +227,48 @@ test("the browser: a page goes along when its card fills the page and comes back
   assert.equal((await web("open")).length, 1, "it was never made anew");
 });
 
+test("the browser: the wheel over a page that somebody has pressed does not move the wall, however long it takes to come", async () => {
+  await page.evaluate(() => minna.allow("browser", "1"));
+  await pages(["https://slow.test/0", "https://slow.test/1"], "free");
+  await until(() => computer.web.filter(([what]) => what === "open").length === 2);
+  const place = page.locator('[data-leaf="leaf0"] .browser-place'), at = async () => (await place.boundingBox()).y;
+  await place.click({ position: { x: 60, y: 60 } });
+  // As when the site has not answered.
+  const was = await at();
+  await page.mouse.wheel(0, 90);
+  await page.waitForTimeout(300);
+  assert.equal(await at(), was);
+});
+
+test("the browser: chosen words, a link and an address that is written come into the frame that one reads in", async () => {
+  await page.evaluate(() => minna.allow("browser", "1"));
+  await pages(["https://a.test/0", "https://b.test/1"], "free");
+  await until(() => computer.web.filter(([what]) => what === "show").length === 2);
+  await page.evaluate(() => minna.changePage("Frames", (p) => (p.data.free = {
+    at: { leaf0: { x: 24, y: 24, w: 560, h: 420, z: 1 }, leaf1: { x: 700, y: 24, w: 560, h: 420, z: 2 } },
+    areas: [{ id: "k", name: "Food", x: 0, y: 0, w: 608, h: 468, has: ["leaf0"] }, { id: "m", name: "Days", x: 676, y: 0, w: 608, h: 468, has: ["leaf1"] }],
+  })));
+  await page.waitForTimeout(700);
+  await page.evaluate(() => (computer.words.chosen = { html: "<p>Fish soup.</p>", plain: "Fish soup.", title: "Food" }));
+  await says("https://a.test/0", address("https://a.test/0"), ["loading", { on: false, ok: true }], ["chosen", true]);
+  await page.locator('[data-leaf="leaf0"]').getByRole("button", { name: "Put what is chosen beside the page (Ctrl Shift S)" }).click();
+  const food = (n) => until((n) => minna.openPage().data.free.areas.find((a) => a.id === "k").has.length === n, n);
+  await food(2);
+  await says("https://a.test/0", ["new", { id: "other", url: "https://a.test/link" }]);
+  await food(3);
+  const now = await page.evaluate(() => minna.openPage().data.free);
+  assert.deepEqual([now.at.leaf0.x, now.at.leaf0.y], [24, 24], "the page that is read has not moved");
+  assert.deepEqual(now.areas[1].has, ["leaf1"]);
+  // Written while one looks at it.
+  await page.evaluate(() => { const { x, y, w, h } = minna.openPage().data.free.areas[0]; minna.remember("wall", { [minna.app.page]: { x: x + w / 2 - 300, y: y + h / 2 - 200, zoom: 1.5 } }); });
+  await page.reload();
+  await page.locator('[data-leaf="leaf0"]').waitFor();
+  await page.waitForTimeout(700);
+  await page.evaluate(() => minna.run("put", JSON.stringify({ form: "web", data: { address: "https://c.test/written" } })));
+  await food(4);
+  await shot("web-frame");
+});
+
 test("the browser: an address is kept although the title never rests", async () => {
   await one();
   await says("https://a.test/0", address("https://a.test/new"));
@@ -462,7 +504,7 @@ test("the place one reads at is found again when the page is wider, longer or ma
     const p = [...document.querySelectorAll("p")].find((p) => p.getBoundingClientRect().bottom > 60);
     return p.querySelector("b").textContent;
   });
-  const next = (page) => page.evaluate(() => minnaNext("here"));
+  const next = (page) => page.evaluate(() => Promise.race([minnaNext("here"), new Promise((ok) => setTimeout(ok, 8000, "nothing"))]));
   const rest = (page) => page.waitForTimeout(1400);
   /** By hand, so that the script hears of it as it does in a view. */
   const roll = async (page, by) => (await page.mouse.move(100, 200), await page.mouse.wheel(0, by), await page.waitForTimeout(500));
@@ -508,8 +550,21 @@ test("the place one reads at is found again when the page is wider, longer or ma
   await again.evaluate((to) => minnaPlace(to), inBox.split(" ").slice(1).map(Number));
   assert.equal(await seen(again), there);
   const gone = await open(700, `${styles}${article(500).replaceAll("word", "other")}`);
+  await next(gone);
   await gone.evaluate((to) => minnaPlace(to), numbers);
   assert.equal(await gone.evaluate(() => scrollY), 4100);
+  assert.equal(await next(gone), "there");
+  // Only a picture is seen: the first text after it is what is remembered.
+  const tall = (h) => `${styles}${article(100).slice(0, 6000)}<div class="film" style="height: ${h}px; background: teal"></div>${article()}`;
+  const film = await open(500, tall(1500));
+  await next(film);
+  await film.evaluate(() => scrollTo(0, 0));
+  await roll(film, await film.evaluate(() => document.querySelector(".film").getBoundingClientRect().y + 100));
+  const top = (page) => page.evaluate(() => Math.round(document.querySelector(".film").getBoundingClientRect().bottom));
+  const [inFilm, bottom] = [await next(film), await top(film)];
+  const later = await open(500, tall(1500).replace("<div", "<div style='height: 300px'></div><div"));
+  await later.evaluate((to) => minnaPlace(to), inFilm.split(" ").slice(1).map(Number));
+  assert.ok(Math.abs(await top(later) - bottom) < 3, `${await top(later)} ${bottom}`);
   // Back to the top is no place.
   await roll(page, -9000);
   assert.match(await next(page), /^place 0 0 0 0 0$/);
@@ -518,6 +573,19 @@ test("the place one reads at is found again when the page is wider, longer or ma
   await page.goBack();
   assert.match(await next(page), /^(here 1|)$/);
   await web.close();
+});
+
+test("words that are chosen in a page are whole words", async () => {
+  const script = await readFile("src-tauri/src/web.js", "utf8");
+  await page.goto("about:blank");
+  await page.setContent("<article><p>There are some options. (Norwegian) food är nyttig.</p><p>And the most important.</p></article>");
+  const chosen = (a, from, b, to) => page.evaluate(`(() => { ${script}; const [a, b] = document.querySelectorAll("p"); getSelection().setBaseAndExtent([a, b][${a}].firstChild, ${from}, [a, b][${b}].firstChild, ${to}); const it = minnaRead("chosen"); return [it.plain, it.html.replace(/<[^>]+>/g, "|"), String(getSelection()).length]; })()`);
+  const [plain, html, still] = await chosen(0, 17, 1, 15);
+  assert.equal(plain.replace(/\s+/g, " "), "options. (Norwegian) food är nyttig. And the most important");
+  assert.match(html, /^\|*options\..*important\|*$/);
+  assert.ok(still < plain.length, "what is seen to be chosen is as it was");
+  assert.equal((await chosen(0, 0, 0, 5))[0], "There");
+  assert.equal((await chosen(0, 24, 0, 25))[0], "(");
 });
 
 test("the browser: the place in a page is kept beside its address, and given back to it when it is made anew", async () => {
@@ -546,6 +614,13 @@ test("the browser: the place in a page is kept beside its address, and given bac
   await until((url) => computer.web.some(([what, arg]) => what === "open" && arg === url), three);
   await says(three, address(three), ["here", { url: three, again: false }], ["loading", { on: false, ok: true }]);
   await until(() => computer.web.filter(([what, arg]) => what === "place" && typeof arg === "string").length === 2);
+  // It is loaded, but not yet where somebody was reading: until then its picture shows.
+  const seen = () => page.evaluate(() => computer.web.findLast(([what, arg]) => what === "place" && typeof arg !== "string")[1][0].cut.width > 0);
+  await page.waitForTimeout(700);
+  assert.equal(await seen(), false);
+  await says(three, ["there", null]);
+  await page.waitForTimeout(500);
+  assert.equal(await seen(), true);
 });
 
 test("the browser: from afar a page has its name and icon, and its picture whole in its width", async () => {

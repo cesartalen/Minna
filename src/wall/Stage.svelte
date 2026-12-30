@@ -90,8 +90,13 @@
       let next = base;
       if (begins) next = wall.put(base, all.length === 1 ? { [all[0]!.id]: { x: 0, y: 0, w: roomy(all[0]!)[0], h: roomy(all[0]!)[1] } } : wall.first(page.root, [W, H - 52]));
       else for (const l of fresh) {
-        const from = next.at[origin(l)?.id ?? ""];
-        next = wall.put(next, { [l.id]: wall.spot(next, from ? [from.w, from.h] : roomy(l), from ?? look.window) });
+        const by = origin(l)?.id ?? "";
+        const from = next.at[by];
+        const size = from ? ([from.w, from.h] as [number, number]) : roomy(l);
+        // In the frame that its page is in, or the one that is looked at, which grows if it must.
+        const area = from ? next.areas.find((a) => a.has.includes(by)) : wall.areaSeen(next.areas, look.window);
+        if (area) next = wall.parted(wall.put(next, { [l.id]: wall.spotIn(next, area.id, size, from ?? look.window) }, area.id), area.id, area);
+        else next = wall.put(next, { [l.id]: wall.spot(next, size, from ?? look.window) });
       }
       if (begins) look.now = wall.centred(view, wall.extent(next), room);
       else if (fresh[0]!.id !== stage.still) look.show(next.at[fresh[0]!.id]!);
@@ -99,9 +104,12 @@
     });
   });
 
-  // Whoever asks for something that is here already is taken to it.
+  // Whoever asks for something that is here already is taken to it. What flashed before this wall was opened is an old question.
+  let old = untrack(() => stage.flash);
   $effect(() => {
     const id = stage.flash;
+    if (id === old) return;
+    old = null;
     if (id && id !== stage.still) untrack(() => base.at[id] && look.show(base.at[id]));
   });
 
@@ -264,9 +272,8 @@
     handing = false;
   }
 
-  /** When a press last came closer to a sheet. The second press of two only belongs to it: it begins no note, and fills nothing. */
-  let neared = -Infinity;
-  function pullSheet(e: PointerEvent, id: string, sides: Sides) {
+  /** `press`: what a press does that moves nothing, instead of coming closer. */
+  function pullSheet(e: PointerEvent, id: string, sides: Sides, press?: () => void) {
     const all = sides === wall.ALL ? together(id) : undefined;
     const start = all ?? base.at[id];
     if (!start) return;
@@ -294,17 +301,17 @@
         chip = { ...at, text: called ?? `${r.w} by ${r.h}` };
       },
       (moved, ok) => {
-        if (!moved && ok && rects[id] && tiny(id)) {
-          look.near(base.at[id]!, look.inside(e));
-          neared = e.timeStamp;
+        if (press) ok && (moved ? stopPlacing() : press());
+        else if (!moved && ok && rects[id] && tiny(id)) {
+          look.near(base.at[id]!, look.inside(e), id, e.timeStamp);
         }
         if (moved && ok && hold && byId.has(id)) commit(`${sides === wall.ALL ? "Moving" : "Sizing"} ${all ? said() : name(id)}`, hold);
         else hold = null;
       },
     );
   }
-  function pullArea(e: PointerEvent, a: Area, by: "tab" | "frame" | "corner") {
-    if (e.button || !e.isPrimary || e.shiftKey || placing) return;
+  function pullArea(e: PointerEvent, a: Area, by: "tab" | "frame" | "corner", press?: () => void) {
+    if (e.button || !e.isPrimary || e.shiftKey || (placing && !press)) return;
     const sizes = by === "corner";
     const from = base;
     const all = sizes ? undefined : together(a.id);
@@ -322,7 +329,8 @@
         if (moved && ok && hold) commit(`${sizes ? "Sizing" : "Moving"} ${all ? said() : a.name || "a place"}`, hold);
         else hold = null;
         // The whole tab is a handle, and a click on it renames. A click elsewhere in the place means nothing.
-        if (!moved && ok && by === "tab") naming = a.id;
+        if (press) ok && (moved ? stopPlacing() : press());
+        else if (!moved && ok && by === "tab") naming = a.id;
       },
     );
   }
@@ -346,6 +354,10 @@
     if (picks) {
       e.preventDefault();
       box.focus({ preventScroll: true });
+      // What is chosen is pulled along with the others. A press lets go of it.
+      const area = mine && chosen.has(mine) && !e.shiftKey && base.areas.find((a) => a.id === mine);
+      if (area) return pullArea(e, area, "tab", () => turn(area.id));
+      if (mine && chosen.has(mine) && !e.shiftKey) return pullSheet(e, mine, wall.ALL, () => turn(mine));
       if (mine) turn(mine);
       pullFrame(e);
     } else if (e.button === 1 || (!e.button && !placing && (on === box || on === layer))) {
@@ -563,9 +575,9 @@
     const line = { x: view.x, y: view.y + (H - 60) / view.zoom, w: 430 / view.zoom, h: 60 / view.zoom };
     return [...Object.values(free.at), ...free.areas].every((r) => wall.apart(r, line, 0));
   });
-  /** Said until somebody has done it once, and on a wall that is nearly empty. */
+  /** Said until somebody has done it once, and on a wall that is nearly empty. One with nothing on it says it in large letters already. */
   const WROTE = "wall wrote";
-  const hint = $derived(!app.message && !naming && !placing && W > 700 && (all.length < 3 || !app.remembered[WROTE]) && clear);
+  const hint = $derived((!!page.root || !!base.areas.length) && !app.message && !naming && !placing && W > 700 && (all.length < 3 || !app.remembered[WROTE]) && clear);
   /** A double click begins a note there, or in the nearest free place when it lands on a sheet. */
   function ondblclick(e: MouseEvent) {
     const on = e.target as HTMLElement;
@@ -585,6 +597,10 @@
     if (!placing) app.message = null;
     else say("Pull a frame around the things that belong together.");
     if (!e.detail || chosen.size) placeHere();
+  }
+  function stopPlacing() {
+    placing = "";
+    app.message = null;
   }
   function chooses(e: MouseEvent) {
     placing = placing || !e.detail ? "" : "choose";
@@ -805,7 +821,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
 <div
-  class={["stage", { placing: !!placing, pans, glides: look.glides, settles, quiet }]}
+  class={["stage", { placing: !!placing, choosing: placing === "choose", pans, glides: look.glides, settles, quiet }]}
   role="group"
   aria-label="The wall. Arrows move it, plus and minus change how close it is, Enter begins a note"
   tabindex="0"
@@ -817,7 +833,7 @@
   {onpointerdown}
   onclickcapture={(e) => { if (e.detail && picks) [e.preventDefault(), e.stopPropagation()]; }}
   {onclick}
-  ondblclickcapture={(e) => e.timeStamp - neared < 900 && e.stopPropagation()}
+  ondblclickcapture={(e) => e.timeStamp - look.went.when < 900 && e.stopPropagation() /* the second press of two only belongs to the first */}
   {ondblclick}
   {ondragover}
   {ondrop}
@@ -929,6 +945,7 @@
   .quiet:focus-visible, .quiet :global(:is([data-drag]:focus-visible, h1, .small > b)) { outline: none !important; }
   .pans, .pans :global(*) { cursor: grabbing; }
   .placing, .placing :global(*) { cursor: crosshair !important; }
+  .choosing :global([data-leaf]:has(> .picked) *) { cursor: grab !important; }
   .empty { position: absolute; inset: 0; overflow: auto; cursor: default; }
   /* A picture of its own, so that zooming only scales it. At rest its scale is 1, and the letters are sharp. */
   .layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }

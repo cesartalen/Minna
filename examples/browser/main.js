@@ -291,6 +291,8 @@ export function start(minna) {
         pages.touch(p);
       };
       place.onclick = goIn;
+      // Whoever has pressed it is about to read in it, and not to move the wall.
+      place.addEventListener("wheel", (e) => { if (!e.ctrlKey && pages.comes(p)) e.preventDefault(), e.stopPropagation(); }, { passive: false });
       place.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") e.preventDefault(), goIn(); };
 
       const card = {
@@ -349,7 +351,7 @@ export function start(minna) {
       };
     },
   });
-  minna.add("command", { id: "browser", title: "Browser: a new page", at: "page", run: () => minna.run("put", { what: JSON.stringify({ form: "web", data: { mark: `${Date.now()}` } }) }) });
+  minna.add("command", { id: "browser", title: "Browser: a new page", more: "a web page from the internet", at: "page", run: () => minna.run("put", { what: JSON.stringify({ form: "web", data: { mark: `${Date.now()}` } }) }) });
 
   return () => pages.stop();
 }
