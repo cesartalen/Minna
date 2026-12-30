@@ -98,14 +98,26 @@
   /** And its own words: no size, or the colour of what is behind them. What is in it may have another look. */
   function faint(look, back) {
     if (look.visibility !== "visible" || parseFloat(look.fontSize) < 3) return true;
-    const own = colour(look.color);
+    if (look.textShadow !== "none" || parseFloat(look.webkitTextStrokeWidth) > 0) return false; // an outline is seen without a colour
+    let own = colour(look.webkitTextFillColor);
+    if (own?.a < 0.05 && back?.ink) own = back.ink;
     return !!own && (own.a < 0.05 || (!!back && Math.abs(own.r - back.r) + Math.abs(own.g - back.g) + Math.abs(own.b - back.b) < 24));
   }
   /** The colour behind the words, or nothing when it cannot be told, as over a picture. */
   function behind(look, back) {
-    if (look.backgroundImage !== "none") return;
     const own = colour(look.backgroundColor);
+    // It fills the letters, and what is behind them is as before.
+    if (/text/.test(look.backgroundClip)) return { ...back, ink: look.backgroundImage === "none" ? own : { a: 1 } };
+    if (look.backgroundImage !== "none") return;
     return !own || (own.a > 0.05 && own.a < 1) ? undefined : own.a ? own : back;
+  }
+  /** The browser's own colour, behind a page that has none. */
+  function paper() {
+    const own = getComputedStyle(find(document, ":root")[0]).colorScheme;
+    const meta = find(document, "meta[name=color-scheme i]")[0];
+    const said = own === "normal" && meta ? get(meta, "content") : own;
+    const dark = /dark/i.test(said) && (!/light/i.test(said) || matchMedia("(prefers-color-scheme: dark)").matches);
+    return dark ? { r: 18, g: 18, b: 18 } : { r: 255, g: 255, b: 255 };
   }
   const around = new Range();
   function beside(text) {
@@ -138,7 +150,7 @@
     };
     // The words may be in the middle of a list or a link.
     if (range && type(root) === 3) root = parent(root);
-    let back = { r: 255, g: 255, b: 255 };
+    let back = paper();
     const above = [];
     for (let e = parent(root); e && above.length < 1000; e = parent(e)) above.unshift(e);
     for (const e of above) back = behind(getComputedStyle(e), back);

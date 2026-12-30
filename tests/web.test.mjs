@@ -1,5 +1,6 @@
 // Web pages in views of their own, as a plugin with the power "web" shows them. The views themselves are only in the real window.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { open } from "./browser.mjs";
 
@@ -351,4 +352,34 @@ test("words from the web: hostile ones take no time, and are bounded", async () 
   assert.ok(Date.now() - from < 120_000);
   assert.ok(sizes.every(([n]) => n > 1000 && n <= 200_300), JSON.stringify(sizes));
   assert.match((await kept("<p>one\u202e two\u{e0041}\u200b three</p>"))[1], /one two three\n/);
+});
+
+test("the words of a page: what is seen is there, and what is hidden is not", async () => {
+  const script = await readFile("src-tauri/src/web.js", "utf8");
+  const words = "Plain words that anybody can read. ".repeat(10);
+  const read = async (html, dark) => {
+    const page = await context.newPage();
+    await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+    await page.setContent(`<article><p>${words}</p>${html}</article>`);
+    const { html: got } = await page.evaluate(`(() => { ${script}; return minnaRead("page"); })()`);
+    await page.close();
+    return got.replaceAll(/<[^>]*>/g, " ").replaceAll(words, "PLAIN").split(/\s+/).filter(Boolean).join(" ");
+  };
+  const clip = "background-clip:text;-webkit-background-clip:text";
+  assert.equal(await read(`<h2 style="background:linear-gradient(90deg,#f00,#00f);${clip};color:transparent">SEEN <b>too</b></h2>`), "PLAIN SEEN too");
+  assert.equal(await read(`<h2 style="background:linear-gradient(90deg,#f00,#00f);${clip};-webkit-text-fill-color:transparent">SEEN</h2>`), "PLAIN SEEN");
+  assert.equal(await read(`<h2 style="background:#fff;${clip};color:transparent">HIDDEN</h2>`), "PLAIN");
+  assert.equal(await read(`<p style="color:#fff;-webkit-text-stroke:1px #000">SEEN</p>`), "PLAIN SEEN");
+  assert.equal(await read(`<p style="color:transparent">HIDDEN</p><p style="color:#fff">HIDDEN</p><p style="-webkit-text-fill-color:#fff">HIDDEN</p>`), "PLAIN");
+  // The browser's own dark paper, behind a page that has none of its own.
+  const both = `<p style="color:#fff">WHITE</p><p style="color:#121212">BLACK</p>`;
+  for (const [how, dark, seen] of [
+    [`<meta name="color-scheme" content="dark">`, false, "PLAIN WHITE"],
+    [`<meta name="color-scheme" content="light dark">`, true, "PLAIN WHITE"],
+    [`<meta name="color-scheme" content="light dark">`, false, "PLAIN BLACK"],
+    [`<style>:root { color-scheme: dark; }</style>`, false, "PLAIN WHITE"],
+    [`<style>:root { color-scheme: dark; } body { background: #fff; }</style>`, false, "BLACK"], // all other words are white too,
+    ["", true, "PLAIN BLACK"],
+  ])
+    assert.equal(await read(how + both, dark), seen, `${how} ${dark}`);
 });
