@@ -454,6 +454,7 @@ export const demo: Core = {
   started: async () => {},
   painted: async () => {},
   closed: async () => {},
+  saved: async () => {},
   colours: async () => {},
   pickFolder: async () => "Documents/Minna",
   inspectFolder: async (path) => ({ path, notes: world.notes.length, more: false, cloud: false, refused: "" }),

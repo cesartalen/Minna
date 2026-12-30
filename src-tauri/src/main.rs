@@ -30,6 +30,8 @@ mod repair;
 mod save;
 mod search;
 mod secrets;
+#[cfg(windows)]
+mod session;
 mod shot;
 mod store;
 mod terminal;
@@ -411,6 +413,7 @@ fn main() {
             commands::started,
             commands::painted,
             commands::closed,
+            commands::saved,
             commands::colours,
             commands::pick_folder,
             commands::inspect_folder,
@@ -489,6 +492,8 @@ fn main() {
             paint_as_kept(&window, &kept, window.theme()?);
             desktop::links(&window);
             fallen::watch(&window);
+            #[cfg(windows)]
+            session::watch(&window);
             #[cfg(windows)]
             browser::noted(&window, &data);
             #[cfg(windows)]

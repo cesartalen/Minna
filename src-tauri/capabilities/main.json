@@ -9,6 +9,7 @@
     "allow-started",
     "allow-painted",
     "allow-closed",
+    "allow-saved",
     "allow-colours",
     "allow-pick-folder",
     "allow-inspect-folder",

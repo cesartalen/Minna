@@ -124,6 +124,38 @@ test("zooming goes towards the pointer, is remembered, and settles in the middle
   assert.equal(await tool(/percent/).innerText(), "100%");
 });
 
+test("where one looks is kept also when the window closes before the wall has come to rest", async () => {
+  const kept = () => page.evaluate(async () => Object.values((await minna.core.settings("app")).remembered?.wall ?? {}).map((v) => v.zoom));
+  const [was] = await kept();
+  const now = await page.getByRole("group", { name: "The wall" }).evaluate(async (wall) => {
+    const { x, y, width, height } = wall.getBoundingClientRect();
+    wall.dispatchEvent(new WheelEvent("wheel", { deltaY: -90, ctrlKey: true, bubbles: true, cancelable: true, clientX: x + width / 2, clientY: y + height / 2 }));
+    let closed;
+    const gone = new Promise((ok) => (closed = ok));
+    minna.core.closed = async () => closed();
+    dispatchEvent(new Event("closing"));
+    await gone;
+    return Object.values((await minna.core.settings("app")).remembered?.wall ?? {}).map((v) => v.zoom);
+  });
+  assert.equal(now.length, 1);
+  assert.ok(now[0] > (was ?? 0) + 0.01, `${now} after ${was}`);
+});
+
+test("what was moved is kept at once, and not when some time has gone", async () => {
+  await page.waitForTimeout(500);
+  const [quick, many] = await page.evaluate(async () => {
+    const real = minna.core.setSetting, told = [], start = performance.now();
+    minna.core.setSetting = (...all) => (told.push(performance.now() - start), real(...all));
+    minna.remember("x", 1);
+    await new Promise((ok) => setTimeout(ok, 60));
+    const first = told.length;
+    for (let i = 0; i < 30; i++) { minna.remember("x", i); await new Promise((ok) => setTimeout(ok, 10)); }
+    return [first, told.length];
+  });
+  assert.equal(quick, 1);
+  assert.ok(many < 8, `${many} times`);
+});
+
 test("the wall itself is pulled along, and rolls with the wheel outside what rolls itself", async () => {
   await zoom([700, 400], -100, 2);
   const before = await box("news");

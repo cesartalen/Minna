@@ -215,7 +215,7 @@ Keeping things:
 
 `minna.change` and `minna.remember` are for small things: all that one plugin puts there may be 100 kB, and more than that throws. What is larger belongs in a file of your own in `.minna/data/my-id/`, written with `minna.notes.save` or `minna.core.write`, or in `minna.log`.
 
-`minna.leaving(run)` calls `run` before the plugin stops, also when the window closes, which `stop` is not called for. Save there what somebody is writing. A promise is waited for, at most two seconds. It gives a function that takes it back.
+`minna.leaving(run)` calls `run` before the plugin stops, also when the window closes, which `stop` is not called for. Save there what somebody is writing. A promise is waited for, at most two seconds. It can be called more than once, as when Windows was about to shut down and then did not. It gives a function that takes it back.
 
 `minna.core` is all the app itself can do, such as `history(id)` and `versionText(version)` (older texts), `related(text, count)` (ids) and `savePicture(noteId, bytes)` (gives the link to write). What it changes is not a step for Ctrl Z, so use `minna.notes` for notes.
 

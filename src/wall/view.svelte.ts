@@ -1,4 +1,4 @@
-import { allPages, app, remember } from "../state.svelte.ts";
+import { allPages, app, moving, remember } from "../state.svelte.ts";
 import type { Json } from "../types.ts";
 import { calm } from "../page/open.svelte.ts";
 import * as wall from "./wall.ts";
@@ -33,6 +33,7 @@ export class Looking {
   /** Sets the sheets again at the new distance, and remembers where one looks. Pages that are gone are forgotten. */
   rest = () => {
     clearTimeout(this.#timer);
+    moving.delete(this.rest);
     this.glides = false;
     this.drawn = this.now.zoom;
     const kept = this.#kept();
@@ -42,6 +43,7 @@ export class Looking {
   };
   soon(ms: number) {
     clearTimeout(this.#timer);
+    moving.add(this.rest);
     this.#timer = setTimeout(this.rest, ms);
   }
   /** At once, and it comes to rest when no more follows. */

@@ -786,6 +786,13 @@ pub fn closed(window: WebviewWindow) {
     let _ = window.destroy();
 }
 
+/// See `session.rs`.
+#[tauri::command(async)]
+pub fn saved() {
+    #[cfg(windows)]
+    crate::session::SAVED.store(true, Ordering::SeqCst);
+}
+
 #[tauri::command(async)]
 pub fn colours(app: Now, window: WebviewWindow, paper: String, ink: String) -> R<()> {
     let (Some(p), Some(i)) = (crate::colour(&paper), crate::colour(&ink)) else {
