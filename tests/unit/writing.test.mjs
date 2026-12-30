@@ -105,6 +105,34 @@ test("a busy file, a full disk and a folder that is away: kept, told, and saved 
   }
 });
 
+test("what could not be read is read when one tries again, also when nothing waits to be saved", async () => {
+  const [w, f] = await opened(boiler, false);
+  const was = f.text();
+  let back = instead("read", fails("busy"));
+  await core.write(boiler, (await notes.get(boiler)).head, `${was}theirs\n`, "outside");
+  await until(() => w.trouble === "busy", "the failed reading is not told");
+  assert.equal(f.text(), was);
+  w.again();
+  await until(() => !w.trouble, "not tried again");
+  assert.equal(f.text(), `${was}theirs\n`);
+  back();
+  // An undo in Minna that could not be read: what was undone does not come back, and is not asked about.
+  f.type(`${was}theirs\n\nmine\n`);
+  await w.save();
+  const { undo } = await load("state.svelte.ts");
+  back = instead("read", fails("busy"));
+  await undo();
+  await until(() => w.trouble === "busy", "the failed reading is not told");
+  w.again();
+  await until(() => !w.trouble, "not tried again");
+  assert.equal(f.text(), await inFolder());
+  assert.ok(!f.text().includes("mine"));
+  assert.deepEqual(w.clashes, []);
+  back();
+  await w.leave(f);
+  await elsewhere(boiler, () => was);
+});
+
 test("changed somewhere else meanwhile: both are kept, and nothing is asked", async () => {
   const [w, f] = await opened(boiler);
   f.type(`${f.text()}\nMine at the end.\n`);

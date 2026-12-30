@@ -306,6 +306,8 @@ export class Writing {
     return true;
   }
 
+  /** Whether what could not be read was changed in Minna. */
+  #unread = false;
   /** Reads what the folder has now. `own`: it was changed in Minna, such as by an undo. */
   async #look(always = false, own = false) {
     try {
@@ -316,6 +318,7 @@ export class Writing {
       this.#soon(0);
     } catch (e) {
       // Not even read. The next event, or the folder coming back, tries again.
+      this.#unread = own;
       this.trouble = ((e ?? {}) as Partial<CoreError>).code ?? "inside";
     }
   }
@@ -404,10 +407,10 @@ export class Writing {
     else if (!own) this.#outside = head;
     if (!this.#saving && head !== this.#head) void this.#look(false, own);
   }
-  /** The folder is back. */
+  /** The folder is back, or somebody asks for it. Without anything to save it was reading that failed. */
   again() {
     if (this.text === undefined) void this.#look();
-    else if (this.trouble) void this.save();
+    else if (this.trouble) void (this.dirty ? this.save() : this.#look(true, this.#unread));
   }
 }
 
