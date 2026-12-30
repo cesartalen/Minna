@@ -37,6 +37,7 @@ const rest = async () => {
     [last, now] = [now, await where()];
   }
 };
+const shot = (name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
 const free = () => page.evaluate(() => minna.openPage().data.free);
 const says = () => page.evaluate(() => minna.app.steps.map((s) => s.say));
 const undo = async () => { await page.evaluate(() => minna.undo()); await rest(); };
@@ -174,6 +175,31 @@ test("a named place takes its own along, and nothing it lands on", async () => {
   await page.getByRole("button", { name: "Take away the place Rooms" }).click();
   now = await free();
   assert.deepEqual([now.areas.length, Object.keys(now.at).length], [0, 5]);
+});
+
+test("a sheet on the wall fills the page with its key and its button, and goes back to its place", async () => {
+  const filled = () => page.evaluate(() => minna.app.remembered.open?.fill);
+  const before = await box("house");
+  const fills = async () => {
+    await rest();
+    assert.equal(await filled(), "house");
+    assert.equal(await sheet("house").count(), 1);
+    assert.ok((await box("house")).w > 900);
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.drag), "leaf:house", "the keys go on from there");
+  };
+  await grip("house").focus();
+  await page.keyboard.press("f");
+  await fills();
+  await shot("wall-filled");
+  await page.keyboard.press("f");
+  await rest();
+  assert.deepEqual([await filled(), await box("house")], [undefined, before]);
+  await sheet("house").hover();
+  await sheet("house").getByRole("button", { name: "Fill the page" }).click();
+  await fills();
+  await page.keyboard.press("Escape");
+  await rest();
+  assert.deepEqual([await filled(), await box("house")], [undefined, before]);
 });
 
 test("a sheet too small to use is a handle, and a click comes closer", async () => {
