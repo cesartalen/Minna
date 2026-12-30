@@ -1,7 +1,7 @@
 import { notes } from "../notes.svelte.ts";
 import { answered } from "../plugins.svelte.ts";
 import { get, ownerOf } from "../registry.svelte.ts";
-import { app, openPage } from "../state.svelte.ts";
+import { app, openPage, zoom } from "../state.svelte.ts";
 import type { Entries, Leaf, Page, Pick, Sheet } from "../types.ts";
 import { web } from "../write/html.ts";
 import { leaves, shown, type Least } from "./tree.ts";
@@ -58,10 +58,19 @@ export const least: Least = (leaf) => {
   const by = [0.94, 1, 1.12][dense]! * [0.95, 1, 1.08, 1.16][size]!;
   return [w * by, h * by];
 };
+/** A note begun on the wall. */
+export const NOTE: [w: number, h: number] = [400, 340];
 /** How large a sheet is at first where it may have any size. */
 export function roomy(leaf: Leaf): [w: number, h: number] {
   const [w, h] = least(leaf);
   return [Math.max(shown(leaf).note ? 460 : 400, Math.round(w)), Math.max(shown(leaf).note ? 520 : 320, Math.round(h))];
+}
+/** A note made from words in another sheet is as high as they need, from that of a note begun on the wall to that of any other. */
+export function sized(leaf: Leaf): [w: number, h: number] {
+  const [w, h] = roomy(leaf);
+  const note = notes.get(shown(leaf).note ?? "");
+  // About seven words in a line, below its name and above where they are from.
+  return note ? [Math.min(w, NOTE[0]), Math.max(NOTE[1], Math.min(h, Math.round((230 + Math.ceil(note.words / 7) * 29) * zoom())))] : [w, h];
 }
 /** Which of its form's sizes a sheet has. -1: the form does not say. */
 export const sizeOf = (sheet: Sheet, w: number, h: number) => (formOf(sheet)?.sizes ?? []).findLastIndex(([, x, y]) => w >= x && h - head() >= y);

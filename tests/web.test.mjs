@@ -254,6 +254,8 @@ test("the browser: chosen words, a link and an address that is written come into
   await page.locator('[data-leaf="leaf0"]').getByRole("button", { name: "Put what is chosen beside the page (Ctrl Shift S)" }).click();
   const food = (n) => until((n) => minna.openPage().data.free.areas.find((a) => a.id === "k").has.length === n, n);
   await food(2);
+  const quote = () => page.evaluate(() => { const { root, data } = minna.openPage(), all = (n) => (n.t === "leaf" ? [n] : n.kids.flatMap(all)); const { w, h } = data.free.at[all(root).findLast((l) => l.tabs[0].note).id]; return [w, h]; });
+  assert.deepEqual(await quote(), [400, 340], "as small as a note one begins on the wall");
   await says("https://a.test/0", ["new", { id: "other", url: "https://a.test/link" }]);
   await food(3);
   const now = await page.evaluate(() => minna.openPage().data.free);

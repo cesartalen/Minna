@@ -810,6 +810,84 @@ test("a note that is only half written can be copied, and so can one just begun 
   assert.equal(some[0].note, some[1].note);
 });
 
+test("a note seen from half way says its first lines, or shows that it has some", async () => {
+  const at = await page.evaluate(async () => {
+    const { id } = await minna.notes.create("# The idea\n\n" + "A game about a lighthouse whose keeper has forgotten why it was lit. ".repeat(6));
+    const kids = [[400, 340], [400, 260], [400, 170]].map(([w, h], i) => ({ leaf: { t: "leaf", id: `n${i}`, on: 0, tabs: [{ id: `s${i}`, form: "note", note: id }] }, at: { x: i * 440, y: 0, w, h, z: 1 } }));
+    minna.changePage("Three", (p) => {
+      p.root = { t: "row", size: [1 / 3, 1 / 3, 1 / 3], kids: kids.map((k) => k.leaf) };
+      p.data = { free: { at: Object.fromEntries(kids.map((k) => [k.leaf.id, k.at])), areas: [] } };
+    });
+    return minna.app.page;
+  });
+  for (const zoom of [0.4, 0.5, 0.55, 0.6, 0.75, 1]) {
+    await page.evaluate(([at, zoom]) => minna.remember("wall", { [at]: { x: -60, y: -60, zoom } }), [at, zoom]);
+    await page.reload();
+    await sheet("n2").waitFor();
+    await rest();
+    if (process.env.SHOTS) for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: `${process.env.SHOTS}/note-${zoom * 100}-${colorScheme}.png` });
+    }
+    for (const id of ["n0", "n1", "n2"]) {
+      const seen = await sheet(id).evaluate((el) => {
+        const [words] = [...el.querySelectorAll(".start, .ed p, .far, .whole i")].filter((e) => e.checkVisibility({ visibilityProperty: true }));
+        const [r, s] = [words?.getBoundingClientRect(), el.getBoundingClientRect()];
+        return !!r && r.height > 10 && r.top < s.bottom - 10 && (words.matches(".ed p") || r.bottom <= s.bottom);
+      });
+      assert.ok(seen, `${id} at ${zoom} looks empty`);
+    }
+  }
+  await page.evaluate(() => minna.remember("wall", null));
+});
+
+test("a picture is there all the way when one sees all, also when it takes its time", async () => {
+  await page.evaluate(async () => {
+    const picture = await minna.core.savePicture("", Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0)));
+    const all = Array.from({ length: 2 }, (_, i) => ({ t: "leaf", id: `p${i}`, on: 0, tabs: [{ id: `s${i}`, form: "picture", data: { picture } }] }));
+    minna.changePage("Two", (p) => {
+      p.root = { t: "row", size: [0.5, 0.5], kids: all };
+      p.data = { free: { at: { p0: { x: 0, y: 0, w: 400, h: 300, z: 1 }, p1: { x: 3600, y: 2400, w: 400, h: 300, z: 1 } }, areas: [] } };
+    });
+  });
+  await tool(/percent/).click();
+  await rest();
+  await page.evaluate(() => minna.run("put", JSON.stringify(minna.openPage().root.kids[0].tabs[0])));
+  await rest();
+  await page.waitForFunction(() => document.querySelector('[data-leaf="p0"] img')?.checkVisibility({ opacityProperty: true }));
+  await rest();
+  const gone = await page.evaluate(async () => {
+    const { pictures } = minna.core;
+    minna.core.pictures = async (of) => (await new Promise((ok) => setTimeout(ok, 600)), pictures(of));
+    [...document.querySelectorAll('[aria-label="The wall"] button')].find((b) => b.textContent === "See all").click();
+    let gone = 0;
+    for (const start = performance.now(); performance.now() - start < 1500; await new Promise(requestAnimationFrame))
+      gone += ![...document.querySelectorAll('[data-leaf="p0"] img')].some((img) => img.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }));
+    return gone;
+  });
+  assert.equal(gone, 0);
+  await sheet("p0").locator(".whole img").waitFor();
+  assert.equal(await sheet("p0").locator(".body img").evaluate((img) => img.checkVisibility({ visibilityProperty: true })), false);
+});
+
+test("a note made from words in another sheet is as large as they need", async () => {
+  await set({ news: [0, 0, 1000, 900] });
+  const sizes = await page.evaluate(async () => {
+    const from = minna.openPage().root.kids?.[0].tabs?.[0].id ?? minna.openPage().root.tabs[0].id, all = [];
+    for (const words of [4, 60, 900]) {
+      const { id } = await minna.notes.create(`# Quote ${words}\n\n${"word ".repeat(words)}`);
+      minna.run("put", { what: JSON.stringify({ form: "note", note: id, from }) });
+      await new Promise((ok) => setTimeout(ok, 400));
+      const { w, h } = Object.values(minna.openPage().data.free.at).at(-1);
+      all.push([w, h]);
+    }
+    return all;
+  });
+  assert.deepEqual([sizes[0], sizes[2]], [[400, 340], [400, 520]]);
+  assert.ok(sizes[1][1] > 440 && sizes[1][1] < 520, `${sizes[1]}`);
+});
+
 test("Read it all on a small note shows all of it", async () => {
   const id = await page.evaluate(() => {
     const { id } = minna.notes.all.find((n) => n.start && n.kind === "note");
