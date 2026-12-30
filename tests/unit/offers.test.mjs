@@ -295,6 +295,24 @@ test("an agent adds to a wall of the person's: it is seen first, and is one step
   await suggest("");
 });
 
+test("an agent's frame takes nothing out of the person's, and comes once", async () => {
+  await suggest("## Mine\nlay: wall\n- https://example.org/a at 0 0 300 200\n- https://example.org/b at 320 0 300 200\n- frame Home at -30 -60 700 300\n");
+  go(offers.list[0].page.id);
+  offers.keep();
+  const areas = () => app.arrangement.pages.find((p) => p.name === "Mine").data.free.areas.map((a) => [a.name, a.has.length]);
+  assert.deepEqual(areas(), [["Home", 2]]);
+  const MORE = "## Hotels\nadd to: Mine\n- frame Around at -100 -100 1500 900\n- https://example.org/c at 700 300 300 200\n";
+  await suggest(MORE);
+  go(offers.list[0].page.id);
+  offers.keep();
+  assert.deepEqual(areas(), [["Home", 2], ["Around", 1]]);
+  await suggest(`${MORE}- https://example.org/d at 1020 300 300 200\n`);
+  go(offers.list[0].page.id);
+  offers.keep();
+  assert.deepEqual(areas().map(([name]) => name), ["Home", "Around"]);
+  await suggest("");
+});
+
 test("the examples in the text for agents are right", async () => {
   const { readFile } = await import("node:fs/promises");
   const guide = (await readFile("src-tauri/src/agents.txt", "utf8")).replaceAll("\r", "");

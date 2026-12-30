@@ -90,7 +90,9 @@ const all = $derived.by(() => {
       // Twice in different places is meant so.
       if (thing.at && s.lay === WALL && some.some((l) => l.id === leaf)) leaf += `-${i}`;
       const bad = (why: string) => void told.faults.push(`line ${thing.line}: ${why}`);
-      if (/^frame(\s|$)/.test(thing.what)) thing.at && s.lay === WALL ? frames.push(thing) : bad(`a frame needs a page with lay: ${WALL}, and a place, such as: - frame Hotels at 0 0 900 500`);
+      const there = (/^frame(\s|$)/.test(thing.what) && onto && !answered && (onto.data?.free as unknown as Free | undefined)?.areas.some((a) => same(a.name, named(thing)))) || false;
+      if (there) bad("a frame with this name is on the wall already");
+      else if (/^frame(\s|$)/.test(thing.what)) thing.at && s.lay === WALL ? frames.push(thing) : bad(`a frame needs a page with lay: ${WALL}, and a place, such as: - frame Hotels at 0 0 900 500`);
       else if (typeof sheet === "string") bad(sheet);
       else if (some.some((l) => l.id === leaf) || lies.has(stuff(sheet))) bad("this is on the page already");
       else {
@@ -128,6 +130,8 @@ const all = $derived.by(() => {
   return JSON.stringify(now) === JSON.stringify(before) ? before : (before = now);
 });
 
+/** "Same as before" is a name. */
+const named = ({ what, form }: Thing) => plain(what.slice(5) + (form ? ` as ${form}` : ""), 60);
 /** What has a place lies there. The others come where there is room. `onto`: a wall with things on it, which stay where they are. */
 function walled(some: Leaf[], places: Record<string, NonNullable<Thing["at"]>>, frames: Thing[], onto?: Page): Free {
   let free = (onto?.data?.free as unknown as Free | undefined) ?? { at: {}, areas: [] };
@@ -135,11 +139,15 @@ function walled(some: Leaf[], places: Record<string, NonNullable<Thing["at"]>>, 
     const [x, y, w, h] = places[l.id]!;
     free = put(free, { [l.id]: { x, y, w: Math.max(LEAST[0], w), h: Math.max(LEAST[1], h) } });
   }
-  frames.forEach(({ what, form, at }, i) => {
-    const [x, y, w, h] = at!;
+  frames.forEach((f, i) => {
+    const [x, y, w, h] = f.at!;
     const id = onto ? `${some[0]!.id}-frame-${i}` : `frame-${i}`;
+    const was = free;
     free = frame(free, id, { x, y, w: Math.max(200, w), h: Math.max(140, h) });
-    free.areas.at(-1)!.name = plain(what.slice(5) + (form ? ` as ${form}` : ""), 60); // "Same as before" is a name
+    const area = free.areas.at(-1)!;
+    area.name = named(f);
+    // What the person has stays where it belongs, also when an agent's frame lies around it.
+    if (onto) free = { ...free, areas: [...was.areas, { ...area, has: area.has.filter((id) => some.some((l) => l.id === id)) }] };
   });
   for (const l of some) if (!free.at[l.id]) free = put(free, { [l.id]: spot(free, roomy(l), (onto && extent(free)) || { x: 0, y: 0, w: 1200, h: 800 }) });
   if (onto) return free;
