@@ -707,6 +707,26 @@ test("what is written from afar keeps something else in sight, undo takes it all
   assert.equal(await page.locator("[data-leaf]").count(), 6, "an empty one is gone again");
 });
 
+test("a note that is only half written can be copied, and so can one just begun beside others", async () => {
+  await set({ news: [0, 0, 300, 240] });
+  const s = await stage().boundingBox();
+  await page.mouse.dblclick(s.x + 560, s.y + 420);
+  await page.waitForFunction(() => document.activeElement.isContentEditable);
+  await page.keyboard.type("Half a thought");
+  const id = await page.locator("[data-leaf]:has(.here)").getAttribute("data-leaf");
+  await press(id, "Shift");
+  assert.deepEqual(await chosen(), [id]);
+  await page.locator(".stage").focus();
+  const data = await lift();
+  await rest();
+  await give("paste", 0, data);
+  await page.waitForFunction(() => document.querySelectorAll("[data-leaf]").length === 3);
+  await rest();
+  const some = await made("note");
+  assert.equal(some.length, 2);
+  assert.equal(some[0].note, some[1].note);
+});
+
 test("a sheet that is taken away before what is in it has followed its frame asks for nothing more", async () => {
   await page.evaluate(async () => {
     minna.changePage("Wider", (p) => { for (const r of Object.values(p.data.free.at)) r.w += 60; });

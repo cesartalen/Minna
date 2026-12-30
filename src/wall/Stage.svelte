@@ -15,7 +15,7 @@
   import { nameOf as link } from "../write/links.ts";
   import { notes } from "../notes.svelte.ts";
   import { again, asOne, brought, keepCopy, type Load, MARK } from "./bring.ts";
-  import { begin, here, ready, WRITING } from "./here.ts";
+  import { begin, dones, here, ready, WRITING } from "./here.ts";
   import Picture from "./Picture.svelte";
   import * as wall from "./wall.ts";
   import { Looking, STEPS } from "./view.svelte.ts";
@@ -414,7 +414,7 @@
     say(`${what} ${ids.size > 1 ? "are" : "is"} off this page.`, undoing);
     box.focus({ preventScroll: true });
   }
-  /** What is chosen, but for a note that is still being written, which can only be in one place. The lowest first. */
+  /** What is chosen, but for a note that could not be saved yet, which can only be in one place. The lowest first. */
   function taken(): Load {
     const some = all.filter((l) => chosen.has(l.id) && base.at[l.id] && shown(l).form !== "here").sort((a, b) => base.at[a.id]!.z - base.at[b.id]!.z);
     return { leaves: some, free: { at: base.at, areas: base.areas.filter((a) => chosen.has(a.id)) } };
@@ -422,6 +422,7 @@
   /** Puts them on the wall in one step and chooses them: at that point and in the area there if nothing is in the way, else in free room.
    *  `more`: they come after others, that lie so far from where they said, and belong to the same step if it is still the last. Gives that. */
   function bring(load: Load, does: string, at?: { x: number; y: number }, more?: { x: number; y: number; step?: (typeof app.steps)[number]; first: string }) {
+    if (!load.leaves.length && !load.free.areas.length) return void say("There is nothing to put here.");
     const own = wall.extent(load.free)!;
     const all = (!more && load.room) || own;
     const into = at && !load.free.areas.length ? wall.areaAt(base.areas, { ...at, w: 0, h: 0 }) : undefined;
@@ -452,9 +453,15 @@
     box.focus({ preventScroll: true });
     return from;
   }
-  async function copies() {
+  /** What is chosen, when a note that was still being written there is a note. */
+  async function whole() {
+    for (const l of all) if (chosen.has(l.id)) dones.get(shown(l).id)?.();
     await ready();
-    if (box && chosen.size) bring(again(taken()), "Copying");
+    return taken();
+  }
+  async function copies() {
+    const load = await whole();
+    if (box && chosen.size) bring(again(load), "Copying");
   }
 
   // ---------------------------------------------------------------- from other programs, and the clipboard
@@ -471,8 +478,7 @@
       return its ? `[[${link(its)}]]` : ((data as { address?: string } | undefined)?.address ?? here.get(id)?.text ?? name(l.id));
     });
     e.clipboardData!.setData("text/plain", lines.join("\n"));
-    // A note that is still being written goes along when it is saved.
-    const load = ready().then(taken);
+    const load = whole();
     e.clipboardData!.setData(MARK, keepCopy(load));
     if (e.type === "cut") void load.then(({ leaves, free }) => (choose([...leaves, ...free.areas].map((x) => x.id)), removeAll()));
   }
