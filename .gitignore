@@ -1,5 +1,6 @@
 # Development notes stay private for now
 *.md
+!/README.md
 .claude/
 
 # Builds and dependencies
