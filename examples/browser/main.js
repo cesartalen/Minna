@@ -1,5 +1,5 @@
 // The web as sheets. An address on a page becomes the page itself, beside notes and pictures, and what is opened there gets a card of its own.
-import { addressOf, short, SITES } from "./address.js";
+import { addressOf, clean, short, SITES } from "./address.js";
 import { LEAST, start as begin } from "./pages.js";
 
 const KEYS = ["Ctrl l", "Ctrl f", "Ctrl r", "F5", "Alt ArrowLeft", "Alt ArrowRight"];
@@ -37,17 +37,29 @@ export function start(minna) {
   const sheet = (id, arrangement = minna.state.arrangement) => sheets(arrangement).find((s) => s.id === id);
   const aside = (id) => `browser/${id}`;
   const there = (id) => !!sheet(id) || !!minna.state.remembered[aside(id)];
-  const read = (s) => ({ ...(sheet(s.id) ? s.data : minna.state.remembered[aside(s.id)] ?? s.data) });
-  function save(p) {
-    clearTimeout(p.saves);
-    p.saves = setTimeout(() => {
-      const { address, title, links } = p.at, data = { address, ...(title && { title: title.slice(0, 200) }), ...(links && { links }) };
-      p.had.add(address);
-      if (!sheet(p.id)) return p.card && minna.remember(aside(p.id), data);
-      // Not a step to undo: nobody has moved anything.
-      minna.change("", (draft) => { for (const s of sheets(draft)) if (s.id === p.id) s.data = data; });
-    }, 700);
+  function read(s) {
+    const data = sheet(s.id) ? s.data : minna.state.remembered[aside(s.id)] ?? s.data;
+    return { ...data, address: clean(data?.address) };
   }
+  /** Those that have something to save, and since when. */
+  const unsaved = new Map();
+  /** Soon, also when a page changes its title or address without end. */
+  function save(p) {
+    if (!unsaved.has(p)) unsaved.set(p, Date.now());
+    clearTimeout(p.saves);
+    p.saves = setTimeout(() => write(p), Math.min(700, unsaved.get(p) + 3000 - Date.now()));
+  }
+  function write(p) {
+    clearTimeout(p.saves);
+    unsaved.delete(p);
+    const { address, title, links } = p.at, data = { address, ...(title && { title: title.slice(0, 200) }), ...(links && { links }) };
+    if (address.length > 2000) return; // as for links in notes: the one before is kept
+    p.had.add(address);
+    if (!sheet(p.id)) return p.card && minna.remember(aside(p.id), data);
+    // Not a step to undo: nobody has moved anything.
+    minna.change("", (draft) => { for (const s of sheets(draft)) if (s.id === p.id) s.data = data; });
+  }
+  minna.leaving(() => [...unsaved.keys()].forEach(write));
 
   // ---------------------------------------------------------------- pages that open others
 
@@ -157,7 +169,8 @@ export function start(minna) {
           links.replaceChildren(icon(way));
           links.title = links.ariaLabel = way === "beside" ? "Links open beside. Press for: in the same card" : "Links open here. Press for: beside, in a card of their own";
         }
-        out.hidden = again.hidden = !address;
+        again.hidden = !address;
+        out.hidden = !/^http/.test(address); // a window that a site has just opened is nowhere yet
         box.classList.toggle("browser-empty", !address);
         out.href = address;
         rests();
@@ -184,6 +197,7 @@ export function start(minna) {
           const address = addressOf(field.value, minna.settings.get("search"));
           if (!address) return;
           field.blur();
+          p.born = false; // it is the person's now, whoever opened it
           pages.go(p, address);
           save(p);
           void draw();
@@ -235,14 +249,15 @@ export function start(minna) {
       void draw();
       void pages.kept.then(draw);
       if (props.opened && !p.at.address) requestAnimationFrame(() => field.focus());
-      if (s.data?.address && p.at.address !== s.data.address && !sheet(s.id)) pages.go(p, s.data.address); // `minna.go("form:web", { address })`
+      const given = clean(s.data?.address);
+      if (given && p.at.address !== given && !sheet(s.id)) pages.go(p, given); // `minna.go("form:web", { address })`
       const stop = minna.watch(() => [wall(), minna.settings.get("links"), minna.settings.get("alive")], () => { void p.view?.links(p.way()).catch(() => {}); void draw(); pages.soon(); });
       return {
         update(next) {
           props = next;
           s = next.sheet;
           // Somebody else wrote another address there, such as an agent. An undo brings back one that the page has had, and that is not that.
-          const to = sheet(s.id)?.data?.address;
+          const to = clean(sheet(s.id)?.data?.address);
           if (to && to !== p.at.address) p.had.has(to) ? save(p) : (p.had.add(to), pages.go(p, to, false));
           void draw();
           pages.soon();

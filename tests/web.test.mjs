@@ -116,7 +116,7 @@ const pages = (urls, layout) => page.evaluate(([urls, layout]) => {
     p.root = { t: "row", size: urls.map(() => 1 / urls.length), kids: urls.map((address, i) => ({ t: "leaf", id: `leaf${i}`, on: 0, tabs: [{ id: `page${i}`, form: "web", data: { address } }] })) };
   });
 }, [urls, layout]);
-const tabs = () => page.evaluate(() => minna.openPage().root.kids.flatMap((k) => k.tabs));
+const tabs = () => page.evaluate(() => (minna.openPage().root.kids ?? [minna.openPage().root]).flatMap((k) => k.tabs));
 const web = (what) => page.evaluate((what) => computer.web.filter(([w]) => w === what).map(([, arg]) => arg), what);
 
 test("the browser: an address, a search, words in the page, and what the site says of itself", async () => {
@@ -167,4 +167,75 @@ test("the browser: a link lies beside the page it came from, with a line between
   await until(() => computer.web.some(([what, arg]) => what === "go" && arg === "https://b.test/1") && computer.pages() === 5);
   await page.waitForTimeout(1500);
   assert.equal(await page.evaluate(() => computer.pages()), 5);
+});
+
+const says = (url, ...all) => page.evaluate(([url, all]) => computer.happens(url, ...all), [url, all]);
+const address = (url) => ["address", { url, back: false, forward: false }];
+const at = async () => (await tabs()).filter((s) => s.form === "web").map((s) => s.data?.address);
+/** One page on a wall, and it has loaded. */
+async function one(url = "https://a.test/0") {
+  await page.evaluate(() => minna.allow("browser", "1"));
+  await pages([url], "free");
+  await until(() => computer.web.some(([what]) => what === "show"));
+  await says(url, address(url), ["loading", { on: false, ok: true }]);
+}
+
+test("the browser: an address is kept although the title never rests", async () => {
+  await one();
+  await says("https://a.test/0", address("https://a.test/new"));
+  for (let i = 0; i < 14; i++) {
+    await says("https://a.test/0", ["title", `Left ${i}`]);
+    await page.waitForTimeout(300);
+  }
+  assert.deepEqual(await at(), ["https://a.test/new"]);
+});
+
+test("the browser: a new address is kept when it is turned off at once, and one that is too long never", async () => {
+  await one();
+  await says("https://a.test/0", address(`https://a.test/${"x".repeat(2000)}`));
+  await page.waitForTimeout(1000);
+  assert.deepEqual(await at(), ["https://a.test/0"]);
+  await says("https://a.test/0", address("https://a.test/last"));
+  await until(() => document.querySelector(".browser input").value === "a.test/last");
+  await page.evaluate(() => minna.run("settings"));
+  await page.locator("#plugin-browser").getByRole("button", { name: "Turn off" }).click();
+  await until(() => !document.querySelector(".browser"));
+  assert.deepEqual(await at(), ["https://a.test/last"]);
+});
+
+test("the browser: nothing before an @ hides where a page is, whoever gives the address, and only the web is opened", async () => {
+  await one("http://www.bank.test:sign-in@a.test/");
+  const field = page.getByLabel("Address, or what to search for");
+  assert.deepEqual(await web("open"), ["http://a.test/"]);
+  assert.equal(await field.inputValue(), "http://a.test"); // and that nobody keeps it safe on its way
+  await says("http://a.test/", address("https://www.bank.test:sign-in@a.test/two"));
+  await until(() => document.querySelector(".browser input").value === "a.test/two");
+  await field.fill("https://me:secret@a.test/three");
+  await field.press("Enter");
+  await until(() => computer.web.some(([what]) => what === "go"));
+  assert.equal((await web("go")).at(-1), "https://a.test/three");
+  await page.waitForTimeout(1000);
+  assert.deepEqual(await at(), ["https://a.test/three"]);
+  // As an agent may write it.
+  await pages(["javascript:alert(1)"], "free");
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator('.browser-out[href^="javascript"]').count(), 0);
+  assert.equal((await web("open")).length, 1);
+});
+
+test("the browser: a window that its page closes takes its card along, but not where somebody has gone on in it", async () => {
+  await one();
+  for (const id of ["one", "two"]) {
+    await says("https://a.test/0", ["new", { id, url: `https://a.test/${id}` }]);
+    await until(() => document.querySelectorAll(".browser").length === 2);
+    if (id === "two") {
+      const field = page.getByLabel("Address, or what to search for").last();
+      await field.fill("b.test/mine");
+      await field.press("Enter");
+      await until(() => computer.web.some(([what, arg]) => what === "go" && arg === "https://b.test/mine"));
+    }
+    await says(`https://a.test/${id}`, ["closed", ""]);
+    await page.waitForTimeout(1000);
+    assert.equal((await tabs()).length, id === "one" ? 1 : 2, id);
+  }
 });

@@ -8,12 +8,20 @@ export const SITES = {
 };
 const OWN = /^(localhost|\d+(\.\d+){3}|\[[\da-f:]+\])(:\d+)?([/?#]|$)/i;
 
+/** A page on the web, without the name and password that can stand before an @: they hide where it leads, and are not ours to keep. Else "". */
+export function clean(address) {
+  if (address === "about:blank") return address;
+  if (!/^https?:/i.test(address) || !URL.canParse(address)) return "";
+  const url = new URL(address);
+  url.username = url.password = "";
+  return url.href;
+}
 /** An address, or a search for the words. "" gives nothing. */
 export function addressOf(words, site) {
   words = words.trim();
   if (!words) return "";
   const written = /^https?:\/\//i.test(words) ? words : OWN.test(words) ? `http://${words}` : /^[^\s/?#@]+\.[^\s/?#@.\d][^\s/?#@.]*([/?#:]|$)/.test(words) && !/\s/.test(words) ? `https://${words}` : "";
-  return (written && URL.canParse(written) && new URL(written).href) || (SITES[site] ?? SITES.duckduckgo)[1] + encodeURIComponent(words);
+  return clean(written) || (SITES[site] ?? SITES.duckduckgo)[1] + encodeURIComponent(words);
 }
-/** Without what everybody knows. */
-export const short = (address) => address.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+/** Without what everybody knows. "http:" stays: it says that others can read along. */
+export const short = (address) => address.replace(/^https:\/\/(www\.)?/i, "").replace(/\/$/, "");

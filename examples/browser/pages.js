@@ -1,5 +1,6 @@
 // The life of the pages. A page is alive, with a view of its own that lies over Minna's window, or asleep, as a picture. The view is always at
 // rest: as soon as its place moves it goes, and the same picture is already there under it. What Minna lays over a page is cut out of it by Minna.
+import { clean } from "./address.js";
 import { keep, load } from "./store.js";
 
 /** How long a place has been still before its page comes back, and before one that sleeps wakes by itself. */
@@ -96,7 +97,11 @@ export function start(minna, { told, there, keys }) {
   function hear(p, what, more) {
     if (what === "title") p.at.title = more;
     else if (what === "icon") p.icon = more;
-    else if (what === "address") Object.assign(p, { back: more.back, forward: more.forward }), (p.at.address = more.url);
+    else if (what === "address") {
+      Object.assign(p, { back: more.back, forward: more.forward });
+      // A view that has shown nothing yet is nowhere.
+      if (more.url !== "about:blank" || !p.at.address) p.at.address = clean(more.url);
+    }
     else if (what === "loading") {
       p.on = more.on;
       if (!more.on) {

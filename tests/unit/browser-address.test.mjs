@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addressOf, short } from "../../examples/browser/address.js";
+import { addressOf, clean, short } from "../../examples/browser/address.js";
 
 test("what is written in the address field is an address, or a search for the words", () => {
   const search = (words) => `https://duckduckgo.com/?q=${encodeURIComponent(words)}`;
@@ -13,5 +13,14 @@ test("what is written in the address field is an address, or a search for the wo
   assert.equal(addressOf("rye", "ecosia"), "https://www.ecosia.org/search?q=rye");
   assert.equal(addressOf("rye", "gone"), search("rye"));
   assert.equal(short("https://www.example.com/"), "example.com");
-  assert.equal(short("http://example.com/a/"), "example.com/a");
+  // The whole of one that anybody on the way can read and change.
+  assert.equal(short("http://example.com/a/"), "http://example.com/a");
+});
+
+test("nothing in an address hides where it leads, and no password is kept", () => {
+  for (const [from, to] of [
+    ["http://www.mybank.example.com:account-login-secure-area@127.0.0.1/", "http://127.0.0.1/"], ["https://me@example.com/a@b", "https://example.com/a@b"], ["https://example.com/?to=x@y", "https://example.com/?to=x@y"],
+    ["about:blank", "about:blank"], ["javascript:alert(1)", ""], ["file:///C:/", ""], ["data:text/html,x", ""], ["https://", ""], ["", ""], [undefined, ""], [3, ""],
+  ]) assert.equal(clean(from), to, from);
+  assert.equal(addressOf("https://me:secret@example.com/", "duckduckgo"), "https://example.com/");
 });

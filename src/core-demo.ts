@@ -386,6 +386,8 @@ const outside = {
   /** What was done with web pages, and what a test says that one of them does. */
   web: [] as unknown[],
   happens(url: string, ...all: [string, unknown][]) {
+    // One that it opens can do things too.
+    for (const [what, more] of all) if (what === "new") hold((more as { id: string }).id, { "": [] }).url = (more as { url: string }).url;
     for (const g of going.values()) if (g.url === url) (g.pieces[""]!.push(letters(JSON.stringify(all))), woken(g));
   },
   /** Web pages that are there now. */
