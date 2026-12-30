@@ -105,6 +105,12 @@ impl Bench {
         core.take_events(By::Index).unwrap();
         core
     }
+    /// `new`, where a busy computer is waited for.
+    pub fn patient(name: &str) -> Bench {
+        let bench = Bench::new(name);
+        wait::patient(&bench.root());
+        bench
+    }
     pub fn write(&self, path: &str, text: impl AsRef<[u8]>) {
         let full = self.root().join(path);
         fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -195,10 +201,16 @@ impl Core {
     }
     /// A save in a sitting that goes on. Again when the computer is so busy that nobody could wait for it, as the page does.
     pub fn set(&mut self, id: &str, text: &str) -> crate::types::Saved {
+        self.patiently(|core| {
+            let head = core.head_of(id);
+            let on = core.change_of(head).ok();
+            core.write_on(id, head, text, on)
+        })
+    }
+    /// Again while another program has the file, as the page does. For what then has done nothing.
+    pub fn patiently<T>(&mut self, mut run: impl FnMut(&mut Core) -> R<T>) -> T {
         for _ in 0..20 {
-            let head = self.head_of(id);
-            let on = self.change_of(head).ok();
-            match self.write_on(id, head, text, on) {
+            match run(self) {
                 Err(e) if e.code == Code::Busy => {
                     over(&self.root);
                     wait::forgive(&self.root);
@@ -207,7 +219,28 @@ impl Core {
                 result => return result.unwrap(),
             }
         }
-        panic!("{id} is still busy");
+        panic!("still busy");
+    }
+    /// `look_now` until no file was held by somebody else, or did not answer, when it was to be read.
+    pub fn look_well(&mut self) {
+        for _ in 0..200 {
+            let plan = self.plan(&Default::default(), usize::MAX).unwrap();
+            let got = plan.read();
+            let busy = |e: &std::io::Error| {
+                matches!(e.raw_os_error(), Some(32 | 33))
+                    || e.kind() == std::io::ErrorKind::TimedOut
+            };
+            let held = got.iter().any(|g| g.as_ref().is_err_and(busy));
+            self.take_in(plan, got, false).unwrap();
+            if !held {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+            over(&self.root);
+            wait::forgive(&self.root);
+            self.finish_late().unwrap();
+        }
+        panic!("still busy");
     }
     /// The number that a query gives.
     pub fn count(&self, sql: &str) -> i64 {
@@ -293,6 +326,37 @@ impl Core {
     }
 }
 
+/// The unsteady tests stand on this: another program has a file for longer than the app waits, and then lets go.
+#[cfg(windows)]
+#[test]
+fn a_test_waits_for_a_file_that_somebody_holds_but_not_for_a_real_difference() {
+    let bench = Bench::new("patient");
+    bench.write("a.md", "one");
+    let mut core = bench.ready();
+    let held = |name: &str, ms: u64| {
+        let file = bench.hold(name, 0);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            drop(file);
+        })
+    };
+    let free = held("a.md", 3000);
+    let head = core.head_of("a");
+    assert!(core.patiently(|c| c.write_on("a", head, "two", None)).ok);
+    free.join().unwrap();
+    // A note that is there, but was never read.
+    bench.write("b.md", "new");
+    let free = held("b.md", 300);
+    core.look_well();
+    free.join().unwrap();
+    assert_eq!(core.text("b"), "new");
+    core.check_all();
+    // What nobody holds is not waited for: it is told.
+    bench.write("b.md", "changed since");
+    let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.check_all()));
+    assert!(told.is_err());
+}
+
 #[test]
 fn a_patch_gives_an_emptied_note_back_and_one_that_does_not_fit_is_damage() {
     assert_eq!(unpatch(b"ab", 3, 0, b""), None);
@@ -349,7 +413,7 @@ fn no_text_is_lost_whenever_the_program_stops() {
 type Case = (bool, u8, u8, Option<&'static str>, u8, u8);
 
 fn crash((create, stop, out_at, out, after, again): Case) -> Vec<&'static str> {
-    let bench = Bench::new("crash");
+    let bench = Bench::patient("crash");
     if !create {
         bench.write("n.md", "BASE");
     }
@@ -383,7 +447,7 @@ fn crash((create, stop, out_at, out, after, again): Case) -> Vec<&'static str> {
     drop(core);
     let mut core = bench.open();
     core.recover().unwrap();
-    core.look_now().unwrap();
+    core.look_well();
 
     let have = core.all_texts();
     let has = |t: &str| have.contains(t.as_bytes());

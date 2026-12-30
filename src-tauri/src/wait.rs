@@ -28,7 +28,7 @@ static LATE: Mutex<Vec<(PathBuf, Arc<AtomicU8>)>> = Mutex::new(vec![]);
 /// time has gone by. Otherwise a note would wait for every file before it that never opens. A wait cut too short does no
 /// harm: the text is kept, and is saved the next time.
 #[derive(Default)]
-struct Owed(Mutex<Option<Instant>>);
+struct Owed(Mutex<Option<Instant>>, #[cfg(test)] AtomicBool);
 
 impl Owed {
     fn wait<T>(&self, told: &Receiver<T>) -> Option<T> {
@@ -37,6 +37,8 @@ impl Owed {
         loop {
             let most = match is_leaving() {
                 true => HURRY,
+                #[cfg(test)]
+                false if self.1.load(Ordering::Relaxed) => Duration::from_secs(60),
                 false => PATIENCE,
             };
             let left = most.saturating_sub(owed).max(BRIEF);
@@ -65,9 +67,8 @@ fn owed(path: &Path) -> &'static Owed {
     static ALL: Mutex<Vec<(PathBuf, &Owed)>> = Mutex::new(vec![]);
     let parts: Vec<_> = path.iter().collect();
     let bench = parts.iter().rposition(|p| *p == "bench");
-    let folder = parts[..bench.map_or(0, |at| parts.len().min(at + 2))]
-        .iter()
-        .collect();
+    // Its name alone, which only it has: the way there may be written in two ways.
+    let folder = bench.and_then(|at| parts.get(at + 1)).into_iter().collect();
     let mut all = lock(&ALL);
     if let Some(found) = all.iter().find(|x| x.0 == folder) {
         return found.1;
@@ -81,6 +82,12 @@ fn owed(path: &Path) -> &'static Owed {
 #[cfg(test)]
 pub fn forgive(path: &Path) {
     *lock(&owed(path).0) = None;
+}
+
+/// From now on files here are waited for as long as it takes: for tests that are about something else than time.
+#[cfg(test)]
+pub fn patient(path: &Path) {
+    owed(path).1.store(true, Ordering::Relaxed);
 }
 
 /// Asked just before the first change to a file. After a yes the work is done to its end, however long that takes. A no

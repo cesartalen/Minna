@@ -237,7 +237,10 @@ fn events_come_before_the_answer_and_in_order() {
         .save(|c| c.write("inbox/New", saved.head, "mine"))
         .unwrap();
     assert!(!refused.ok && refused.seq.is_none());
-    let told = page.until("changed", |v| v["by"] == "outside");
+    // On a busy computer Minna's own text for agents may be read only now, and is told of with no note.
+    let told = page.until("changed", |v| {
+        v["by"] == "outside" && v["notes"][0]["id"] == "inbox/New"
+    });
     assert!(told.last().unwrap()["value"]["notes"][0]["head"] == refused.head);
 
     // The page is loaded again: a new channel, the numbers go on, and everything is in the answer.

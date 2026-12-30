@@ -853,11 +853,11 @@ fn check_regret(
 }
 
 /// Again when the computer is so busy that nobody could wait for a file. What is done already is not done twice.
-fn patient_undo(core: &mut Core, ids: &[String]) -> Undone {
+pub fn patient_undo(core: &mut Core, ids: &[String]) -> Undone {
     let mut n = 0;
     loop {
         crate::wait::forgive(&core.root);
-        let r = undo(core, ids).unwrap();
+        let r = core.patiently(|core| undo(core, ids));
         n += 1;
         if n > 20 || r.refused.iter().all(|r| r.why != "busy") {
             return r;

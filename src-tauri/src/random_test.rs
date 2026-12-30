@@ -524,7 +524,7 @@ fn undo_and_redo_go_through_the_same_texts_both_ways() {
             .collect()
     };
     for seed in 1..=8u64 {
-        let bench = Bench::new(&format!("steps{seed}"));
+        let bench = Bench::patient(&format!("steps{seed}"));
         for name in ["a", "b", "c", "outside"] {
             bench.write(&format!("{name}.md"), "Begun. [[a]]\n");
         }
@@ -564,27 +564,29 @@ fn undo_and_redo_go_through_the_same_texts_both_ways() {
                         0 => format!("Anew {i}.\n"),
                         _ => format!("{old}More {i}.\n"),
                     };
-                    let saved = core.write_on(&id, head, &new, on.map(|o| o.1)).unwrap();
+                    let saved = core.patiently(|c| c.write_on(&id, head, &new, on.map(|o| o.1)));
                     let change = saved.change.unwrap();
                     open = Some((note, change.parse().unwrap()));
                     change
                 }
                 5 | 6 => core
-                    .create("inbox", &format!("# Quick {i}\n"))
-                    .unwrap()
+                    .patiently(|c| c.create("inbox", &format!("# Quick {i}\n")))
                     .change
                     .unwrap(),
-                7 if note > 0 => core.rename(&id, &format!("x/moved {i}")).unwrap().change,
-                8 if own.len() > 2 => core.remove(&id, head).unwrap().unwrap(),
+                7 if note > 0 => {
+                    core.patiently(|c| c.rename(&id, &format!("x/moved {i}")))
+                        .change
+                }
+                8 if own.len() > 2 => core.patiently(|c| c.remove(&id, head)).unwrap(),
                 9 => {
                     bench.write("outside.md", format!("Theirs {i}. [[a]]\n"));
-                    core.look_now().unwrap();
+                    core.look_well();
                     continue;
                 }
                 // The program dies before the page has kept its steps, or an answer never comes.
                 10 if at > 0 && !unknown => {
                     let last = steps.last().unwrap().0.clone();
-                    assert_eq!(undo(&mut core, &[last]).unwrap().refused, []);
+                    assert_eq!(tests::patient_undo(&mut core, &[last]).refused, []);
                     (at, unknown) = (at - 1, true);
                     assert_eq!(folder(&core), states[at], "seed {seed}, {i}");
                     continue;
@@ -597,7 +599,7 @@ fn undo_and_redo_go_through_the_same_texts_both_ways() {
                         let Some((one, first)) = from.pop() else {
                             break;
                         };
-                        let done = undo(&mut core, &[one]).unwrap();
+                        let done = tests::patient_undo(&mut core, &[one]);
                         assert_eq!(done.refused, [], "seed {seed}, {i}");
                         let by = done.done[0].by.clone();
                         let id: i64 = by.parse().unwrap();
