@@ -753,6 +753,23 @@ test("a note that is only half written can be copied, and so can one just begun 
   assert.equal(some[0].note, some[1].note);
 });
 
+test("Read it all on a small note shows all of it", async () => {
+  const id = await page.evaluate(() => {
+    const { id } = minna.notes.all.find((n) => n.start && n.kind === "note");
+    minna.changePage("One", (p) => {
+      p.root = { t: "leaf", id: "small", on: 0, tabs: [{ id: "s", form: "note", note: id }] };
+      p.data = { free: { at: { small: { x: 0, y: 0, w: 260, h: 220, z: 1 } }, areas: [] } };
+    });
+    return id;
+  });
+  await tool(/percent/).click();
+  await rest();
+  await sheet("small").getByText("Read it all").click();
+  await page.locator("[data-leaf=small] article").waitFor();
+  await page.keyboard.press("Escape");
+  await sheet("small").getByText("Read it all").waitFor();
+});
+
 test("a sheet that is taken away before what is in it has followed its frame asks for nothing more", async () => {
   await page.evaluate(async () => {
     minna.changePage("Wider", (p) => { for (const r of Object.values(p.data.free.at)) r.w += 60; });

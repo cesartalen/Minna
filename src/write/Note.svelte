@@ -49,6 +49,13 @@
   }
   const level = $derived(editing ? "full" : h < 130 * zoom() || w < 190 * zoom() ? "title" : h < 280 * zoom() ? "brief" : "full");
 
+  /** Here it is too small to be read, so it fills the page. */
+  const whole = (e: MouseEvent) => {
+    const leaf = (e.currentTarget as Element).closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
+    if (leaf && !opened().fill) run("fill", leaf);
+    else run("open", note!.id);
+  };
+
   const long = { day: "numeric", month: "long", year: "numeric" } as const;
   const written = $derived(note ? date(note.date, w < 420 * zoom() ? { ...long, month: "short" } : long) : "");
   const place = $derived(note && (note.folder === "inbox" ? "In your inbox" : (notes.partOf(note)?.title ?? "Your notes")));
@@ -165,7 +172,7 @@
     {#if app.steps.at(-1)?.say.startsWith("Removing")}<button class="btn" onclick={() => run("undo")}>Bring it back</button>{/if}
   </div>
 {:else if level !== "full"}
-  <button class={["small", level]} onclick={() => run("open", note.id)} data-note={note.id}>
+  <button class={["small", level]} onclick={whole} data-note={note.id}>
     <b>{note.title}</b>
     {#if level === "brief"}
       <span class="meta">{news ? note.source : place}, {written}</span>
