@@ -37,6 +37,7 @@ const rest = async () => {
     [last, now] = [now, await where()];
   }
 };
+const shot = (name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
 const free = () => page.evaluate(() => minna.openPage().data.free);
 const says = () => page.evaluate(() => minna.app.steps.map((s) => s.say));
 const undo = async () => { await page.evaluate(() => minna.undo()); await rest(); };
@@ -176,6 +177,31 @@ test("a named place takes its own along, and nothing it lands on", async () => {
   assert.deepEqual([now.areas.length, Object.keys(now.at).length], [0, 5]);
 });
 
+test("a sheet on the wall fills the page with its key and its button, and goes back to its place", async () => {
+  const filled = () => page.evaluate(() => minna.app.remembered.open?.fill);
+  const before = await box("house");
+  const fills = async () => {
+    await rest();
+    assert.equal(await filled(), "house");
+    assert.equal(await sheet("house").count(), 1);
+    assert.ok((await box("house")).w > 900);
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.drag), "leaf:house", "the keys go on from there");
+  };
+  await grip("house").focus();
+  await page.keyboard.press("f");
+  await fills();
+  await shot("wall-filled");
+  await page.keyboard.press("f");
+  await rest();
+  assert.deepEqual([await filled(), await box("house")], [undefined, before]);
+  await sheet("house").hover();
+  await sheet("house").getByRole("button", { name: "Fill the page" }).click();
+  await fills();
+  await page.keyboard.press("Escape");
+  await rest();
+  assert.deepEqual([await filled(), await box("house")], [undefined, before]);
+});
+
 test("a sheet too small to use is a handle, and a click comes closer", async () => {
   await zoom([700, 400], 100, 9);
   const small = await box("house");
@@ -185,6 +211,29 @@ test("a sheet too small to use is a handle, and a click comes closer", async () 
   await page.mouse.click(now.x + 10, now.y + now.h / 2);
   await rest();
   assert.equal(await tool(/percent/).innerText(), "100%");
+});
+
+test("a press on a far sheet brings all of it into sight, and a second press right after does nothing more", async () => {
+  await page.evaluate(() => minna.changePage("Far", (p) => void (p.data.free.at.news.x = -2500)));
+  for (const wait of [80, 400]) for (const side of [4, -4]) {
+    await rest();
+    await tool("See all").click();
+    await rest();
+    const far = await box("house");
+    await page.mouse.move(side > 0 ? far.x + side : far.x + far.w + side, far.y + far.h - 4);
+    for (const clickCount of [1, 2]) {
+      await page.mouse.down({ clickCount });
+      await page.mouse.up({ clickCount });
+      await page.waitForTimeout(wait);
+    }
+    await rest();
+    const [b, wall] = [await box("house"), await page.locator(".stage").boundingBox()];
+    assert.ok(b.x >= wall.x && b.y >= wall.y && b.x + b.w <= wall.x + wall.width && b.y + b.h <= wall.y + wall.height, JSON.stringify([wait, side, b, wall]));
+    assert.equal(await tool(/percent/).innerText(), "100%");
+    assert.equal((await says()).at(-1), "Far");
+    assert.equal(await page.evaluate(() => minna.app.remembered.open?.fill), undefined);
+  }
+  await shot("wall-near");
 });
 
 test("tidying up leaves nothing on top of anything", async () => {

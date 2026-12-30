@@ -4,6 +4,7 @@
   import { files } from "../files/files.svelte.ts";
   import { notes, questions } from "../notes.svelte.ts";
   import Map from "../page/Map.svelte";
+  import { pageAt } from "../page/sheets.ts";
   import { keys, list, run } from "../registry.svelte.ts";
   import { app, trouble } from "../state.svelte.ts";
   import type { Entries, Hit, Note, Range } from "../types.ts";
@@ -23,7 +24,10 @@
   const mine = $derived(new Set(notes.here.flatMap((p) => notes.of(p.id)).map((n) => n.id)));
   const near = (h: Hit) => notes.here === notes.parts || mine.has(h.note);
   const answer = $derived(words && search.answer ? { ...search.answer, hits: search.answer.hits.toSorted((a, b) => +near(b) - +near(a)) } : null);
-  const wished = $derived(words ? wish(words, world()) : null);
+  const wished = $derived.by((): Wish | null | undefined => {
+    const page = pageAt(words);
+    return page ? { say: `Open ${page.site} as a page beside what is here`, button: "Open it", run: ["put", page.what] } : words ? wish(words, world()) : null;
+  });
   /** Commands with these words in their names, those that begin so first. One that waits for an argument is only for code. */
   const commands = $derived.by(() => {
     const some = fold(words);
@@ -32,7 +36,8 @@
       .sort((a, b) => +!fold(a.title).startsWith(some) - +!fold(b.title).startsWith(some)).slice(0, 3);
   });
   const asked = $derived(wished && !acts(wished) && commands[0] ? null : wished);
-  const hits = $derived(answer?.hits.slice(0, asked ? 4 : 40) ?? []);
+  /** What only resembles an address is not what was meant. */
+  const hits = $derived((answer?.loose && pageAt(words) ? [] : answer?.hits.slice(0, asked ? 4 : 40)) ?? []);
   const had = $derived(named(words, notes.parts));
   /** Files that a plugin shows, by name. */
   const others = $derived.by(() => {

@@ -73,7 +73,7 @@
     {#each plugins.list as p (p.id)}
       {const on = $derived(allowed(p))}
       {const uses = $derived(plugins.running.includes(p.id) ? (plugins.uses[p.id] ?? []) : [])}
-      {const fields = $derived(get("settings", p.id)?.fields)}
+      {const own = $derived(get("settings", p.id))}
       {const wrong = $derived((Object.hasOwn(plugins.errors, p.id) && plugins.errors[p.id]) || p.error)}
       {const said = $derived(wrong ? `It has a problem: ${wrong}` : p.state === "changed" ? "Its files have changed. The version you said yes to is still the one that runs." : p.bundled ? `${p.waits ? "Off until you say what it may do" : "Comes with Minna"}${p.powers.length ? `. It can ${can(p.powers)}.` : ""}` : !on ? (p.powers.length ? `It asks to ${can(p.powers)}.` : "") : plugins.safe && !plugins.running.includes(p.id) ? "Off this time" : p.had.length ? `On, with its files as they were ${new Date(p.since!).toLocaleString("sv").slice(0, 16)}. It can ${can(p.had)}.` : "On")}
       {const more = $derived(`${on && p.shows.length ? ` It shows ${and(p.shows)} files.` : ""}${uses.length ? ` It uses ${and(uses.map(who))}.` : ""}`)}
@@ -85,8 +85,9 @@
           {#if on}<button class="btn alt" disabled={!!busy} aria-label="Turn off {p.name}" onclick={() => turn(p)}>Turn off</button>
           {:else if p.state !== "broken"}<button class="btn alt" disabled={!!busy} aria-label="Turn on {p.name}" onclick={() => turn(p, p.offer)}>Turn on</button>{/if}
         </div>
+        {#if own?.more}<p class="own begin">{own.more}</p>{/if}
         <!-- Whatever is wrong with what one plugin says, the others can be turned off, and so can it. -->
-        {#if fields?.length}<svelte:boundary onerror={(e) => queueMicrotask(() => failed(p.id, e))}><Fields plugin={p.id} name={p.name} {fields} />{#snippet failed()}{/snippet}</svelte:boundary>{/if}
+        {#if own?.fields.length}<svelte:boundary onerror={(e) => queueMicrotask(() => failed(p.id, e))}><Fields plugin={p.id} name={p.name} fields={own.fields} />{#snippet failed()}{/snippet}</svelte:boundary>{/if}
         {#if p.powers.includes("web") && (on || p.state === "off")}
           <p class="own">Sites stay logged in, also when it is off.
             <button class="link" onclick={() => core.webForget(p.id).then(() => say(`What the pages of ${p.name} remembered is gone.`), trouble)}>Forget what its pages remember</button></p>
@@ -131,6 +132,7 @@
   li b, .choice b { font-weight: 620; }
   .choice b { min-width: 0; overflow-wrap: anywhere; }
   .own { font-size: 14px; line-height: 20px; color: var(--sub); }
+  .begin { color: var(--ink); }
   .btn { height: 36px; padding: 0 14px; }
   .box { margin-top: 10px; padding: 14px 16px; border-radius: 6px; background: var(--soft); }
   .choice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 10px; }

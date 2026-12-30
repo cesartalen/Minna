@@ -64,7 +64,11 @@ export function answers(id: string, does: boolean) {
 /** A phone, where one sheet shows at a time. */
 export const narrow = new MediaQuery("max-width: 760px");
 export const calm = new MediaQuery("prefers-reduced-motion: reduce");
-export const frame = (id: string) => document.querySelector<HTMLElement>(`[data-leaf="${CSS.escape(id)}"]`);
+/** The sheet of a leaf. While one fades away in one place and comes in another there are two, and it is the one that comes. */
+export function frame(id: string) {
+  const all = [...document.querySelectorAll<HTMLElement>(`[data-leaf="${CSS.escape(id)}"]`)];
+  return all.find((e) => !e.closest("[inert]")) ?? all[0] ?? null;
+}
 /** Goes to a sheet, which has to be seen: what fills or covers the page makes way, unless it is `rather`. */
 export async function focus(id: string | undefined, rather?: string) {
   await tick();
