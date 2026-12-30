@@ -9,7 +9,7 @@
   import type { Entries, Hit, Note, Range } from "../types.ts";
   import { day, marked } from "../ui.ts";
   import { finder } from "./finder.svelte.ts";
-  import { grant, makePart, put, shell, toPage, visit, world } from "./shell.svelte.ts";
+  import { grant, makePart, put, shell, toPage, visit, works, world } from "./shell.svelte.ts";
   import { acts, cap, fold, named, wish, type Wish } from "./wishes.ts";
 
   // What was written is there again after a reload, but not the next time Minna starts.
@@ -28,7 +28,7 @@
   const commands = $derived.by(() => {
     const some = fold(words);
     return some.length < 2 ? [] : list("command")
-      .filter((c) => !c.run.length && c.id !== wished?.run?.[0] && some.split(/\s+/).every((w) => ` ${fold(c.title)}`.includes(` ${w}`)))
+      .filter((c) => !c.run.length && works(c) && c.id !== wished?.run?.[0] && some.split(/\s+/).every((w) => ` ${fold(c.title)}`.includes(` ${w}`)))
       .sort((a, b) => +!fold(a.title).startsWith(some) - +!fold(b.title).startsWith(some)).slice(0, 3);
   });
   const asked = $derived(wished && !acts(wished) && commands[0] ? null : wished);

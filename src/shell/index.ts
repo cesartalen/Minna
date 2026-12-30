@@ -1,5 +1,5 @@
 import { tick } from "svelte";
-import { add, view, watch } from "../registry.svelte.ts";
+import { add, get, view, watch } from "../registry.svelte.ts";
 import { app, change, changePage } from "../state.svelte.ts";
 import type { Entry } from "../types.ts";
 import Agent from "./Agent.svelte";
@@ -10,7 +10,7 @@ import Help from "./Help.svelte";
 import { looks } from "./looks.ts";
 import Settings from "./Settings.svelte";
 import Shell from "./Shell.svelte";
-import { shell, toSpace } from "./shell.svelte.ts";
+import { shell, toSpace, works } from "./shell.svelte.ts";
 import Space from "./Space.svelte";
 import Yours from "./Yours.svelte";
 
@@ -58,7 +58,7 @@ export default [
   } }],
   ["command", { id: "help", title: "How this works", key: "?", run: () => void (app.dialog = "help") }],
   ["command", { id: "agent", title: "Let an agent help", run: (what = "tidy") => { shell.agent = what === "plugin" ? what : "tidy"; app.dialog = "agent"; } }],
-  ["command", { id: "column", title: "Show or hide the left column", key: "Ctrl b", run: () => change("The left column", (draft) => void (draft.column = !draft.column)) }],
+  ["command", { id: "column", title: "Show or hide the left column", key: "Ctrl b", run: () => works(get("command", "column")!) && change("The left column", (draft) => void (draft.column = !draft.column)) }],
   ["command", { id: "space", title: "Go to another space", run: (id) => void toSpace(String(id)) }],
   ["command", { id: "new-space", title: "New space", run: (name = "") => { shell.space = typeof name === "string" ? name : ""; app.dialog = "new-space"; } }],
   ["command", { id: "this-space", title: "Change this space", run: (_) => void (app.arrangement.spaces && (app.dialog = "this-space")) }],
