@@ -17,8 +17,9 @@
 .browser-finds .browser-icon { display: none; }
 .browser-found { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .browser-found:empty { display: none; }
-.browser-bar :is(.browser-reload, .browser-beside, .browser-out) { opacity: 0; }
-[data-leaf]:is(:hover, :focus-within) .browser-bar :is(.browser-reload, .browser-beside, .browser-out), .browser-loads .browser-reload { opacity: 1; }
+.browser-bar :is(.browser-reload, .browser-note, .browser-beside, .browser-out) { opacity: 0; }
+[data-leaf]:is(:hover, :focus-within) .browser-bar :is(.browser-reload, .browser-note, .browser-beside, .browser-out), .browser-loads .browser-reload { opacity: 1; }
+.browser-bar .browser-chosen { color: var(--blue); }
 @media (hover: none) { .browser-bar .tool { opacity: 1; } }
 
 /* A frame as thin as paper around it, where the sheet can be taken hold of to change its size. */

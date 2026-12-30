@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addressOf, clean, short } from "../../examples/browser/address.js";
+import { addressOf, clean, link, short, words } from "../../examples/browser/address.js";
 
 test("what is written in the address field is an address, or a search for the words", () => {
   const search = (words) => `https://duckduckgo.com/?q=${encodeURIComponent(words)}`;
@@ -23,4 +23,9 @@ test("nothing in an address hides where it leads, and no password is kept", () =
     ["about:blank", "about:blank"], ["javascript:alert(1)", ""], ["file:///C:/", ""], ["data:text/html,x", ""], ["https://", ""], ["", ""], [undefined, ""], [3, ""],
   ]) assert.equal(clean(from), to, from);
   assert.equal(addressOf("https://me:secret@example.com/", "duckduckgo"), "https://example.com/");
+});
+
+test("a name from the web is only words in a note", () => {
+  assert.equal(words("<b>a</b> [[x]](y) *z* a :: b `c`"), "\\<b\\>a\\</b\\> \\[\\[x\\]\\](y) \\*z\\* a \\:: b \\`c\\`");
+  assert.equal(link("a](javascript:1)", "https://a.test/x_(y)"), "[a\\](javascript:1)](https://a.test/x_%28y%29)");
 });
