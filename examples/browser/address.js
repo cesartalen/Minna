@@ -9,7 +9,7 @@ export const SITES = {
 const OWN = /^(localhost|\d+(\.\d+){3}|\[[\da-f:]+\])(:\d+)?([/?#]|$)/i;
 
 /** What tells a site which letter or advert somebody came from. Nothing in the page needs it. */
-const TRACKS = /^(utm_\w+|fbclid|gclid|gbraid|wbraid|dclid|msclkid|yclid|twclid|ttclid|igshid|igsh|mc_[ce]id|_hsenc|_hsmi|mkt_tok|vero_id|oly_(anon|enc)_id)$/i;
+const TRACKS = /^(utm_\w+|fbclid|gclid|gbraid|wbraid|dclid|msclkid|yclid|twclid|ttclid|igshid|igsh|mc_[ce]id|_gl|_ga|_hsenc|_hsmi|mkt_tok|vero_id|oly_(anon|enc)_id)$/i;
 /** A page on the web, without the name and password that can stand before an @: they hide where it leads, and are not ours to keep. Else "". */
 export function clean(address) {
   if (address === "about:blank") return address;

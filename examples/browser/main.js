@@ -119,7 +119,7 @@ export function start(minna) {
       const address = clean(read.url) || p.at.address;
       let what;
       await minna.together("Putting words from a page beside it", async () => {
-        const { id } = await minna.notes.create(`---\ntitle: ${JSON.stringify(brief(read.text) || short(address))}\n---\n${read.text}\n\n${link(read.title || short(address), address)}\n`);
+        const { id } = await minna.notes.create(`---\ntitle: "${(brief(read.text) || short(address)).replace(/["\\]/g, "'")}"\n---\n${read.text}\n\n${link(read.title || short(address), address)}\n`);
         what = JSON.stringify({ form: "note", note: id, from: p.id });
         minna.run("put", { what, beside: leaf, still: true });
       });

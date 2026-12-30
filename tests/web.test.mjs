@@ -317,7 +317,7 @@ test("the browser: what is chosen lies beside its page as a note, and only when 
   assert.equal(await page.evaluate(() => minna.notes.all.length), had + 1, "pressed three times quickly it is one note");
   const [sheet] = (await tabs()).filter((s) => s.form === "note");
   assert.equal((await page.evaluate((id) => minna.core.read([id]), sheet.note))[0].text.replace(FRONT, ""), "It runs *uphill*.\n\nEvery day.\n\n[Tram](https://a.test/tram)\n");
-  assert.equal(await page.evaluate((id) => minna.notes.byId.get(id)?.title ?? minna.notes.all.find((n) => n.id === id).title, sheet.note), "It runs uphill.");
+  assert.equal(await page.evaluate((id) => minna.notes.all.find((n) => n.id === id).title, sheet.note), "It runs uphill.");
   assert.equal(sheet.from, (await tabs()).find((s) => s.form === "web").id);
   await page.waitForTimeout(300);
   await shot("web-chosen");
