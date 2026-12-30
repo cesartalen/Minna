@@ -162,7 +162,8 @@ Read: true                 meta.read     "true", and not true
 stars: 4                   meta.stars    "4"
 author: "Le Guin, Ursula"  meta.author   "Le Guin, Ursula"
 genres: [fantasy, 'a, b']  meta.genres   ["fantasy", "a, b"]. Also with "- fantasy" on lines of their own
-series: [[Earthsea]]       meta.series   "[[Earthsea]]"
+series: [[Earthsea]]       meta.series   "[[Earthsea]]", as it is written
+parts: ["[[Tehanu]]", B]   meta.parts    ["Tehanu", "B"]. In a list, or in quotes, a link is only what it leads to
 later:                     meta.later    "". What is not there at all is undefined
 ---
 ```
