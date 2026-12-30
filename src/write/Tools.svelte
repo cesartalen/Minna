@@ -215,14 +215,14 @@
 <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden bind:this={file} onchange={() => (ed.pictures([...file!.files!]), (file!.value = ""))} />
 <!-- A press takes no focus, so the words stay chosen. -->
 {#if plus}
-  <button class="plus" popover="manual" {@attach above} tabindex="-1" title="Add a table, a picture or something else" aria-label="Add a table, a picture or something else" onmousedown={(e) => e.preventDefault()} onclick={act(() => (adding = true))} style:left="{plus.x}px" style:top="{plus.y}px"><Icon of="plus" /></button>
+  <button class="plus" data-over popover="manual" {@attach above} tabindex="-1" title="Add a table, a picture or something else" aria-label="Add a table, a picture or something else" onmousedown={(e) => e.preventDefault()} onclick={act(() => (adding = true))} style:left="{plus.x}px" style:top="{plus.y}px"><Icon of="plus" /></button>
 {:else if at && (word !== undefined || offered.length) && !asking}
-  <div class={["at", { up: at.y > innerHeight / 2 }]} popover="manual" {@attach above} tabindex="-1" role="presentation" onmousedown={(e) => e.preventDefault()} style:left="clamp(8px, {at.x}px, calc(100vw - 348px))" style:top="{at.y}px">{@render names()}</div>
+  <div class={["at", { up: at.y > innerHeight / 2 }]} data-over popover="manual" {@attach above} tabindex="-1" role="presentation" onmousedown={(e) => e.preventDefault()} style:left="clamp(8px, {at.x}px, calc(100vw - 348px))" style:top="{at.y}px">{@render names()}</div>
 {:else if about && at && (adding || asking || !about.empty || about.type === "table")}
-  <div class="tools" popover="manual" {@attach above} role="toolbar" aria-label="What to do with these words" tabindex="-1" onmousedown={(e) => (e.target as Element).tagName !== "INPUT" && e.preventDefault()} style:left="clamp(8px, {at.x - width * at.by}px, calc(100vw - {width + 8}px))" style:top="{at.y}px" bind:offsetWidth={width}>
+  <div class="tools" data-over popover="manual" {@attach above} role="toolbar" aria-label="What to do with these words" tabindex="-1" onmousedown={(e) => (e.target as Element).tagName !== "INPUT" && e.preventDefault()} style:left="clamp(8px, {at.x - width * at.by}px, calc(100vw - {width + 8}px))" style:top="{at.y}px" bind:offsetWidth={width}>
     {#if asking}
       <input aria-label="Where the words lead" placeholder="An address or a note's name" value="" oninput={(e) => write(e.currentTarget.value)} {@attach (el) => el.focus()} onkeydown={keys} onblur={() => ((asking = false), soon())} />
-      <div class={["at", { up: at.y > innerHeight / 2 }]}>{@render names()}</div>
+      <div class={["at", { up: at.y > innerHeight / 2 }]} data-over>{@render names()}</div>
     {:else}
       {#if !about.empty}
         {#each MARKS as [mark, sign, title] (mark)}

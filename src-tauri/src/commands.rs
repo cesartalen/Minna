@@ -16,6 +16,7 @@ use crate::{
     types::*,
     underway, wait,
     watch::{Folder, Reader, Wake, lock},
+    web::{self, Spot},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -676,6 +677,15 @@ impl App {
         }
         *refused = 0;
         Ok(())
+    }
+
+    /// Another question, that is not about turning something on. Only one waits at a time, and anything but a yes is a no.
+    #[cfg_attr(not(windows), expect(dead_code))]
+    pub async fn asks_too(&self, answer: impl Future<Output = Option<bool>>) -> bool {
+        match self.asked.try_lock() {
+            Ok(_one) => answer.await == Some(true),
+            Err(_) => false,
+        }
     }
 
     /// Whether what is saved in a plugin's folder runs at once. Only a person can say yes, outside the page, and no needs no question.
@@ -1357,6 +1367,57 @@ pub async fn desktop_copied(app: Now<'_>, plugin: String) -> R<String> {
 pub async fn desktop_open(app: Now<'_>, plugin: String, what: String) -> R<()> {
     app.may(&plugin, "desktop")?;
     powers::off(move || desktop::open(&what)).await
+}
+
+/// A page from the internet in the window, not seen yet. `keys`: what Minna takes before the page gets it. `powerRead` tells what
+/// happens in it, as a list of [what, more].
+#[tauri::command]
+pub async fn web_open(
+    app: Now<'_>,
+    window: WebviewWindow,
+    page: u64,
+    plugin: String,
+    id: String,
+    url: String,
+    keys: Vec<String>,
+) -> R<()> {
+    let may = || app.may(&plugin, "web");
+    let (data, of) = (app.data.clone(), (plugin.clone(), id.clone()));
+    let make = move || {
+        let made = web::open(window.app_handle(), data, of, &url, keys);
+        tauri::async_runtime::block_on(made)
+    };
+    app.powers.begin((page, &plugin, &id), may, make).await
+}
+
+#[tauri::command]
+pub async fn web_place(app: Now<'_>, window: WebviewWindow, spots: Vec<(String, Spot)>) -> R<()> {
+    // One that has been closed meanwhile is passed over.
+    let there = |(id, spot): (String, Spot)| Some((app.powers.thing(&id).ok()?, spot));
+    let spots = spots.into_iter().filter_map(there).collect();
+    web::place(window.app_handle(), spots).await
+}
+
+/// What it does is in `web.rs`.
+#[tauri::command]
+pub async fn web_act(app: Now<'_>, id: String, what: String, arg: String) -> R<serde_json::Value> {
+    match &*app.powers.thing(&id)? {
+        Thing::Web(web) => web.act(&what, arg).await,
+        _ => Err(fail(Code::Name, "it is not a web page")),
+    }
+}
+
+/// For a person who wants no site to know them any more. It needs no yes, and the plugin may be off.
+#[tauri::command]
+pub async fn web_forget(app: Now<'_>, window: WebviewWindow, plugin: String) -> R<()> {
+    app.ask(|f, r| plugins::there(&r.db, &f.root, &plugin))?;
+    web::forget(window.app_handle(), app.data.clone(), plugin).await
+}
+
+/// Something of Minna's own lies over the page, or has gone.
+#[tauri::command]
+pub async fn web_cover(window: WebviewWindow, on: bool) -> R<()> {
+    web::cover(window.app_handle(), on).await
 }
 
 #[tauri::command]

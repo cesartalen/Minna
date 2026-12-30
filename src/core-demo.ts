@@ -383,6 +383,15 @@ const outside = {
     emit({}, { changes: false, plugins: true });
   },
   windows: {} as Record<string, string>,
+  /** What was done with web pages, and what a test says that one of them does. */
+  web: [] as unknown[],
+  happens(url: string, ...all: [string, unknown][]) {
+    // One that it opens can do things too.
+    for (const [what, more] of all) if (what === "new") hold((more as { id: string }).id, { "": [] }).url = (more as { url: string }).url;
+    for (const g of going.values()) if (g.url === url) (g.pieces[""]!.push(letters(JSON.stringify(all))), woken(g));
+  },
+  /** Web pages that are there now. */
+  pages: () => [...going.values()].filter((g) => g.url).length,
   copied: "",
   /** `kept`: from before this page. */
   secrets: ((globalThis as { kept?: object }).kept ?? {}) as Record<string, string>,
@@ -722,6 +731,15 @@ export const demo: Core = {
   desktopCopy: async (plugin, text) => (may(plugin, "desktop"), void (outside.copied = text)),
   desktopCopied: async (plugin) => (may(plugin, "desktop"), outside.copied),
   desktopOpen: async (plugin, what) => (may(plugin, "desktop"), void outside.opened.push(what)),
+  async webOpen(plugin, id, url) {
+    may(plugin, "web");
+    hold(id, { "": [] }).url = url;
+    outside.web.push(["open", url]);
+  },
+  webPlace: async (spots) => void outside.web.push(["place", spots.map(([, spot]) => spot)]),
+  webAct: async (id, what, arg) => (going.has(id) || gone(), outside.web.push([what, arg]), /picture|hide|rest/.test(what) ? `data:image/png;base64,${DOT}` : null),
+  webCover: async (on) => void outside.web.push(["cover", on]),
+  webForget: async (plugin) => void outside.web.push(["forget all", plugin]),
   secretGet: async (plugin, name) => (may(plugin, "secrets"), outside.secrets[`${plugin}/${name}`] ?? null),
   secretSet: async (plugin, name, value) => (may(plugin, "secrets"), (value?.length ?? 0) > 2560 && fail("big", "a secret is at most 2,560 bytes"), void (value === null ? delete outside.secrets[`${plugin}/${name}`] : (outside.secrets[`${plugin}/${name}`] = value))),
   async powerRead(id, which, timeout) {

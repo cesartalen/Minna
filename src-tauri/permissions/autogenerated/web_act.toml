@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-web-act"
+description = "Enables the web_act command without any pre-configured scope."
+commands.allow = ["web_act"]
+
+[[permission]]
+identifier = "deny-web-act"
+description = "Denies the web_act command without any pre-configured scope."
+commands.deny = ["web_act"]

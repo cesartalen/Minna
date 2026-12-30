@@ -33,7 +33,7 @@
   });
 </script>
 
-<aside class={{ finding: shell.finding }} hidden={!shows}>
+<aside class={{ finding: shell.finding }} data-over hidden={!shows}>
   <header>
     {#if app.arrangement.spaces}<Spaces />{:else}<Name />{/if}
     <button class="tool sq" title="Hide this column" aria-label="Hide this column" onclick={() => (shell.phone ? (shell.over = false) : run("column"))}><Icon of="column" /></button>

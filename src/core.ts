@@ -517,6 +517,17 @@ export interface Core {
   desktopCopy(plugin: string, text: string): Promise<void>;
   desktopCopied(plugin: string): Promise<string>;
   desktopOpen(plugin: string, what: string): Promise<void>;
+  // For plugins with "web". What a page does comes from `powerRead`, as a list of [what, more].
+  /** Not seen yet. `keys`: those that Minna takes before the page gets them. */
+  webOpen(plugin: string, id: string, url: string, keys: string[]): Promise<void>;
+  /** All at once. */
+  webPlace(spots: [id: string, Spot][]): Promise<void>;
+  /** What there is to do is in `View`. */
+  webAct(id: string, what: string, arg: string): Promise<unknown>;
+  /** Something of Minna's own is over the page, or not any more. */
+  webCover(on: boolean): Promise<void>;
+  /** The logins and all else that sites keep in the pages of a plugin, also when it is off. */
+  webForget(plugin: string): Promise<void>;
   /** In Windows' own store of secrets, for each plugin its own. null: there is none. */
   secretGet(plugin: string, name: string): Promise<string | null>;
   /** At most 2,560 bytes. null takes it away. */
@@ -530,6 +541,9 @@ export interface Core {
   /** One thing, or a whole run. */
   powerStop(id: string): Promise<void>;
 }
+export interface Rect { x: number; y: number; width: number; height: number }
+/** In the units of CSS, as `getBoundingClientRect` gives them. */
+export interface Spot extends Rect { /** The size of what is in it, 1 unless it was changed. From 0.25 to 5. */ zoom?: number; /** What is outside this is not seen. */ cut?: Rect }
 export interface Shape {
   /** In the units of CSS. 400 and 300 unless you say. */
   width?: number;
@@ -574,6 +588,7 @@ function whole(value: unknown): unknown {
   if (typeof value === "string") return value.toWellFormed();
   if (Array.isArray(value)) return value.map(whole);
   if (value === null || typeof value !== "object" || value instanceof Channel || value instanceof Uint8Array) return value;
+  if ("toJSON" in value) return whole((value.toJSON as () => unknown)()); // a rectangle of the browser has nothing of its own to copy
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, whole(v)]));
 }
 
@@ -694,6 +709,11 @@ const tauri: Core = {
   desktopCopy: (plugin, text) => call("desktop_copy", { plugin, text }),
   desktopCopied: (plugin) => call("desktop_copied", { plugin }),
   desktopOpen: (plugin, what) => call("desktop_open", { plugin, what }),
+  webOpen: (plugin, id, url, keys) => call("web_open", { page, plugin, id, url, keys }),
+  webPlace: (spots) => call("web_place", { spots }),
+  webAct: (id, what, arg) => call("web_act", { id, what, arg }),
+  webCover: (on) => call("web_cover", { on }),
+  webForget: (plugin) => call("web_forget", { plugin }),
   secretGet: (plugin, name) => call("secret_get", { plugin, name }),
   secretSet: (plugin, name, value) => call("secret_set", { plugin, name, value }),
   powerRead: async (id, which, timeout) => new Uint8Array((await call("power_read", { id, which, timeout })) as ArrayBuffer),

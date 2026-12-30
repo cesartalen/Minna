@@ -1,4 +1,4 @@
-import { core, type CoreError, type Listed, type Shape } from "./core.ts";
+import { core, type CoreError, type Listed, type Rect, type Shape, type Spot } from "./core.ts";
 
 /**
  * What reaches outside Minna. A plugin names each one it wants in plugin.json, `"powers": ["internet"]`, the person is told when they
@@ -61,6 +61,19 @@ export interface Powers {
     /** Opens an address (https:), or a document, picture, sound or film, with its usual program. A folder, and any other file, is shown in Explorer. */
     open(what: string): Promise<void>;
   };
+  readonly web: {
+    /** A page from the internet as a view of its own, which lies over Minna's page. Only https and http. Not seen before `place` and `show`. */
+    open(url: string, how?: {
+      /** What happens, in this view and in those that its page opens. See `View`. An error in it is the plugin's own. */
+      on?(what: string, more: any, view: View): void;
+      /** Such as "Ctrl t", "Ctrl Shift Tab", "Escape" and "F5": the page never gets these, and `on` is told "key". With Ctrl or Alt, or Escape and F1 to F24. */
+      keys?: string[];
+    }): Promise<View>;
+    /** Puts views where these elements are now, all at once. What is scrolled out of sight there is cut away, and so is, from then on and by
+     *  itself, what something else lies over: another sheet, or anything with the attribute `data-over`. It does not follow an element that
+     *  moves. `zoom` is how large all in it is, 0.25 to 5. `seen: false`: it has its size there and can be drawn, and is not seen. */
+    place(spots: { view: View; el: Element; zoom?: number; seen?: boolean }[]): Promise<void>;
+  };
   /** Keys and passwords, in Windows' own store for them and never in the notes folder. Each plugin has its own names. */
   readonly secrets: {
     /** null: there is none. */
@@ -68,6 +81,41 @@ export interface Powers {
     /** At most 2,560 bytes. null takes it away. */
     set(name: string, value: string | null): Promise<void>;
   };
+}
+/**
+ * What `on` is told: "title" (text), "icon" (an address for `<img src>`, or null), "address" ({ url, back, forward }: can it go there?),
+ * "loading" ({ on, ok }), "new" ({ url, view }: its page has opened another, not seen yet), "closed" and "crashed" (it is over, or `reload()`
+ * when `more` is ""), "wheel" (Ctrl and the wheel: { by, x, y }, the place from 0 to 1), "key" (its name), "focus" (has it the keyboard),
+ * "tabbed" (Tab went out of it: true forwards), "found" ({ at, count }), "download" ({ name, how }), "refused" ({ what, which }) and "covered"
+ * (something of Minna's lies over the page, so no view is seen: a picture to show meanwhile, or true if there is none. false: it is over).
+ */
+export interface View {
+  readonly id: string;
+  /** When it has drawn itself. A picture that was in its place can then go. */
+  show(): Promise<void>;
+  /** Gives a last picture, or null if it was not seen. What is in it goes on. */
+  hide(): Promise<string | null>;
+  /** The same, and with little memory. For one that is not needed for a while. */
+  rest(): Promise<string | null>;
+  /** As an address for `<img src>`. Only while it is seen. */
+  picture(): Promise<string>;
+  go(url: string): Promise<void>;
+  back(): Promise<void>;
+  forward(): Promise<void>;
+  reload(): Promise<void>;
+  stop(): Promise<void>;
+  /** Words in the page, and again for the next. "" is the end of it. */
+  find(words: string, back?: boolean): Promise<void>;
+  /** The keyboard to the page, or back to Minna. */
+  focus(): Promise<void>;
+  leave(): Promise<void>;
+  /** Where a link opens that somebody presses. "beside": told as `new`, and Ctrl does the other. "here": the same the other way round, also for
+   *  those that the site would open in a new window. Forms, and what a site does with a script, are not touched. Until it is called the browser decides. */
+  links(way: "beside" | "here"): Promise<void>;
+  /** Logins, cookies and all else that sites have kept, for all of this plugin's views. */
+  forget(): Promise<void>;
+  /** For good. */
+  close(): void;
 }
 export interface Small {
   /** On the screen where the mouse is, with the keyboard in it. Error "busy" while the system asks the person about a plugin. */
@@ -141,11 +189,69 @@ function inOrder(id: string) {
   return (how: string, bytes: Uint8Array) => (last = last.catch(nothing).then(() => core.powerWrite(id, how, bytes)));
 }
 
+/** A view lies over all that the page draws, so none is seen while Minna asks something or a menu is open. */
+let covers = () => {
+  covers = nothing;
+  let was: boolean | undefined;
+  let last = Promise.resolve();
+  const look = () => {
+    const on = !!document.querySelector("dialog:modal, [popover=auto]:popover-open");
+    if (on) setTimeout(look, 100); // it may go without a word
+    if (on !== was) last = last.then(() => core.webCover(on)).catch(console.error);
+    was = on;
+  };
+  document.addEventListener("toggle", look, true);
+  look();
+};
+
+/** Where views were put, by id, and the last that was told of it. */
+const placed = new Map<string, Spot & { el: Element; told: string }>();
+type Edges = [left: number, top: number, right: number, bottom: number];
+const edges = (r: DOMRect | Rect): Edges => [r.x, r.y, r.x + r.width, r.y + r.height];
+const rect = ([x, y, X, Y]: Edges): Rect => ({ x, y, width: Math.max(0, X - x), height: Math.max(0, Y - y) });
+const size = (e: Edges) => rect(e).width * rect(e).height;
+const both = ([x, y, X, Y]: Edges, [a, b, A, B]: Edges): Edges => [Math.max(x, a), Math.max(y, b), Math.min(X, A), Math.min(Y, B)];
+/** What nothing of Minna's lies over. Of what is left on the four sides of something the largest is kept, since a view is one rectangle. */
+function open(el: Element, at: Rect): Edges {
+  let free = edges(at);
+  for (let up = el.parentElement; up; up = up.parentElement) if (getComputedStyle(up).overflow !== "visible") free = both(free, edges(up.getBoundingClientRect()));
+  const own = el.closest("[data-leaf]") ?? el;
+  for (const e of document.querySelectorAll("[data-over], [data-leaf]")) {
+    if (e.contains(el) || el.contains(e)) continue;
+    const over = edges(e.getBoundingClientRect());
+    const [x, y, X, Y] = both(free, over);
+    if (x >= X || y >= Y) continue;
+    // Of two sheets the one that is met first lies on top.
+    if (!e.matches("[data-over]") && !e.contains(document.elementsFromPoint((x + X) / 2, (y + Y) / 2).find((it) => e.contains(it) || own.contains(it)) ?? null)) continue;
+    const [left, top, right, bottom] = free;
+    free = ([[left, top, over[0], bottom], [over[2], top, right, bottom], [left, top, right, over[1]], [left, over[3], right, bottom]] as Edges[]).reduce((a, b) => (size(b) > size(a) ? b : a));
+  }
+  return free;
+}
+/** Tells the core of those that are to be seen in another way than last. */
+function uncover() {
+  const now = [...placed].flatMap(([id, p]) => {
+    const { el, told, ...spot } = p;
+    if (spot.cut) return [];
+    spot.cut = rect(el.isConnected ? open(el, spot) : [0, 0, 0, 0]);
+    return told === (p.told = JSON.stringify(spot)) ? [] : [[id, spot] as [string, Spot]];
+  });
+  return now.length ? core.webPlace(now) : undefined;
+}
+let looks: ReturnType<typeof setInterval> | undefined;
+function forget(id: string) {
+  placed.delete(id);
+  if (!placed.size) looks = void clearInterval(looks);
+}
+
 export function powers(plugin: string, signal: AbortSignal): Powers {
   // Everything of this run has an id that begins with it, so that it can all be stopped at once.
   const run = crypto.randomUUID();
   let count = 0;
-  signal.addEventListener("abort", () => void (count && core.powerStop(run).catch(console.error)));
+  signal.addEventListener("abort", () => {
+    for (const id of placed.keys()) if (id.startsWith(`${run}/`)) forget(id);
+    if (count) core.powerStop(run).catch(console.error);
+  });
 
   /** Begins something that `stop` can end at any time, also before it has begun. */
   async function begin<T>(stop: AbortSignal | null | undefined, work: (id: string) => Promise<T>) {
@@ -300,6 +406,10 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
   /** Something that only tells. `then` hears it until what this gives is called. Its errors are the plugin's own. */
   async function told<T>(start: (id: string) => Promise<unknown>, then: (what: T) => void) {
     const { id, end } = await begin(null, start);
+    hear(id, then);
+    return end;
+  }
+  function hear<T>(id: string, then: (what: T) => void) {
     void (async () => {
       for (;;) {
         const news = JSON.parse(new TextDecoder().decode(await core.powerRead(id, "", 0)));
@@ -311,7 +421,22 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
         }
       }
     })().catch((e) => e.code === "missing" || console.error(e)); // it was stopped
-    return end;
+  }
+
+  function viewOf(id: string, on: (what: string, more: any, view: View) => void): View {
+    const act = (what: string) => (arg = "") => core.webAct(id, what, `${arg}`);
+    const view = { id, find: (words: string, back?: boolean) => act(back ? "find back" : "find")(words), close: () => (forget(id), void core.powerStop(id).catch(console.error)) } as Record<string, unknown> as unknown as View;
+    for (const what of ["show", "hide", "rest", "picture", "go", "back", "forward", "reload", "stop", "focus", "leave", "links", "forget"]) Object.assign(view, { [what]: act(what) });
+    hear<[string, any][]>(id, (all) => {
+      for (const [what, more] of all)
+        try {
+          if (what === "closed") forget(id);
+          on(what, what === "new" ? { url: more.url, view: viewOf(more.id, on) } : more, view);
+        } catch (e) {
+          reportError(e);
+        }
+    });
+    return view;
   }
 
   /** `after`: how long its silence may be when it has ended, before that is the end of what it says. 0: until all that it started has ended. */
@@ -365,6 +490,22 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
 
   return {
     internet,
+    web: {
+      async open(url, { on = nothing, keys = [] } = {}) {
+        covers();
+        return viewOf((await begin(null, (id) => core.webOpen(plugin, id, `${url}`, keys))).id, on);
+      },
+      async place(spots) {
+        const unseen = spots.flatMap(({ view: { id }, el, zoom, seen = true }): [string, Spot][] => {
+          const at = rect(edges(el.getBoundingClientRect()));
+          const cut = seen ? undefined : { ...at, width: 0, height: 0 };
+          placed.set(id, { ...at, zoom, cut, el, told: "" });
+          return cut ? [[id, { ...at, zoom, cut }]] : [];
+        });
+        looks ??= setInterval(() => void uncover()?.catch(console.error), 100);
+        await Promise.all([uncover(), unseen.length && core.webPlace(unseen)]);
+      },
+    },
     listen,
     secrets: {
       get: (name) => core.secretGet(plugin, name),

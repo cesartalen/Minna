@@ -25,7 +25,7 @@
 </script>
 
 <!-- While it lies there, no hand, colour or tooltip below it changes. -->
-<div class="cover"></div>
+<div class="cover" data-over></div>
 {#if drop?.at}
   {const at = $derived(drop.at)}
   <div class={["slot", { light: drop.light }]} style:transform="translate({at.x}px, {at.y}px)" style:width="{at.w}px" style:height="{at.h}px"></div>

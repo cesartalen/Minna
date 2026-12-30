@@ -9,6 +9,7 @@
   import { belonging, formOf, head, itself, least, nameOf, roomy, sizeOf } from "../page/sheets.ts";
   import Thread from "../page/Thread.svelte";
   import { bestSpot, drop, leaves, shown, without, type Rect } from "../page/tree.ts";
+  import { answered } from "../plugins.svelte.ts";
   import { app, changePage, leaf, remember, say, uid } from "../state.svelte.ts";
   import type { Json, Leaf, Page } from "../types.ts";
   import { nameOf as link } from "../write/links.ts";
@@ -30,6 +31,8 @@
   const room = $derived<[number, number]>([open.beside && !open.wide ? W - besideWidth(W) : W, H - 52]);
   const all = $derived(leaves(page.root));
   const byId = $derived(new Map(all.map((l) => [l.id, l])));
+  /** Where the one that a sheet came from lies. */
+  const origin = (l: Leaf) => all.find((x) => x !== l && x.tabs.some((s) => s.id === shown(l).from));
   arrive(untrack(() => [...byId.keys()]));
 
   /** What the next frame that is pulled is for: a place with a name, or choosing what it touches. */
@@ -86,7 +89,10 @@
       const begins = !Object.keys(base.at).length && !base.areas.length;
       let next = base;
       if (begins) next = wall.put(base, all.length === 1 ? { [all[0]!.id]: { x: 0, y: 0, w: roomy(all[0]!)[0], h: roomy(all[0]!)[1] } } : wall.first(page.root, [W, H - 52]));
-      else for (const l of fresh) next = wall.put(next, { [l.id]: wall.spot(next, roomy(l), look.window) });
+      else for (const l of fresh) {
+        const from = next.at[origin(l)?.id ?? ""];
+        next = wall.put(next, { [l.id]: wall.spot(next, from ? [from.w, from.h] : roomy(l), from ?? look.window) });
+      }
       if (begins) look.now = wall.centred(view, wall.extent(next), room);
       else look.show(next.at[fresh[0]!.id]!);
       commit("", next);
@@ -215,6 +221,10 @@
     const long = Math.max(...text.split(/\s+/).map((word) => word.length));
     const size = Math.round(Math.max(11, Math.min(most, h * 0.36, (w - 12) / (long * 0.48))));
     return { size, lines: Math.min(4, Math.floor((h - 8) / (size * 1.06))) };
+  };
+  const afars = (l: Leaf) => {
+    const form = formOf(shown(l));
+    return form && answered("form", form, () => form.afar?.(shown(l)));
   };
   const outside = (e: PointerEvent) => {
     const [x, y] = look.inside(e);
@@ -800,7 +810,7 @@
         <i class="corner" onpointerdown={(e) => { if (placing) return; e.stopPropagation(); pullArea(e, a, "corner"); }}></i>
       </div>
       <div
-        class={["tab", { afar }]} data-area={a.id}
+        class={["tab", { afar }]} data-over data-area={a.id}
         style:transform="translate({s.x}px, {s.y}px)" style:font-size="{s.size}px" style:max-width="{s.w}px"
       >
         {#if naming === a.id}
@@ -824,6 +834,14 @@
         {/if}
       </div>
     {/each}
+    <!-- From middle to middle, since the sheets lie over all but what is between them. -->
+    <svg class="ways" aria-hidden="true">
+      {#each all as l (l.id)}
+        {const a = $derived(rects[origin(l)?.id ?? ""])}
+        {const b = $derived(rects[l.id])}
+        {#if a && b}<path d="M{a.x + a.w / 2} {a.y + a.h / 2}L{b.x + b.w / 2} {b.y + b.h / 2}" />{/if}
+      {/each}
+    </svg>
     {#each all as l (l.id)}
       {#if rects[l.id]}
         <Sheet leaf={l} at={rects[l.id]!} unseen={tiny(l.id) || away(l.id)}>
@@ -832,7 +850,7 @@
           {#if tiny(l.id)}
             {const n = $derived(fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h, 24))}
             <span class="whole" title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
-              {#if shown(l).form === "picture"}<Picture sheet={shown(l)} />{:else}{#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={n.lines}>{name(l.id)}</b>{/if}<i></i>{/if}
+              {#if shown(l).form === "picture"}<Picture sheet={shown(l)} />{:else if afars(l)}<img alt="" src={afars(l)} />{:else}{#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={n.lines}>{name(l.id)}</b>{/if}<i></i>{/if}
             </span>
           {/if}
         </Sheet>
@@ -851,7 +869,7 @@
 </div>
 
 {#if page.root || base.areas.length}
-  <div class="near" role="toolbar" aria-label="The wall" style:right="{W - room[0] + 16}px">
+  <div class="near" data-over role="toolbar" aria-label="The wall" style:right="{W - room[0] + 16}px">
     <span role="status">{chosen.size ? `${chosen.size} chosen` : ""}</span>
     {#if chosen.size}
       <button class="tool" title="Make copies of them (Ctrl C and Ctrl V)" onclick={copies}>Copy</button>
@@ -869,7 +887,7 @@
   </div>
 {/if}
 {#if hint}<p class="hint">Double click anywhere to write{#if all.length}<span>. Pull the wall to look around</span>{/if}</p>{/if}
-{#if chip}<div class="chip" style:transform="translate({chip.x + 14}px, {chip.y + 14}px)">{chip.text}</div>{/if}
+{#if chip}<div class="chip" data-over style:transform="translate({chip.x + 14}px, {chip.y + 14}px)">{chip.text}</div>{/if}
 
 <style>
   .stage { position: relative; overflow: clip; min-height: 0; background: var(--wall) radial-gradient(color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1.2px); cursor: grab; touch-action: none; }
@@ -903,6 +921,8 @@
   .whole i { flex: 1; min-height: 0; margin-right: 14%; opacity: .16; background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 7px); mask: linear-gradient(90deg, #000 72%, transparent 72%) 0 0 / 100% 21px, linear-gradient(#000 0 14px, transparent 14px) 0 0 / 100% 21px; }
   .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; content-visibility: hidden; }
   .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
+  .whole img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; background: var(--bg); }
+  .ways { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; stroke: color-mix(in srgb, var(--ink) 38%, var(--wall)); stroke-width: 1.5; }
   .side { position: absolute; touch-action: none; }
   .top { top: 0; left: 0; right: 0; height: 5px; cursor: ns-resize; }
   .bottom { bottom: 0; left: 0; right: 0; height: 6px; cursor: ns-resize; }

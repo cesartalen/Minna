@@ -1,0 +1,37 @@
+/* The page is what one should see. The tools are thin, in the quiet colour, and most of them come when the pointer does. */
+.browser { height: 100%; display: flex; flex-direction: column; font-family: var(--face); }
+.browser-bar { zoom: var(--tz, 1); flex: none; display: flex; align-items: center; height: 30px; padding: 0 6px 4px calc(var(--p) / var(--tz, 1) - 8px); color: var(--sub); }
+.browser-bar .tool { flex: none; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; color: var(--sub); }
+.browser-bar .tool:hover { color: var(--ink); }
+.browser-bar .tool:disabled { opacity: .3; }
+.browser-bar .tool[hidden], .browser-forward:disabled { display: none; }
+.browser-bar .tool svg { width: 16px; height: 16px; stroke-width: 1.7; }
+.browser-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 26px; margin: 0 2px; padding: 0 8px; border-radius: 6px; }
+.browser-field:hover { background: var(--hover); }
+.browser-field:focus-within { background: var(--bg); box-shadow: inset 0 0 0 1.5px var(--blue); color: var(--ink); }
+.browser-field input { flex: 1; min-width: 0; height: 100%; padding: 0; background: none; outline: none; color: inherit; font-size: 13.5px; text-overflow: ellipsis; }
+.browser-field input::placeholder { color: var(--sub); opacity: 1; }
+.browser-icon { flex: none; display: grid; width: 14px; height: 14px; }
+.browser-icon > * { width: 14px; height: 14px; object-fit: contain; border-radius: 2px; }
+.browser-icon svg { stroke-width: 1.5; }
+.browser-finds .browser-icon { display: none; }
+.browser-found { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.browser-found:empty { display: none; }
+.browser-bar :is(.browser-reload, .browser-beside, .browser-out) { opacity: 0; }
+[data-leaf]:is(:hover, :focus-within) .browser-bar :is(.browser-reload, .browser-beside, .browser-out), .browser-loads .browser-reload { opacity: 1; }
+@media (hover: none) { .browser-bar .tool { opacity: 1; } }
+
+/* A frame as thin as paper around it, where the sheet can be taken hold of to change its size. */
+.browser-place { position: relative; flex: 1; min-height: 0; margin: 0 6px 6px; border-radius: 2px; overflow: hidden; background: var(--col, var(--hover)); outline-offset: 2px; }
+.browser-place > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; user-select: none; }
+.browser-place > img[hidden] { display: none; }
+.browser-place > p { zoom: var(--tz, 1); position: absolute; inset: 0; display: grid; place-content: center; padding: 16px; color: var(--sub); text-align: center; }
+.browser-place > p[hidden] { display: none; }
+.browser-place > img:not([hidden]) + p:not(:empty) { background: color-mix(in srgb, var(--bg) 88%, transparent); color: var(--ink); }
+.browser-loads .browser-place::before { content: ""; position: absolute; z-index: 1; left: 0; top: 0; width: 34%; height: 2px; background: var(--blue); animation: browser-loads 1.3s ease-in-out infinite; }
+@keyframes browser-loads { from { translate: -100%; } to { translate: 300%; } }
+@media (prefers-reduced-motion: reduce) { .browser-loads .browser-place::before { width: 100%; animation: none; } }
+
+.browser-empty .browser-place { background: none; }
+.browser-small .browser-bar { display: none; }
+.browser-small .browser-place { margin-top: 0; cursor: pointer; }
