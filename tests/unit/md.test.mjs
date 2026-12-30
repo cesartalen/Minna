@@ -138,3 +138,27 @@ test("rows and columns of a table", () => {
   const piped = parse("| a | b |\n|---|---|\n| 1 | 2 |").blocks[0];
   assert.equal(source(reshape(piped, "row", 2, true)), "| a | b |\n|---|---|\n| 1 | 2 |\n|  |  |");
 });
+
+test("a link shows its other name, or without one the name of the note without its folders, and is written as it was", () => {
+  for (const [file, shown] of [
+    ["[[Lena]]", "Lena"],
+    ["[[Lena|her]]", "her"],
+    ["[[The house/Boiler service]]", "Boiler service"],
+    ["[[The house/Boiler service|Boiler service]]", "Boiler service"],
+    ["[[The house/Boiler service|The house/Boiler service]]", "The house/Boiler service"],
+    ["[[Lena|Lena]]", "Lena"],
+    ["[[a/b#one/two]]", "b#one/two"],
+    ["[[a/]]", "a/"],
+    ["[[https://a.se/b]]", "https://a.se/b"],
+  ])
+    for (const kind of ["p", "h", "li", "cell"]) {
+      assert.equal(words(runs(file, kind)), shown, file);
+      assert.equal(inline(runs(file, kind), kind), file);
+    }
+  // Another name is written as soon as it is another, and what somebody chose to call it is kept.
+  const typed = (file, t) => inline(runs(file, "p").map((r) => ({ ...r, t })), "p");
+  assert.equal(typed("[[a/b]]", "bc"), "[[a/b|bc]]");
+  assert.equal(typed("[[b|b]]", "bc"), "[[b|bc]]");
+  assert.equal(inline([{ t: "b", w: "a/b" }], "p"), "[[a/b|b]]");
+  assert.equal(inline([{ t: "a/b", w: "a/b" }], "p"), "[[a/b|a/b]]");
+});

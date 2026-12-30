@@ -2146,3 +2146,80 @@ test("an accent that comes or goes alone changes no other letter, whatever the n
     await same(want, `${JSON.stringify(first)} ${key}`);
   }
 });
+
+check("what a script commands is done as if a key had been pressed, or not at all", async () => {
+  const command = (...how) => page.evaluate((how) => document.execCommand(...how), how);
+  await mount("# Title\n\nOne two\n\n| a | b |\n|---|---|\n| c | d |\n");
+  await caret("One| two");
+  assert.equal(await command("insertParagraph"), true);
+  await type("x");
+  await same("# Title\n\nOne\n\nx two\n\n| a | b |\n|---|---|\n| c | d |\n");
+  await command("delete");
+  await command("delete");
+  await command("insertText", false, "!");
+  await type("?");
+  await same("# Title\n\nOne!? two\n\n| a | b |\n|---|---|\n| c | d |\n");
+  await command("insertLineBreak");
+  await command("forwardDelete");
+  await same("# Title\n\nOne!?\ntwo\n\n| a | b |\n|---|---|\n| c | d |\n");
+  await command("undo");
+  await command("undo");
+  await command("redo");
+  await same("# Title\n\nOne!?\n two\n\n| a | b |\n|---|---|\n| c | d |\n");
+  // At once after the caret was put there, and over several blocks.
+  await mount(S);
+  await page.evaluate(() => {
+    const [a, b] = [...document.querySelectorAll(".ed p")];
+    getSelection().setBaseAndExtent(a.firstChild, 5, b.firstChild, 6);
+    document.execCommand("insertParagraph");
+    document.execCommand("insertText", false, "Then");
+  });
+  await same(S.replace(" para here.\n\nSecond", "\n\nThen"));
+  await caret("Fir|st");
+  await caret("Fir|", "First|");
+  await command("bold");
+  await same(S.replace("First para here.\n\nSecond", "Fir**st**\n\nThen"));
+  // What it knows nothing of does nothing.
+  const before = await text();
+  const html = () => page.evaluate(() => document.querySelector(".ed").innerHTML);
+  const drawn = await html();
+  for (const how of [["insertHTML", false, "<h1>x</h1><p>y</p>"], ["insertUnorderedList"], ["formatBlock", false, "h2"], ["indent"], ["foreColor", false, "red"]]) assert.equal(await command(...how), false, how[0]);
+  assert.equal(await html(), drawn);
+  await same(before);
+  // Fields beside it are the browser's.
+  await page.evaluate(() => { const f = document.querySelector("#app").appendChild(document.createElement("textarea")); f.focus(); document.execCommand("insertText", false, "a"); document.execCommand("insertLineBreak"); });
+  assert.equal(await page.evaluate(() => document.querySelector("textarea").value), "a\n");
+  await same(before);
+});
+check("a formula that is typed is one in the file too, sign for sign, and one goes on below it", async () => {
+  for (const [keys, want] of [
+    [["$$x^2$$"], "$$x^2$$"],
+    [["$$\\frac{a_1}{b_1} \\{ 2*a*b \\, [c] \\}$$"], "$$\\frac{a_1}{b_1} \\{ 2*a*b \\, [c] \\}$$"],
+    [["$$", "Enter", "x_1 * y", "Enter", "$$"], "$$\nx_1 * y\n$$"],
+  ]) {
+    await mount("Before\n\nx\n\nAfter\n");
+    await caret("x|");
+    await key("Backspace");
+    for (const k of keys) await (k === "Enter" ? key(k) : type(k));
+    await same(`Before\n\n${want}\n\nAfter\n`);
+    await key("Enter");
+    await type("So");
+    await same(`Before\n\n${want}\n\nSo\n\nAfter\n`);
+    await key(...Array(30).fill("Control+z"));
+    await same("Before\n\nx\n\nAfter\n");
+  }
+  // With words after it one leaves it as one leaves code.
+  await mount("");
+  await page.click(".ed");
+  await type("$$x$$ is it.");
+  await key("Enter", "Enter");
+  await type("So");
+  await same("$$x$$ is it.\n\nSo");
+  // Open, it would take in what comes after it, for others too. And what is no formula is only signs.
+  for (const [keys, want] of [["$$x", "\\$$x"], ["$$$$", "\\$$$$"], ["$5 and $6", "$5 and $6"], ["a $$x$$", "a $$x$$"], ["$x$", "$x$"]]) {
+    await mount("");
+    await page.click(".ed");
+    await type(keys);
+    await again(`${want}`);
+  }
+});
