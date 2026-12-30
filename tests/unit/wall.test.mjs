@@ -47,6 +47,13 @@ test("a view moves no more than it must to show something", () => {
   assert.equal(wall.shows(v, place(300, 0, 5000, 200), [1000, 700]).x, 300 - MARGIN, "too large: its corner");
 });
 
+test("what is new is seen with a piece of what is nearest, but not from very far away", () => {
+  const r = { x: 2000, y: 0, w: 400, h: 300 };
+  assert.deepEqual(wall.near(r, [place(0, 0, 500, 300), place(700, 0, 400, 300)]), { x: 900, y: 0, w: 1500, h: 300 });
+  assert.deepEqual(wall.near(r, [place(-90_000, 0)]), { x: 800, y: 0, w: 1600, h: 300 });
+  assert.deepEqual(wall.near(r, []), r);
+});
+
 test("the wall begins as the tidy page, floated apart", () => {
   const leaf = (id) => ({ t: "leaf", id, on: 0, tabs: [] });
   const at = wall.first({ t: "row", size: [0.5, 0.5], kids: [leaf("a"), { t: "col", size: [0.5, 0.5], kids: [leaf("b"), leaf("c")] }] }, [1000, 700]);

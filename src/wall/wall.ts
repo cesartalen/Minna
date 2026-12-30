@@ -78,6 +78,14 @@ export function seeAll(all: Rect, size: Size): View {
   const zoom = clamp(Math.min((size[0] - 2 * MARGIN) / all.w, (size[1] - 2 * MARGIN) / all.h, 1), ...ZOOM);
   return centred({ x: 0, y: 0, zoom }, all, size);
 }
+/** `r` with some of what lies around it, and at least a piece of what is nearest, unless that is very far away. */
+export function near(r: Rect, others: Rect[]): Rect {
+  const all = around([r, ...others])!;
+  const far = (o: Rect) => Math.max(o.x - r.x - r.w, r.x - o.x - o.w, o.y - r.y - r.h, r.y - o.y - o.h);
+  const by = Math.max(r.w / 4, r.h / 4, Math.min(1200, Math.min(...others.map(far)) + 200));
+  const [x, y] = [Math.max(all.x, r.x - by), Math.max(all.y, r.y - by)];
+  return { x, y, w: Math.min(all.x + all.w, r.x + r.w + by) - x, h: Math.min(all.y + all.h, r.y + r.h + by) - y };
+}
 /** Moved as little as possible to bring `r` into sight. What is too large shows its upper left corner. */
 export function shows(view: View, r: Rect, [w, h]: Size): View {
   const m = MARGIN / view.zoom;

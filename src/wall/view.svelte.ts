@@ -16,6 +16,8 @@ export class Looking {
   /** How close the sheets are set. While zooming they are only pictures of that, and are set again at rest. */
   drawn = $state.raw(1);
   glides = $state.raw(false);
+  /** Nobody has looked at it before. */
+  first: boolean;
   box!: HTMLElement;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #page: string;
@@ -25,7 +27,9 @@ export class Looking {
   /** `room` is the part of the window that nothing lies over, `all` everything on the wall. */
   constructor(page: string, room: () => [number, number], all: () => Rect | null) {
     [this.#page, this.#room, this.#all] = [page, room, all];
-    this.now = this.#kept()[page] ?? this.now;
+    const kept = this.#kept()[page];
+    this.first = !kept;
+    this.now = kept ?? this.now;
     this.drawn = this.now.zoom;
   }
   #kept = () => (app.remembered[KEY] ?? {}) as unknown as Record<string, View>;

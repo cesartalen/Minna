@@ -10,7 +10,7 @@
   import Thread from "../page/Thread.svelte";
   import { bestSpot, drop, leaves, shown, without, type Rect } from "../page/tree.ts";
   import { answered } from "../plugins.svelte.ts";
-  import { app, changePage, leaf, remember, say, uid } from "../state.svelte.ts";
+  import { app, changePage, leaf, offers, remember, say, uid } from "../state.svelte.ts";
   import type { Json, Leaf, Page } from "../types.ts";
   import { nameOf as link } from "../write/links.ts";
   import { notes } from "../notes.svelte.ts";
@@ -101,12 +101,26 @@
 
   // ---------------------------------------------------------------- looking around
 
+  /** What an agent suggests for a wall that has things on it already, with some of those. */
+  function suggested() {
+    const { onto } = offers.get(page.id) ?? {};
+    if (!onto) return null;
+    const had = new Set([...leaves(onto.root), ...((onto.data?.free as unknown as Free | undefined)?.areas ?? [])].map((x) => x.id));
+    const all: [string, Rect][] = [...Object.entries(base.at), ...base.areas.map((a): [string, Rect] => [a.id, wall.whole(a)])];
+    const [some, others] = [false, true].map((is) => all.flatMap(([id, r]) => (had.has(id) === is ? [r] : []))) as [Rect[], Rect[]];
+    return some.length ? wall.near(wall.around(some)!, others) : null;
+  }
   let settles = $state(false);
   $effect(() => look.rest);
   let before = "";
   $effect(() => {
     const size = `${W} ${H}`;
-    if (W && H && size !== before) untrack(() => (look.now = (before === "" ? wall.held : wall.centred)(view, wall.extent(base), room)));
+    if (W && H && size !== before) untrack(() => {
+      const fresh = before === "" && look.first ? suggested() : null;
+      const all = wall.extent(base);
+      look.now = fresh ? wall.held(wall.seeAll(fresh, room), all, room) : (before === "" ? wall.held : wall.centred)(view, all, room);
+      if (fresh) look.rest();
+    });
     before = size;
   });
   // What changes places by itself, as when tidying up or undoing, glides there.
