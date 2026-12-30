@@ -1,7 +1,7 @@
 import { core, type CoreError } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { say } from "../state.svelte.ts";
-import { isPicture } from "../ui.ts";
+import { isPicture, seen } from "../ui.ts";
 import type { Note, NoteId } from "../types.ts";
 
 const last = (id: string) => id.slice(id.lastIndexOf("/") + 1).toLowerCase();
@@ -59,6 +59,7 @@ async function show() {
   some.forEach(({ img }, i) => {
     img.hidden = !got[i];
     if (!got[i]) return;
+    img.onload = seen;
     img.src = got[i]!;
     img.classList.toggle("drawing", got[i]!.startsWith("data:image/svg"));
   });

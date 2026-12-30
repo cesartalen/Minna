@@ -9,7 +9,7 @@
   import { changes, notes } from "../notes.svelte.ts";
   import { files } from "../files/files.svelte.ts";
   import { plugins } from "../plugins.svelte.ts";
-  import { isPicture } from "../ui.ts";
+  import { isPicture, seen } from "../ui.ts";
   import Icon from "../Icon.svelte";
   import { run } from "../registry.svelte.ts";
   import { go, say, trouble } from "../state.svelte.ts";
@@ -198,7 +198,7 @@
 {/snippet}
 
 {#snippet side(address: string | null | undefined, none: string, title: string)}
-  {#if address}<img class={{ drawing: address.startsWith("data:image/svg") }} src={address} alt={title} />{:else}<p class="quiet">{none}</p>{/if}
+  {#if address}<img onload={seen} src={address} alt={title} />{:else}<p class="quiet">{none}</p>{/if}
 {/snippet}
 
 {#snippet not(problem: Refused, c: Change, done: string)}
@@ -354,7 +354,6 @@
   .night:focus { outline: none; }
   .sides { display: grid; grid-template-columns: 2fr 3fr; gap: 16px 28px; margin-top: 12px; font-size: 17px; line-height: 26px; }
   .sides img { display: block; max-width: 100%; max-height: 260px; border-radius: 4px; }
-  :global(:root[data-theme="dark"]) .drawing { filter: invert(.93); }
   h3 { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
   .agent { position: relative; }
   .agent::before { content: ""; position: absolute; left: -19px; top: 0; bottom: 0; border-left: 5px double var(--blue); }

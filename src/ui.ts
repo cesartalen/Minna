@@ -43,6 +43,26 @@ export const ending = (path: string) => /\.[^./]+$/.exec(path)?.[0].toLowerCase(
 /** The endings of files that plugins show now. */
 export const shown = new Set<string>();
 export const isPicture = (path: string) => /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path);
+/**
+ * A drawing with dark lines and nothing behind them cannot be seen on a dark page, so it gets the class `lines` once it has come,
+ * and its light and dark change places there. So does one without colours. What has colours, and does well as it is, keeps them.
+ */
+export function seen({ currentTarget }: Event) {
+  const img = currentTarget as HTMLImageElement;
+  const size = 160;
+  const page = Object.assign(document.createElement("canvas"), { width: size, height: size }).getContext("2d", { willReadFrequently: true })!;
+  page.drawImage(img, 0, 0, size, size);
+  const { data } = page.getImageData(0, 0, size, size);
+  let [clear, dark, coloured] = [0, 0, 0];
+  for (let i = 0; i < data.length; i += 4) {
+    const [r, g, b, a] = [data[i]!, data[i + 1]!, data[i + 2]!, data[i + 3]!];
+    if (a < 24) clear++;
+    else if (0.3 * r + 0.59 * g + 0.11 * b < 60) dark++;
+    else if (Math.max(r, g, b) - Math.min(r, g, b) > 40) coloured++;
+  }
+  const some = size * size * 0.003;
+  img.classList.toggle("lines", img.src.startsWith("data:image/svg") && (coloured < some || (dark > some && clear > size * size * 0.25)));
+}
 export const today = (now = new Date()): Day => `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
 // Making a format takes far longer than using it, and a year has hundreds of days.
 const formats = new Map<string, Intl.DateTimeFormat>();
