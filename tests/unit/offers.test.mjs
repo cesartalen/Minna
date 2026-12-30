@@ -255,9 +255,49 @@ test("a wall holds a hundred things, and other pages what they did", () => {
   assert.match(faults[0].why, /at most 24 things on a page, and 100/);
 });
 
-test("the example in the text for agents is right", async () => {
+test("an agent adds to a wall of the person's: it is seen first, and is one step", async () => {
+  await suggest("## Trip\nlay: wall\n- form:night at 0 0 400 300\n- [Tram](https://example.org/tram) at 420 0 300 300\n");
+  go(offers.list[0].page.id);
+  offers.keep();
+  const trip = () => app.arrangement.pages.find((p) => p.name === "Trip");
+  const id = trip().id;
+  const was = shape();
+  const MORE = "## Two hotels\nwhy: You asked.\nadd to: trip\n- frame Hotels at 800 0 700 420\n- [Tejo](https://example.org/tejo) at 820 60 320 320\n- https://example.org/alta\n- https://example.org/tram\n";
+  await suggest(MORE);
+  const { page, onto } = offers.list[0];
+  assert.deepEqual([names(), onto.id, shape() === was], [["Two hotels"], id, true]);
+  const { free } = page.data;
+  assert.deepEqual([leaves(page.root).length, Object.keys(free.at).length, free.areas.map((a) => [a.name, a.has.length])], [4, 4, [["Hotels", 1]]]);
+  for (const [l, r] of Object.entries(trip().data.free.at)) assert.deepEqual([free.at[l].x, free.at[l].y], [r.x, r.y], "what lies there stays");
+  // The wall changes while the suggestion is looked at.
+  go(page.id);
+  change("Moving", (d) => void (d.pages.find((p) => p.id === id).data.free.at[leaves(trip().root)[0].id].x = -500));
+  assert.equal(offers.list[0].page.data.free.at[leaves(trip().root)[0].id].x, -500);
+  const steps = app.steps.length, before = shape(), many = app.arrangement.pages.length;
+  offers.keep();
+  assert.deepEqual([app.page, app.steps.length - steps, app.arrangement.pages.length], [id, 1, many]);
+  assert.deepEqual([trip().name, leaves(trip().root).length, trip().data.free.areas.length], ["Trip", 4, 1]);
+  assert.equal(offers.list.length, 0);
+  await undo();
+  assert.deepEqual([shape() === before, names()], [true, ["Two hotels"]]);
+  // To change something on it is a yes as well, and that is on the wall too.
+  go(offers.list[0].page.id);
+  changePage("Pulling", (p) => void (p.data.free.areas[0].name = "Beds"));
+  assert.deepEqual([app.page, trip().data.free.areas.map((a) => a.name), leaves(trip().root).length], [id, ["Beds"], 4]);
+  await undo();
+  go(offers.list[0].page.id);
+  offers.decline();
+  assert.deepEqual([leaves(trip().root).length, offers.list.length], [2, 0]);
+  // A wall that is not there, and a line that does not belong.
+  await suggest("## More\nadd to: Nowhere\nlay: even grid\n- https://example.org/x\n");
+  assert.equal(offers.list.length, 0);
+  assert.equal(read("## a\nadd to: b\nlay: even grid").faults.length, 1);
+  await suggest("");
+});
+
+test("the examples in the text for agents are right", async () => {
   const { readFile } = await import("node:fs/promises");
   const guide = (await readFile("src-tauri/src/agents.txt", "utf8")).replaceAll("\r", "");
-  const { list, faults } = read(guide.split("```\n").find((block) => block.includes("lay: ")));
-  assert.deepEqual([list.length, faults], [1, []]);
+  const all = guide.split("```\n").filter((block) => /^(lay|add to): /m.test(block) && block.startsWith("## ")).map(read);
+  assert.deepEqual(all.map(({ list, faults }) => [list.length, faults]), [[1, []], [1, []]]);
 });

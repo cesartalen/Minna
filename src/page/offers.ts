@@ -12,10 +12,11 @@ import { layouts, leaves, type Rect } from "./tree.ts";
  *   - [Tram 28](https://example.org/tram)
  *   - ![[pictures/2026-12-29.png]]
  * On a wall every thing can have a place: `- form:night at 0 0 420 360`. `- frame Hotels at 0 0 900 500` has what lies there in it.
+ * `add to: Planning` puts them on that wall of the person's, between what is there.
  * `written` is a wall as it is, in the same way.
  */
 export interface Thing { line: number; what: string; form?: string; at?: [x: number, y: number, w: number, h: number] }
-export interface Section { name: string; why: string; lay: string; things: Thing[] }
+export interface Section { name: string; why: string; lay: string; /** The name of a wall that is there. */ to?: string; things: Thing[] }
 /** What is told to the agent about a line. */
 export interface Fault { line: number; section?: Section; why: string }
 
@@ -73,9 +74,11 @@ export function read(text: string): { list: Section[]; faults: Fault[] } {
       else if (Math.abs(at[0]) > FAR || Math.abs(at[1]) > FAR || at[2] > LARGE || at[3] > LARGE) bad(`a place is at most ${FAR} from the middle and ${LARGE} wide and high`);
       else now.things.push({ line, what, form, at });
     } else {
-      const [, key, value = ""] = /^(why|lay):\s*(.*)$/i.exec(l) ?? [];
+      const [, key, value = ""] = /^(why|lay|add to):\s*(.*)$/i.exec(l) ?? [];
       if (key?.toLowerCase() === "why") now.why = plain(value, 200);
-      else if (!key) bad("not understood. A line is why:, lay: or begins with -");
+      else if (!key) bad("not understood. A line is why:, lay:, add to: or begins with -");
+      else if (key.toLowerCase() === "add to") [now.to, now.lay] = [plain(value, 60), WALL];
+      else if (now.to !== undefined) bad("what is added to a wall lies as the wall does");
       else if (value.toLowerCase() === WALL || Object.hasOwn(lays, value.toLowerCase())) now.lay = value.toLowerCase();
       else bad(`lay is one of: ${[...Object.keys(lays), WALL].join(", ")}`);
     }
