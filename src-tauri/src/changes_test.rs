@@ -922,6 +922,7 @@ fn an_undo_that_hangs_when_the_program_ends_loses_nothing_that_was_typed() {
         let (b, mut core, ids, wanted) = regret("hangs", setup);
         let gate = core.test.gate.clone();
         let held = gate.lock().unwrap();
+        crate::wait::as_in_the_app(&core.root);
         core.test.slow_at = step;
         let _ = undo(&mut core, &ids);
         core.test.slow_at = 0;
@@ -946,6 +947,7 @@ fn what_a_late_undo_or_rename_wanted_to_write_is_not_offered() {
         let id = about(&core, "ref").id;
         let gate = core.test.gate.clone();
         let held = gate.lock().unwrap();
+        crate::wait::as_in_the_app(&core.root);
         core.test.slow_at = 4;
         match rename {
             true => assert_eq!(core.rename("a", "z").unwrap().left.len(), 1),

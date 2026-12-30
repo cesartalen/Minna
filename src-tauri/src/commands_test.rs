@@ -211,10 +211,13 @@ fn events_come_before_the_answer_and_in_order() {
     let page = Page::open(&bench);
     let saved = page.app.save(|c| c.create("inbox", "# New\n")).unwrap();
     let seq = saved.seq.unwrap();
+    // Minna's own files may be read at any time, and are told of with no note.
+    let about_new =
+        |e: &&Value| e["event"] == "changed" && e["value"]["notes"][0]["id"] == "inbox/New";
     let heard = page.heard();
     let last = heard
         .iter()
-        .rfind(|e| e["event"] == "changed")
+        .rfind(about_new)
         .expect("told before the answer");
     assert_eq!(last["value"]["seq"], seq);
     assert_eq!(
@@ -228,7 +231,11 @@ fn events_come_before_the_answer_and_in_order() {
         .app
         .save(|c| c.write("inbox/New", saved.head, &c.text("inbox/New")))
         .unwrap();
-    assert_eq!((same.seq, same.change.as_deref()), (Some(seq), Some("")));
+    assert_eq!(same.change.as_deref(), Some(""));
+    let heard = page.heard();
+    assert_eq!(heard.iter().find(about_new), None);
+    let numbers = heard.iter().filter_map(|e| e["value"]["seq"].as_u64());
+    assert_eq!(same.seq, Some(numbers.fold(seq, u64::max)));
 
     // A conflict is an answer without `seq`. What the others wrote is told as theirs.
     bench.write("inbox/New.md", "theirs");
@@ -237,7 +244,6 @@ fn events_come_before_the_answer_and_in_order() {
         .save(|c| c.write("inbox/New", saved.head, "mine"))
         .unwrap();
     assert!(!refused.ok && refused.seq.is_none());
-    // On a busy computer Minna's own text for agents may be read only now, and is told of with no note.
     let told = page.until("changed", |v| {
         v["by"] == "outside" && v["notes"][0]["id"] == "inbox/New"
     });

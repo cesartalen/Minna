@@ -105,12 +105,6 @@ impl Bench {
         core.take_events(By::Index).unwrap();
         core
     }
-    /// `new`, where a busy computer is waited for.
-    pub fn patient(name: &str) -> Bench {
-        let bench = Bench::new(name);
-        wait::patient(&bench.root());
-        bench
-    }
     pub fn write(&self, path: &str, text: impl AsRef<[u8]>) {
         let full = self.root().join(path);
         fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -413,7 +407,7 @@ fn no_text_is_lost_whenever_the_program_stops() {
 type Case = (bool, u8, u8, Option<&'static str>, u8, u8);
 
 fn crash((create, stop, out_at, out, after, again): Case) -> Vec<&'static str> {
-    let bench = Bench::patient("crash");
+    let bench = Bench::new("crash");
     if !create {
         bench.write("n.md", "BASE");
     }
@@ -1281,6 +1275,7 @@ pub struct Stuck {
 #[cfg(windows)]
 impl Stuck {
     pub fn new(path: &Path) -> Stuck {
+        wait::as_in_the_app(path);
         use std::{
             ffi::c_void,
             os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
@@ -1335,6 +1330,7 @@ fn slow<'a>(
     gate: &'a Mutex<()>,
 ) -> std::sync::MutexGuard<'a, ()> {
     let held = gate.lock().unwrap();
+    wait::as_in_the_app(&core.root);
     core.test.slow_at = step;
     let answer = match core.files.contains_key(&key(&names::path(id))) {
         true => core.write(id, core.head_of(id), "typed first"),
@@ -1403,6 +1399,7 @@ fn after_two_late_saves_the_page_is_not_in_conflict_with_itself() {
     let head = core.head_of("n");
     for text in ["typed 1", "typed 2"] {
         let held = gate.lock().unwrap();
+        wait::as_in_the_app(&core.root);
         core.test.slow_at = 4;
         let answer = core.write("n", head, text);
         assert_eq!(answer.unwrap_err().code, Code::Busy);
@@ -1471,8 +1468,9 @@ fn a_new_note_that_comes_late_is_there_once() {
     assert!(!core.finish_late().unwrap());
     assert_eq!(bench.read("A new one.md"), None, "called off");
     assert_eq!(waiting(&core).len(), 1);
-    assert!(core.create("", "A new one").unwrap().ok);
+    assert!(core.patiently(|c| c.create("", "A new one")).ok);
     assert_eq!(waiting(&core), [""; 0]);
+    core.look_well();
     core.check_all();
 }
 

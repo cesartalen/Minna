@@ -38,7 +38,7 @@ impl Owed {
             let most = match is_leaving() {
                 true => HURRY,
                 #[cfg(test)]
-                false if self.1.load(Ordering::Relaxed) => Duration::from_secs(60),
+                false if !self.1.load(Ordering::Relaxed) => Duration::from_secs(60),
                 false => PATIENCE,
             };
             let left = most.saturating_sub(owed).max(BRIEF);
@@ -84,9 +84,10 @@ pub fn forgive(path: &Path) {
     *lock(&owed(path).0) = None;
 }
 
-/// From now on files here are waited for as long as it takes: for tests that are about something else than time.
+/// Most tests are about something else than time, and wait as long as a busy computer needs. From now on files here are
+/// waited for as in the app.
 #[cfg(test)]
-pub fn patient(path: &Path) {
+pub fn as_in_the_app(path: &Path) {
     owed(path).1.store(true, Ordering::Relaxed);
 }
 

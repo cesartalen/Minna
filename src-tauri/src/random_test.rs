@@ -524,7 +524,7 @@ fn undo_and_redo_go_through_the_same_texts_both_ways() {
             .collect()
     };
     for seed in 1..=8u64 {
-        let bench = Bench::patient(&format!("steps{seed}"));
+        let bench = Bench::new(&format!("steps{seed}"));
         for name in ["a", "b", "c", "outside"] {
             bench.write(&format!("{name}.md"), "Begun. [[a]]\n");
         }
