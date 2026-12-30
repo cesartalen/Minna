@@ -314,12 +314,16 @@ fn where_a_site_sends_us_is_gone_to_as_a_browser_does_it() {
     });
 }
 
-/// How the system sees our ends of the connections to a site.
+/// Our ends of the connections to a site that somebody holds, as the system sees them. Those that wait out their time are no
+/// one's, and can be another program's from when it had a guest at the port that our site has got now.
 #[cfg(windows)]
 fn lines(site: &str) -> Vec<String> {
     let all = Command::new("netstat").args(["-n", "-p", "TCP"]).output();
     let all = String::from_utf8_lossy(&all.unwrap().stdout).to_string();
-    let ours = |l: &&str| l.split_whitespace().nth(2) == Some(site);
+    let ours = |l: &&str| {
+        let mut words = l.split_whitespace().skip(2);
+        words.next() == Some(site) && words.next() == Some("ESTABLISHED")
+    };
     all.lines().filter(ours).map(|l| l.trim().into()).collect()
 }
 
@@ -338,13 +342,12 @@ fn an_upload_that_is_stopped_lets_go_of_a_site_that_never_reads() {
     };
     came.recv_timeout(Duration::from_secs(20)).unwrap();
     thread::sleep(Duration::from_millis(500));
-    assert_eq!(lines(&site).len(), 1);
+    let held = lines(&site);
+    assert_eq!(held.len(), 1, "{held:?}");
     powers.stop("a");
     assert_eq!(sending.join().unwrap().unwrap_err().code, Code::Missing);
     // What the system has taken over it still offers the site, but nobody holds on to it.
-    soon("nobody holds the connection", || {
-        !lines(&site).iter().any(|l| l.contains("ESTABLISHED"))
-    });
+    soon("nobody holds the connection", || lines(&site).is_empty());
 }
 
 #[test]
