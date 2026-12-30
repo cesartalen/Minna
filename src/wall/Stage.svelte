@@ -267,7 +267,8 @@
     handing = false;
   }
 
-  function pullSheet(e: PointerEvent, id: string, sides: Sides) {
+  /** `press`: what a press does that moves nothing, instead of coming closer. */
+  function pullSheet(e: PointerEvent, id: string, sides: Sides, press?: () => void) {
     const all = sides === wall.ALL ? together(id) : undefined;
     const start = all ?? base.at[id];
     if (!start) return;
@@ -295,7 +296,8 @@
         chip = { ...at, text: called ?? `${r.w} by ${r.h}` };
       },
       (moved, ok) => {
-        if (!moved && ok && rects[id] && tiny(id)) {
+        if (press) ok && (moved ? stopPlacing() : press());
+        else if (!moved && ok && rects[id] && tiny(id)) {
           look.near(base.at[id]!, look.inside(e), id, e.timeStamp);
         }
         if (moved && ok && hold && byId.has(id)) commit(`${sides === wall.ALL ? "Moving" : "Sizing"} ${all ? said() : name(id)}`, hold);
@@ -303,8 +305,8 @@
       },
     );
   }
-  function pullArea(e: PointerEvent, a: Area, by: "tab" | "frame" | "corner") {
-    if (e.button || !e.isPrimary || e.shiftKey || placing) return;
+  function pullArea(e: PointerEvent, a: Area, by: "tab" | "frame" | "corner", press?: () => void) {
+    if (e.button || !e.isPrimary || e.shiftKey || (placing && !press)) return;
     const sizes = by === "corner";
     const from = base;
     const all = sizes ? undefined : together(a.id);
@@ -322,7 +324,8 @@
         if (moved && ok && hold) commit(`${sizes ? "Sizing" : "Moving"} ${all ? said() : a.name || "a place"}`, hold);
         else hold = null;
         // The whole tab is a handle, and a click on it renames. A click elsewhere in the place means nothing.
-        if (!moved && ok && by === "tab") naming = a.id;
+        if (press) ok && (moved ? stopPlacing() : press());
+        else if (!moved && ok && by === "tab") naming = a.id;
       },
     );
   }
@@ -346,6 +349,10 @@
     if (picks) {
       e.preventDefault();
       box.focus({ preventScroll: true });
+      // What is chosen is pulled along with the others. A press lets go of it.
+      const area = mine && chosen.has(mine) && !e.shiftKey && base.areas.find((a) => a.id === mine);
+      if (area) return pullArea(e, area, "tab", () => turn(area.id));
+      if (mine && chosen.has(mine) && !e.shiftKey) return pullSheet(e, mine, wall.ALL, () => turn(mine));
       if (mine) turn(mine);
       pullFrame(e);
     } else if (e.button === 1 || (!e.button && !placing && (on === box || on === layer))) {
@@ -586,6 +593,10 @@
     else say("Pull a frame around the things that belong together.");
     if (!e.detail || chosen.size) placeHere();
   }
+  function stopPlacing() {
+    placing = "";
+    app.message = null;
+  }
   function chooses(e: MouseEvent) {
     placing = placing || !e.detail ? "" : "choose";
     if (!e.detail) chooseAll();
@@ -805,7 +816,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
 <div
-  class={["stage", { placing: !!placing, pans, glides: look.glides, settles, quiet }]}
+  class={["stage", { placing: !!placing, choosing: placing === "choose", pans, glides: look.glides, settles, quiet }]}
   role="group"
   aria-label="The wall. Arrows move it, plus and minus change how close it is, Enter begins a note"
   tabindex="0"
@@ -929,6 +940,7 @@
   .quiet:focus-visible, .quiet :global(:is([data-drag]:focus-visible, h1, .small > b)) { outline: none !important; }
   .pans, .pans :global(*) { cursor: grabbing; }
   .placing, .placing :global(*) { cursor: crosshair !important; }
+  .choosing :global([data-leaf]:has(> .picked) *) { cursor: grab !important; }
   .empty { position: absolute; inset: 0; overflow: auto; cursor: default; }
   /* A picture of its own, so that zooming only scales it. At rest its scale is 1, and the letters are sharp. */
   .layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }

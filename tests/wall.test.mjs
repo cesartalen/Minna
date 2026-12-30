@@ -1133,6 +1133,31 @@ test("a frame that is pulled with others takes what is in it along, and the butt
   assert.deepEqual(now.areas[0].has.toSorted(), ["t0", "t1"]);
 });
 
+test("while one chooses, a pull on what is chosen moves all of it, and a press lets go of it", async () => {
+  await twelve();
+  await tool("Choose").click();
+  for (const id of ["t0", "t1"]) { const b = await box(id); await page.mouse.click(b.x + b.w / 2, b.y + b.h / 2); }
+  assert.deepEqual(await chosen(), ["t0", "t1"]);
+  const was = (await free()).at, steps = (await says()).length;
+  const b = await box("t0");
+  await drag([b.x + b.w / 2, b.y + b.h / 2], [37, 260], { hold: async () => assert.equal(await page.locator(".lasso").count(), 0) });
+  const now = (await free()).at, by = (id) => [now[id].x - was[id].x, now[id].y - was[id].y];
+  assert.ok(by("t0")[1] > 200, String(by("t0")));
+  assert.deepEqual(by("t1"), by("t0"));
+  assert.deepEqual(by("t2"), [0, 0]);
+  assert.equal((await says()).length, steps + 1);
+  assert.deepEqual(await chosen(), ["t0", "t1"]);
+  await tool("Copy").waitFor();
+  // And begun again with one of them chosen: a press on it lets go.
+  await page.keyboard.press("Escape");
+  await tool("Choose").click();
+  for (const chosenThen of [["t2"], []]) {
+    const { x, y, w, h } = await box("t2");
+    await page.mouse.click(x + w / 2, y + h / 2);
+    assert.deepEqual(await chosen(), chosenThen);
+  }
+});
+
 test("all is seen from far away, and a second press goes back", async () => {
   await twelve();
   await page.evaluate(() => minna.changePage("", (p) => (p.data.free.at.t11.x = 12000)));
