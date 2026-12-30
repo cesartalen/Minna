@@ -1,6 +1,6 @@
 # Minna
 
-Minna is a desktop app for notes. The notes are Markdown files in a folder on your computer. You can ask an AI agent to change how the app looks and works, for example to show your diary as a timeline or your vocabulary as a card game.
+Minna is a desktop app for notes. The notes are Markdown files in a folder on your computer. You can have several spaces for different types of notes, and each space can look and work in its own way. You can ask an AI agent to change a space for you, for example to show your diary as a timeline or your vocabulary as a card game.
 
 ![A film of six spaces in Minna: a map of Visby, Japanese, Spanish, a year, mathematics, and a wall for a game](media/use.webp)
 
