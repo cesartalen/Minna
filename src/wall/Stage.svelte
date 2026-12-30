@@ -99,9 +99,12 @@
     });
   });
 
-  // Whoever asks for something that is here already is taken to it.
+  // Whoever asks for something that is here already is taken to it. What flashed before this wall was opened is an old question.
+  let old = untrack(() => stage.flash);
   $effect(() => {
     const id = stage.flash;
+    if (id === old) return;
+    old = null;
     if (id && id !== stage.still) untrack(() => base.at[id] && look.show(base.at[id]));
   });
 

@@ -163,6 +163,26 @@ test("what is suggested for a wall is in sight when it is opened, with some of w
   assert.equal(await page.evaluate(() => minna.app.remembered.wall[minna.app.page].x > 0), true, "it is seen from the same place afterwards");
 });
 
+test("the wall stands still when what is suggested for it is kept, whatever somebody was taken to before", async () => {
+  await start();
+  await suggest(`## Trip\nlay: wall\n${["diary", "house", "italian", "news"].map((p, i) => `- part:${p} at ${(i % 2) * 520} ${i > 1 ? 440 : 0} 500 420`).join("\n")}\n`);
+  await button("Trip").click();
+  await button("Keep it").click();
+  await until(() => minna.app.arrangement.pages.at(-1).name === "Trip");
+  await page.evaluate(() => minna.run("put", "part:diary")); // it is here already, and flashes
+  await page.waitForTimeout(600);
+  await suggest("## Two hotels\nadd to: Trip\n- frame Hotels at 1900 900 700 420\n- form:night at 1930 930 320 320\n");
+  await button("Two hotels").click();
+  await page.getByText("An agent suggests this for Trip").waitFor();
+  await page.waitForTimeout(600);
+  const where = () => page.evaluate(() => JSON.stringify(minna.app.remembered.wall[minna.app.page]));
+  const was = await where();
+  await button("Keep it").click();
+  await page.getByText("It is on Trip now.").waitFor();
+  await page.waitForTimeout(900);
+  assert.equal(await where(), was);
+});
+
 test("a click that brings up a sheet is no yes, and the page is still while it is looked at", async () => {
   await start();
   await suggest("## Desk\nwhy: Everything for the desk.\nlay: wall\n- part:diary at 0 0 480 420\n- part:house at 300 60 420 420\n");
