@@ -75,7 +75,7 @@ export const fromHtml = (html: string, plain = "") =>
 /** Signs that nobody sees: they turn the direction of the text, or say something only to a program that reads it. */
 export const UNSEEN = /[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu;
 const MOST = 200_000;
-/** Words from a page on the web as Markdown. Nothing in it is HTML, and not even a line that looks like one is a question to practise. */
+/** Words from a page on the web as Markdown, and whether all are there. Nothing in it is HTML, and not even a line that looks like one is a question to practise. */
 export function asText(html: string, plain: string) {
   let fence = "";
   const parts: { code: boolean; lines: string[] }[] = [];
@@ -94,10 +94,10 @@ export function asText(html: string, plain: string) {
     const words = text.replace(/ ::(?= )/g, " \\::").replace(/^((?:[\s>]|[-*+]\s|\d+[.)]\s|#+\s|\[[ x]\]\s)*[QA]):/gim, "$1\\:");
     return stepped(words, (sign, at) => (sign === "<" && /[a-z!/?]/i.test(words[at + 1] ?? "") ? "\\<" : sign));
   }).join("\n");
-  if (all.length <= MOST) return all;
+  if (all.length <= MOST) return { text: all, whole: true };
   // Between two paragraphs, or else between two lines.
   const end = all.lastIndexOf("\n\n", MOST);
-  return all.slice(0, end > 0 ? end : Math.max(all.lastIndexOf("\n", MOST), 0) || MOST);
+  return { text: all.slice(0, end > 0 ? end : Math.max(all.lastIndexOf("\n", MOST), 0) || MOST), whole: false };
 }
 function collect(root: Element, plain: { text: string; at: number }): Found[] {
   const out: Found[] = [];

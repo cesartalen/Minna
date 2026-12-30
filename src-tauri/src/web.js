@@ -143,7 +143,7 @@
     for (let e = parent(root); e && above.length < 1000; e = parent(e)) above.unshift(e);
     for (const e of above) back = behind(getComputedStyle(e), back);
     add(root, to.body, back, false);
-    return to.body.innerHTML;
+    return { html: to.body.innerHTML, whole: left > 0 && letters > 0 };
   }
   const long = (e) => (e instanceof HTMLElement ? words(e).length : 0);
   /** What the page is about: its article, or else where most of its paragraphs are. */
@@ -157,16 +157,16 @@
   }
   /** The words, with the address and the title that the page has at this moment: it may be another in the next. */
   globalThis.minnaRead = (what) => {
-    const it = { url: address(location.href), title: title(document).slice(0, 1000), html: "", plain: "" };
+    const it = { url: address(location.href), title: title(document).slice(0, 1000), html: "", plain: "", whole: true };
     if (what === "chosen") {
       const some = getSelection();
       if (some.isCollapsed || !some.rangeCount) return it;
       const range = some.getRangeAt(0);
-      return { ...it, html: copy(range.commonAncestorContainer, range), plain: some.toString().slice(0, 200_000) };
+      return { ...it, ...copy(range.commonAncestorContainer, range), plain: some.toString().slice(0, 200_000) };
     }
     try {
       const root = about();
-      return root ? { ...it, html: copy(root), plain: words(root).slice(0, 200_000) } : it;
+      return root ? { ...it, ...copy(root), plain: words(root).slice(0, 200_000) } : it;
     } catch {
       return it; // so deep that nobody could follow it
     }

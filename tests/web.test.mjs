@@ -347,6 +347,7 @@ test("words from the web: hostile ones take no time, and are bounded", async () 
     sizes.push([(await kept(html))[1].length, Date.now() - at]);
   }
   if (process.env.SHOTS) console.log("letters and ms", JSON.stringify(sizes));
+  assert.match(await page.locator(".message").last().innerText(), /but without the last of its words\./);
   assert.ok(Date.now() - from < 120_000);
   assert.ok(sizes.every(([n]) => n > 1000 && n <= 200_300), JSON.stringify(sizes));
   assert.match((await kept("<p>one\u202e two\u{e0041}\u200b three</p>"))[1], /one two three\n/);

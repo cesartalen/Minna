@@ -85,7 +85,7 @@ export function start(minna) {
     p.saving = true;
     try {
       const front = p.view && p.place === "front";
-      const read = (front && await p.view.read().catch(() => null)) || { text: "" };
+      const read = (front && await p.view.read().catch(() => null)) || { text: "", whole: false };
       // Where it was when its words were read. It may have gone on by now, and then a picture would be of another page.
       const address = clean(read.url ?? "") || p.at.address, title = read.url ? read.title : p.at.title;
       let picture = (front && await p.view.picture().catch(() => "")) || p.picture;
@@ -97,7 +97,7 @@ export function start(minna) {
       const [, first, rest] = /^#+ (.*)\n*([^]*)$/.exec(read.text) ?? [];
       const text = first && name.includes(first.replace(/\\(?=[^\w\s])/g, "")) ? rest : read.text;
       const { id } = await minna.notes.create([`# ${words(name)}`, link(short(address), address), file && `![Picture of the page](../${file})`, text].filter(Boolean).join("\n\n") + "\n");
-      const lacks = [!text && "its words", !file && "a picture"].filter(Boolean).join(" and ");
+      const lacks = [!text ? "its words" : !read.whole && "the last of its words", !file && "a picture"].filter(Boolean).join(" and ");
       minna.say(`The page is a note now, in your inbox${lacks && `, but without ${lacks}`}.`, { title: "Open", run: () => minna.run("open", id) });
     } finally {
       p.saving = false;

@@ -108,9 +108,9 @@ export interface View {
   /** Words in the page, and again for the next. "" is the end of it. */
   find(words: string, back?: boolean): Promise<void>;
   /** With "webwords": what the page is about, or what is chosen in it, as Markdown: only words, headings, lists, tables and links to the web,
-   *  at most 200,000 letters, or "" if there is none. And the address and title that the page had just then. Only while it is seen. They are
+   *  at most 200,000 letters, or "" if there is none, and whether that is all of it (`whole`). And the address and title that the page had just then. Only while it is seen. They are
    *  a stranger's words. */
-  read(what?: "page" | "chosen"): Promise<{ text: string; url: string; title: string }>;
+  read(what?: "page" | "chosen"): Promise<{ text: string; whole: boolean; url: string; title: string }>;
   /** The keyboard to the page, or back to Minna. */
   focus(): Promise<void>;
   leave(): Promise<void>;
@@ -431,8 +431,9 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
   function viewOf(id: string, on: (what: string, more: any, view: View) => void): View {
     const act = (what: string) => (arg = "") => core.webAct(id, what, `${arg}`);
     const view = { id, find: (words: string, back?: boolean) => act(back ? "find back" : "find")(words), read: async (what = "page") => {
-      const { html, plain, url, title } = (await core.webAct(id, "read", what)) as { html: string; plain: string; url: string; title: string };
-      return { text: asText(html, plain), url, title: title.replace(UNSEEN, "") };
+      const { html, plain, whole, url, title } = (await core.webAct(id, "read", what)) as { html: string; plain: string; whole: boolean; url: string; title: string };
+      const words = asText(html, plain);
+      return { text: words.text, whole: whole && words.whole, url, title: title.replace(UNSEEN, "") };
     }, close: () => (forget(id), void core.powerStop(id).catch(console.error)) } as Record<string, unknown> as unknown as View;
     for (const what of ["show", "hide", "rest", "picture", "go", "back", "forward", "reload", "stop", "focus", "leave", "links", "forget"]) Object.assign(view, { [what]: act(what) });
     hear<[string, any][]>(id, (all) => {

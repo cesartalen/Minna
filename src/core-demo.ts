@@ -741,7 +741,7 @@ export const demo: Core = {
     outside.web.push(["open", url]);
   },
   webPlace: async (spots) => void outside.web.push(["place", spots.map(([, spot]) => spot)]),
-  webAct: async (id, what, arg) => (going.has(id) || gone(), what === "read" && may(going.get(id)!.by!, "webwords"), outside.web.push([what, arg]), /picture|hide|rest/.test(what) ? `data:image/png;base64,${DOT}` : what === "read" ? { html: "", plain: "", url: going.get(id)!.url, title: "", ...(outside.words[arg] as object) } : null),
+  webAct: async (id, what, arg) => (going.has(id) || gone(), what === "read" && may(going.get(id)!.by!, "webwords"), outside.web.push([what, arg]), /picture|hide|rest/.test(what) ? `data:image/png;base64,${DOT}` : what === "read" ? { html: "", plain: "", whole: true, url: going.get(id)!.url, title: "", ...(outside.words[arg] as object) } : null),
   webCover: async (on) => void outside.web.push(["cover", on]),
   webForget: async (plugin) => void outside.web.push(["forget all", plugin]),
   secretGet: async (plugin, name) => (may(plugin, "secrets"), outside.secrets[`${plugin}/${name}`] ?? null),
