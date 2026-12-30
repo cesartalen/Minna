@@ -803,6 +803,21 @@ test("a +, beside an empty line: a table, a line, a heading, and a picture from 
   await folderHas(boiler, "![pump](");
 });
 
+test("after [[ the notes of the open space come first, and then those of others", async () => {
+  await page.evaluate(async () => {
+    await minna.notes.create("# Zebra far", "Diary");
+    await minna.notes.create("# A zebra near", "The house");
+    const id = minna.notes.partOf({ folder: "The house" }).id;
+    const others = minna.notes.parts.map((p) => p.id).filter((p) => p !== id);
+    minna.change("Two spaces", (draft) => void Object.assign(draft, { space: "one", spaces: [{ id: "one", name: "One", parts: [id] }, { id: "two", name: "Two", parts: others, pages: [], look: draft.look }] }));
+  });
+  await line();
+  await page.keyboard.type("[[zebra");
+  const all = page.getByRole("listbox", { name: "Notes it may lead to" }).getByRole("option");
+  await all.nth(1).waitFor();
+  assert.deepEqual((await all.allInnerTexts()).map((t) => /A zebra near|Zebra far/.exec(t)[0]), ["A zebra near", "Zebra far"]);
+});
+
 test("after [[ and behind Link the notes it may be are shown, for the arrow keys and the mouse", async () => {
   await line();
   const list = page.getByRole("listbox", { name: "Notes it may lead to" });
