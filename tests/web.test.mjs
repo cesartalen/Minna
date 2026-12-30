@@ -299,6 +299,8 @@ test("the browser: a page becomes a note in one press and one step, and nothing 
 test("the browser: what is chosen lies beside its page as a note, and only when somebody asks", async () => {
   await one("https://a.test/tram");
   const button = page.getByRole("button", { name: "Put what is chosen beside the page (Ctrl Shift S)" });
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.waitForTimeout(500);
   await page.evaluate(() => (computer.words.chosen = { html: "<p>It runs <i>uphill</i>.</p><p>Every day.</p>", plain: "It runs uphill.\n\nEvery day.", title: "Tram" }));
   assert.equal(await button.count(), 0);
   const was = await page.evaluate(() => JSON.stringify(minna.app.arrangement));
@@ -308,6 +310,7 @@ test("the browser: what is chosen lies beside its page as a note, and only when 
   await page.waitForTimeout(1500);
   assert.equal(await page.evaluate(() => minna.notes.all.length), had, "a page does nothing by itself");
   assert.equal((await web("read")).length, 0);
+  const wall = await page.evaluate(() => JSON.stringify(minna.app.remembered.wall));
   await button.evaluate((b) => [1, 2, 3].forEach(() => b.click()));
   await until(() => document.querySelectorAll("[data-leaf]").length === 2);
   await page.waitForTimeout(500);
@@ -317,6 +320,14 @@ test("the browser: what is chosen lies beside its page as a note, and only when 
   assert.equal(sheet.from, (await tabs()).find((s) => s.form === "web").id);
   await page.waitForTimeout(300);
   await shot("web-chosen");
+  // Whoever reads goes on reading: the wall stands still, and the message leads to the note.
+  assert.equal(await page.evaluate(() => JSON.stringify(minna.app.remembered.wall)), wall);
+  assert.equal(await page.evaluate((id) => document.activeElement.closest("[data-leaf]") === document.querySelectorAll("[data-leaf]")[1], sheet.id), false);
+  await page.locator(".message", { hasText: "beside the page" }).getByRole("button", { name: "Show" }).click();
+  await until((was) => JSON.stringify(minna.app.remembered.wall) !== was, wall);
+  await page.waitForTimeout(400);
+  const [note, box] = await page.evaluate(() => [[...document.querySelectorAll("[data-leaf]")].find((l) => l.innerText.includes("uphill")), document.querySelector(".stage")].map((e) => e.getBoundingClientRect().toJSON()));
+  assert.ok(note.left >= box.left - 1 && note.right <= box.right + 1, JSON.stringify([note, box]));
   // One step for both, and the keys do the same.
   await page.evaluate(() => minna.run("undo"));
   await until((had) => minna.notes.all.length === had && document.querySelectorAll("[data-leaf]").length === 1, had);

@@ -4,7 +4,7 @@
   import { drag, pull, target, type Drop, type Held } from "../page/drag.svelte.ts";
   import Empty from "../page/Empty.svelte";
   import { arrive, stands } from "../page/glide.ts";
-  import { besideWidth, flash, opened, undoing } from "../page/open.svelte.ts";
+  import { besideWidth, flash, opened, stage, undoing } from "../page/open.svelte.ts";
   import Sheet from "../page/Sheet.svelte";
   import { belonging, formOf, head, itself, least, nameOf, roomy, sizeOf } from "../page/sheets.ts";
   import Thread from "../page/Thread.svelte";
@@ -94,9 +94,15 @@
         next = wall.put(next, { [l.id]: wall.spot(next, from ? [from.w, from.h] : roomy(l), from ?? look.window) });
       }
       if (begins) look.now = wall.centred(view, wall.extent(next), room);
-      else look.show(next.at[fresh[0]!.id]!);
+      else if (fresh[0]!.id !== stage.still) look.show(next.at[fresh[0]!.id]!);
       commit("", next);
     });
+  });
+
+  // Whoever asks for something that is here already is taken to it.
+  $effect(() => {
+    const id = stage.flash;
+    if (id && id !== stage.still) untrack(() => base.at[id] && look.show(base.at[id]));
   });
 
   // ---------------------------------------------------------------- looking around

@@ -112,10 +112,13 @@ export function start(minna) {
       const read = (p.view && await p.view.read("chosen").catch(() => null)) || {};
       if (!read.text) return minna.say(p.chosen ? "The words could not be read." : "Choose some words in the page first.");
       const address = clean(read.url) || p.at.address;
+      let what;
       await minna.together("Putting words from a page beside it", async () => {
         const { id } = await minna.notes.create(`${read.text}\n\n${link(read.title || short(address), address)}\n`);
-        minna.run("put", { what: JSON.stringify({ form: "note", note: id, from: p.id }), beside: leaf });
+        what = JSON.stringify({ form: "note", note: id, from: p.id });
+        minna.run("put", { what, beside: leaf, still: true });
       });
+      minna.say("The words are a note now, beside the page.", { title: "Show", run: () => minna.run("put", what) });
     } finally {
       p.saving = false;
     }
