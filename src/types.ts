@@ -133,8 +133,9 @@ export interface Entries {
   /** Functions for other plugins, which find them with `minna.get("tool", id)`. There each gives a promise, whatever it gives here. It fails
    *  if the function throws, or when either of the two plugins stops before the answer is here. */
   tool: { id: string; title?: string; [name: string]: any };
-  /** What a person can choose about the plugin, drawn by Minna in Settings. `id` is the plugin's own. Read them with `minna.settings`. */
-  settings: { id: string; fields: Field[] };
+  /** What a person can choose about the plugin, drawn by Minna in Settings. `id` is the plugin's own. Read them with `minna.settings`.
+   *  `more` is a line above them: how one begins, for whoever has just turned it on. */
+  settings: { id: string; more?: string; fields: Field[] };
   /** What may come next while somebody writes. `before` is what stands before the caret in its paragraph. */
   suggest: { id: string; offer(before: string, note?: NoteId): Offer | null | undefined | Promise<Offer | null | undefined> };
 }

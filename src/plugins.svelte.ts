@@ -478,7 +478,7 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
         return () => {};
       }
       if (kind === "settings") {
-        const { fields } = entry as Entries["settings"];
+        const { more, fields } = entry as Entries["settings"];
         const good: Entries["settings"]["fields"] = [];
         if (!Array.isArray(fields)) nothing('add("settings"): "fields" must be a list, such as [{ id: "place", type: "text", value: "" }]');
         else for (const field of fields)
@@ -493,7 +493,7 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
           } catch (e) {
             nothing(`add("settings"): ${(e as Error)?.message ?? e}`);
           }
-        entry = { id, fields: good } as unknown as typeof entry;
+        entry = { id, more, fields: good } as unknown as typeof entry;
         own(registry.watch(() => settings.faults(id, good), (all) => all.forEach((what) => note(id, what))));
       }
       const cut = new AbortController();

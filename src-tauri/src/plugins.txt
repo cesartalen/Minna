@@ -243,6 +243,7 @@ minna.watch(() => minna.settings.get("place"), (place) => console.log(place));  
 ```
 
 - Minna draws them in Settings, folded away under the plugin's name, so make no page of your own. `minna.run("settings", minna.id)` opens them: give a view with nothing to show yet a button for it. Types: `text`, `number` (`min`, `max`, `step`), `switch`, `choice`, `list` (texts), `note` (an id), `folder` and `secret`; a note and a folder may be "". `value` is the standard and is needed.
+- `more` beside `fields` is a line in Settings while the plugin is on: `more: "Press Add and choose Tides."`. Say there how one begins, since whoever has just turned it on sees it. `fields` may be `[]`.
 - Add them in `start` before you read them. `get` always gives a value that fits. A chosen note may be gone since.
 - `await minna.settings.set(id, value)`, one step to undo, for when they choose it in your own view. `undefined` is the standard again. For a list that others may write in too, give a function, as for `notes.change`: `minna.settings.set("places", (now) => now.filter((one) => one !== "Porto"))`.
 - They lie in `.minna/data/tide-table/settings.json`, only what differs: `{ "place": "Porto" }`. Write there when the person asks you to set something; it is heard at once. It is plain text, with a history: a key, a password or the address of a private calendar is a `secret`, and never one of the other types.
