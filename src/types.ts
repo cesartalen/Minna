@@ -103,8 +103,9 @@ export interface Entries {
     sizes?: [title: string, w: number, h: number][];
     /** Whether it will have `data-panel`, asked before it is drawn, so that the sheet has its colour from the first frame. */
     panel?(sheet: Sheet, w: number, h: number): boolean;
-    /** The address of a picture of it, `data:` or a file of the plugin's, for a wall so far away that the form is not drawn. Else its name is there. */
-    afar?(sheet: Sheet): string | undefined;
+    /** The address of a picture of it, `data:` or a file of the plugin's, for a wall so far away that the form is not drawn. It lies under its
+     *  name, whole in its width. `icon` is one too, small beside the name. */
+    afar?(sheet: Sheet): string | { picture?: string; icon?: string } | undefined;
     /** For any form where something waits for the person: how much, told beside its name in the column. It is asked often, so it must be cheap. */
     waits?(): number;
   };

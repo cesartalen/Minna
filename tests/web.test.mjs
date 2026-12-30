@@ -520,3 +520,25 @@ test("the browser: the place in a page is kept beside its address, and given bac
   await says(three, address(three), ["here", { url: three, again: false }], ["loading", { on: false, ok: true }]);
   await until(() => computer.web.filter(([what, arg]) => what === "place" && typeof arg === "string").length === 2);
 });
+
+test("the browser: from afar a page has its name and icon, and its picture whole in its width", async () => {
+  await page.evaluate(() => {
+    const pen = Object.assign(document.createElement("canvas"), { width: 800, height: 500 });
+    pen.getContext("2d").fillRect(0, 0, 800, 500);
+    computer.picture = pen.toDataURL("image/png");
+    minna.core.webAct = ((was) => (id, what, arg) => (/picture|hide|rest/.test(what) ? Promise.resolve(computer.picture) : was(id, what, arg)))(minna.core.webAct);
+  });
+  await one("https://a.test/tram");
+  await says("https://a.test/tram", ["title", "Tram 28 through the old town"], ["icon", "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA="]);
+  await page.waitForTimeout(2500);
+  await page.locator(".stage").focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press("-");
+  const whole = page.locator("[data-leaf] .whole").first();
+  await whole.locator(".seen").waitFor();
+  assert.equal((await whole.locator("b").innerText()).trim(), "Tram 28 through the old town");
+  assert.equal(await whole.locator("b img").count(), 1);
+  const [sheet, picture] = await whole.evaluate((e) => [e.getBoundingClientRect(), e.querySelector(".seen").getBoundingClientRect()].map((r) => ({ x: r.x, w: r.width, h: r.height })));
+  assert.ok(Math.abs(sheet.x - picture.x) < 2 && Math.abs(sheet.w - picture.w) < 2, JSON.stringify([sheet, picture]));
+  assert.ok(Math.abs(picture.w / picture.h - 1.6) < 0.05, "it keeps its shape");
+  await shot("web-afar");
+});

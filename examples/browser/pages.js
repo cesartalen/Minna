@@ -297,7 +297,11 @@ export function start(minna, { told, there, keys }) {
     turned,
     soon,
     /** For the wall from afar. */
-    small: (id) => (void minna.state.remembered["browser/seen"], pages.get(id)?.small ?? pictures.get(id)?.small),
+    small(id) {
+      void minna.state.remembered["browser/seen"];
+      const { small: picture, icon } = pages.get(id) ?? pictures.get(id) ?? {};
+      return { picture, ...(icon && { icon }) };
+    },
     /** Somebody wants to be in it. */
     touch(p, asks = true) {
       Object.assign(p, { used: performance.now(), touched: true, asks, broken: undefined });

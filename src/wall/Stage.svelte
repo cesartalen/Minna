@@ -230,7 +230,8 @@
   };
   const afars = (l: Leaf) => {
     const form = formOf(shown(l));
-    return form && answered("form", form, () => form.afar?.(shown(l)));
+    const it = form && answered("form", form, () => form.afar?.(shown(l)));
+    return typeof it === "string" ? { picture: it } : it;
   };
   const outside = (e: PointerEvent) => {
     const [x, y] = look.inside(e);
@@ -854,9 +855,10 @@
           {#each Object.keys(SIDES) as side (side)}<i class="side {side}" data-side={side}></i>{/each}
           {#if chosen.has(l.id)}<i class="picked"></i>{/if}
           {#if tiny(l.id)}
-            {const n = $derived(fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h, 24))}
+            {const seen = $derived(shown(l).form === "picture" ? undefined : afars(l))}
+            {const n = $derived(seen?.picture ? fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h * 0.45, 16) : fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h, 24))}
             <span class="whole" title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
-              {#if shown(l).form === "picture"}<Picture sheet={shown(l)} />{:else if afars(l)}<img alt="" src={afars(l)} />{:else}{#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={n.lines}>{name(l.id)}</b>{/if}<i></i>{/if}
+              {#if shown(l).form === "picture"}<Picture sheet={shown(l)} />{:else}{#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={seen?.picture ? Math.min(2, n.lines) : n.lines}>{#if seen?.icon}<img alt="" src={seen.icon} />{/if}{name(l.id)}</b>{/if}{#if seen?.picture}<img class="seen" alt="" src={seen.picture} />{:else}<i></i>{/if}{/if}
             </span>
           {/if}
         </Sheet>
@@ -927,7 +929,8 @@
   .whole i { flex: 1; min-height: 0; margin-right: 14%; opacity: .16; background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 7px); mask: linear-gradient(90deg, #000 72%, transparent 72%) 0 0 / 100% 21px, linear-gradient(#000 0 14px, transparent 14px) 0 0 / 100% 21px; }
   .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; content-visibility: hidden; }
   .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
-  .whole img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; background: var(--bg); }
+  .whole b img { display: inline-block; width: .95em; height: .95em; margin-right: .35em; object-fit: contain; vertical-align: -.1em; border-radius: 2px; }
+  .whole .seen { flex: none; width: calc(100% + 14px); height: auto; margin: 0 -7px; }
   .ways { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; stroke: color-mix(in srgb, var(--ink) 38%, var(--wall)); stroke-width: 1.5; }
   .side { position: absolute; touch-action: none; }
   .top { top: 0; left: 0; right: 0; height: 5px; cursor: ns-resize; }
