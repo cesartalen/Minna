@@ -122,6 +122,9 @@ fn serve(mut to: TcpStream, tell: mpsc::Sender<String>) {
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
         ),
     }
+    // Goes when the other has read it all. One that goes at once can take back what is still on its way.
+    let _ = to.shutdown(std::net::Shutdown::Write);
+    let _ = std::io::copy(&mut to, &mut std::io::sink());
 }
 
 fn picture() -> Vec<u8> {
