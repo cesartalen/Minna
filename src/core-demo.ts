@@ -349,7 +349,7 @@ function allow(id: string, since: number) {
 
 const may = (id: string, power: string) => plugins().find((p) => p.id === id)?.had.includes(power) || fail("power", `the plugin "${id}" may not use "${power}"`);
 /** What is going on: the pieces that wait to be read, null for the end, and who waits for one. */
-interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined; url?: string; watch?: string; small?: string; key?: string; leaves?: boolean }
+interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined; url?: string; watch?: string; small?: string; key?: string; leaves?: boolean; by?: string }
 const going = new Map<string, Going>();
 const hold = (id: string, pieces: Going["pieces"] = {}) => (going.set(id, { pieces, wake: new Set(), code: undefined }), going.get(id)!);
 const gone = () => fail("missing", "it has been stopped");
@@ -737,11 +737,11 @@ export const demo: Core = {
   desktopOpen: async (plugin, what) => (may(plugin, "desktop"), void outside.opened.push(what)),
   async webOpen(plugin, id, url) {
     may(plugin, "web");
-    hold(id, { "": [] }).url = url;
+    Object.assign(hold(id, { "": [] }), { url, by: plugin });
     outside.web.push(["open", url]);
   },
   webPlace: async (spots) => void outside.web.push(["place", spots.map(([, spot]) => spot)]),
-  webAct: async (id, what, arg) => (going.has(id) || gone(), outside.web.push([what, arg]), /picture|hide|rest/.test(what) ? `data:image/png;base64,${DOT}` : what === "read" ? (outside.words[arg] ?? null) : null),
+  webAct: async (id, what, arg) => (going.has(id) || gone(), what === "read" && may(going.get(id)!.by!, "webwords"), outside.web.push([what, arg]), /picture|hide|rest/.test(what) ? `data:image/png;base64,${DOT}` : what === "read" ? { html: "", plain: "", url: going.get(id)!.url, title: "", ...(outside.words[arg] as object) } : null),
   webCover: async (on) => void outside.web.push(["cover", on]),
   webForget: async (plugin) => void outside.web.push(["forget all", plugin]),
   secretGet: async (plugin, name) => (may(plugin, "secrets"), outside.secrets[`${plugin}/${name}`] ?? null),

@@ -1,5 +1,5 @@
 import { core, type CoreError, type Listed, type Rect, type Shape, type Spot } from "./core.ts";
-import { asText } from "./write/html.ts";
+import { asText, UNSEEN } from "./write/html.ts";
 
 /**
  * What reaches outside Minna. A plugin names each one it wants in plugin.json, `"powers": ["internet"]`, the person is told when they
@@ -107,9 +107,10 @@ export interface View {
   stop(): Promise<void>;
   /** Words in the page, and again for the next. "" is the end of it. */
   find(words: string, back?: boolean): Promise<void>;
-  /** What the page is about, or what is chosen in it, as Markdown: only words, headings, lists, tables and links to the web, at most 200,000
-   *  letters. "" if there is none. Only while it is seen. They are a stranger's words. */
-  read(what?: "page" | "chosen"): Promise<string>;
+  /** With "webwords": what the page is about, or what is chosen in it, as Markdown: only words, headings, lists, tables and links to the web,
+   *  at most 200,000 letters, or "" if there is none. And the address and title that the page had just then. Only while it is seen. They are
+   *  a stranger's words. */
+  read(what?: "page" | "chosen"): Promise<{ text: string; url: string; title: string }>;
   /** The keyboard to the page, or back to Minna. */
   focus(): Promise<void>;
   leave(): Promise<void>;
@@ -430,8 +431,8 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
   function viewOf(id: string, on: (what: string, more: any, view: View) => void): View {
     const act = (what: string) => (arg = "") => core.webAct(id, what, `${arg}`);
     const view = { id, find: (words: string, back?: boolean) => act(back ? "find back" : "find")(words), read: async (what = "page") => {
-      const got = (await core.webAct(id, "read", what)) as { html: string; plain: string } | null;
-      return got ? asText(got.html, got.plain) : "";
+      const { html, plain, url, title } = (await core.webAct(id, "read", what)) as { html: string; plain: string; url: string; title: string };
+      return { text: asText(html, plain), url, title: title.replace(UNSEEN, "") };
     }, close: () => (forget(id), void core.powerStop(id).catch(console.error)) } as Record<string, unknown> as unknown as View;
     for (const what of ["show", "hide", "rest", "picture", "go", "back", "forward", "reload", "stop", "focus", "leave", "links", "forget"]) Object.assign(view, { [what]: act(what) });
     hear<[string, any][]>(id, (all) => {

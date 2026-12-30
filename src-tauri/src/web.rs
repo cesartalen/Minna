@@ -303,7 +303,7 @@ struct View {
 }
 thread_local! {
     static VIEWS: RefCell<HashMap<u64, Rc<View>>> = RefCell::default();
-    /// Those that are over but have a file on its way, which would go with them, or may be about to get one.
+    /// Those that are over but have a file on its way, which would go with them.
     static KEPT: RefCell<HashMap<u64, Rc<View>>> = RefCell::default();
     static BROWSERS: RefCell<Option<ICoreWebView2Environment>> = RefCell::default();
 }
@@ -314,37 +314,20 @@ static COVERED: AtomicBool = AtomicBool::new(false);
 pub struct Web {
     app: AppHandle,
     key: u64,
+    pub plugin: String,
     pub told: Arc<Told>,
 }
 impl Drop for Web {
     fn drop(&mut self) {
         let key = self.key;
         self.told.over.store(true, Ordering::SeqCst);
-        let app = self.app.clone();
-        let _ = self.app.run_on_main_thread(move || let_go(&app, key));
+        let _ = self.app.run_on_main_thread(move || let_go(key));
     }
 }
-/// The view is over, and nothing of its page is left. A file that begins to come just as its view goes is kept without a question, by the
-/// browser itself. So the view stays for a moment, empty and unseen, and says no: see `download`.
-fn let_go(app: &AppHandle, key: u64) {
-    let Some(view) = VIEWS.with_borrow_mut(|all| all.remove(&key)) else {
-        return;
-    };
-    if KEPT.with_borrow(|all| all.contains_key(&key)) {
-        return; // it has a file on its way, and goes when that has come
-    }
-    view.shown.set(false);
-    let _ = view.turn(true);
-    let _ = view.web.load_url("about:blank");
-    KEPT.with_borrow_mut(|all| all.insert(key, view));
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let _ = app.run_on_main_thread(move || {
-            let gone = KEPT.with_borrow_mut(|all| all.remove(&key));
-            drop(gone); // it calls the system, which may call us
-        });
-    });
+/// The view is over. What still comes from it goes to `UNASKED`.
+fn let_go(key: u64) {
+    let gone = VIEWS.with_borrow_mut(|all| all.remove(&key));
+    drop(gone); // it calls the system, which may call us
 }
 
 /// When the browser of these pages stands still, so does the main thread as soon as it moves or hides one, and with it all of Minna. Then
@@ -562,6 +545,7 @@ fn make(mut of: Of, builder: WebViewBuilder) -> R<(Web, ICoreWebView2)> {
     let web = Web {
         app: of.app.clone(),
         key: of.key,
+        plugin: of.plugin.clone(),
         told: of.told.clone(),
     };
     let view = View {
@@ -627,11 +611,10 @@ impl Of {
         self.soon(let_go);
     }
     /// Not inside what the browser is telling us, since it may take the view with it.
-    fn soon(&self, what: fn(&AppHandle, u64)) {
+    fn soon(&self, what: fn(u64)) {
         let (app, key) = (self.app.clone(), self.key);
         tauri::async_runtime::spawn(async move {
-            let on = app.clone();
-            let _ = app.run_on_main_thread(move || what(&on, key));
+            let _ = app.run_on_main_thread(move || what(key));
         });
     }
 }
@@ -1077,7 +1060,7 @@ fn download(
     let page = opener.map_or(page.clone(), |view| view.web.webview());
     let let_go = {
         let of = of.clone();
-        move || of.soon(|_, key| drop(KEPT.with_borrow_mut(|all| all.remove(&key))))
+        move || of.soon(|key| drop(KEPT.with_borrow_mut(|all| all.remove(&key))))
     };
     // SAFETY: called on the thread of the view, as is what `answer` does.
     let (path, from, wait, going) = unsafe {

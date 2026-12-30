@@ -25,6 +25,6 @@ export function addressOf(words, site) {
 }
 /** Words from a page or its title, written so that Markdown takes them for nothing but words. */
 export const words = (text) => text.replace(/[\\`*_[\]<>~$|&#]|:(?=:)/g, "\\$&");
-export const link = (name, address) => `[${words(name)}](${address.replaceAll("(", "%28").replaceAll(")", "%29")})`;
+export const link = (name, address) => `[${words(name)}](${address.replaceAll("(", "%28").replaceAll(")", "%29").replaceAll("\\", "%5C")})`;
 /** Without what everybody knows. "http:" stays: it says that others can read along. */
 export const short = (address) => address.replace(/^https:\/\/(www\.)?/i, "").replace(/\/$/, "");

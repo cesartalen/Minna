@@ -1402,7 +1402,12 @@ pub async fn web_place(app: Now<'_>, window: WebviewWindow, spots: Vec<(String, 
 #[tauri::command]
 pub async fn web_act(app: Now<'_>, id: String, what: String, arg: String) -> R<serde_json::Value> {
     match &*app.powers.thing(&id)? {
-        Thing::Web(web) => web.act(&what, arg).await,
+        Thing::Web(web) => {
+            if what == "read" {
+                app.may(&web.plugin, "webwords")?;
+            }
+            web.act(&what, arg).await
+        }
         _ => Err(fail(Code::Name, "it is not a web page")),
     }
 }

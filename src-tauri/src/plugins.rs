@@ -50,7 +50,12 @@ const POWERS: &[(&str, &str, &str)] = &[
     (
         "web",
         "show web pages in Minna's window",
-        "It can open any address by itself, and so send your notes to anybody. It sees the address, the words and a picture of every page in it, also where you have logged in. Sites remember you there until you choose to forget them in Settings, also when the plugin is off. Windows checks the addresses for known bad sites, and Microsoft is told those that are not well known.",
+        "It can open any address by itself, and so send your notes to anybody. It sees the address and a picture of every page in it, also where you have logged in. Sites remember you there until you choose to forget them in Settings, also when the plugin is off. Windows checks the addresses for known bad sites, and Microsoft is told those that are not well known.",
+    ),
+    (
+        "webwords",
+        "read the words of web pages in Minna's window",
+        "It can take all words in every page that it shows, also where you have logged in, such as your mail, and it can show pages that you have not asked for.",
     ),
     (
         "secrets",

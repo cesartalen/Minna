@@ -81,35 +81,44 @@ export function start(minna) {
 
   /** The page as a note: its name, where it is, how it looks and what it says. One press, and one step to undo. */
   async function keepPage(p) {
-    const { address, title } = p.at;
-    if (!/^http/.test(address) || p.saving) return;
+    if (!/^http/.test(p.at.address) || p.saving) return;
     p.saving = true;
     try {
       const front = p.view && p.place === "front";
-      const picture = (front && await p.view.picture().catch(() => "")) || p.picture;
-      const says = front ? await p.view.read().catch(() => "") : "";
+      const read = (front && await p.view.read().catch(() => null)) || { text: "" };
+      // Where it was when its words were read. It may have gone on by now, and then a picture would be of another page.
+      const address = clean(read.url ?? "") || p.at.address, title = read.url ? read.title : p.at.title;
+      let picture = (front && await p.view.picture().catch(() => "")) || p.picture;
+      if (picture && clean(p.at.address) !== address) picture = "";
+      // It lies at the top of the folder, since the note is moved from the inbox one day. The words are kept also when it cannot be written.
+      const file = picture && await minna.core.savePicture("", Uint8Array.from(atob(picture.split(",")[1]), (c) => c.charCodeAt(0))).catch(() => "");
       const name = title || short(address);
-      // It lies at the top of the folder, since the note is moved from the inbox one day.
-      const shows = picture ? `![Picture of the page](../${await minna.core.savePicture("", Uint8Array.from(atob(picture.split(",")[1]), (c) => c.charCodeAt(0)))})` : "";
       // The page begins with its name, as a rule, which stands above already.
-      const [, first, rest] = /^#+ (.*)\n*([^]*)$/.exec(says) ?? [];
-      const text = first && name.includes(first.replace(/\\(?=[^\w\s])/g, "")) ? rest : says;
-      const { id } = await minna.notes.create([`# ${words(name)}`, link(short(address), address), shows, text].filter(Boolean).join("\n\n") + "\n");
-      minna.say("The page is a note now, in your inbox.", { title: "Open", run: () => minna.run("open", id) });
+      const [, first, rest] = /^#+ (.*)\n*([^]*)$/.exec(read.text) ?? [];
+      const text = first && name.includes(first.replace(/\\(?=[^\w\s])/g, "")) ? rest : read.text;
+      const { id } = await minna.notes.create([`# ${words(name)}`, link(short(address), address), file && `![Picture of the page](../${file})`, text].filter(Boolean).join("\n\n") + "\n");
+      const lacks = [!text && "its words", !file && "a picture"].filter(Boolean).join(" and ");
+      minna.say(`The page is a note now, in your inbox${lacks && `, but without ${lacks}`}.`, { title: "Open", run: () => minna.run("open", id) });
     } finally {
       p.saving = false;
     }
   }
   /** What is chosen in the page as a note beside it, with where it is from. Read when the person asks, and never because the page says so. */
   async function keepChosen(p) {
-    const { address, title } = p.at;
     const leaf = p.card?.place.closest("[data-leaf]")?.dataset.leaf;
-    const says = p.view && leaf ? await p.view.read("chosen").catch(() => "") : "";
-    if (!says) return minna.say("Choose some words in the page first.");
-    await minna.together("Putting words from a page beside it", async () => {
-      const { id } = await minna.notes.create(`${says}\n\n${link(title || short(address), address)}\n`);
-      minna.run("put", { what: JSON.stringify({ form: "note", note: id, from: p.id }), beside: leaf });
-    });
+    if (p.saving || !leaf) return;
+    p.saving = true;
+    try {
+      const read = (p.view && await p.view.read("chosen").catch(() => null)) || {};
+      if (!read.text) return minna.say(p.chosen ? "The words could not be read." : "Choose some words in the page first.");
+      const address = clean(read.url) || p.at.address;
+      await minna.together("Putting words from a page beside it", async () => {
+        const { id } = await minna.notes.create(`${read.text}\n\n${link(read.title || short(address), address)}\n`);
+        minna.run("put", { what: JSON.stringify({ form: "note", note: id, from: p.id }), beside: leaf });
+      });
+    } finally {
+      p.saving = false;
+    }
   }
 
   /** A window that closes itself, as after a login, leaves no card behind. */
