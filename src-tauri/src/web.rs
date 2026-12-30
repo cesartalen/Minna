@@ -172,6 +172,17 @@ fn wheel(text: &str) -> Option<Value> {
     good.then(|| json!({ "by": by.clamp(-1000.0, 1000.0), "x": part(x), "y": part(y) }))
 }
 
+/// Where in a page somebody reads, in the numbers of the script: a sign for the text at the top, which of those that are alike it is, the
+/// letter in it, how far down that was seen, and how far down the page was.
+fn reads_at(text: &str, between: char) -> Option<[f64; 5]> {
+    if text.len() > 200 {
+        return None;
+    }
+    let n: Option<Vec<f64>> = text.split(between).map(|n| n.parse().ok()).collect();
+    let n: [f64; 5] = n?.try_into().ok()?;
+    n.iter().all(|n| n.abs() < 1e16).then_some(n)
+}
+
 // ---- what the plugin is told
 
 /// In the order it happens. A page may make things happen as fast as it likes, so of most of them only the newest is kept.
@@ -1368,6 +1379,20 @@ impl View {
                 let said = answer["result"]["value"].as_str().unwrap_or("");
                 if let Some(on) = said.strip_prefix("chosen ") {
                     of.tell("chosen", on == "1");
+                } else if let Some(again) = said.strip_prefix("here ") {
+                    let _ = with(of.key, |view| {
+                        of.tell(
+                            "here",
+                            json!({ "url": view.address(), "again": again == "1" }),
+                        );
+                        Ok(())
+                    });
+                } else if let Some(at) = said.strip_prefix("place ") {
+                    let _ = with(of.key, |view| {
+                        let at = reads_at(at, ' ').filter(|at| at[4] > 1.0 || at[0] > 0.0);
+                        of.tell("place", json!({ "url": view.address(), "at": at }));
+                        Ok(())
+                    });
                 } else if let Some(turned) = wheel(said) {
                     of.tell("wheel", turned);
                 } else {
@@ -1382,6 +1407,11 @@ impl View {
                 });
             },
         )
+    }
+    fn address(&self) -> String {
+        // SAFETY: this is the thread of the view.
+        let url = text(|to| unsafe { self.web.webview().Source(to) }).unwrap_or_default();
+        plain(&bare(&url), 1 << 16)
     }
     fn is_seen(&self) -> bool {
         self.shown.get() && !COVERED.load(Ordering::SeqCst)
@@ -1602,6 +1632,20 @@ impl Web {
                     with(key, |view| {
                         view.links.set(way);
                         view.ask_script().map_err(inside)
+                    })
+                })
+                .await?;
+            }
+            "place" => {
+                let at = reads_at(&arg, ',').ok_or_else(|| fail(Code::Name, "that is no place"))?;
+                on_main(app, move || {
+                    with(key, |view| {
+                        let world = view.world.get();
+                        let world = world.ok_or_else(|| fail(Code::Missing, "there is no page"))?;
+                        let go = format!("minnaPlace({})", json!(at));
+                        let how = json!({ "expression": go, "contextId": world });
+                        let page = view.web.webview();
+                        ask_tools(&page, "Runtime.evaluate", &how, |_| ()).map_err(inside)
                     })
                 })
                 .await?;

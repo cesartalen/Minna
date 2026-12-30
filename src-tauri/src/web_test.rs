@@ -109,6 +109,25 @@ fn a_turn_of_the_wheel_is_three_numbers_and_nothing_else() {
 }
 
 #[test]
+fn a_place_is_five_numbers_and_nothing_else() {
+    let good = Some([17592186044415.0, 0.0, 12.0, -3.5, 1200.0]);
+    assert_eq!(reads_at("17592186044415 0 12 -3.5 1200", ' '), good);
+    assert_eq!(reads_at("17592186044415,0,12,-3.5,1200", ','), good);
+    for bad in [
+        "",
+        "1 2 3 4",
+        "1 2 3 4 5 6",
+        "1 2 3 4 NaN",
+        "1 2 3 4 inf",
+        "1 2 3 4 1e300",
+        "1 2 3 4 x",
+        &"1".repeat(300),
+    ] {
+        assert_eq!(reads_at(bad, ' '), None, "{bad}");
+    }
+}
+
+#[test]
 fn what_is_told_does_not_grow_with_what_a_page_does() {
     let told = Told::default();
     for n in 0..10_000 {

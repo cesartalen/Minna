@@ -53,7 +53,7 @@ export function start(minna) {
   function write(p) {
     clearTimeout(p.saves);
     unsaved.delete(p);
-    const { address, title, links } = p.at, data = { address, ...(title && { title: title.slice(0, 200) }), ...(links && { links }) };
+    const { address, title, links } = p.at, data = { address, ...(title && { title: title.slice(0, 200) }), ...(links && { links }), ...(p.places.has(address) && { place: p.places.get(address) }) };
     if (address.length > 2000) return; // as for links in notes: the one before is kept
     p.had.add(address);
     if (!sheet(p.id)) return p.card && minna.remember(aside(p.id), data);
@@ -135,7 +135,7 @@ export function start(minna) {
     there,
     keys: KEYS,
     told(p, what, more) {
-      if (what === "address" || what === "title") save(p);
+      if (what === "address" || what === "title" || what === "place") save(p);
       else if (what === "new") opens(p, more);
       else if (what === "closed" && p.born) gone(p);
       else if (what === "download" && more.how === "done") minna.say(`${more.name} is among your downloads.`);

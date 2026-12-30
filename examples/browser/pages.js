@@ -38,9 +38,9 @@ export function start(minna, { told, there, keys }) {
   // `afar` reads it, so that the wall is drawn again.
   const seen = () => minna.remember("browser/seen", (minna.state.remembered["browser/seen"] ?? 0) + 1);
 
-  /** `at`: { address, title, links }. */
+  /** `at`: { address, title, links, place }. `places`: where one was in each page that this one has shown, by its address. */
   function page(id, at) {
-    if (!pages.has(id)) pages.set(id, { id, at, view: undefined, card: undefined, used: 0, back: false, forward: false, on: false, place: "away", ...pictures.get(id) });
+    if (!pages.has(id)) pages.set(id, { id, at, places: new Map(at.place ? [[at.address, at.place]] : []), view: undefined, card: undefined, used: 0, back: false, forward: false, on: false, place: "away", ...pictures.get(id) });
     return pages.get(id);
   }
 
@@ -102,13 +102,21 @@ export function start(minna, { told, there, keys }) {
       // A view that has shown nothing yet is nowhere.
       if (more.url !== "about:blank" || !p.at.address) p.at.address = clean(more.url);
     }
-    else if (what === "chosen") p.chosen = more;
+    else if (what === "here") {
+      const address = clean(more.url), at = p.places.get(address);
+      if (!more.again && !p.returns) p.places.delete(address);
+      else if (at) void p.view.place(at).catch(() => {});
+    } else if (what === "place") {
+      p.places.delete(clean(more.url));
+      if (more.at) p.places.set(clean(more.url), more.at);
+      if (p.places.size > 50) p.places.delete(p.places.keys().next().value);
+    } else if (what === "chosen") p.chosen = more;
     else if (what === "loading") {
       p.on = more.on;
       if (more.on) p.chosen = false;
       if (!more.on) {
         p.loaded?.();
-        p.fresh = false;
+        p.returns = p.fresh = false;
         setTimeout(() => p.place === "front" && !p.on && shoot(p), 400);
       }
     } else if (what === "focus") {
@@ -138,7 +146,7 @@ export function start(minna, { told, there, keys }) {
     void view.links(p.way?.() ?? "here").catch(() => {});
   }
   async function wake(p) {
-    p.wakes = true;
+    p.wakes = p.returns = true;
     p.broken = undefined;
     const { address } = p.at;
     try {
@@ -292,6 +300,7 @@ export function start(minna, { told, there, keys }) {
     go(p, address, asks = true) {
       Object.assign(p.at, { address });
       p.broken = undefined;
+      p.returns = false;
       p.view?.go(address).catch(console.log);
       this.touch(p, asks);
     },
