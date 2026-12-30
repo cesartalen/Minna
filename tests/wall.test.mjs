@@ -842,6 +842,35 @@ test("a note seen from half way says its first lines, or shows that it has some"
   await page.evaluate(() => minna.remember("wall", null));
 });
 
+test("a picture is there all the way when one sees all, also when it takes its time", async () => {
+  await page.evaluate(async () => {
+    const picture = await minna.core.savePicture("", Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0)));
+    const all = Array.from({ length: 2 }, (_, i) => ({ t: "leaf", id: `p${i}`, on: 0, tabs: [{ id: `s${i}`, form: "picture", data: { picture } }] }));
+    minna.changePage("Two", (p) => {
+      p.root = { t: "row", size: [0.5, 0.5], kids: all };
+      p.data = { free: { at: { p0: { x: 0, y: 0, w: 400, h: 300, z: 1 }, p1: { x: 3600, y: 2400, w: 400, h: 300, z: 1 } }, areas: [] } };
+    });
+  });
+  await tool(/percent/).click();
+  await rest();
+  await page.evaluate(() => minna.run("put", JSON.stringify(minna.openPage().root.kids[0].tabs[0])));
+  await rest();
+  await page.waitForFunction(() => document.querySelector('[data-leaf="p0"] img')?.checkVisibility({ opacityProperty: true }));
+  await rest();
+  const gone = await page.evaluate(async () => {
+    const { pictures } = minna.core;
+    minna.core.pictures = async (of) => (await new Promise((ok) => setTimeout(ok, 600)), pictures(of));
+    [...document.querySelectorAll('[aria-label="The wall"] button')].find((b) => b.textContent === "See all").click();
+    let gone = 0;
+    for (const start = performance.now(); performance.now() - start < 1500; await new Promise(requestAnimationFrame))
+      gone += ![...document.querySelectorAll('[data-leaf="p0"] img')].some((img) => img.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }));
+    return gone;
+  });
+  assert.equal(gone, 0);
+  await sheet("p0").locator(".whole img").waitFor();
+  assert.equal(await sheet("p0").locator(".body img").evaluate((img) => img.checkVisibility({ visibilityProperty: true })), false);
+});
+
 test("a note made from words in another sheet is as large as they need", async () => {
   await set({ news: [0, 0, 1000, 900] });
   const sizes = await page.evaluate(async () => {

@@ -236,14 +236,30 @@
   }
 
   /** Too small to use: all of it is a handle, and a click comes closer. */
-  const tiny = (id: string) => {
-    const r = rects[id];
-    return !!r && !shut.has(id) && (afar || r.w < 110 || r.h < head() + (shown(byId.get(id)!).note ? 66 : 34)); // a note has room for its name and some of its words
+  const tiny = (id: string, by = drawn) => {
+    const r = rects[id] && free.at[id];
+    return !!r && !shut.has(id) && (by < AFAR || r.w * by < 110 || r.h * by < head() + (shown(byId.get(id)!).note ? 66 : 34)); // a note has room for its name and some of its words
   };
   /** So far outside the window that it can wait. */
   const away = (id: string) => !!free.at[id] && wall.apart(free.at[id]!, look.window, 160 / view.zoom);
   /** From afar the wall is a map: papers with their names, and the places as signs over them. */
-  const afar = $derived(drawn < 0.45);
+  const AFAR = 0.45;
+  const afar = $derived(drawn < AFAR);
+  /** What a sheet is from afar is made while one is on the way there, and does not take the place of the sheet before its pictures are there. */
+  function pictured(el: HTMLElement) {
+    const done = () => (el.dataset.pictured = "");
+    const count = () => {
+      const all = [...el.querySelectorAll("img")];
+      if (all.every((img) => !img.hidden && img.complete)) void Promise.allSettled(all.map((img) => img.decode())).then(done);
+    };
+    const timer = setTimeout(done, 1000); // one may be gone
+    el.addEventListener("load", count, true);
+    count();
+    return () => {
+      clearTimeout(timer);
+      el.removeEventListener("load", count, true);
+    };
+  }
   /** How large a name can be there, and in how many lines. None at all rather than a piece of one. */
   const fitted = (text: string, w: number, h: number, most: number) => {
     const long = Math.max(...text.split(/\s+/).map((word) => word.length));
@@ -895,10 +911,10 @@
         <Sheet leaf={l} at={rects[l.id]!} unseen={tiny(l.id) || away(l.id)}>
           {#each Object.keys(SIDES) as side (side)}<i class="side {side}" data-side={side}></i>{/each}
           {#if chosen.has(l.id)}<i class="picked"></i>{/if}
-          {#if tiny(l.id)}
+          {#if tiny(l.id) || tiny(l.id, view.zoom)}
             {const seen = $derived(shown(l).form === "picture" ? undefined : afars(l))}
             {const n = $derived(seen?.picture ? fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h * 0.45, 16) : fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h, 24))}
-            <span class="whole" title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
+            <span class={["whole", { now: tiny(l.id) }]} {@attach pictured} title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
               {#if shown(l).form === "picture"}<Picture sheet={shown(l)} />{:else}{#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={seen?.picture ? Math.min(2, n.lines) : n.lines}>{#if seen?.icon}<img alt="" src={seen.icon} />{/if}{name(l.id)}</b>{/if}{#if seen?.picture}<img class="seen" alt="" src={seen.picture} />{:else}<i class="far"></i>{/if}{/if}
             </span>
           {/if}
@@ -969,7 +985,10 @@
   .whole b { flex: none; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: inherit; }
   /* What is written there, too far away to read. */
   .whole i { flex: 1; min-height: 0; margin-right: 14%; }
-  .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; content-visibility: hidden; }
+  .layer > :global([data-leaf]:has(.slot) .whole:not([data-pictured])), .whole:not(.now) { opacity: 0; }
+  .whole:not(.now) { pointer-events: none; }
+  .layer > :global([data-leaf]:has(.whole.now[data-pictured]) .paper > *) { visibility: hidden; content-visibility: hidden; }
+  .layer > :global([data-leaf]:has(.whole.now:not([data-pictured])) header) { visibility: hidden; }
   .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
   .whole b img { display: inline-block; width: .95em; height: .95em; margin-right: .35em; object-fit: contain; vertical-align: -.1em; border-radius: 2px; }
   .whole .seen { flex: none; width: calc(100% + 14px); height: auto; margin: 0 -7px; }
