@@ -810,6 +810,38 @@ test("a note that is only half written can be copied, and so can one just begun 
   assert.equal(some[0].note, some[1].note);
 });
 
+test("a note seen from half way says its first lines, or shows that it has some", async () => {
+  const at = await page.evaluate(async () => {
+    const { id } = await minna.notes.create("# The idea\n\n" + "A game about a lighthouse whose keeper has forgotten why it was lit. ".repeat(6));
+    const kids = [[400, 340], [400, 260], [400, 170]].map(([w, h], i) => ({ leaf: { t: "leaf", id: `n${i}`, on: 0, tabs: [{ id: `s${i}`, form: "note", note: id }] }, at: { x: i * 440, y: 0, w, h, z: 1 } }));
+    minna.changePage("Three", (p) => {
+      p.root = { t: "row", size: [1 / 3, 1 / 3, 1 / 3], kids: kids.map((k) => k.leaf) };
+      p.data = { free: { at: Object.fromEntries(kids.map((k) => [k.leaf.id, k.at])), areas: [] } };
+    });
+    return minna.app.page;
+  });
+  for (const zoom of [0.4, 0.5, 0.55, 0.6, 0.75, 1]) {
+    await page.evaluate(([at, zoom]) => minna.remember("wall", { [at]: { x: -60, y: -60, zoom } }), [at, zoom]);
+    await page.reload();
+    await sheet("n2").waitFor();
+    await rest();
+    if (process.env.SHOTS) for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: `${process.env.SHOTS}/note-${zoom * 100}-${colorScheme}.png` });
+    }
+    for (const id of ["n0", "n1", "n2"]) {
+      const seen = await sheet(id).evaluate((el) => {
+        const [words] = [...el.querySelectorAll(".start, .ed p, .far, .whole i")].filter((e) => e.checkVisibility({ visibilityProperty: true }));
+        const [r, s] = [words?.getBoundingClientRect(), el.getBoundingClientRect()];
+        return !!r && r.height > 10 && r.top < s.bottom - 10 && (words.matches(".ed p") || r.bottom <= s.bottom);
+      });
+      assert.ok(seen, `${id} at ${zoom} looks empty`);
+    }
+  }
+  await page.evaluate(() => minna.remember("wall", null));
+});
+
 test("Read it all on a small note shows all of it", async () => {
   const id = await page.evaluate(() => {
     const { id } = minna.notes.all.find((n) => n.start && n.kind === "note");

@@ -238,7 +238,7 @@
   /** Too small to use: all of it is a handle, and a click comes closer. */
   const tiny = (id: string) => {
     const r = rects[id];
-    return !!r && !shut.has(id) && (afar || r.w < 110 || r.h < head() + 34);
+    return !!r && !shut.has(id) && (afar || r.w < 110 || r.h < head() + (shown(byId.get(id)!).note ? 66 : 34)); // a note has room for its name and some of its words
   };
   /** So far outside the window that it can wait. */
   const away = (id: string) => !!free.at[id] && wall.apart(free.at[id]!, look.window, 160 / view.zoom);
@@ -900,7 +900,7 @@
             {const seen = $derived(shown(l).form === "picture" ? undefined : afars(l))}
             {const n = $derived(seen?.picture ? fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h * 0.45, 16) : fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h, 24))}
             <span class="whole" title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
-              {#if shown(l).form === "picture"}<Picture sheet={shown(l)} />{:else}{#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={seen?.picture ? Math.min(2, n.lines) : n.lines}>{#if seen?.icon}<img alt="" src={seen.icon} />{/if}{name(l.id)}</b>{/if}{#if seen?.picture}<img class="seen" alt="" src={seen.picture} />{:else}<i></i>{/if}{/if}
+              {#if shown(l).form === "picture"}<Picture sheet={shown(l)} />{:else}{#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={seen?.picture ? Math.min(2, n.lines) : n.lines}>{#if seen?.icon}<img alt="" src={seen.icon} />{/if}{name(l.id)}</b>{/if}{#if seen?.picture}<img class="seen" alt="" src={seen.picture} />{:else}<i class="far"></i>{/if}{/if}
             </span>
           {/if}
         </Sheet>
@@ -969,7 +969,7 @@
   .whole { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 6px; padding: 5px 7px 6px; overflow: hidden; font: 900 12px/1.06 Head, "Arial Narrow", sans-serif; cursor: grab; touch-action: none; user-select: none; }
   .whole b { flex: none; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: inherit; }
   /* What is written there, too far away to read. */
-  .whole i { flex: 1; min-height: 0; margin-right: 14%; opacity: .16; background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 7px); mask: linear-gradient(90deg, #000 72%, transparent 72%) 0 0 / 100% 21px, linear-gradient(#000 0 14px, transparent 14px) 0 0 / 100% 21px; }
+  .whole i { flex: 1; min-height: 0; margin-right: 14%; }
   .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; content-visibility: hidden; }
   .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
   .whole b img { display: inline-block; width: .95em; height: .95em; margin-right: .35em; object-fit: contain; vertical-align: -.1em; border-radius: 2px; }

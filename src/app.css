@@ -83,6 +83,8 @@ mark { background: var(--pen); color: var(--ink); border-radius: 2px; }
 
 .i { width: 16px; height: 16px; flex: none; }
 .quiet { color: var(--sub); }
+/* Words from so far away that they are lines. */
+.far { background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 7px); opacity: .16; mask: linear-gradient(90deg, #000 72%, transparent 72%) 0 0 / 100% 21px, linear-gradient(#000 0 14px, transparent 14px) 0 0 / 100% 21px; }
 .link { color: var(--blue); font-weight: 550; border-radius: 3px; }
 .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .btn { height: 40px; padding: 0 18px; font-weight: 600; background: var(--blue); color: var(--bg); white-space: nowrap; }
