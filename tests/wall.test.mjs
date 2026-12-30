@@ -268,6 +268,30 @@ test("a press on a far sheet brings all of it into sight, and a second press rig
   await shot("wall-near");
 });
 
+test("the wheel right after a press on a far sheet is meant for that sheet, and the wall stands still", async () => {
+  await page.evaluate(() => minna.changePage("Far", (p) => {
+    p.data.free.at.news.x = -2500;
+    p.root.kids.push({ t: "leaf", id: "card", on: 0, tabs: [{ id: "card", form: "web", data: { address: "https://example.org/a", title: "A card" } }] });
+    p.root.size = p.root.kids.map(() => 1 / p.root.kids.length);
+    p.data.free.at.card = { x: 1500, y: 100, w: 420, h: 320, z: 9 };
+  }));
+  await tool("See all").click();
+  await rest();
+  const far = await box("card");
+  await page.mouse.click(far.x + far.w / 2, far.y + far.h / 2);
+  await rest();
+  const near = await box("card");
+  assert.ok(near.w > 400, "it is near");
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, 120);
+  await page.waitForTimeout(200);
+  assert.deepEqual(await box("card"), near);
+  // Beside it the wheel is the wall's, and after a while also over it.
+  await page.waitForTimeout(3000);
+  await page.mouse.wheel(0, 120);
+  await rest();
+  assert.notDeepEqual(await box("card"), near);
+});
+
 test("tidying up leaves nothing on top of anything", async () => {
   await drag(await handle("italian"), [-300, 100]);
   await tool("Tidy up").click();

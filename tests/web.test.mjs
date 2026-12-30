@@ -227,6 +227,19 @@ test("the browser: a page goes along when its card fills the page and comes back
   assert.equal((await web("open")).length, 1, "it was never made anew");
 });
 
+test("the browser: the wheel over a page that somebody has pressed does not move the wall, however long it takes to come", async () => {
+  await page.evaluate(() => minna.allow("browser", "1"));
+  await pages(["https://slow.test/0", "https://slow.test/1"], "free");
+  await until(() => computer.web.filter(([what]) => what === "open").length === 2);
+  const place = page.locator('[data-leaf="leaf0"] .browser-place'), at = async () => (await place.boundingBox()).y;
+  await place.click({ position: { x: 60, y: 60 } });
+  // As when the site has not answered.
+  const was = await at();
+  await page.mouse.wheel(0, 90);
+  await page.waitForTimeout(300);
+  assert.equal(await at(), was);
+});
+
 test("the browser: an address is kept although the title never rests", async () => {
   await one();
   await says("https://a.test/0", address("https://a.test/new"));

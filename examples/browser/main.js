@@ -291,6 +291,8 @@ export function start(minna) {
         pages.touch(p);
       };
       place.onclick = goIn;
+      // Whoever has pressed it is about to read in it, and not to move the wall.
+      place.addEventListener("wheel", (e) => { if (!e.ctrlKey && pages.comes(p)) e.preventDefault(), e.stopPropagation(); }, { passive: false });
       place.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") e.preventDefault(), goIn(); };
 
       const card = {

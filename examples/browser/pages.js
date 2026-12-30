@@ -313,6 +313,8 @@ export function start(minna, { told, there, keys }) {
       if (asks && p.place === "front") enter(p);
       soon();
     },
+    /** Somebody has pressed it, and it is on its way. */
+    comes: (p) => p.touched && !p.broken && (p.wakes || (!!p.view && (p.shown !== p.view || (p.on && p.place !== "front")))),
     go(p, address, asks = true) {
       Object.assign(p.at, { address });
       p.broken = undefined;
