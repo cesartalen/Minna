@@ -301,10 +301,27 @@ struct View {
     empty: Cell<bool>,
     find: RefCell<Option<(String, ICoreWebView2Find)>>,
 }
+/// One that a page wants to give, from the question until it has come or not.
+struct File {
+    of: Of,
+    /// Who hears of it: the page that opened the window, when there is nothing else in that.
+    asks: Of,
+    file: String,
+    /// As it is shown.
+    name: String,
+    args: ICoreWebView2DownloadStartingEventArgs,
+    wait: ICoreWebView2Deferral,
+    going: ICoreWebView2DownloadOperation,
+    /// Where it goes, after a yes.
+    to: RefCell<Option<PathBuf>>,
+    /// Its browser has ended.
+    lost: Cell<bool>,
+}
 thread_local! {
     static VIEWS: RefCell<HashMap<u64, Rc<View>>> = RefCell::default();
-    /// Those that are over but have a file on its way, which would go with them.
+    /// Those that are over but have a file that is asked about or on its way, which would go with them.
     static KEPT: RefCell<HashMap<u64, Rc<View>>> = RefCell::default();
+    static FILES: RefCell<HashMap<u64, Rc<File>>> = RefCell::default();
     static BROWSERS: RefCell<Option<ICoreWebView2Environment>> = RefCell::default();
 }
 /// Something of Minna's own is open, such as Settings, and no view may lie over it.
@@ -326,8 +343,21 @@ impl Drop for Web {
 }
 /// The view is over. What still comes from it goes to `UNASKED`.
 fn let_go(key: u64) {
-    let gone = VIEWS.with_borrow_mut(|all| all.remove(&key));
-    drop(gone); // it calls the system, which may call us
+    let Some(gone) = VIEWS.with_borrow_mut(|all| all.remove(&key)) else {
+        return;
+    };
+    if gives(key) {
+        // Out of sight, and without its page, which could go on playing something.
+        gone.shown.set(false);
+        let _ = gone.turn(true);
+        if gone.focused.get() {
+            leave(&gone.of.app);
+        }
+        if !gone.empty.get() {
+            let _ = gone.web.load_url("about:blank");
+        }
+        KEPT.with_borrow_mut(|all| all.insert(key, gone));
+    } // or it goes here, which calls the system, which may call us
 }
 
 /// When the browser of these pages stands still, so does the main thread as soon as it moves or hides one, and with it all of Minna. Then
@@ -440,7 +470,7 @@ pub fn end(data: &Path) {
     let unasked = data.join(UNASKED);
     // Beside, since to let go of a view may wait for its browser.
     let gone = thread::spawn(move || browser::end(&data, Duration::from_secs(3)));
-    drop((VIEWS.take(), KEPT.take()));
+    drop((FILES.take(), VIEWS.take(), KEPT.take()));
     BROWSERS.set(None);
     let _ = gone.join();
     clear(&unasked, true);
@@ -778,6 +808,7 @@ fn listen(of: &Of, view: &WebView, pressed: Rc<RefCell<VecDeque<bool>>>) -> Done
             match kind {
                 COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => {
                     BROWSERS.set(None); // the next one gets a new browser
+                    lost();
                     of.end("crashed", "the browser has ended");
                 }
                 COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => of.tell("crashed", ""),
@@ -1043,33 +1074,24 @@ fn download(
     page: &ICoreWebView2,
     args: ICoreWebView2DownloadStartingEventArgs,
 ) -> Done<()> {
-    // The same window wants to give one more file. One press is one question, and the view is still needed for that.
-    if KEPT.with_borrow(|all| all.contains_key(&of.key)) {
+    // It is over, and a file that was asked about before is all that it is still there for.
+    if of.told.over.load(Ordering::SeqCst) {
         // SAFETY: called on the thread of the view.
         unsafe {
             args.SetHandled(true)?;
             return args.SetCancel(true);
         }
     }
-    let (view, mut opener) = (VIEWS.with_borrow(|all| all.get(&of.key).cloned()), None);
-    if let Some(view) = view.filter(|view| view.empty.get())
-        && let Some(from) = &of.from
-    {
-        opener = VIEWS.with_borrow(|all| all.get(&from.key).cloned());
-        KEPT.with_borrow_mut(|all| all.insert(of.key, view));
-        of.end("closed", "");
-    }
-    let asks = opener.as_ref().map_or(of, |view| &view.of).clone();
-    let page = opener.map_or(page.clone(), |view| view.web.webview());
-    let let_go = {
-        let of = of.clone();
-        move || of.soon(|key| drop(KEPT.with_borrow_mut(|all| all.remove(&key))))
-    };
-    // SAFETY: called on the thread of the view, as is what `answer` does.
+    let empty = with(of.key, |view| Ok(view.empty.get())).unwrap_or(false);
+    let opener = of.from.as_ref().filter(|_| empty).and_then(|from| {
+        let view = VIEWS.with_borrow(|all| all.get(&from.key).cloned())?;
+        Some((view.of.clone(), view.web.webview()))
+    });
+    // SAFETY: called on the thread of the view, as is all that happens to the file.
     let (path, from, wait, going) = unsafe {
         args.SetHandled(true)?; // the browser shows nothing of its own
         let path = text(|to| args.ResultFilePath(to))?;
-        let from = text(|to| page.Source(to))?;
+        let from = text(|to| opener.as_ref().map_or(page, |(_, page)| page).Source(to))?;
         (path, from, args.GetDeferral()?, args.DownloadOperation()?)
     };
     let file = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
@@ -1079,73 +1101,37 @@ fn download(
         host.as_ref().and_then(Url::host_str).unwrap_or("A page"),
         80,
     );
-    let tell = {
-        let (asks, name) = (asks.clone(), name.clone());
-        move |how: &str| asks.tell("download", json!({ "name": name, "how": how }))
-    };
-    let answer = {
-        let (tell, key, app) = (tell.clone(), asks.key, of.app.clone());
-        move |yes: bool| {
-            thread_local!(static GOING: RefCell<Vec<PathBuf>> = RefCell::default());
-            // Only now does the browser get to know the person's folder.
-            let to = yes.then(|| app.path().download_dir().ok()).flatten();
-            let to = to.map(|to| GOING.with_borrow(|all| free(&to, &file, all)));
-            let to = to.filter(|to| {
-                // SAFETY: on the thread of the view, and the text lives through the call.
-                unsafe { args.SetResultFilePath(&HSTRING::from(to.as_path())) }.is_ok()
-            });
-            let yes = to.is_some();
-            let _ = with(key, |view| {
-                view.noes.set(if yes {
-                    0
-                } else {
-                    view.noes.get().saturating_add(1)
-                });
-                Ok(())
-            });
-            tell(if yes { "yes" } else { "no" });
-            if let Some(to) = to {
-                GOING.with_borrow_mut(|all| all.push(to.clone()));
-                let ended = StateChangedEventHandler::create(Box::new(move |going, _| {
-                    let mut state = Default::default();
-                    if let Some(going) = going {
-                        unsafe { going.State(&mut state)? };
-                    }
-                    match state {
-                        COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => tell("done"),
-                        COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => tell("broken"),
-                        _ => return Ok(()),
-                    }
-                    GOING.with_borrow_mut(|all| all.retain(|path| *path != to));
-                    let_go();
-                    Ok(())
-                }));
-                let _ = unsafe { going.add_StateChanged(&ended, &mut 0) };
-            } else {
-                let_go();
-            }
-            let _ = unsafe { args.SetCancel(!yes) };
-            let _ = unsafe { wait.Complete() };
-        }
-    };
+    let question = format!(
+        "Keep a file from a web page?\n\n{host} wants to put “{name}” in your folder for downloads. Say yes only if you asked for it. A file from a page can be a program."
+    );
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let number = COUNT.fetch_add(1, Ordering::Relaxed);
+    let alone = opener.is_some();
+    let asks = opener.map_or_else(|| of.clone(), |(asks, _)| asks);
     let seen = with(
         asks.key,
         |view| Ok(view.is_seen() && view.noes.get() < NOES),
     );
+    let it = File {
+        of: of.clone(),
+        asks,
+        file,
+        name,
+        args,
+        wait,
+        going,
+        to: RefCell::default(),
+        lost: Cell::default(),
+    };
+    FILES.with_borrow_mut(|all| all.insert(number, Rc::new(it)));
+    if alone {
+        of.end("closed", "");
+    }
     if !seen.unwrap_or(false) {
-        answer(false);
+        answered(number, false);
         return Ok(());
     }
-    // It belongs to this thread, and waits here for the answer.
-    type Answer = Box<dyn FnOnce(bool)>;
-    thread_local!(static WAITING: RefCell<HashMap<u64, Answer>> = RefCell::default());
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let number = COUNT.fetch_add(1, Ordering::Relaxed);
-    WAITING.with_borrow_mut(|all| all.insert(number, Box::new(answer)));
     let app = of.app.clone();
-    let question = format!(
-        "Keep a file from a web page?\n\n{host} wants to put “{name}” in your folder for downloads. Say yes only if you asked for it. A file from a page can be a program."
-    );
     tauri::async_runtime::spawn(async move {
         let yes = match main_window(&app) {
             Ok(window) => {
@@ -1154,14 +1140,102 @@ fn download(
             }
             Err(_) => false,
         };
-        let _ = app.run_on_main_thread(move || {
-            let answer = WAITING.with_borrow_mut(|all| all.remove(&number));
-            if let Some(answer) = answer {
-                answer(yes);
-            }
-        });
+        let _ = app.run_on_main_thread(move || answered(number, yes));
     });
     Ok(())
+}
+/// The person has said whether the file may come.
+fn answered(number: u64, yes: bool) {
+    let Some(it) = FILES.with_borrow(|all| all.get(&number).cloned()) else {
+        return;
+    };
+    let _ = with(it.asks.key, |view| {
+        let noes = view.noes.get().saturating_add(1);
+        view.noes.set(if yes { 0 } else { noes });
+        Ok(())
+    });
+    it.tell(if yes { "yes" } else { "no" });
+    let begun = yes && !it.lost.get() && it.begin(number).is_ok();
+    // SAFETY: on the thread of the view.
+    let told = unsafe { it.args.SetCancel(!begun).and(it.wait.Complete()) };
+    if !begun || told.is_err() {
+        if yes {
+            it.tell("broken");
+        }
+        it.over(number);
+    }
+}
+/// The browser has ended, and all files that were on their way with it.
+fn lost() {
+    for (number, it) in FILES.with_borrow(Clone::clone) {
+        it.lost.set(true); // a yes that comes now is too late
+        if it.to.borrow().is_some() {
+            it.tell("broken");
+            it.over(number);
+        }
+    }
+}
+impl File {
+    /// Only now does the browser get to know the person's folder.
+    fn begin(&self, number: u64) -> R<()> {
+        let folder = self.of.app.path().download_dir().map_err(inside)?;
+        let going: Vec<_> = FILES.with_borrow(|all| {
+            let to = all.values().filter_map(|it| it.to.borrow().clone());
+            to.collect()
+        });
+        let to = free(&folder, &self.file, &going);
+        let ended = StateChangedEventHandler::create(Box::new(move |going, _| {
+            let mut state = Default::default();
+            if let Some(going) = going {
+                // SAFETY: on the thread of the view.
+                unsafe { going.State(&mut state)? };
+            }
+            let how = match state {
+                COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => "done",
+                COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => "broken",
+                _ => return Ok(()),
+            };
+            if let Some(it) = FILES.with_borrow(|all| all.get(&number).cloned()) {
+                it.tell(how);
+                it.over(number);
+            }
+            Ok(())
+        }));
+        // SAFETY: on the thread of the view, and the text lives through the call.
+        unsafe {
+            let path = HSTRING::from(to.as_path());
+            self.args.SetResultFilePath(&path).map_err(inside)?;
+            let hear = self.going.add_StateChanged(&ended, &mut 0);
+            hear.map_err(inside)?;
+        }
+        self.to.replace(Some(to));
+        Ok(())
+    }
+    /// A file that does not come after a yes is spoken of, also when the page it came from is gone and nobody listens there.
+    fn tell(&self, how: &str) {
+        if how == "broken" && self.asks.told.over.load(Ordering::SeqCst) {
+            let why = format!(
+                "{} broke off on its way, and is not among your downloads.",
+                self.name
+            );
+            let app = self.of.app.state::<Arc<App>>();
+            return app.events.trouble(fail(Code::Missing, why));
+        }
+        self.asks
+            .tell("download", json!({ "name": self.name, "how": how }));
+    }
+    fn over(&self, number: u64) {
+        drop(FILES.with_borrow_mut(|all| all.remove(&number)));
+        self.of.soon(|key| {
+            if !gives(key) {
+                drop(KEPT.with_borrow_mut(|all| all.remove(&key)));
+            }
+        });
+    }
+}
+/// Whether a file of that view is asked about or on its way.
+fn gives(key: u64) -> bool {
+    FILES.with_borrow(|all| all.values().any(|it| it.of.key == key))
 }
 
 // ---- what a plugin does with a view
