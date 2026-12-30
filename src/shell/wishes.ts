@@ -75,7 +75,8 @@ const LATER = Symbol();
 function about(words: string, w: World): Gathered {
   const g = w.gather(fold(words));
   if (!g) throw LATER;
-  return g;
+  const there = (id: string) => w.note(id); // one may have been removed since the core answered
+  return { ...g, core: g.core.filter(there), rest: g.rest.filter(there) };
 }
 
 // ------------------------------------------------------------------ making parts and pages

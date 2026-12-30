@@ -113,6 +113,23 @@ test("pages and parts from any word", async () => {
   assert.equal(again.parts, undefined);
 });
 
+test("a note that was removed is not on a new page", async () => {
+  const w = await world();
+  const [first, second] = notes.filter((n) => n.kind === "day");
+  w.note = (id) => (id === first.id ? undefined : notes.find((n) => n.id === id));
+  const days = notes.filter((n) => n.kind === "day").slice(0, 5).map((n) => n.id);
+  w.gather = () => ({ core: days, rest: [], questions: [] });
+  const { page } = newPage("zebra", w);
+  const shown = leaves(page.root).flatMap((l) => l.tabs.flatMap((s) => s.note ?? []));
+  assert.deepEqual(shown, [second.id], "the next note takes its place");
+  w.gather = () => ({ core: [first.id], rest: [], questions: [] });
+  assert.equal(newPage("zebra", w).page.root, null, "and with nothing else the page is empty");
+  w.gather = () => ({ core: [first.id], rest: [], questions: ["one"] });
+  assert.equal(leaves(newPage("zebra", w).page.root).length, 1);
+  w.gather = () => undefined;
+  assert.equal(wish("page about zebra", w), undefined, "not known yet");
+});
+
 test("names", async () => {
   assert.equal((await ask("rename the house to home")).parts.find((p) => p.id === "house").title, "Home");
   const draft = structuredClone({ pages });
