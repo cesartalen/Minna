@@ -5,6 +5,8 @@ import { keep, load } from "./store.js";
 
 /** How long a place has been still before its page comes back, and before one that sleeps wakes by itself. */
 const STILL = 130, WAKES = 600;
+/** One that somebody has used, and not for so long, makes room for others in sight. Before that something may be half written in it. */
+const IDLE = 5 * 60_000;
 /** Smaller than this a page cannot be used, only seen. */
 export const LEAST = [260, 170];
 /** Smaller, for a wall that is seen from afar. */
@@ -165,7 +167,9 @@ export function start(minna, { told, there, keys }) {
   }
   async function sleep(p) {
     const { view } = p;
+    p.sleeps = true;
     if (p.place === "front") await shoot(p);
+    p.sleeps = false;
     if (p.view !== view) return;
     end(p);
     p.touched = false;
@@ -232,27 +236,30 @@ export function start(minna, { told, there, keys }) {
       const { place } = p.card;
       const r = place.getBoundingClientRect();
       if (r.width < LEAST[0] * 0.6 || r.height < LEAST[1] * 0.6 || !place.checkVisibility({ visibilityProperty: true })) continue;
-      if (r.right > 40 && r.bottom > 40 && r.x < innerWidth - 40 && r.y < innerHeight - 40) inSight.set(p, `${p.at_} ${p.card.zoom()}`);
+      if (r.right <= 40 || r.bottom <= 40 || r.x >= innerWidth - 40 || r.y >= innerHeight - 40) continue;
+      inSight.set(p, `${p.at_} ${p.card.zoom()}`);
+      p.shows = (Math.min(r.right, innerWidth) - Math.max(r.x, 0)) * (Math.min(r.bottom, innerHeight) - Math.max(r.y, 0));
     }
-    const few = inSight.size <= most();
-    // First those that somebody has used, then those that nobody has seen yet, and then the others while there is room.
-    const rank = (p) => (p.touched ? 1e9 + p.used : !p.picture ? 1e8 : p.view ? 1e7 : 0);
-    const alive = [...inSight.keys()].filter((p) => !p.broken && (p.view || p.wakes || p.touched || !p.picture || (few && now - moved > WAKES))).sort((a, b) => rank(b) - rank(a)).slice(0, most());
+    // First those that somebody has used, then those that nobody has seen yet, and then those of which most is seen. One that is here already
+    // stays before one that shows a little more.
+    const rank = (p) => (p.touched ? 1e10 + p.used : !p.picture ? 1e9 : p.shows * (p.view ? 1.5 : 1));
+    const alive = [...inSight.keys()].filter((p) => !p.broken && (p.view || p.wakes || p.touched || !p.picture || now - moved > WAKES)).sort((a, b) => rank(b) - rank(a)).slice(0, most());
     for (const p of cards) if (!alive.includes(p)) want(p, inSight.has(p) ? "away" : "rest");
-    let room = most() - [...pages.values()].filter((p) => p.view || p.wakes).length;
+    const living = () => [...pages.values()].filter((p) => (p.view || p.wakes) && !p.sleeps);
+    let room = most() - living().length;
     for (const p of alive) {
       want(p, "front", inSight.get(p));
       if (p.view || p.wakes) continue;
       if (room-- <= 0) {
         // Whoever has been away from sight, or unused, for the longest.
-        const [last] = [...pages.values()].filter((o) => o.view && !alive.includes(o)).sort((a, b) => a.used - b.used);
+        const [last] = living().filter((o) => o.view && !alive.includes(o) && (p.touched || !p.picture || !o.touched || now - o.used > IDLE)).sort((a, b) => a.used - b.used);
         if (!last) continue;
         void sleep(last);
       }
       void wake(p);
     }
-    const over = [...pages.values()].filter((p) => p.view && !alive.includes(p)).sort((a, b) => a.used - b.used);
-    for (let n = [...pages.values()].filter((p) => p.view || p.wakes).length; n > most() && over.length; n--) void sleep(over.shift());
+    const over = living().filter((p) => p.view && !alive.includes(p)).sort((a, b) => a.used - b.used);
+    for (let n = living().length; n > most() && over.length; n--) void sleep(over.shift());
   }
 
   let moved = 0, looked = 0, frame = 0, due = false;

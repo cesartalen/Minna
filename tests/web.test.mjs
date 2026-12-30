@@ -170,6 +170,25 @@ test("the browser: a link lies beside the page it came from, with a line between
   assert.equal(await page.evaluate(() => computer.pages()), 5);
 });
 
+test("the browser: pages in sight that have been seen before wake by themselves, as many as may be alive", async () => {
+  await page.evaluate(() => new Promise((ok) => {
+    const store = indexedDB.open("browser-pages", 1);
+    store.onupgradeneeded = () => store.result.createObjectStore("pictures");
+    store.onsuccess = () => {
+      const all = store.result.transaction("pictures", "readwrite");
+      for (let i = 0; i < 9; i++) all.objectStore("pictures").put({ picture: "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=", at: Date.now() }, `page${i}`);
+      all.oncomplete = () => (store.result.close(), ok());
+    };
+  }));
+  await page.setViewportSize({ width: 1900, height: 1300 });
+  await page.evaluate(() => minna.allow("browser", "1"));
+  await pages(Array.from({ length: 9 }, (_, i) => `https://b.test/${i}`), "free");
+  await until(() => computer.pages() === 5);
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => computer.pages()), 5);
+  assert.equal((await web("open")).length, 5, "none of them comes and goes");
+});
+
 const SHOTS = process.env.SHOTS;
 const shot = (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
 const says = (url, ...all) => page.evaluate(([url, all]) => computer.happens(url, ...all), [url, all]);
