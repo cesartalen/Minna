@@ -225,7 +225,8 @@ function open(el: Element, at: Rect): Edges {
   let free = edges(at);
   for (let up = el.parentElement; up; up = up.parentElement) if (getComputedStyle(up).overflow !== "visible") free = both(free, edges(up.getBoundingClientRect()));
   const own = el.closest("[data-leaf]") ?? el;
-  for (const e of document.querySelectorAll("[data-over], [data-leaf]")) {
+  // What is inert lies behind something that fills the page.
+  for (const e of document.querySelectorAll("[data-over]:not([inert] *), [data-leaf]")) {
     if (e.contains(el) || el.contains(e)) continue;
     const over = edges(e.getBoundingClientRect());
     const [x, y, X, Y] = both(free, over);

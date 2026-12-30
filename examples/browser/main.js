@@ -318,6 +318,7 @@ export function start(minna) {
         },
       };
       p.card = card;
+      p.cards.add(card);
       if (waiting) pages.adopt(p, waiting);
       void draw();
       void pages.kept.then(draw);
@@ -338,7 +339,11 @@ export function start(minna) {
         },
         stop() {
           stop();
-          if (p.card === card) pages.leave(p);
+          p.cards.delete(card);
+          // Filling the page there are two for a moment, and in a hurry it may be the older that stays.
+          const other = [...p.cards].pop();
+          if (p.card === card && other) p.card = other, void other.draw(), pages.soon();
+          else if (p.card === card) pages.leave(p);
           box.remove();
         },
       };

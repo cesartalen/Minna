@@ -40,7 +40,7 @@ export function start(minna, { told, there, keys }) {
 
   /** `at`: { address, title, links, place }. `places`: where one was in each page that this one has shown, by its address. */
   function page(id, at) {
-    if (!pages.has(id)) pages.set(id, { id, at, places: new Map(at.place ? [[at.address, at.place]] : []), view: undefined, card: undefined, used: 0, back: false, forward: false, on: false, place: "away", ...pictures.get(id) });
+    if (!pages.has(id)) pages.set(id, { id, at, places: new Map(at.place ? [[at.address, at.place]] : []), view: undefined, card: undefined, cards: new Set(), used: 0, back: false, forward: false, on: false, place: "away", ...pictures.get(id) });
     return pages.get(id);
   }
 

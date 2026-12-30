@@ -202,6 +202,31 @@ async function one(url = "https://a.test/0") {
   await says(url, address(url), ["loading", { on: false, ok: true }]);
 }
 
+test("the browser: a page goes along when its card fills the page and comes back, also in a hurry", async () => {
+  await one();
+  const fill = () => page.locator("[data-leaf]").getByRole("button", { name: "Fill the page" }).first().click(), back = () => page.keyboard.press("Escape");
+  /** It is seen in the whole of the card's place, with nothing cut away. */
+  const follows = (wide) => until((wide) => {
+    const r = [...document.querySelectorAll(".browser-place")].at(-1).getBoundingClientRect(), last = computer.web.findLast(([what]) => what === "place")[1][0];
+    return (r.width > 1000) === wide && last.cut && ["x", "y", "width", "height"].every((k) => Math.abs(last.cut[k] - r[k]) < 2 && Math.abs(last[k] - r[k]) < 2);
+  }, wide);
+  await fill();
+  await follows(true);
+  await back();
+  await follows(false);
+  for (let i = 0; i < 4; i++) {
+    await page.evaluate(() => minna.run("fill", document.querySelector("[data-leaf]:has(.browser)").dataset.leaf));
+    await page.waitForTimeout(80);
+    await back();
+    await page.waitForTimeout(80);
+  }
+  await page.waitForTimeout(1200);
+  await follows(false);
+  await fill();
+  await follows(true);
+  assert.equal((await web("open")).length, 1, "it was never made anew");
+});
+
 test("the browser: an address is kept although the title never rests", async () => {
   await one();
   await says("https://a.test/0", address("https://a.test/new"));
