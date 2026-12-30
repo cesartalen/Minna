@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-web-cover"
+description = "Enables the web_cover command without any pre-configured scope."
+commands.allow = ["web_cover"]
+
+[[permission]]
+identifier = "deny-web-cover"
+description = "Denies the web_cover command without any pre-configured scope."
+commands.deny = ["web_cover"]

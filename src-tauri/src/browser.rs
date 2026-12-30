@@ -1,6 +1,6 @@
 //! The window's page lives in Windows' browser, a process of its own that holds a folder in Minna's data. One that a page has choked can
 //! live on when Minna has ended, for many minutes, and as long as it does no other Minna gets a window. So the one we started is noted, and
-//! ended when it does not end by itself.
+//! ended when it does not end by itself. The web pages of plugins have another one, noted in a folder of its own.
 #![cfg(windows)]
 use std::{fs, path::Path, time::Duration};
 use tauri::WebviewWindow;
@@ -40,7 +40,7 @@ impl Drop for Process {
     }
 }
 
-fn note(data: &Path, pid: u32) -> Option<()> {
+pub fn note(data: &Path, pid: u32) -> Option<()> {
     let began = Process::open(pid)?.began()?;
     fs::write(data.join(NOTED), format!("{pid} {began}")).ok()
 }

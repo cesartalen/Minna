@@ -99,3 +99,11 @@ test("a save goes first, whatever else Minna is asked for", async () => {
   }
   await Promise.all(flood);
 });
+
+test("what knows how it is written is written so, as a rectangle of the browser", async () => {
+  sent.length = 0;
+  answer = () => ({});
+  class Rect { get x() { return 1; } toJSON() { return { x: 1 }; } }
+  await core.webPlace([["a", { x: 0, cut: new Rect() }]]);
+  assert.deepEqual(sent[0], ["web_place", { spots: [["a", { x: 0, cut: { x: 1 } }]] }]);
+});

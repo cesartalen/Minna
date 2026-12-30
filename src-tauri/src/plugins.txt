@@ -108,6 +108,8 @@ export function start(minna) {
 - `opened` is true once, in `mount` or `update`, when a person has just come here. Take the focus then and at no other time: going to a page that is open already gives it too, but does not move the focus by itself.
 - `minna.go("form:titles", { any: "data" })` opens its own page, with the data in `sheet.data`. To see it with one part: `minna.go("part:italian")`, and choose it there.
 - Optional: `sizes: [["Headline", 0, 0], ["Front page", 480, 458]]`, what it shows from which size, smallest first. `panel(sheet, w, h)`, true if your outermost element has `data-panel`: a strong colour with white text. `waits()`, how much waits for the person, as a number in the left column. All three must be quick. `waits` is asked again when something of Minna's changes, and not for your own variables: keep the number with `minna.remember`.
+- Also optional: `afar(sheet)`, the address of a picture that stands for it on a wall seen from far away. Read `minna.state` there, and the wall follows it.
+- `from` in a sheet is the id of the sheet it came from: `minna.run("put", { what: JSON.stringify({ form: "web", from: sheet.id, data }), beside })`. On a wall it then lies beside that one, where there is room, with a thin line between.
 - In your form every key is yours if you call `preventDefault`, also arrows and plain letters. Leave Tab, Escape and what has Ctrl or Alt. Whatever can be done with the mouse should have a key too.
 
 What has `data-note` can be dragged, by mouse or finger. Let go of at the edge of something on a page, the note is put there in a sheet of its own. Your form can take it instead:

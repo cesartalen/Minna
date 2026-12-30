@@ -37,6 +37,11 @@ mod types;
 mod underway;
 mod wait;
 mod watch;
+#[cfg(windows)]
+mod web;
+#[cfg(not(windows))]
+#[path = "web_none.rs"]
+mod web;
 mod when;
 mod whose;
 
@@ -373,6 +378,7 @@ fn main() {
     // The Minna that had it has ended, and its browser should have too.
     #[cfg(windows)]
     browser::end(&data, Duration::from_secs(5));
+    web::end(&data);
     let own = PathBuf::from(folder::shown(&data));
     thread::spawn(move || programs::clear(&own));
     let app = Arc::new(App::new(
@@ -461,6 +467,11 @@ fn main() {
             commands::desktop_copy,
             commands::desktop_copied,
             commands::desktop_open,
+            commands::web_open,
+            commands::web_place,
+            commands::web_act,
+            commands::web_cover,
+            commands::web_forget,
             commands::secret_get,
             commands::secret_set,
             commands::power_read,
@@ -522,6 +533,7 @@ fn main() {
                 return;
             };
             match event {
+                tauri::WindowEvent::Moved(_) => web::moved(),
                 tauri::WindowEvent::ThemeChanged(theme) => {
                     paint_as_kept(&window, &window.state::<Arc<App>>(), *theme);
                 }
@@ -529,9 +541,8 @@ fn main() {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     wait::hurry();
-                    let _ = window.hide();
-                    window.state::<Arc<App>>().closing();
-                    let _ = window.eval("dispatchEvent(new Event('closing'))");
+                    // First, since a browser that has hung holds up what comes after it here too.
+                    let held = window.clone();
                     #[cfg(windows)]
                     let data = window.state::<Arc<App>>().data.clone();
                     thread::spawn(move || {
@@ -539,8 +550,13 @@ fn main() {
                         // The page has hung, and then the browser that it is in would live on.
                         #[cfg(windows)]
                         browser::end(&data, Duration::ZERO);
-                        let _ = window.destroy();
+                        #[cfg(windows)]
+                        browser::end(&data.join(web::FOLDER), Duration::ZERO);
+                        let _ = held.destroy();
                     });
+                    let _ = window.hide();
+                    window.state::<Arc<App>>().closing();
+                    let _ = window.eval("dispatchEvent(new Event('closing'))");
                 }
                 _ => {}
             }
@@ -554,6 +570,7 @@ fn main() {
                 if !fallen::AGAIN.load(std::sync::atomic::Ordering::SeqCst) {
                     let _ = only.unlock();
                 }
+                web::end(&app.data);
             }
         });
 }
