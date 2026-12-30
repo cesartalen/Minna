@@ -79,9 +79,12 @@ let ready = false;
 /** The last time failed, and that has been said. */
 let failing = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** When it was last written. */
+let wrote = 0;
 async function write() {
   clearTimeout(timer);
   timer = undefined;
+  wrote = Date.now();
   if (!ready) return;
   const { arrangement, remembered, steps, undone } = app;
   const now = { arrangement, remembered, steps, undone };
@@ -107,11 +110,14 @@ export const atEnd = (run: () => Promise<unknown>) => void last.add(run);
 /** What is done before that, by what may write notes and more. */
 const before = new Set<() => Promise<unknown>>();
 export const atLeave = (run: () => Promise<unknown>) => void before.add(run);
+/** Remembers where something is that still moves, such as a list that rolls. It is called when that has come to rest, or the window closes before. */
+export const moving = new Set<() => void>();
 export const settled = () => Promise.allSettled([...last].map((run) => run()));
 export async function end() {
   await Promise.allSettled([...before].map((run) => run()));
   await settled();
   await hops;
+  for (const rest of [...moving]) rest();
   await keep();
 }
 /** `run` opens another folder. From then on nothing is written, since how things lie belongs to the one before. */
@@ -126,8 +132,8 @@ export async function leaving(run: () => Promise<unknown>) {
     throw e;
   }
 }
-/** Many changes in a row, such as scrolling, are written once. */
-const keepSoon = () => (timer ??= setTimeout(keep, 200));
+/** At once, since Windows may end without asking. Many changes in a row, such as scrolling, are written five times a second. */
+const keepSoon = () => (timer ??= setTimeout(keep, Math.max(0, Math.min(200, wrote + 200 - Date.now()))));
 
 /** Until somebody has arranged something, the first day's page is made anew when other parts are found, and is not kept. */
 let untouched: Arrangement | undefined;
@@ -440,7 +446,7 @@ let away: ReturnType<typeof setTimeout> | undefined;
 export function say(text: string, ...actions: Message["actions"]) {
   clearTimeout(away);
   app.message = { text, actions };
-  away = setTimeout(() => (app.message = null), actions.length ? 6000 : 4000);
+  away = setTimeout(() => (app.message = null), actions.length ? 10_000 : 4000);
 }
 
 const SAID: Partial<Record<CoreError["code"], string>> = {

@@ -37,6 +37,7 @@ const rest = async () => {
     [last, now] = [now, await where()];
   }
 };
+const shot = (name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
 const free = () => page.evaluate(() => minna.openPage().data.free);
 const says = () => page.evaluate(() => minna.app.steps.map((s) => s.say));
 const undo = async () => { await page.evaluate(() => minna.undo()); await rest(); };
@@ -124,6 +125,38 @@ test("zooming goes towards the pointer, is remembered, and settles in the middle
   assert.equal(await tool(/percent/).innerText(), "100%");
 });
 
+test("where one looks is kept also when the window closes before the wall has come to rest", async () => {
+  const kept = () => page.evaluate(async () => Object.values((await minna.core.settings("app")).remembered?.wall ?? {}).map((v) => v.zoom));
+  const [was] = await kept();
+  const now = await page.getByRole("group", { name: "The wall" }).evaluate(async (wall) => {
+    const { x, y, width, height } = wall.getBoundingClientRect();
+    wall.dispatchEvent(new WheelEvent("wheel", { deltaY: -90, ctrlKey: true, bubbles: true, cancelable: true, clientX: x + width / 2, clientY: y + height / 2 }));
+    let closed;
+    const gone = new Promise((ok) => (closed = ok));
+    minna.core.closed = async () => closed();
+    dispatchEvent(new Event("closing"));
+    await gone;
+    return Object.values((await minna.core.settings("app")).remembered?.wall ?? {}).map((v) => v.zoom);
+  });
+  assert.equal(now.length, 1);
+  assert.ok(now[0] > (was ?? 0) + 0.01, `${now} after ${was}`);
+});
+
+test("what was moved is kept at once, and not when some time has gone", async () => {
+  await page.waitForTimeout(500);
+  const [quick, many] = await page.evaluate(async () => {
+    const real = minna.core.setSetting, told = [], start = performance.now();
+    minna.core.setSetting = (...all) => (told.push(performance.now() - start), real(...all));
+    minna.remember("x", 1);
+    await new Promise((ok) => setTimeout(ok, 60));
+    const first = told.length;
+    for (let i = 0; i < 30; i++) { minna.remember("x", i); await new Promise((ok) => setTimeout(ok, 10)); }
+    return [first, told.length];
+  });
+  assert.equal(quick, 1);
+  assert.ok(many < 8, `${many} times`);
+});
+
 test("the wall itself is pulled along, and rolls with the wheel outside what rolls itself", async () => {
   await zoom([700, 400], -100, 2);
   const before = await box("news");
@@ -176,6 +209,31 @@ test("a named place takes its own along, and nothing it lands on", async () => {
   assert.deepEqual([now.areas.length, Object.keys(now.at).length], [0, 5]);
 });
 
+test("a sheet on the wall fills the page with its key and its button, and goes back to its place", async () => {
+  const filled = () => page.evaluate(() => minna.app.remembered.open?.fill);
+  const before = await box("house");
+  const fills = async () => {
+    await rest();
+    assert.equal(await filled(), "house");
+    assert.equal(await sheet("house").count(), 1);
+    assert.ok((await box("house")).w > 900);
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.drag), "leaf:house", "the keys go on from there");
+  };
+  await grip("house").focus();
+  await page.keyboard.press("f");
+  await fills();
+  await shot("wall-filled");
+  await page.keyboard.press("f");
+  await rest();
+  assert.deepEqual([await filled(), await box("house")], [undefined, before]);
+  await sheet("house").hover();
+  await sheet("house").getByRole("button", { name: "Fill the page" }).click();
+  await fills();
+  await page.keyboard.press("Escape");
+  await rest();
+  assert.deepEqual([await filled(), await box("house")], [undefined, before]);
+});
+
 test("a sheet too small to use is a handle, and a click comes closer", async () => {
   await zoom([700, 400], 100, 9);
   const small = await box("house");
@@ -185,6 +243,29 @@ test("a sheet too small to use is a handle, and a click comes closer", async () 
   await page.mouse.click(now.x + 10, now.y + now.h / 2);
   await rest();
   assert.equal(await tool(/percent/).innerText(), "100%");
+});
+
+test("a press on a far sheet brings all of it into sight, and a second press right after does nothing more", async () => {
+  await page.evaluate(() => minna.changePage("Far", (p) => void (p.data.free.at.news.x = -2500)));
+  for (const wait of [80, 400]) for (const side of [4, -4]) {
+    await rest();
+    await tool("See all").click();
+    await rest();
+    const far = await box("house");
+    await page.mouse.move(side > 0 ? far.x + side : far.x + far.w + side, far.y + far.h - 4);
+    for (const clickCount of [1, 2]) {
+      await page.mouse.down({ clickCount });
+      await page.mouse.up({ clickCount });
+      await page.waitForTimeout(wait);
+    }
+    await rest();
+    const [b, wall] = [await box("house"), await page.locator(".stage").boundingBox()];
+    assert.ok(b.x >= wall.x && b.y >= wall.y && b.x + b.w <= wall.x + wall.width && b.y + b.h <= wall.y + wall.height, JSON.stringify([wait, side, b, wall]));
+    assert.equal(await tool(/percent/).innerText(), "100%");
+    assert.equal((await says()).at(-1), "Far");
+    assert.equal(await page.evaluate(() => minna.app.remembered.open?.fill), undefined);
+  }
+  await shot("wall-near");
 });
 
 test("tidying up leaves nothing on top of anything", async () => {
@@ -673,6 +754,43 @@ test("what is written from afar keeps something else in sight, undo takes it all
   await page.keyboard.press("Escape");
   await rest();
   assert.equal(await page.locator("[data-leaf]").count(), 6, "an empty one is gone again");
+});
+
+test("a note that is only half written can be copied, and so can one just begun beside others", async () => {
+  await set({ news: [0, 0, 300, 240] });
+  const s = await stage().boundingBox();
+  await page.mouse.dblclick(s.x + 560, s.y + 420);
+  await page.waitForFunction(() => document.activeElement.isContentEditable);
+  await page.keyboard.type("Half a thought");
+  const id = await page.locator("[data-leaf]:has(.here)").getAttribute("data-leaf");
+  await press(id, "Shift");
+  assert.deepEqual(await chosen(), [id]);
+  await page.locator(".stage").focus();
+  const data = await lift();
+  await rest();
+  await give("paste", 0, data);
+  await page.waitForFunction(() => document.querySelectorAll("[data-leaf]").length === 3);
+  await rest();
+  const some = await made("note");
+  assert.equal(some.length, 2);
+  assert.equal(some[0].note, some[1].note);
+});
+
+test("Read it all on a small note shows all of it", async () => {
+  const id = await page.evaluate(() => {
+    const { id } = minna.notes.all.find((n) => n.start && n.kind === "note");
+    minna.changePage("One", (p) => {
+      p.root = { t: "leaf", id: "small", on: 0, tabs: [{ id: "s", form: "note", note: id }] };
+      p.data = { free: { at: { small: { x: 0, y: 0, w: 260, h: 220, z: 1 } }, areas: [] } };
+    });
+    return id;
+  });
+  await tool(/percent/).click();
+  await rest();
+  await sheet("small").getByText("Read it all").click();
+  await page.locator("[data-leaf=small] article").waitFor();
+  await page.keyboard.press("Escape");
+  await sheet("small").getByText("Read it all").waitFor();
 });
 
 test("a sheet that is taken away before what is in it has followed its frame asks for nothing more", async () => {

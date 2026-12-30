@@ -116,6 +116,65 @@ test("the forms of plugins are found in the column, under Add, by their name, an
   await until(() => document.querySelectorAll("main .constellation button").length === minna.notes.of("italian").length);
 });
 
+test("what a plugin has is found under Add by words of its own, and an address that is pasted is first of all a page", async () => {
+  const fields = { add: () => page.getByLabel("What to add"), jot: () => page.getByLabel("Write a quick note, then press Enter"), find: () => page.locator("#find") };
+  const shot = (name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+  const lines = () => page.locator(".menu .mi").allInnerTexts();
+  const addresses = () => page.evaluate(() => [...JSON.stringify(minna.openPage().root).matchAll(/"address":"([^"]+)"/g)].map(([, address]) => address));
+  const add = () => page.getByRole("button", { name: "Add to this page" }).click();
+  const TRAM = "https://www.example.org/tram?a=1";
+  // Without such a plugin all of it is as it was.
+  await add();
+  assert.ok(!(await lines()).some((l) => /Browser|A page on the web/.test(l)));
+  await fields.add().fill(TRAM);
+  await until(() => document.querySelector(".menu .mi"));
+  assert.ok(!(await lines()).some((l) => l.startsWith("Open")));
+  await page.keyboard.press("Escape");
+  await fields.jot().fill(TRAM);
+  assert.equal(await page.getByRole("button", { name: "Open it" }).count(), 0);
+  await fields.jot().fill("");
+
+  await allow("browser");
+  await add();
+  await page.locator(".menu .mi", { hasText: "Browser" }).waitFor();
+  await shot("add-browser");
+  for (const words of ["web", "browser", "page from the internet", "Internet"]) {
+    await fields.add().fill(words);
+    await until(() => document.querySelector(".menu .mi")?.innerText.startsWith("Browser"));
+  }
+  await shot("add-words");
+  await fields.add().fill("browsers");
+  await until(() => !document.querySelector(".menu")?.innerText.includes("A web page"));
+  await fields.add().fill(TRAM);
+  await until(() => document.querySelector(".menu .mi")?.innerText.startsWith("Open example.org"));
+  await page.waitForTimeout(200);
+  assert.equal((await lines()).length, 1, "nothing that only resembles it");
+  await shot("add-address");
+  await page.keyboard.press("Enter");
+  await until(() => document.querySelectorAll("main .browser").length === 1);
+
+  await fields.jot().fill("www.example.org/two");
+  await page.getByRole("button", { name: "Open it" }).waitFor();
+  await shot("jot-address");
+  const notes = await page.evaluate(() => minna.notes.all.length);
+  await fields.jot().press("Enter");
+  await until(() => document.querySelectorAll("main .browser").length === 2);
+  assert.equal(await fields.jot().inputValue(), "");
+
+  await fields.find().fill("https://example.org/three");
+  await page.getByText("Open example.org as a page beside what is here.").waitFor();
+  await shot("find-address");
+  await fields.find().press("Enter");
+  await until(() => document.querySelectorAll("main .browser").length === 3);
+  assert.deepEqual((await addresses()).sort(), ["https://example.org/three", TRAM, "https://www.example.org/two"]);
+  assert.equal(await page.evaluate(() => minna.notes.all.length), notes);
+
+  // It can still be kept as a note.
+  await fields.jot().fill(TRAM);
+  await page.getByRole("button", { name: "Keep", exact: true }).click();
+  await until((n) => minna.notes.all.length === n + 1, notes);
+});
+
 test("constellation: the same sky each time, and the keyboard goes from star to star", async () => {
   await allow("constellation");
   await go("form:constellation");

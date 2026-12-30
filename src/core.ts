@@ -384,6 +384,8 @@ export interface Core {
   painted(): Promise<void>;
   /** The answer to the window event `closing`: all is saved. Without it the window, hidden by then, goes after five seconds. */
   closed(): Promise<void>;
+  /** The answer to the window event `ending`: all is saved. Windows waits for it three seconds before it ends. */
+  saved(): Promise<void>;
   /** The title bar, and the window's colour at the next start. "#rrggbb". */
   colours(paper: string, ink: string): Promise<void>;
 
@@ -652,6 +654,7 @@ const tauri: Core = {
   started: () => first("started"),
   painted: () => call("painted"),
   closed: () => first("closed"),
+  saved: () => first("saved"),
   colours: (paper, ink) => call("colours", { paper, ink }),
   pickFolder: () => call("pick_folder"),
   inspectFolder: (path) => call("inspect_folder", { path }),

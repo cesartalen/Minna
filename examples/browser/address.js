@@ -8,12 +8,16 @@ export const SITES = {
 };
 const OWN = /^(localhost|\d+(\.\d+){3}|\[[\da-f:]+\])(:\d+)?([/?#]|$)/i;
 
+/** What tells a site which letter or advert somebody came from. Nothing in the page needs it. */
+const TRACKS = /^(utm_\w+|fbclid|gclid|gbraid|wbraid|dclid|msclkid|yclid|twclid|ttclid|igshid|igsh|mc_[ce]id|_gl|_ga|_hsenc|_hsmi|mkt_tok|vero_id|oly_(anon|enc)_id)$/i;
 /** A page on the web, without the name and password that can stand before an @: they hide where it leads, and are not ours to keep. Else "". */
 export function clean(address) {
   if (address === "about:blank") return address;
   if (!/^https?:/i.test(address) || !URL.canParse(address)) return "";
   const url = new URL(address);
   url.username = url.password = "";
+  const all = url.search.slice(1).split("&"), good = all.filter((one) => !TRACKS.test(one.split("=")[0]));
+  if (good.length < all.length) url.search = good.join("&"); // or it is left as it was written, to the letter
   return url.href;
 }
 /** An address, or a search for the words. "" gives nothing. */
@@ -26,5 +30,15 @@ export function addressOf(words, site) {
 /** Words from a page or its title, written so that Markdown takes them for nothing but words. */
 export const words = (text) => text.replace(/[\\`*_[\]<>~$|&#]|:(?=:)/g, "\\$&");
 export const link = (name, address) => `[${words(name)}](${address.replaceAll("(", "%28").replaceAll(")", "%29").replaceAll("\\", "%5C")})`;
+/** The first words of a text in Markdown, for a name: "The character of Bergen is defined by its…" */
+export function brief(text) {
+  const all = text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s#>*\-|]+/, "").split("\n")[0].replace(/\\(?=[^\w\s])|(?<!\\)[*_`~]/g, "").split(/\s+/).filter(Boolean);
+  let name = "";
+  for (const word of all) {
+    if (name && name.length + word.length > 40) return `${name.replace(/[,;:.]$/, "")}…`;
+    name += (name && " ") + word;
+  }
+  return name.slice(0, 60);
+}
 /** Without what everybody knows. "http:" stays: it says that others can read along. */
 export const short = (address) => address.replace(/^https:\/\/(www\.)?/i, "").replace(/\/$/, "");

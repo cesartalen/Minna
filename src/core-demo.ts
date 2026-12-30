@@ -110,7 +110,7 @@ const blank = (id: NoteId): Note => ({
   source: "", because: "", near: [], meta: {}, start: "", words: 0, picture: null, problem: "",
 });
 const placed = (note: Note): Note => ({ ...note, folder: note.id.includes("/") ? note.id.slice(0, note.id.lastIndexOf("/")) : "" });
-const titled = (text: string) => /^---\n(?:[^]*\n)?title: (.+)\n[^]*?---\n/.exec(text)?.[1];
+const titled = (text: string) => /^---\n(?:[^]*\n)?title: ("?)(.+)\1\n[^]*?---\n/.exec(text)?.[2];
 const body = (text: string) => text.replace(/^---\n[^]*?\n---\n/, "").trim();
 /** The front matter, in its plain forms. */
 function metaOf(text: string) {
@@ -454,6 +454,7 @@ export const demo: Core = {
   started: async () => {},
   painted: async () => {},
   closed: async () => {},
+  saved: async () => {},
   colours: async () => {},
   pickFolder: async () => "Documents/Minna",
   inspectFolder: async (path) => ({ path, notes: world.notes.length, more: false, cloud: false, refused: "" }),

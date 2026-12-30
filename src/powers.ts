@@ -87,7 +87,8 @@ export interface Powers {
  * What `on` is told: "title" (text), "icon" (an address for `<img src>`, or null), "address" ({ url, back, forward }: can it go there?),
  * "loading" ({ on, ok }), "new" ({ url, view }: its page has opened another, not seen yet), "closed" and "crashed" (it is over, or `reload()`
  * when `more` is ""), "wheel" (Ctrl and the wheel: { by, x, y }, the place from 0 to 1), "key" (its name), "focus" (has it the keyboard),
- * "tabbed" (Tab went out of it: true forwards), "found" ({ at, count }), "chosen" (are words chosen in it?), "download" ({ name, how }), "refused" ({ what, which }) and "covered"
+ * "tabbed" (Tab went out of it: true forwards), "found" ({ at, count }), "chosen" (are words chosen in it?), "here" ({ url, again }: a page has begun. again: by back, forward or `reload`), "place" ({ url, at }: somebody has scrolled, and `at` is
+ * for `place()`: five numbers and no words, or null at the top), "written" (somebody has begun to write in it), "download" ({ name, how }), "refused" ({ what, which }) and "covered"
  * (something of Minna's lies over the page, so no view is seen: a picture to show meanwhile, or true if there is none. false: it is over).
  */
 export interface View {
@@ -105,6 +106,9 @@ export interface View {
   forward(): Promise<void>;
   reload(): Promise<void>;
   stop(): Promise<void>;
+  /** Goes to a place that was told as "place", when the page is at the same address, also if it is wider or shorter now. It stays there while the
+   *  page comes, until somebody does something in it. After "here". */
+  place(at: number[]): Promise<void>;
   /** Words in the page, and again for the next. "" is the end of it. */
   find(words: string, back?: boolean): Promise<void>;
   /** With "webwords": what the page is about, or what is chosen in it, as Markdown: only words, headings, lists, tables and links to the web,
@@ -221,7 +225,8 @@ function open(el: Element, at: Rect): Edges {
   let free = edges(at);
   for (let up = el.parentElement; up; up = up.parentElement) if (getComputedStyle(up).overflow !== "visible") free = both(free, edges(up.getBoundingClientRect()));
   const own = el.closest("[data-leaf]") ?? el;
-  for (const e of document.querySelectorAll("[data-over], [data-leaf]")) {
+  // What is inert lies behind something that fills the page.
+  for (const e of document.querySelectorAll("[data-over]:not([inert] *), [data-leaf]")) {
     if (e.contains(el) || el.contains(e)) continue;
     const over = edges(e.getBoundingClientRect());
     const [x, y, X, Y] = both(free, over);
@@ -435,7 +440,7 @@ export function powers(plugin: string, signal: AbortSignal): Powers {
       const words = asText(html, plain);
       return { text: words.text, whole: whole && words.whole, url, title: title.replace(UNSEEN, "") };
     }, close: () => (forget(id), void core.powerStop(id).catch(console.error)) } as Record<string, unknown> as unknown as View;
-    for (const what of ["show", "hide", "rest", "picture", "go", "back", "forward", "reload", "stop", "focus", "leave", "links", "forget"]) Object.assign(view, { [what]: act(what) });
+    for (const what of ["show", "hide", "rest", "picture", "go", "back", "forward", "reload", "stop", "focus", "leave", "links", "place", "forget"]) Object.assign(view, { [what]: act(what) });
     hear<[string, any][]>(id, (all) => {
       for (const [what, more] of all)
         try {

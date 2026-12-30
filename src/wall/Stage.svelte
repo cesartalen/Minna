@@ -4,18 +4,18 @@
   import { drag, pull, target, type Drop, type Held } from "../page/drag.svelte.ts";
   import Empty from "../page/Empty.svelte";
   import { arrive, stands } from "../page/glide.ts";
-  import { besideWidth, flash, opened, undoing } from "../page/open.svelte.ts";
+  import { besideWidth, flash, opened, stage, undoing } from "../page/open.svelte.ts";
   import Sheet from "../page/Sheet.svelte";
   import { belonging, formOf, head, itself, least, nameOf, roomy, sizeOf } from "../page/sheets.ts";
   import Thread from "../page/Thread.svelte";
   import { bestSpot, drop, leaves, shown, without, type Rect } from "../page/tree.ts";
   import { answered } from "../plugins.svelte.ts";
-  import { app, changePage, leaf, remember, say, uid } from "../state.svelte.ts";
+  import { app, changePage, leaf, offers, remember, say, uid } from "../state.svelte.ts";
   import type { Json, Leaf, Page } from "../types.ts";
   import { nameOf as link } from "../write/links.ts";
   import { notes } from "../notes.svelte.ts";
   import { again, asOne, brought, keepCopy, type Load, MARK } from "./bring.ts";
-  import { begin, here, ready, WRITING } from "./here.ts";
+  import { begin, dones, here, ready, WRITING } from "./here.ts";
   import Picture from "./Picture.svelte";
   import * as wall from "./wall.ts";
   import { Looking, STEPS } from "./view.svelte.ts";
@@ -94,19 +94,39 @@
         next = wall.put(next, { [l.id]: wall.spot(next, from ? [from.w, from.h] : roomy(l), from ?? look.window) });
       }
       if (begins) look.now = wall.centred(view, wall.extent(next), room);
-      else look.show(next.at[fresh[0]!.id]!);
+      else if (fresh[0]!.id !== stage.still) look.show(next.at[fresh[0]!.id]!);
       commit("", next);
     });
   });
 
+  // Whoever asks for something that is here already is taken to it.
+  $effect(() => {
+    const id = stage.flash;
+    if (id && id !== stage.still) untrack(() => base.at[id] && look.show(base.at[id]));
+  });
+
   // ---------------------------------------------------------------- looking around
 
+  /** What an agent suggests for a wall that has things on it already, with some of those. */
+  function suggested() {
+    const { onto } = offers.get(page.id) ?? {};
+    if (!onto) return null;
+    const had = new Set([...leaves(onto.root), ...((onto.data?.free as unknown as Free | undefined)?.areas ?? [])].map((x) => x.id));
+    const all: [string, Rect][] = [...Object.entries(base.at), ...base.areas.map((a): [string, Rect] => [a.id, wall.whole(a)])];
+    const [some, others] = [false, true].map((is) => all.flatMap(([id, r]) => (had.has(id) === is ? [r] : []))) as [Rect[], Rect[]];
+    return some.length ? wall.near(wall.around(some)!, others) : null;
+  }
   let settles = $state(false);
   $effect(() => look.rest);
   let before = "";
   $effect(() => {
     const size = `${W} ${H}`;
-    if (W && H && size !== before) untrack(() => (look.now = (before === "" ? wall.held : wall.centred)(view, wall.extent(base), room)));
+    if (W && H && size !== before) untrack(() => {
+      const fresh = before === "" && look.first ? suggested() : null;
+      const all = wall.extent(base);
+      look.now = fresh ? wall.held(wall.seeAll(fresh, room), all, room) : (before === "" ? wall.held : wall.centred)(view, all, room);
+      if (fresh) look.rest();
+    });
     before = size;
   });
   // What changes places by itself, as when tidying up or undoing, glides there.
@@ -224,7 +244,8 @@
   };
   const afars = (l: Leaf) => {
     const form = formOf(shown(l));
-    return form && answered("form", form, () => form.afar?.(shown(l)));
+    const it = form && answered("form", form, () => form.afar?.(shown(l)));
+    return typeof it === "string" ? { picture: it } : it;
   };
   const outside = (e: PointerEvent) => {
     const [x, y] = look.inside(e);
@@ -243,6 +264,8 @@
     handing = false;
   }
 
+  /** When a press last came closer to a sheet. The second press of two only belongs to it: it begins no note, and fills nothing. */
+  let neared = -Infinity;
   function pullSheet(e: PointerEvent, id: string, sides: Sides) {
     const all = sides === wall.ALL ? together(id) : undefined;
     const start = all ?? base.at[id];
@@ -271,7 +294,10 @@
         chip = { ...at, text: called ?? `${r.w} by ${r.h}` };
       },
       (moved, ok) => {
-        if (!moved && ok && rects[id] && tiny(id)) look.zoomTo(1, look.inside(e));
+        if (!moved && ok && rects[id] && tiny(id)) {
+          look.near(base.at[id]!, look.inside(e));
+          neared = e.timeStamp;
+        }
         if (moved && ok && hold && byId.has(id)) commit(`${sides === wall.ALL ? "Moving" : "Sizing"} ${all ? said() : name(id)}`, hold);
         else hold = null;
       },
@@ -414,7 +440,7 @@
     say(`${what} ${ids.size > 1 ? "are" : "is"} off this page.`, undoing);
     box.focus({ preventScroll: true });
   }
-  /** What is chosen, but for a note that is still being written, which can only be in one place. The lowest first. */
+  /** What is chosen, but for a note that could not be saved yet, which can only be in one place. The lowest first. */
   function taken(): Load {
     const some = all.filter((l) => chosen.has(l.id) && base.at[l.id] && shown(l).form !== "here").sort((a, b) => base.at[a.id]!.z - base.at[b.id]!.z);
     return { leaves: some, free: { at: base.at, areas: base.areas.filter((a) => chosen.has(a.id)) } };
@@ -422,6 +448,7 @@
   /** Puts them on the wall in one step and chooses them: at that point and in the area there if nothing is in the way, else in free room.
    *  `more`: they come after others, that lie so far from where they said, and belong to the same step if it is still the last. Gives that. */
   function bring(load: Load, does: string, at?: { x: number; y: number }, more?: { x: number; y: number; step?: (typeof app.steps)[number]; first: string }) {
+    if (!load.leaves.length && !load.free.areas.length) return void say("There is nothing to put here.");
     const own = wall.extent(load.free)!;
     const all = (!more && load.room) || own;
     const into = at && !load.free.areas.length ? wall.areaAt(base.areas, { ...at, w: 0, h: 0 }) : undefined;
@@ -452,9 +479,15 @@
     box.focus({ preventScroll: true });
     return from;
   }
-  async function copies() {
+  /** What is chosen, when a note that was still being written there is a note. */
+  async function whole() {
+    for (const l of all) if (chosen.has(l.id)) dones.get(shown(l).id)?.();
     await ready();
-    if (box && chosen.size) bring(again(taken()), "Copying");
+    return taken();
+  }
+  async function copies() {
+    const load = await whole();
+    if (box && chosen.size) bring(again(load), "Copying");
   }
 
   // ---------------------------------------------------------------- from other programs, and the clipboard
@@ -471,8 +504,7 @@
       return its ? `[[${link(its)}]]` : ((data as { address?: string } | undefined)?.address ?? here.get(id)?.text ?? name(l.id));
     });
     e.clipboardData!.setData("text/plain", lines.join("\n"));
-    // A note that is still being written goes along when it is saved.
-    const load = ready().then(taken);
+    const load = whole();
     e.clipboardData!.setData(MARK, keepCopy(load));
     if (e.type === "cut") void load.then(({ leaves, free }) => (choose([...leaves, ...free.areas].map((x) => x.id)), removeAll()));
   }
@@ -785,6 +817,7 @@
   {onpointerdown}
   onclickcapture={(e) => { if (e.detail && picks) [e.preventDefault(), e.stopPropagation()]; }}
   {onclick}
+  ondblclickcapture={(e) => e.timeStamp - neared < 900 && e.stopPropagation()}
   {ondblclick}
   {ondragover}
   {ondrop}
@@ -848,9 +881,10 @@
           {#each Object.keys(SIDES) as side (side)}<i class="side {side}" data-side={side}></i>{/each}
           {#if chosen.has(l.id)}<i class="picked"></i>{/if}
           {#if tiny(l.id)}
-            {const n = $derived(fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h, 24))}
+            {const seen = $derived(shown(l).form === "picture" ? undefined : afars(l))}
+            {const n = $derived(seen?.picture ? fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h * 0.45, 16) : fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h, 24))}
             <span class="whole" title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
-              {#if shown(l).form === "picture"}<Picture sheet={shown(l)} />{:else if afars(l)}<img alt="" src={afars(l)} />{:else}{#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={n.lines}>{name(l.id)}</b>{/if}<i></i>{/if}
+              {#if shown(l).form === "picture"}<Picture sheet={shown(l)} />{:else}{#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={seen?.picture ? Math.min(2, n.lines) : n.lines}>{#if seen?.icon}<img alt="" src={seen.icon} />{/if}{name(l.id)}</b>{/if}{#if seen?.picture}<img class="seen" alt="" src={seen.picture} />{:else}<i></i>{/if}{/if}
             </span>
           {/if}
         </Sheet>
@@ -921,7 +955,8 @@
   .whole i { flex: 1; min-height: 0; margin-right: 14%; opacity: .16; background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 7px); mask: linear-gradient(90deg, #000 72%, transparent 72%) 0 0 / 100% 21px, linear-gradient(#000 0 14px, transparent 14px) 0 0 / 100% 21px; }
   .layer > :global([data-leaf]:has(.whole) .paper > *) { visibility: hidden; content-visibility: hidden; }
   .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
-  .whole img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; background: var(--bg); }
+  .whole b img { display: inline-block; width: .95em; height: .95em; margin-right: .35em; object-fit: contain; vertical-align: -.1em; border-radius: 2px; }
+  .whole .seen { flex: none; width: calc(100% + 14px); height: auto; margin: 0 -7px; }
   .ways { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; stroke: color-mix(in srgb, var(--ink) 38%, var(--wall)); stroke-width: 1.5; }
   .side { position: absolute; touch-action: none; }
   .top { top: 0; left: 0; right: 0; height: 5px; cursor: ns-resize; }

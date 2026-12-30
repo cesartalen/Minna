@@ -25,6 +25,8 @@ export function take(id: string, w: Writing) {
   });
   return w;
 }
+/** Ends the writing in a sheet, by the sheet's id. */
+export const dones = new Map<string, () => void>();
 /** Those that are being ended just now. */
 export const ends = new Set<Promise<void>>();
 /** When what was typed is a step, and what was begun on the wall is a note there, so that what is done next is the last step. */

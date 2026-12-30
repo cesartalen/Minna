@@ -119,7 +119,7 @@ pub struct App {
     /// Folders the person has pointed at in the system's dialog since the start.
     picked: Mutex<Vec<PathBuf>>,
     now: Mutex<Option<Arc<Folder>>>,
-    events: Arc<Events>,
+    pub events: Arc<Events>,
     /// What plugins have going outside Minna.
     pub powers: Powers,
     /// Held while a person is asked. How many times in a row they have said no to each plugin that made Minna ask, and when last.
@@ -784,6 +784,13 @@ pub fn painted(app: Now, window: WebviewWindow) {
 #[tauri::command(async)]
 pub fn closed(window: WebviewWindow) {
     let _ = window.destroy();
+}
+
+/// See `session.rs`.
+#[tauri::command(async)]
+pub fn saved() {
+    #[cfg(windows)]
+    crate::session::SAVED.store(true, Ordering::SeqCst);
 }
 
 #[tauri::command(async)]

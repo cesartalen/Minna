@@ -109,6 +109,25 @@ fn a_turn_of_the_wheel_is_three_numbers_and_nothing_else() {
 }
 
 #[test]
+fn a_place_is_five_numbers_and_nothing_else() {
+    let good = Some([17592186044415.0, 0.0, 12.0, -3.5, 1200.0]);
+    assert_eq!(reads_at("17592186044415 0 12 -3.5 1200", ' '), good);
+    assert_eq!(reads_at("17592186044415,0,12,-3.5,1200", ','), good);
+    for bad in [
+        "",
+        "1 2 3 4",
+        "1 2 3 4 5 6",
+        "1 2 3 4 NaN",
+        "1 2 3 4 inf",
+        "1 2 3 4 1e300",
+        "1 2 3 4 x",
+        &"1".repeat(300),
+    ] {
+        assert_eq!(reads_at(bad, ' '), None, "{bad}");
+    }
+}
+
+#[test]
 fn what_is_told_does_not_grow_with_what_a_page_does() {
     let told = Told::default();
     for n in 0..10_000 {
@@ -201,9 +220,11 @@ fn a_file_goes_over_no_other_and_what_nobody_wanted_is_cleared() {
     put(".x");
     assert_eq!(next(".x", &[]), ".x (1)");
     put("b.tmp");
+    std::fs::write(folder.join("c.crdownload"), [0; 3000]).unwrap();
+    assert_eq!(size(&folder), 3003);
     let left = || std::fs::read_dir(&folder).unwrap().count();
     clear(&folder, false);
-    assert_eq!(left(), 1);
+    assert_eq!(left(), 2);
     clear(&folder, true);
     assert_eq!(left(), 0);
     clear(&folder.join("nothing"), true);
@@ -212,5 +233,6 @@ fn a_file_goes_over_no_other_and_what_nobody_wanted_is_cleared() {
     std::fs::write(theirs.join("kept.txt"), "x").unwrap();
     bench.junction("link", &theirs);
     clear(&bench.root().join("link"), true);
+    assert_eq!(size(&bench.root().join("link")), 0);
     assert!(theirs.join("kept.txt").exists());
 }

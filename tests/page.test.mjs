@@ -538,6 +538,26 @@ test("the number is how many belong to the part, at any size, and what is not dr
   }
 });
 
+test("a sheet that fades away is not asked what it shows any more", async () => {
+  const warned = [];
+  page.on("console", (m) => m.type() === "warning" && warned.push(m.text()));
+  const faded = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    const out = document.querySelector('[data-leaf="diary"]');
+    minna.changePage("Away", (p) => {
+      const without = (n) => (n.t === "leaf" ? n : { ...n, kids: n.kids.map(without).map((k) => (k.id === "diary" ? null : k)).filter(Boolean), size: n.kids.filter((k) => k.id !== "diary").map((_, __, all) => 1 / all.length) });
+      p.root = without(p.root);
+    });
+    await wait(40);
+    minna.add("form", { id: "list", title: "Another list", mount() {} }, "test");
+    out.querySelector(".body").append(Object.assign(document.createElement("b"), { hidden: true }));
+    await wait(0);
+    return out.isConnected;
+  });
+  assert.equal(faded, true);
+  assert.deepEqual(warned, []);
+});
+
 test("a sheet that is gone fills nothing", async () => {
   await put("form:night");
   await rest();

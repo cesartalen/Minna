@@ -159,7 +159,7 @@
     const { pick } = app;
     if (!pick || sheet.note || pick.from === sheet.id || itself(sheet, pick)) said = { count: 0, more: "" };
     // Measuring waits until everything has found its place.
-    else wait = setTimeout(() => (said = answer(body, belonging(sheet, pick))), 120);
+    else wait = setTimeout(() => left || (said = answer(body, belonging(sheet, pick))), 120);
   }
   /** Marks whatever carries data-note, also inside a plugin's own form. */
   function marks(el: HTMLElement) {
@@ -196,9 +196,11 @@
     for (const what of ["wheel", "touchmove", "pointerdown", "keydown"]) el.addEventListener(what, reads, { passive: true });
     $effect(mark);
     // What a form hides since it has no room is only counted again.
-    const observer = new MutationObserver((all) => (all.some((e) => e.attributeName !== "hidden") ? mark() : count()));
+    // One that fades away is not told of anything any more.
+    const observer = new MutationObserver((all) => left || (all.some((e) => e.attributeName !== "hidden") ? mark() : count()));
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ["data-note", "data-panel", "hidden"] });
     const scrolls = () => {
+      if (left) return;
       listen();
       count();
     };

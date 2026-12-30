@@ -26,6 +26,10 @@
   $effect(() => {
     if (unseen && app.page === "form:night") remember("night", newest!);
   });
+  $effect(() => {
+    shell.column = true;
+    return () => void (shell.column = false);
+  });
   // So that the list is right from the first moment of the next start.
   $effect(() => {
     const now = asks();

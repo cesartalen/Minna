@@ -226,6 +226,18 @@ test("a plugin sets its own, many at once, and what it describes wrongly is said
   assert.equal(await page.evaluate(() => M.hello.settings.get("a") ?? "none"), "none");
 });
 
+test("a plugin says in Settings how one begins, as long as it is on", async () => {
+  const line = page.locator("#plugin-hello").getByText("Press Add and choose Tides.");
+  await allow("hello", `minna.add("settings", { id: "hello", more: "Press Add and choose Tides.", fields: [] });`);
+  await page.evaluate(() => minna.run("settings"));
+  await line.waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-begin.png` });
+  await deny("hello");
+  await line.waitFor({ state: "detached" });
+  await allow("hook-b", `minna.add("settings", { id: "hook-b", more: { no: 1 }, fields: [] });`);
+  await until(() => window.report?.includes('"more" must be a text'));
+});
+
 test("whatever is wrong with what a plugin says, Settings opens and it can be turned off", async () => {
   const bad = {
     '"x" has the same option twice': `{ id: "x", type: "choice", value: "a", options: ["a", "a"] }`,
@@ -439,14 +451,18 @@ test("watch says only what has become another, so that what it does can add an e
 
 test("a plugin that goes round for ever is ended and named, at once or later, and what is written is saved", async () => {
   expected = /goes round for ever|without end/;
-  await allow("hello", `let off; window.runs = 0;
+  // How many go in a second is another thing on each computer, so no time goes while they run.
+  const still = "const real = performance.now, at = performance.now(); performance.now = () => at; window.clock = () => (performance.now = real);";
+  await allow("hello", `${still} let off; window.runs = 0;
     minna.watch(() => [minna.list("mark").length, Math.random()], () => { runs++; off?.(); off = minna.add("command", { id: "hello-" + runs, title: "Hello", run() {} }); });`);
   await until(() => window.report?.includes("Hello (hello): runs") && window.report.includes("watch goes round for ever"));
-  assert.ok((await page.evaluate(() => runs)) <= 300);
+  await page.evaluate(() => clock());
+  assert.equal(await page.evaluate(() => runs), 300);
   await saves("after the first");
-  await allow("hook-b", `let off; window.turns = 0;
+  await allow("hook-b", `${still} let off; window.turns = 0;
     minna.watch(() => [minna.list("mark").length, Math.random()], () => setTimeout(() => { turns++; off?.(); off = minna.add("mark", { id: "hook-b", find: () => [] }); }));`);
   await until(() => window.report?.includes('the mark "hook-b" is added again and again without end'));
+  await page.evaluate(() => clock());
   const n = await page.evaluate(() => turns);
   await page.waitForTimeout(500);
   assert.ok((await page.evaluate(() => turns)) - n < 3, "and it is still");

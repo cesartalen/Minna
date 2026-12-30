@@ -132,6 +132,8 @@
   .making button { padding: 3px 8px; font-weight: 700; }
   .making button:hover { text-decoration: underline; }
   .message { zoom: var(--ui, var(--tz)); position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 40px; max-width: calc((100vw - 24px) / var(--tz)); padding: 3px 6px 3px 16px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }
+  /* Above the tools of a wall. */
+  :global(body:has(.stage + .near)) .message { bottom: 68px; }
   .message.over { margin-bottom: 40px; }
   .message button { padding: 6px 10px; font-weight: 700; }
   .message button:focus-visible { outline-color: var(--bg); }

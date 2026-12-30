@@ -1,4 +1,4 @@
-import { allPages, app, remember } from "../state.svelte.ts";
+import { allPages, app, moving, remember } from "../state.svelte.ts";
 import type { Json } from "../types.ts";
 import { calm } from "../page/open.svelte.ts";
 import * as wall from "./wall.ts";
@@ -16,6 +16,8 @@ export class Looking {
   /** How close the sheets are set. While zooming they are only pictures of that, and are set again at rest. */
   drawn = $state.raw(1);
   glides = $state.raw(false);
+  /** Nobody has looked at it before. */
+  first: boolean;
   box!: HTMLElement;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #page: string;
@@ -25,7 +27,9 @@ export class Looking {
   /** `room` is the part of the window that nothing lies over, `all` everything on the wall. */
   constructor(page: string, room: () => [number, number], all: () => Rect | null) {
     [this.#page, this.#room, this.#all] = [page, room, all];
-    this.now = this.#kept()[page] ?? this.now;
+    const kept = this.#kept()[page];
+    this.first = !kept;
+    this.now = kept ?? this.now;
     this.drawn = this.now.zoom;
   }
   #kept = () => (app.remembered[KEY] ?? {}) as unknown as Record<string, View>;
@@ -33,6 +37,7 @@ export class Looking {
   /** Sets the sheets again at the new distance, and remembers where one looks. Pages that are gone are forgotten. */
   rest = () => {
     clearTimeout(this.#timer);
+    moving.delete(this.rest);
     this.glides = false;
     this.drawn = this.now.zoom;
     const kept = this.#kept();
@@ -42,6 +47,7 @@ export class Looking {
   };
   soon(ms: number) {
     clearTimeout(this.#timer);
+    moving.add(this.rest);
     this.#timer = setTimeout(this.rest, ms);
   }
   /** At once, and it comes to rest when no more follows. */
@@ -67,6 +73,10 @@ export class Looking {
   /** The point `at` in the window stays where it is, except that a wall with room to spare lies in the middle. */
   zoomTo(zoom: number, at: [number, number] = [this.#room()[0] / 2, this.#room()[1] / 2]) {
     this.go(wall.centred(wall.zoomed(this.now, zoom, at), this.#all(), this.#room()));
+  }
+  /** Full size, with `r` in sight. The point `at` in the window stays where it is, if it can. */
+  near(r: Rect, at: [number, number]) {
+    this.go(wall.shows(wall.centred(wall.zoomed(this.now, 1, at), this.#all(), this.#room()), r, this.#room()));
   }
   closer = (way: 1 | -1) => {
     const { zoom } = this.now;

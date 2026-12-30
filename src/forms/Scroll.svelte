@@ -7,7 +7,7 @@
 
 <script lang="ts">
   import { setContext, untrack, type Snippet } from "svelte";
-  import { app, remember } from "../state.svelte.ts";
+  import { app, moving, remember } from "../state.svelte.ts";
   import type { Sheet } from "../types.ts";
   import { find, now } from "./fit.ts";
   import Form from "./Form.svelte";
@@ -81,6 +81,7 @@
     look(box); // where there are no scroll timelines
     onmove?.(box);
     clearTimeout(rest);
+    moving.add(save);
     rest = setTimeout(() => {
       rest = undefined;
       whole(box);
@@ -89,6 +90,7 @@
     }, 100);
   }
   function save() {
+    moving.delete(save);
     const now = places.get(key);
     if (!less && now && now[0] !== (app.remembered[key] as Place | undefined)?.[0]) remember(key, now[0] ? now : null);
   }
