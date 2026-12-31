@@ -23,14 +23,15 @@ function sky(notes) {
   const all = [...stars.values()].sort((a, b) => b.near.size - a.near.size || (a.note.id < b.note.id ? -1 : 1));
   const main = all.slice(0, LAID_OUT);
   const room = 1 / Math.sqrt(main.length);
+  const linked = main.map((a) => main.map((b) => a.near.has(b)));
 
   // Linked stars pull at each other and all others push away, in smaller and smaller steps.
   for (let step = 0.1; step > 0.002; step *= 0.96) {
     for (const star of main) star.dx = (0.5 - star.x) * 0.6, star.dy = (0.5 - star.y) * 0.6;
     main.forEach((a, i) => {
       for (let j = i + 1; j < main.length; j++) {
-        const b = main[j], x = a.x - b.x, y = a.y - b.y, far = Math.hypot(x, y) || 0.001;
-        const force = (room * room * 0.5) / (far * far) - (a.near.has(b) ? far / room : 0);
+        const b = main[j], x = a.x - b.x, y = a.y - b.y, far = Math.sqrt(x * x + y * y) || 0.001;
+        const force = (room * room * 0.5) / (far * far) - (linked[i][j] ? far / room : 0);
         a.dx += x * force, a.dy += y * force, b.dx -= x * force, b.dy -= y * force;
       }
     });
@@ -43,10 +44,12 @@ function sky(notes) {
     const from = Math.min(...main.map((star) => star[way])), size = Math.max(...main.map((star) => star[way])) - from;
     for (const star of main) star[way] = size ? (star[way] - from) / size : 0.5;
   }
+  const by = new Map(); // of the stars that one of the dust is linked to, the first
+  for (const star of main) for (const other of star.near) if (!by.has(other)) by.set(other, star);
   for (const star of all.slice(LAID_OUT)) {
-    const by = main.find((other) => star.near.has(other));
+    const to = by.get(star);
     const from = chance(star.note.id + "far"); // most lie close to the star they are linked to, some far away
-    if (by) for (const way of ["x", "y"]) star[way] = by[way] + (star[way] - by[way]) * from;
+    if (to) for (const way of ["x", "y"]) star[way] = to[way] + (star[way] - to[way]) * from;
   }
   return all;
 }
@@ -82,10 +85,10 @@ function mount(el, props, minna) {
       it = box.appendChild(document.createElement("button"));
       it.dataset.note = star.note.id;
       it.append(document.createElement("i"), document.createElement("span"));
-      it.lastChild.textContent = star.note.title;
       it.tabIndex = -1;
       buttons.set(star, it);
     }
+    if (it.lastChild.textContent !== star.note.title) it.lastChild.textContent = star.note.title;
     it.style.left = px(star) + "px";
     it.style.top = py(star) + "px";
     it.style.setProperty("--r", radius(star) + "px");
@@ -96,7 +99,7 @@ function mount(el, props, minna) {
   function draw() {
     const { part } = props.sheet;
     const notes = part ? minna.notes.of(part) : minna.notes.all;
-    const now = JSON.stringify(notes.map(({ id, title, near }) => [id, title, near]));
+    const now = JSON.stringify(notes.map(({ id, near }) => [id, near]));
     const held = starOf(document.activeElement)?.note.id;
     if (now !== key) {
       key = now;
@@ -104,6 +107,8 @@ function mount(el, props, minna) {
       for (const it of buttons.values()) it.remove();
       buttons.clear();
     }
+    const by = new Map(notes.map((note) => [note.id, note])); // a new title moves no star
+    for (const star of stars) star.note = by.get(star.note.id);
     box.ariaLabel = `${notes.length} notes as stars`;
     box.dataset.empty = notes.length ? "" : "No stars yet. Every note will be one.";
 

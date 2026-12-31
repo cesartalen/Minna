@@ -188,6 +188,15 @@ test("constellation: the same sky each time, and the keyboard goes from star to 
   await go("form:constellation");
   await until((n) => document.querySelectorAll(".constellation button").length === n, before.length);
   assert.deepEqual(await sky(), before);
+  // A new title is written at its star, and nothing is made anew for it.
+  await page.evaluate(async () => {
+    window.star = document.querySelector(".constellation button");
+    const [{ head, text }] = await minna.core.read([window.star.dataset.note]);
+    await minna.core.write(window.star.dataset.note, head, text.replace(/^# .*/m, "# Another title"));
+  });
+  await until(() => document.querySelector(`.constellation button[data-note="${window.star.dataset.note}"] span`).textContent === "Another title");
+  assert.ok(await page.evaluate(() => window.star.isConnected), "the same star");
+  assert.deepEqual(await sky(), before);
   await page.locator(".constellation button[tabindex='0']").focus();
   const seen = new Set();
   for (const key of ["ArrowUp", "ArrowUp", "ArrowLeft", "ArrowDown"]) {
