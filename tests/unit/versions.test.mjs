@@ -4,6 +4,7 @@ import test from "node:test";
 import { load } from "./load.mjs";
 
 const { hunks, merge } = await load("write/versions.ts");
+const { mover } = await load("write/places.ts");
 const list = (n, at = {}) => Array.from({ length: n }, (_, i) => at[i] ?? `- item ${i}`).join("\n") + "\n";
 
 for (const n of [1500, 2100, 6000])
@@ -39,4 +40,15 @@ test("a long text with lines that are alike, moved, added and taken away: the ch
     assert.ok(all.every((h) => b.slice(h.at, h.at + h.put.length).join() === h.put.join()));
     if (kinds > 3) assert.ok(all.length > 20, `${all.length} changes`);
   }
+});
+
+test("the caret is found again in a long note that is written anew, without a wait", () => {
+  let seed = 5;
+  const word = () => `word${(seed = (seed * 48271) % 2147483647) % 3000}`;
+  const old = Array.from({ length: 250 }, () => Array.from({ length: 60 }, word).join(" "));
+  const now = ["One more first.", ...old.map((line, i) => line.replace(/ \S+$/, ` other${i}`))];
+  const from = performance.now();
+  assert.deepEqual(mover(old, now, null)(125, 20), { n: 126, o: 20, gone: false });
+  const ms = performance.now() - from;
+  assert.ok(ms < 4000, `${Math.round(old.join().length / 1024)} KB took ${Math.round(ms)} ms`); // it takes a tenth of this. Before, the memory ran out
 });
