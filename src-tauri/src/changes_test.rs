@@ -608,6 +608,22 @@ fn reasons_and_when_they_count() {
     assert_eq!(about(&core, "b").why, "");
 }
 
+#[test]
+fn reasons_by_any_name_of_the_note_come_in_their_order() {
+    let text = "A line about the harbour.\n";
+    let (b, mut core) = bench("why-names", &[("inbox/a.md", text), ("b.md", "bee")]);
+    b.take_out("inbox/a.md");
+    b.write("Diary/a.md", text);
+    b.write("b.md", "two");
+    b.write(
+        ".minna/runs/x.md",
+        "- [[A]]: First.\n- [[inbox/a]]: Second.\n- [[b]]: Another.\n- [[Diary/A]]: Third.\n- [[a]]: Fourth.\n- [[c]]: Nobody.\n",
+    );
+    core.look_now().unwrap();
+    assert_eq!(about(&core, "Diary/a").why, "First. Second. Third. Fourth.");
+    assert_eq!(about(&core, "b").why, "Another.");
+}
+
 /// The reasons of the changes to a note that was moved and then given a question, newest first.
 fn two_jobs(name: &str, undone_between: bool, second: &str) -> Vec<String> {
     let text = "A line about the harbour.\n";
