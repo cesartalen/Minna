@@ -666,6 +666,25 @@ test("a note is moved to another part where it says where it lies, and back with
   await page.getByRole("button", { name: "The house. Move to another part" }).waitFor();
 });
 
+test("a note on a page, and one beside it, is still the same when it is moved and another gets its name", async () => {
+  for (const [where, at] of [["page", "main [data-leaf]"], ["beside", "section.beside"]]) {
+    await start();
+    const id = await page.evaluate(async (where) => {
+      const { id } = await minna.core.create("inbox", "# Ideas\n\nold words\n");
+      if (where === "beside") minna.run("open", id);
+      else minna.change("Only this", (draft) => void (draft.pages[0].root = { t: "leaf", id: "one", on: 0, tabs: [{ id: "one", form: "note", note: id }] }));
+      return id;
+    }, where);
+    const sheet = page.locator(at).first();
+    await sheet.getByText("old words").waitFor();
+    await page.evaluate((id) => minna.core.rename(id, "The house/Ideas"), id);
+    assert.equal(await page.evaluate(async () => (await minna.core.create("inbox", "# Ideas\n\nnew words\n")).id), id);
+    await page.waitForTimeout(500);
+    assert.match(await sheet.innerText(), /old words/, where);
+    assert.doesNotMatch(await sheet.innerText(), /new words/, where);
+  }
+});
+
 test("the buttons for a table stand just above it, never over its words, and at the foot on a phone", async () => {
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     await start({ viewport });

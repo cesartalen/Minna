@@ -32,7 +32,9 @@
 
   /** A note, to read, and in the same place to write in. What does not fit in a small sheet is one click away. */
   let { sheet, w, h, onmoved }: { sheet: Sheet; w: number; h: number; onmoved?(to: NoteId): void } = $props();
-  let shows = $state.raw(untrack(() => sheet.note));
+  const given = $derived(sheet.note);
+  /** The one it was given, until it goes on with another. */
+  let shows = $derived(given);
   let editing = $state(false);
   let last: Note | undefined;
   /** While somebody writes in a note it stays here, even if it is taken away: the next letters are words and no commands. */

@@ -50,6 +50,7 @@ const start = await folder
   .then(async (start) => {
     if (start.status.phase === "away") throw { code: "folder", message: "" };
     if (start.folder) await state.open(start.parts.list);
+    state.renamed((id) => folder.notes.get(id)?.id ?? id); // while Minna was closed
     return start;
   })
   .catch(state.halt);

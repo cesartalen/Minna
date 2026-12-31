@@ -173,6 +173,34 @@ export function remember(key: string, value: Json) {
   keepSoon();
 }
 
+/** Notes have other names now. What lies on a page is the note and not its name, which another may get: so in every space, in the steps,
+ *  and in what is remembered. What plugins keep is their own. */
+export function renamed(now: (id: string) => string) {
+  const done = new Map<unknown, unknown>(); // the steps share what did not change between them, and go on doing so
+  const walk = <T>(x: T, key = ""): T => {
+    if (typeof x === "string") return (/^(note|trail|draft|read:.*)$/.test(key) ? now(x) : x) as T;
+    if (typeof x !== "object" || x === null || key === "data" || key === "plugins") return x;
+    if (done.has(x)) return done.get(x) as T;
+    const some = Object.entries(x).map(([k, v]) => [k, v, walk(v, Array.isArray(x) ? key : k)] as const).filter(([, v, to]) => v !== to);
+    const to = some.length ? Object.assign(Array.isArray(x) ? [...x] : { ...x }, Object.fromEntries(some.map(([k, , to]) => [k, to]))) : x;
+    done.set(x, to);
+    return to as T;
+  };
+  app.arrangement = walk(app.arrangement);
+  app.remembered = walk(app.remembered);
+  // In the step itself: an undo that waits for the disk has it in its hand.
+  for (const list of ["steps", "undone"] as const) {
+    let other = false;
+    for (const s of app[list]) {
+      const was = walk(s.was);
+      other ||= was !== s.was;
+      s.was = was;
+    }
+    if (other) app[list] = [...app[list]];
+  }
+  keepSoon();
+}
+
 // ------------------------------------------------------------------ changing and undoing
 
 /** Where something is done, for a step that is made later, such as when the disk has answered. */

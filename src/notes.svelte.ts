@@ -1,5 +1,5 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
-import { app, backInTurn, inTurn, keep, spaceOf, step, trouble, where } from "./state.svelte.ts";
+import { app, backInTurn, inTurn, keep, renamed, spaceOf, step, trouble, where } from "./state.svelte.ts";
 import { set } from "./front.ts";
 import type { Deed } from "./types.ts";
 import { isPicture } from "./ui.ts";
@@ -273,6 +273,14 @@ class Notes {
     for (const id of c.removed) byId.delete(id);
     for (const n of c.notes) byId.set(n.id, n);
     this.#byId = byId;
+    if (c.renamed.length) {
+      const names = new Map(c.renamed.map((r) => [r.from, r.to]));
+      // Twice, if it was renamed twice. But a name that a note has now is where it ends: two may have changed names with each other.
+      renamed((id) => {
+        for (let i = 0; names.has(id) && (!i || !byId.has(id)) && i < names.size; i++) id = names.get(id)!;
+        return id;
+      });
+    }
     if (c.parts) this.#parts = c.parts;
     texts.stale([...c.renamed.flatMap((r) => [r.from, r.to]), ...c.removed, ...c.notes.map((n) => n.id), ...c.files]);
     gathered.stale();
