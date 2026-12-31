@@ -852,6 +852,27 @@ test("quick capture is off until somebody wants it, and then a line from its sma
   await until(() => computer.windows["capture.html"] === "hide");
   assert.deepEqual(await inbox(), ["Ask Noor about Porto", ...before]);
 
+  // What is typed while a line is on its way stays, and so does the window.
+  await page.evaluate(() => {
+    computer.press("Alt Shift N");
+    minna.core.create = async (...all) => (await new Promise((go) => (window.goOn = go)), window.create(...all));
+  });
+  await until(() => computer.windows["capture.html"] === "show");
+  for (const [sent, then, left] of [["Buy rye", " Call Noor", " Call Noor"], ["Pay the rent", "", ""]]) {
+    await field.fill(sent);
+    await field.press("Enter");
+    await until(() => window.goOn);
+    await field.pressSequentially(then);
+    await page.evaluate(() => (window.goOn(), void (window.goOn = null)));
+    await until((title) => minna.notes.all.some((n) => n.title === title), sent);
+    await small.waitForTimeout(300);
+    assert.equal(await field.inputValue(), left);
+    assert.equal(await page.evaluate(() => computer.windows["capture.html"]), left ? "show" : "hide");
+  }
+  await page.evaluate(() => { minna.core.create = window.create; });
+  for (const _ of [1, 2]) await page.evaluate(() => minna.undo());
+  await until((n) => minna.notes.all.filter((x) => x.folder === "inbox").length === n, before.length + 1);
+
   await field.fill("Half a thou");
   await field.press("Escape");
   await small.waitForTimeout(100);
