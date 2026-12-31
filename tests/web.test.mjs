@@ -189,6 +189,38 @@ test("the browser: pages in sight that have been seen before wake by themselves,
   assert.equal((await web("open")).length, 5, "none of them comes and goes");
 });
 
+test("the browser: only the pictures of pages that are somewhere are read at the start, one that comes back has its own, and very old ones go", async () => {
+  await page.evaluate(() => new Promise((ok) => {
+    const store = indexedDB.open("browser-pages", 1);
+    store.onupgradeneeded = () => store.result.createObjectStore("pictures");
+    store.onsuccess = () => {
+      const all = store.result.transaction("pictures", "readwrite"), put = (id, days) => all.objectStore("pictures").put({ picture: `data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=#${id}`, at: Date.now() - days * 864e5 }, id);
+      put("page0", 100), put("page1", 10), put("old", 100);
+      all.oncomplete = () => (store.result.close(), ok());
+    };
+  }));
+  // What is read, and in which order.
+  await page.evaluate(() => {
+    window.read = [];
+    const { get, getAll } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.get = function (id) { return window.read.push(id), get.call(this, id); };
+    IDBObjectStore.prototype.getAll = function (...all) { return window.read.push("all"), getAll.apply(this, all); };
+  });
+  const ids = () => page.evaluate(() => new Promise((ok) => {
+    const store = indexedDB.open("browser-pages", 1);
+    store.onsuccess = () => (store.result.transaction("pictures").objectStore("pictures").getAllKeys().onsuccess = (e) => (store.result.close(), ok(e.target.result.join())));
+  }));
+  await pages(["https://a.test/0"], "free");
+  await page.evaluate(() => minna.allow("browser", "1"));
+  for (let i = 0; (await ids()) !== "page0,page1"; i++) assert.ok(i < 50, await ids()), await page.waitForTimeout(100);
+  const read = await page.evaluate(() => window.read);
+  assert.ok(!read.includes("all") && read[0] === "page0", read.join());
+  // It comes back, and its picture is there although no page can be opened.
+  await page.evaluate(() => (minna.core.webOpen = () => new Promise(() => {})));
+  await pages(["https://a.test/0", "https://a.test/1"], "free");
+  await until(() => document.querySelector('.browser-place img[src$="#page1"]'));
+});
+
 const SHOTS = process.env.SHOTS;
 const shot = (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
 const says = (url, ...all) => page.evaluate(([url, all]) => computer.happens(url, ...all), [url, all]);

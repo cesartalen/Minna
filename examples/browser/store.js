@@ -13,16 +13,24 @@ async function table(mode) {
   });
   return (await opened).transaction("pictures", mode).objectStore("pictures");
 }
-/** `{ picture, small, icon, at }` by the sheet's id. Those of sheets that have been gone for long are let go of. */
+const failed = (e) => console.log("no pictures of pages:", e);
+/** `{ picture, small, icon, at }` of one sheet, if it has any. */
+export const one = (id) => table("readonly").then((pictures) => asked(pictures.get(id))).catch(failed);
+/** Those of the sheets that are somewhere, by id. The others stay on the disk, and are let go of when they have been gone for long. */
 export async function load(there) {
   const all = new Map();
   try {
-    const pictures = await table("readwrite");
-    const [ids, values] = await Promise.all([asked(pictures.getAllKeys()), asked(pictures.getAll())]);
-    ids.forEach((id, i) => (there(id) || Date.now() - values[i].at < DAYS ? all.set(id, values[i]) : pictures.delete(id)));
+    const ids = await asked((await table("readonly")).getAllKeys());
+    const gone = ids.filter((id) => !there(id));
+    await Promise.all(ids.filter(there).map(async (id) => all.set(id, await one(id))));
+    void sweep(gone, there).catch(failed);
   } catch (e) {
-    console.log("no pictures of pages:", e);
+    failed(e);
   }
-  return all;
+  return new Map([...all].filter(([, value]) => value));
+}
+/** One at a time, since all of them together may be hundreds of megabytes. */
+async function sweep(gone, there) {
+  for (const id of gone) if (Date.now() - ((await one(id))?.at ?? Infinity) > DAYS && !there(id)) await asked((await table("readwrite")).delete(id));
 }
 export const keep = (id, value) => table("readwrite").then((pictures) => asked(pictures.put({ ...value, at: Date.now() }, id))).catch((e) => console.log("a picture was not kept:", e));

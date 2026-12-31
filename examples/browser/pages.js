@@ -1,7 +1,7 @@
 // The life of the pages. A page is alive, with a view of its own that lies over Minna's window, or asleep, as a picture. The view is always at
 // rest: as soon as its place moves it goes, and the same picture is already there under it. What Minna lays over a page is cut out of it by Minna.
 import { clean } from "./address.js";
-import { keep, load } from "./store.js";
+import { keep, load, one } from "./store.js";
 
 /** How long a place has been still before its page comes back, and before one that sleeps wakes by itself. */
 const STILL = 130, WAKES = 600;
@@ -26,13 +26,24 @@ export function start(minna, { told, there, keys }) {
   const pages = new Map();
   const most = () => minna.settings.get("alive");
   const kept = load(there).then((all) => {
-    for (const [id, { picture, small, icon }] of all) {
-      const page = pages.get(id);
-      if (!page) pictures.set(id, { picture, small, icon });
-      else if (!page.picture) Object.assign(page, { picture, small, icon: page.icon || icon }), page.card?.draw();
-    }
+    for (const [id, had] of all) give(id, had);
     seen();
   });
+  function give(id, { picture, small, icon }) {
+    const page = pages.get(id);
+    if (!page) pictures.set(id, { picture, small, icon });
+    else if (!page.picture) Object.assign(page, { picture, small, icon: page.icon || icon }), page.card?.draw();
+  }
+  /** A sheet that has come back, as by an undo, may have a picture that was not read at the start. */
+  const sought = new Set();
+  async function seek(id) {
+    if (sought.has(id)) return;
+    sought.add(id);
+    await kept;
+    if (pictures.has(id) || pages.get(id)?.picture) return;
+    const had = await one(id);
+    if (had) give(id, had), seen();
+  }
   /** Of pages that have no card yet. */
   const pictures = new Map();
   // `afar` reads it, so that the wall is drawn again.
@@ -40,6 +51,7 @@ export function start(minna, { told, there, keys }) {
 
   /** `at`: { address, title, links, place }. `places`: where one was in each page that this one has shown, by its address. */
   function page(id, at) {
+    void seek(id);
     if (!pages.has(id)) pages.set(id, { id, at, places: new Map(at.place ? [[at.address, at.place]] : []), view: undefined, card: undefined, cards: new Set(), used: 0, back: false, forward: false, on: false, place: "away", ...pictures.get(id) });
     return pages.get(id);
   }
@@ -308,6 +320,7 @@ export function start(minna, { told, there, keys }) {
     /** For the wall from afar. */
     small(id) {
       void minna.state.remembered["browser/seen"];
+      void seek(id);
       const { small: picture, icon } = pages.get(id) ?? pictures.get(id) ?? {};
       return { picture, ...(icon && { icon }) };
     },
