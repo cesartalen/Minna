@@ -427,6 +427,18 @@ async function kept(html) {
   const text = await page.evaluate(async (had) => (await minna.core.read([minna.notes.all.find((n) => !had.includes(n.id)).id]))[0].text, had);
   return [(await page.locator(".message").last().innerText()).split("\n")[0], text.replace(FRONT, "")];
 }
+test("the browser: a name with _ in it is written whole, and stands once in the note", async () => {
+  await one("https://a.test/tram");
+  await says("https://a.test/tram", ["title", "__init__ in snake_case"]);
+  const [, text] = await kept("<h1>__init__ in snake_case</h1><p>Good words</p>");
+  assert.equal(text.match(/snake/g).length, 1, text);
+  assert.match(text, /Good words/);
+  await page.evaluate(() => (computer.words.chosen = { html: "<p>Set max_old_space now</p>", plain: "Set max_old_space now", title: "Tram" }));
+  await says("https://a.test/tram", ["chosen", true]);
+  await page.getByRole("button", { name: "Put what is chosen beside the page (Ctrl Shift S)" }).click();
+  await until(() => minna.notes.all.some((n) => n.title === "Set max_old_space now"));
+});
+
 test("the browser: a page is kept with what there is of it, and what is missing is said", async () => {
   await one("https://a.test/tram");
   await says("https://a.test/tram", ["title", "Tram"]);

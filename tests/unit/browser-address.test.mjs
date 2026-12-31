@@ -45,3 +45,16 @@ test("the name of what was chosen is its first words", () => {
   assert.equal(brief("x".repeat(300)).length, 60);
   assert.equal(brief("| | |"), "");
 });
+
+test("a name keeps the signs that belong to a word, and no letter is cut in two", () => {
+  for (const [from, to] of [
+    ["snake_case_name is set", "snake_case_name is set"], ["snake\\_case\\_name is set", "snake_case_name is set"], ["Set `max_old_space` now", "Set max_old_space now"], ["växla_läge_nu", "växla_läge_nu"],
+    ["_leaning_ and __heavy__ and *a* **b** ~~c~~", "leaning and heavy and a b c"], ["_leaning_, then", "leaning, then"], ["(_so_)", "(so)"], ["a \\_b\\_ c", "a _b_ c"],
+  ]) assert.equal(brief(from), to, from);
+  for (const sign of ["😀", "👨‍👩‍👧", "🇸🇪", "e\u0301"]) {
+    const name = brief(`x${sign.repeat(60)}`);
+    assert.ok(name.length <= 60 && name.length > 40);
+    assert.equal(name, `x${sign.repeat((name.length - 1) / sign.length)}`, "whole ones only");
+  }
+  assert.equal(brief("a".repeat(80)), "a".repeat(60));
+});

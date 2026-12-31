@@ -35,13 +35,16 @@ export const words = (text) => text.replace(/[\\`*_[\]<>~$|&#]|:(?=:)/g, "\\$&")
 export const link = (name, address) => `[${words(name)}](${address.replaceAll("(", "%28").replaceAll(")", "%29").replaceAll("\\", "%5C")})`;
 /** The first words of a text in Markdown, for a name: "The character of Bergen is defined by its…" */
 export function brief(text) {
-  const all = text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s#>*\-|]+/, "").split("\n")[0].replace(/\\(?=[^\w\s])|(?<!\\)[*_`~]/g, "").split(/\s+/).filter(Boolean);
+  const all = text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s#>*\-|]+/, "").split("\n")[0].replace(/\\(?=[^\p{L}\p{N}\s])|(?<!\\)(?:[*`~]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}]))/gu, "").split(/\s+/).filter(Boolean);
   let name = "";
   for (const word of all) {
     if (name && name.length + word.length > 40) return `${name.replace(/[,;:.]$/, "")}…`;
     name += (name && " ") + word;
   }
-  return name.slice(0, 60);
+  if (name.length <= 60) return name;
+  let cut = "";
+  for (const { segment } of new Intl.Segmenter().segment(name)) if (cut.length + segment.length > 60) break; else cut += segment; // an emoji is several letters
+  return cut;
 }
 /** Without what everybody knows. "http:" stays: it says that others can read along. */
 export const short = (address) => address.replace(/^https:\/\/(www\.)?/i, "").replace(/\/$/, "");
