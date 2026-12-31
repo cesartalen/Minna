@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { core, type Change, type Undone, type Why } from "../core.ts";
   import { changes, notes } from "../notes.svelte.ts";
   import { files } from "../files/files.svelte.ts";
@@ -13,6 +13,7 @@
   import Icon from "../Icon.svelte";
   import { run } from "../registry.svelte.ts";
   import { go, say, trouble } from "../state.svelte.ts";
+  import { group } from "../forms/words.ts";
   import { differing, latest, said, when } from "./said.ts";
   import Words from "./Words.svelte";
 
@@ -26,24 +27,32 @@
   const runs = $derived.by(() => {
     const all = changes.all;
     const recent = new Set(latest(all).map((c) => c.run));
-    const list = [...new Set(all.map((c) => c.run))].map((id): Run => {
-      const list = all.filter((c) => c.run === id);
+    const list = group(all, (c) => `${c.run}`).map(([, list]): Run => {
       // Words that moved are told once, where they are now.
       const into = new Map<string, Change>();
       for (const c of list) for (const p of c.pieces) if (p.from && !into.has(p.from)) into.set(p.from, c);
-      const folded = (c: Change) => c.kind === "removed" && into.get(c.note) !== c && into.has(c.note);
-      const told = list.filter((c) => !folded(c));
+      const folded = new Map(group(list, (c) => { const by = c.kind === "removed" && into.get(c.note); return by && by !== c ? by.id : ""; }));
+      const told = folded.get("") ?? [];
       return {
-        id,
+        id: list[0]!.run,
         at: list[0]!.at,
         plugin: list[0]!.plugin,
         agent: told.some((c) => c.why) && told.every((c) => c.why || c.picture),
-        items: told.map((change) => ({ change, with: list.filter((c) => folded(c) && into.get(c.note) === change) })),
+        items: told.map((change) => ({ change, with: folded.get(change.id) ?? [] })),
       };
     });
     const some = Math.max(1, list.filter((r) => recent.has(r.id)).length);
     return { shown: list.slice(0, some + count - 1), more: list.length - some - count + 1 };
   });
+
+  /** How many of a run are drawn, since thousands at once would stop the window. More are when one comes near the last. */
+  const SOME = 100;
+  let drawn = $state.raw<Record<number, number>>({});
+  const more = (run: number, to: number) => (place: HTMLElement) => {
+    const eye = new IntersectionObserver((all) => all.at(-1)!.isIntersecting && (drawn = { ...drawn, [run]: to }), { root: place.closest(".scroll"), rootMargin: "700px 0px" });
+    eye.observe(place);
+    return () => eye.disconnect();
+  };
 
   /** What the person wrote and then undid. Redo may have forgotten it long ago. */
   let own = $state.raw<Change[]>([]);
@@ -106,7 +115,9 @@
     const ids = some.map((c) => [back(c), c] as const).filter((x): x is readonly [string, Change] => !!x[0]);
     return { at, ids, stay: some.filter((c) => !back(c)) };
   }
-  const goTo = (id: string) => {
+  const goTo = async (r: Run, id: string) => {
+    drawn = { ...drawn, [r.id]: Math.max(drawn[r.id] ?? SOME, r.items.findIndex((i) => i.change.id === id) + 1) };
+    await tick();
     const row = night.querySelector<HTMLElement>(`[data-change="${id}"] h2 button`);
     row?.focus();
     row?.scrollIntoView({ block: "center" });
@@ -233,9 +244,10 @@
         {#if open.length > 1}<button class="btn alt" aria-disabled={busy} onclick={() => flip(open, false)}>Undo all {open.length}</button>{/if}
       </header>
       {#if left.length}
-        <p class="refused" role="alert"><b>Not everything could be done.</b> Look at {#each left.slice(0, 5) as { change: c }, i (c.id)}{i ? ", " : ""}<button class="link" onclick={() => goTo(c.id)}>{c.title}</button>{/each}{left.length > 5 ? ` and ${left.length - 5} more` : ""}.</p>
+        <p class="refused" role="alert"><b>Not everything could be done.</b> Look at {#each left.slice(0, 5) as { change: c }, i (c.id)}{i ? ", " : ""}<button class="link" onclick={() => goTo(r, c.id)}>{c.title}</button>{/each}{left.length > 5 ? ` and ${left.length - 5} more` : ""}.</p>
       {/if}
-      {#each r.items as item (item.change.id)}
+      {const some = $derived(drawn[r.id] ?? SOME)}
+      {#each r.items.slice(0, some) as item (item.change.id)}
         {const c = $derived(item.change)}
         {const off = $derived(undone(item))}
         {const problem = $derived(no(item))}
@@ -252,7 +264,7 @@
             {#if !cannot}<button class="btn alt" aria-disabled={busy} aria-label="{off ? 'Redo' : 'Undo'} the change to {c.title}" onclick={() => flip([item], off)}>{off ? "Redo" : "Undo"}</button>{/if}
             <p class={["quiet", { line: !out && !off && !cannot }]} role="status">{off ? of(c, back(c)) + (c.terminal ? " It was done from a terminal, perhaps by an agent." : "") : [!out && c.back && `What came after ${time(c.back.at)} is undone.`, !out && c.kind === "moved" && was(c), c.why].filter(Boolean).join(" ")} {cannot}</p>
           </div>
-          {const strays = $derived(changes.all.filter((x) => c.strays?.includes(x.id)))}
+          {const strays = $derived(c.strays?.length ? changes.all.filter((x) => c.strays!.includes(x.id)) : [])}
           {#if strays.length}
             <p class="quiet more" role="status">Words that came from {strays.slice(0, 3).map((x) => `“${x.title}”`).join(", ")}{strays.length > 3 ? ` and ${strays.length - 3} more` : ""} went with it, and are not there either now. <button class="link" aria-disabled={busy} onclick={() => take(strays.map((x) => [x.id, x]))}>{strays.length > 1 ? "Undo those changes too" : "Undo that change too"}</button></p>
           {/if}
@@ -297,6 +309,7 @@
           {/if}
         </section>
       {/each}
+      {#if some < r.items.length}{#key some}<div {@attach more(r.id, some + SOME)}></div>{/key}{/if}
     {/each}
     {#if own.length}
       <header>

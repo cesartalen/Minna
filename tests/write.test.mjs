@@ -760,6 +760,31 @@ test("a run of 620 notes can be undone whole, and older changes that are not lis
   await page.waitForFunction(() => window.asked === 620);
 });
 
+test("of a long run some are drawn at a time, and all are reached by scrolling, or from the names of those that could not be undone", async () => {
+  await page.evaluate(async () => {
+    const made = (i, more) => ({ id: `${9000 + i}`, run: 900, at: Date.now(), by: "outside", note: `many/N ${i}`, title: `N ${i}`, kind: "new", from: null, pieces: [], cut: false, wrote: "New", why: "", undone: null, ...more });
+    const list = Array.from({ length: 350 }, (_, i) => made(i));
+    list.push(made(350, { run: 800, title: "Older" }));
+    minna.core.changes = async (_, by) => ({ more: false, list: by === "outside" ? list : [] });
+    minna.core.undo = async () => ({ done: [], refused: [{ change: "9340", note: "x", why: "busy", before: null, now: null }], seq: 0 });
+    await minna.core.create("inbox", "Something, so that the list is read again");
+    minna.go("form:night");
+  });
+  const rows = page.locator(".night section");
+  await rows.first().waitFor();
+  assert.ok((await rows.count()) < 250, "not all at once");
+  await page.getByRole("button", { name: "Undo all 350" }).click();
+  await page.locator(".night p.refused").getByRole("button", { name: "N 340" }).click();
+  await page.waitForFunction(() => document.activeElement?.closest("[data-change]")?.dataset.change === "9340");
+  await page.waitForFunction(() => {
+    const box = document.querySelector(".night").closest(".scroll");
+    box.scrollTop = box.scrollHeight;
+    return document.querySelectorAll(".night section").length === 351;
+  });
+  const drawn = await rows.evaluateAll((all) => all.map((e) => +e.dataset.change));
+  assert.deepEqual(drawn, Array.from({ length: 351 }, (_, i) => 9000 + i));
+});
+
 test("changed pictures are shown before and after, and one without a copy says that it cannot be undone", async () => {
   await page.evaluate(async () => {
     const change = (id, kind, name, picture, more) => ({ id, run: 900, at: Date.now(), by: "outside", note: `The house/pictures/${name}`, title: name, kind, from: null, pieces: [], cut: false, wrote: "", why: "", undone: null, picture, ...more });
