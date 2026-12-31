@@ -4,13 +4,16 @@ import { trouble } from "../state.svelte.ts";
 import type { Note } from "../types.ts";
 
 const kept = new Map<string, Promise<string | null>>();
-let wanted: { note: string; link: string; answer: (address: string | null) => void }[] = [];
+let wanted: { note: string; link: string; key: string; answer: (address: string | null) => void }[] = [];
 
 async function fetch() {
   const some = wanted;
   wanted = [];
   const got = await core.pictures(some.map(({ note, link }) => ({ note, link }))).catch((e) => (trouble(e), []));
-  some.forEach((w, i) => w.answer(got[i] ?? null));
+  some.forEach((w, i) => {
+    if (!got[i]) kept.delete(w.key); // asked for again the next time it is shown
+    w.answer(got[i] ?? null);
+  });
 }
 
 /** The first picture of a note as an address, or null. Those asked for in the same moment are fetched together. */
@@ -20,7 +23,7 @@ export function picture(note: Note): Promise<string | null> {
   let address = kept.get(key);
   if (!address) {
     address = new Promise((answer) => {
-      if (wanted.push({ note: note.id, link, answer }) === 1) queueMicrotask(fetch);
+      if (wanted.push({ note: note.id, link, key, answer }) === 1) queueMicrotask(fetch);
     });
     kept.set(key, address);
     if (kept.size > 100) kept.delete(kept.keys().next().value!);
