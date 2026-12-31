@@ -529,7 +529,8 @@
     const lines = all.filter((l) => chosen.has(l.id)).map((l) => {
       const { id, note, data } = shown(l);
       const its = note && notes.get(note);
-      return its ? `[[${link(its)}]]` : ((data as { address?: string } | undefined)?.address ?? here.get(id)?.text ?? name(l.id));
+      const to = its && link(its);
+      return its ? `[[${to!.split("/").pop() === its.title ? to : `${to}|${its.title.replace(/[[\]|]/g, " ")}`}]]` : ((data as { address?: string } | undefined)?.address ?? here.get(id)?.text ?? name(l.id));
     });
     e.clipboardData!.setData("text/plain", lines.join("\n"));
     const load = whole();

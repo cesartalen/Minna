@@ -685,6 +685,21 @@ test("a note on a page, and one beside it, is still the same when it is moved an
   }
 });
 
+test("a link to a title that no file can have leads there also when the heading becomes another", async () => {
+  const to = await page.evaluate(async () => (await minna.core.create("The house", "# What helps with colds?\n\nginger tea\n")).id);
+  await line();
+  await page.keyboard.type("See [[what helps");
+  await page.getByRole("option", { name: "What helps with colds?" }).waitFor();
+  await page.keyboard.press("Enter");
+  await folderHas(boiler, "See [[What helps with colds|What helps with colds?]]");
+  await elsewhere(to, "# What helps with colds?", "# Against a cold");
+  await page.keyboard.press("Escape");
+  const link = page.locator("section.beside .ed").getByText("What helps with colds?");
+  assert.equal(await link.innerText(), "What helps with colds?");
+  await link.click();
+  await page.locator("section.beside .ed").getByText("ginger tea").waitFor();
+});
+
 test("the buttons for a table stand just above it, never over its words, and at the foot on a phone", async () => {
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     await start({ viewport });

@@ -29,8 +29,12 @@ export function titled(words: string, not?: NoteId | null) {
   const first = (n: Note) => (near(n) ? 0 : 3) + (at(n).startsWith(` ${some.join(" ")}`) ? 0 : some.every((w) => at(n).includes(` ${w}`)) ? 1 : 2);
   return all.sort((a, b) => first(a) - first(b)).slice(0, 6);
 }
-/** How a link to a note is written: by its title when that leads there. */
-export const nameOf = ({ id, title }: Note) => [title, id.split("/").pop()!].find((name) => !/[[\]|#/]/.test(name) && find(name) === id) ?? id;
+/** How a link to a note is written: by the name of its file, or by its place if another has that name. Not by its title, which the core does
+ *  not look for, and which may become another. */
+export function nameOf({ id }: Note) {
+  const name = id.split("/").pop()!;
+  return find(name) === id && !notes.all.some((n) => n.id !== id && last(n.id) === last(id)) ? name : id;
+}
 
 /** Where ![[name]] or ![](name) leads. */
 export const target = (written: string) =>
