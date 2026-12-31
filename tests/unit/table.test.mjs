@@ -106,3 +106,12 @@ test("a view is filtered, sorted and grouped, whatever somebody has written in i
   for (const odd of [null, 7, "x", [], { columns: {}, filter: 3, sort: [], name: {} }]) assert.deepEqual(clean(odd, 1).columns, ["title"]);
   assert.deepEqual(names(notes), ["rating", "tags", "state"]);
 });
+
+test("Done and done are one group, called what most have written", () => {
+  const notes = [["a", "done"], ["b", "Done"], ["c", "Done"], ["d", ["DONE", "Done"]], ["e", ""], ["f", "Döne"], ["g", []]].map(([id, status]) => ({ id, title: id, folder: "", date: "", words: 1, meta: { status } }));
+  const ids = (some) => lay(some, clean({ group: "status" }, 0)).map((g) => [g.name, g.notes.map((n) => n.id).join("")]);
+  const [done, other] = [["Done", "abcd"], ["Döne", "f"]];
+  assert.deepEqual(new Map(ids(notes)), new Map([done, other, ["No status", "eg"]]));
+  assert.deepEqual(ids(notes.slice(0, 2)), [["done", "ab"]], "as many of each: the first");
+  assert.equal(ids(notes).at(-1)[0], "No status");
+});
