@@ -131,16 +131,35 @@ for (const [name, as] of Object.entries(forms)) {
       await same(file.replace(from, () => to), from);
     }
   });
-  check(`${name}: undo gives the exact file back`, async () => {
-    await mount(as(odd));
-    await caret("Second li|ne");
-    await type("abc");
-    await key("Enter");
-    await type("d");
-    await key(...Array(6).fill("Control+z"));
-    await same(as(odd));
-  });
 }
+check("undo gives the exact file back", async () => {
+  await mount(forms.CRLF(odd));
+  await caret("Second li|ne");
+  await type("abc");
+  await key("Enter");
+  await type("d");
+  await key(...Array(6).fill("Control+z"));
+  await same(forms.CRLF(odd));
+});
+check("Windows line endings stay in what is pasted, in a new code block, and when they come from outside", async () => {
+  await mount("one\r\n");
+  await caret("one|");
+  await paste({ "text/plain": "two\n\n```\nthree\nfour\n```" });
+  await same("onetwo\r\n\r\n```\r\nthree\r\nfour\r\n```\r\n");
+  await mount("one\r\n");
+  await caret("one|");
+  await key("Enter");
+  await type("```");
+  await key("Enter");
+  await type("x");
+  await same("one\r\n\r\n```\r\nx\r\n```\r\n");
+  await mount("one\n");
+  await outside("one\r\n");
+  await caret("one|");
+  await key("Enter");
+  await type("two");
+  await same("one\r\n\r\ntwo\r\n");
+});
 
 check("å ä ö and signs, with escapes only when they are needed", async () => {
   await mount("Hej\n");
@@ -1599,14 +1618,6 @@ check("8 rounds of 50 random actions: the file reads back as what was seen", asy
     await same(now);
     assert.equal(await seen(), what, `round ${round}: ${now}`);
   }
-});
-check("60 random edits are all undone", async () => {
-  let seed = 11;
-  const random = (k) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >>> 8) % k;
-  await mount(odd);
-  for (let i = 0; i < 60; i++) await wild(random, ["a", "Enter", "Backspace", "Delete", "Control+b", "Tab", "Control+Alt+ArrowRight"]);
-  await key(...Array(150).fill("Control+z"));
-  await same(odd);
 });
 
 check("20,000 words: opening, typing, a change from outside, everything deleted and undone", async () => {

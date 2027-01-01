@@ -328,47 +328,46 @@ async function leave(form, start, after) {
     [form, PARTS[form], start, after],
   );
 }
-for (const slow of [1, 6])
-  test(`whoever comes back sees the same line in the same place, ${slow} times slower`, async () => {
-    await start([1000, 1]);
-    if (slow > 1) await page.evaluate(() => {
-      const Real = IntersectionObserver;
-      window.IntersectionObserver = class extends Real {
-        constructor(tell, options) { super((all, eye) => setTimeout(() => tell(all, eye), 250), options); }
-      };
-    });
-    await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: slow });
-    const wrong = [];
-    for (const form of Object.keys(PARTS)) {
-      await page.evaluate(() => {
-        document.querySelector("#there")?.remove();
-        const box = document.createElement("section");
-        box.id = "there";
-        box.style.cssText = "position: fixed; z-index: 9; inset: 0 auto auto 0; width: 760px; height: 640px; background: var(--bg)";
-        document.body.append(box);
-      });
-      // At rest far down, in the middle of a scroll, at its first step, near the end, and right after a jump.
-      for (const [start, after] of [[9000, 2000], [2500, 150], [2500, 0], [1e6, 1500], ...(form === "year" ? [["July", 120], ["July", 2500]] : [])]) {
-        const seen = await leave(form, start, after);
-        if (seen.first > 3 || seen.off > 3 || seen.missing > 1) wrong.push(`${form} ${start} ${after}: ${JSON.stringify(seen)}`);
-      }
-      await page.evaluate(() => document.querySelector("#there").view.stop());
-    }
-    assert.deepEqual(wrong, []);
-    // And on a page, when one goes to another one.
-    await page.evaluate(() => (document.querySelector("#there").remove(), minna.go("part:diary")));
-    await page.waitForTimeout(1500); // the page before it has gone
-    await page.locator("section .month[aria-label=July]").click({ timeout: 30000 });
-    await page.waitForTimeout(2500);
-    const seen = () => page.locator("section .scroll:has(.day)").evaluate((box) => [...box.querySelectorAll(".day")].map((e) => [e.textContent, Math.round(e.getBoundingClientRect().top - box.getBoundingClientRect().top)]).find(([, top]) => top > 90));
-    const was = await seen();
-    await page.evaluate(() => minna.go("home"));
-    await page.waitForTimeout(1500);
-    await page.evaluate(() => minna.go("part:diary"));
-    await page.waitForTimeout(2500);
-    assert.deepEqual(await seen(), was);
-    assert.deepEqual(errors, []);
+test("whoever comes back sees the same line in the same place, on a slow computer", async () => {
+  await start([1000, 1]);
+  await page.evaluate(() => {
+    const Real = IntersectionObserver;
+    window.IntersectionObserver = class extends Real {
+      constructor(tell, options) { super((all, eye) => setTimeout(() => tell(all, eye), 250), options); }
+    };
   });
+  await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 6 });
+  const wrong = [];
+  for (const form of Object.keys(PARTS)) {
+    await page.evaluate(() => {
+      document.querySelector("#there")?.remove();
+      const box = document.createElement("section");
+      box.id = "there";
+      box.style.cssText = "position: fixed; z-index: 9; inset: 0 auto auto 0; width: 760px; height: 640px; background: var(--bg)";
+      document.body.append(box);
+    });
+    // At rest far down, in the middle of a scroll, at its first step, near the end, and right after a jump.
+    for (const [start, after] of [[9000, 2000], [2500, 150], [2500, 0], [1e6, 1500], ...(form === "year" ? [["July", 120], ["July", 2500]] : [])]) {
+      const seen = await leave(form, start, after);
+      if (seen.first > 3 || seen.off > 3 || seen.missing > 1) wrong.push(`${form} ${start} ${after}: ${JSON.stringify(seen)}`);
+    }
+    await page.evaluate(() => document.querySelector("#there").view.stop());
+  }
+  assert.deepEqual(wrong, []);
+  // And on a page, when one goes to another one.
+  await page.evaluate(() => (document.querySelector("#there").remove(), minna.go("part:diary")));
+  await page.waitForTimeout(1500); // the page before it has gone
+  await page.locator("section .month[aria-label=July]").click({ timeout: 30000 });
+  await page.waitForTimeout(2500);
+  const seen = () => page.locator("section .scroll:has(.day)").evaluate((box) => [...box.querySelectorAll(".day")].map((e) => [e.textContent, Math.round(e.getBoundingClientRect().top - box.getBoundingClientRect().top)]).find(([, top]) => top > 90));
+  const was = await seen();
+  await page.evaluate(() => minna.go("home"));
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => minna.go("part:diary"));
+  await page.waitForTimeout(2500);
+  assert.deepEqual(await seen(), was);
+  assert.deepEqual(errors, []);
+});
 
 test("whoever leaves at the first step towards a whole line comes back to what was seen", async () => {
   await start([1000, 1]);

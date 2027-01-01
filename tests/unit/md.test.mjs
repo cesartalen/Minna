@@ -45,19 +45,6 @@ test("20,000 random mixtures come back as they were", () => {
   }
 });
 
-test("hostile text does not hang", () => {
-  const nasty = { star: "*a ", strong: "**a ", tick: "`a ", ticks: "`x` **y ", bracket: "[a", wiki: "[[a", link: "[a](b", under: "_a ", mix: "**a *b _c `", escape: "\\*\\", nested: "*a **b " };
-  for (const [name, bit] of Object.entries(nasty)) {
-    const s = bit.repeat(3000);
-    const from = performance.now();
-    runs(s, "p");
-    inline([{ t: s }], "p");
-    parse(`|${s}\\\n|--|\n|${s}\\`);
-    const took = performance.now() - from;
-    assert.ok(took < 4000, `${name}: ${took.toFixed()} ms`);
-  }
-});
-
 const words = (rs) => rs.map((r) => r.t).join("");
 test("20,000 random texts with any marks, in every kind of block, are read back with every letter", () => {
   let seed = 5;
@@ -164,16 +151,32 @@ test("a link shows its other name, or without one the name of the note without i
 });
 
 test("hostile text takes no time: nothing in it is looked for again from each place where it could begin", () => {
-  const long = (some) => some.repeat(Math.ceil(100_000 / some.length));
-  let ticks = "";
-  for (let i = 1; ticks.length < 100_000; i++) ticks += "`".repeat(i) + " x ";
-  const at = performance.now();
-  for (const text of [ticks, long("` x"), long("`"), long("[["), long("[[a|"), long("!["), long("![]("), long("x ***a "), long("*"), `**a${" ".repeat(100_000)}b**`, long("#")]) {
-    assert.equal(runs(text, "p").map((r) => r.e ?? r.t).join("").length > 0, true);
+  const long = (some) => (size) => some.repeat(Math.ceil(size / some.length));
+  const ticks = (size) => {
+    let s = "";
+    for (let i = 1; s.length < size; i++) s += "`".repeat(i) + " x ";
+    return s;
+  };
+  // Marks that never end show in a short text. What only looks for a bracket is quick, and shows in a long one.
+  const texts = { 10_000: {}, 100_000: { ticks, spaces: (size) => `**a${" ".repeat(size)}b**` } };
+  for (const bit of ["*a ", "**a ", "`x` **y ", "_a ", "**a *b _c `", "\\*\\", "*a **b ", "x ***a "]) texts[10_000][bit] = long(bit);
+  for (const bit of ["`a ", "[a", "[[a", "[a](b", "` x", "`", "[[", "[[a|", "![", "![](", "*", "#"]) texts[100_000][bit] = long(bit);
+  const time = (text) => {
+    const from = performance.now();
+    assert.ok(runs(text, "p").length);
     assert.ok(inline([{ t: text }], "p").length >= text.length);
+    parse(`|${text}\\\n|--|\n|${text}\\`);
+    return performance.now() - from;
+  };
+  // Compared with plain words, since the computer may be slow or busy. What looks through the rest from each place takes hundreds of times as long.
+  for (const size of [10_000, 100_000]) {
+    const words = Math.min(...Array.from({ length: 9 }, () => time(long("a ")(size))));
+    for (const [name, of] of Object.entries(texts[size])) {
+      let least = time(of(size));
+      for (let i = 0; i < 4 && least > 60 * words && least < 2000 * words; i++) least = Math.min(least, time(of(size)));
+      assert.ok(least < 60 * words, `${name}: ${least.toFixed()} ms, and plain words ${words.toFixed(1)} ms`);
+    }
   }
-  // It took minutes. The computer may be busy.
-  assert.ok(performance.now() - at < 60_000, `${performance.now() - at} ms`);
 });
 
 test("code ends at as many ticks as it began with, in the same line", () => {

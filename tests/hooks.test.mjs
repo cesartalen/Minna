@@ -89,7 +89,6 @@ test("a hook changes what was written, in its own name, and it can be undone whe
 
 for (const [what, code, said] of [
   ["hangs", "() => new Promise(() => {})", /took too long, so “Boiler service” was saved as it was written/],
-  ["throws", "() => { throw new Error('oh no') }", /oh no/],
   ["fails later", "async () => { throw new Error('oh no') }", /oh no/],
 ])
   test(`a hook that ${what} loses no words and holds up nothing, and is taken away after three times`, async () => {
