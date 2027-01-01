@@ -168,6 +168,8 @@
     big: "This cannot be undone: Minna keeps no copies of pictures over 10 MB.",
     none: "This cannot be undone: Minna had no copy of the picture. It keeps at most 500 MB of them, and none that are only in the cloud.",
   };
+  /** `touched`, when one side is no note at all: there are no two texts to look at, and nothing to change. */
+  const alone = (r: Refused) => r.why !== "touched" || (r.before !== null && r.now !== null) ? undefined : r.now === null ? "The note has been taken away since, so nothing was done." : "It has been written in since, so nothing was done.";
   /** Other files are cared for as pictures are. */
   const of = (c: Change, words: string) => (c.picture && !isPicture(c.note) ? words.replaceAll("picture", "file") : words);
   const place = (id: string, folder = id.slice(0, Math.max(0, id.lastIndexOf("/")))) =>
@@ -214,9 +216,9 @@
 
 {#snippet not(problem: Refused, c: Change, done: string)}
   <div class="refused">
-    <p><b>This could not be {done}.</b> {of(c, (c.picture && WHY_PICTURE[problem.why]) || WHY[problem.why])}</p>
-    {#if problem.why === "touched" && problem.before !== null && problem.now !== null}
-      {@render sides(plain(problem.before), plain(problem.now), ["Before, what undo would bring back", "Now"], false, true)}
+    <p><b>This could not be {done}.</b> {of(c, (c.picture ? WHY_PICTURE[problem.why] : alone(problem)) ?? WHY[problem.why])}</p>
+    {#if problem.why === "touched" && problem.before !== null}
+      {#if problem.now !== null}{@render sides(plain(problem.before), plain(problem.now), ["Before, what undo would bring back", "Now"], false, true)}{/if}
       <button class="link" onclick={() => keepEarlier(c, problem.before!)}>Keep the earlier text as a note of its own</button>
     {/if}
   </div>
