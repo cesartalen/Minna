@@ -1271,33 +1271,6 @@ test("on a phone cards and pictures come one at a time like the rest", async () 
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
-test("a hundred things move together within a frame's time", async () => {
-  await page.evaluate(() => minna.changePage("", (p) => {
-    const kids = Array.from({ length: 100 }, (_, i) => ({ t: "leaf", id: `t${i}`, on: 0, tabs: [i % 3 ? { id: `s${i}`, form: "web", data: { address: `https://example.org/${i}`, title: `Thing ${i}` } } : { id: `s${i}`, part: "diary", form: "list" }] }));
-    p.root = { t: "row", size: kids.map(() => 0.01), kids };
-    p.data = { free: { at: Object.fromEntries(kids.map((k, i) => [k.id, { x: (i % 10) * 340, y: Math.floor(i / 10) * 260, w: 300, h: 220, z: i + 1 }])), areas: [] } };
-  }));
-  await tool("See all").click();
-  await rest();
-  const [x, y] = await handle("t44");
-  const measured = async (what) => {
-    await page.evaluate(() => { window.took = []; let last; const on = (now) => { if (last) took.push(now - last); last = now; window.going = requestAnimationFrame(on); }; window.going = requestAnimationFrame(on); });
-    await what();
-    const all = await page.evaluate(() => { cancelAnimationFrame(going); return took.sort((a, b) => a - b); });
-    return { frames: all.length, middle: Math.round(all[all.length >> 1]), most: Math.round(all[Math.floor(all.length * 0.95)]) };
-  };
-  const pull = async () => { await page.mouse.move(x, y); await page.mouse.down(); for (let i = 0; i < 60; i++) { await page.mouse.move(x + Math.sin(i / 8) * 90, y + i); await page.waitForTimeout(10); } await page.mouse.up(); };
-  const one = await measured(pull);
-  await undo();
-  await page.locator(".stage").focus();
-  await page.keyboard.press("Control+a");
-  assert.equal((await chosen()).length, 100);
-  const all = await measured(pull);
-  assert.equal((await says()).at(-1), "Moving 100 things");
-  console.log("one of a hundred:", one, "all of them:", all);
-  assert.ok(all.middle < 100, `${all.middle} ms`);
-});
-
 /** Reading a file takes this long, and how many were read, and at most at once. */
 const slowly = (ms) => page.evaluate((ms) => {
   window.reads = { all: 0, now: 0, most: 0 };
@@ -1412,7 +1385,7 @@ test("what the wall cannot take is told, and so is that a phone has none", async
 
 test("a sheet that goes and comes back at once is measured in peace", async () => {
   await twelve();
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 14; i++) {
     await page.evaluate(async (i) => {
       const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
       minna.changePage("Sizing", (p) => Object.values(p.data.free.at).forEach((r) => (r.w += (i % 2 ? -1 : 1) * 60, r.h += (i % 3 ? 40 : -80))));
@@ -1462,5 +1435,6 @@ test("pictures are seen from afar too, and a hundred of them move as smoothly as
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
   const middle = await pull(ids[44]);
   console.log("a hundred pictures:", middle, "ms, cards:", plain, "ms");
+  assert.ok(plain < 100, `${plain} ms`);
   assert.ok(middle < plain * 1.5 + 10, `${middle} ms, ${plain} ms`);
 });

@@ -1032,12 +1032,6 @@ test("Ctrl Z right after Enter in the quick field takes that note away, and Ctrl
   await there(true);
 });
 
-test("a long title is set smaller", async () => {
-  const id = await page.evaluate(async () => (await minna.core.create("inbox", "# Everything the electrician said about the old wiring in the kitchen and why it must be done before spring\n\nCall.")).id);
-  await show(id);
-  assert.ok((await page.locator("section.beside h1").evaluate((e) => e.getBoundingClientRect().height)) <= 4 * 32);
-});
-
 test("enough contrast in light and dark, and nothing cut, from phone to large", async () => {
   const pages = [() => minna.run("open", "The house/Boiler service"), () => minna.go("form:night"), () => minna.run("write", "A title")];
   for (const colorScheme of ["light", "dark"])

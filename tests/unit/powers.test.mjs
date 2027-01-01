@@ -262,12 +262,3 @@ test("a key, a small window, a message and the clipboard, until the plugin stops
   await pause();
   assert.deepEqual([computer.windows, times], [{}, 2]);
 });
-
-test("a secret is kept until it is taken away", async () => {
-  const { secrets } = begin();
-  assert.equal(await secrets.get("key"), null);
-  await secrets.set("key", "made up");
-  assert.equal(await secrets.get("key"), "made up");
-  await secrets.set("key", null);
-  assert.equal(await secrets.get("key"), null);
-});

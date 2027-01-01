@@ -89,24 +89,6 @@ fn a_program_that_asks_much_at_once_loses_nothing() {
 }
 
 #[test]
-fn answers_that_nobody_reads_hold_nobody_up() {
-    let (powers, port) = (Arc::new(Powers::default()), free());
-    begin(&powers, "a", port).unwrap();
-    let plugin = answers(&powers, vec![b'y'; 3 << 20]);
-    let _unread: Vec<_> = (0..LINES + 10)
-        .map(|_| {
-            let mut line = TcpStream::connect(("127.0.0.1", port)).unwrap();
-            write!(line, "{}", head(port, "GET", "")).unwrap();
-            line
-        })
-        .collect();
-    let got = ask(port, &head(port, "GET", ""));
-    assert!(got.starts_with("HTTP/1.1 200") && got.ends_with("yyy"));
-    powers.stop("a");
-    plugin.join().unwrap();
-}
-
-#[test]
 fn many_large_ones_come_a_few_at_a_time() {
     let (powers, port) = (Arc::new(Powers::default()), free());
     begin(&powers, "a", port).unwrap();

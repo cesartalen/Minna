@@ -220,7 +220,6 @@ fn short(path: &str) -> Option<String> {
 #[cfg(windows)]
 fn only_the_bin_takes_things_away_and_never_what_holds_the_notes() {
     let (bench, closed, out) = bench("bin");
-    // A made-up name, which is looked for in the bin afterwards and taken out of it.
     let name = format!("minna-test-{}", std::process::id());
     fs::create_dir(out.join("kept")).unwrap();
     fs::write(out.join("kept/a.txt"), "a").unwrap();
@@ -242,13 +241,7 @@ fn only_the_bin_takes_things_away_and_never_what_holds_the_notes() {
         out.join("kept/a.txt").exists(),
         "what a link leads to stays"
     );
-    let ours = trash::os_limited::list().unwrap();
-    let ours: Vec<_> = ours
-        .into_iter()
-        .filter(|i| i.name.to_string_lossy().starts_with(&name))
-        .collect();
-    assert_eq!(ours.len(), 2);
-    trash::os_limited::purge_all(ours).unwrap();
+    assert_eq!(bench.empty_bin(), 2);
 }
 
 /// The process is ended in the middle, again and again: the file is always one of the whole ones.

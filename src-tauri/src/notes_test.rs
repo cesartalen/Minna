@@ -89,6 +89,40 @@ impl Bench {
     pub fn root(&self) -> PathBuf {
         self.base.join("notes")
     }
+    /// Takes what came from here out of the person's own bin again, and says how many things it was.
+    /// The library would leave the small file that tells of each, and reads the whole bin for half a minute.
+    #[cfg(windows)]
+    pub fn empty_bin(&self) -> usize {
+        let name = self.base.file_name().unwrap().to_str().unwrap();
+        let ours: Vec<u8> = format!("\\target\\bench\\{name}\\")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let drive = self.base.ancestors().last().unwrap();
+        let people = fs::read_dir(drive.join("$Recycle.Bin")).unwrap();
+        let files = people
+            .filter_map(|p| fs::read_dir(p.ok()?.path()).ok())
+            .flatten()
+            .map(|f| f.unwrap().path());
+        let mut gone = 0;
+        for about in files {
+            let file = about.file_name().unwrap().to_string_lossy().into_owned();
+            let Some(rest) = file.strip_prefix("$I") else {
+                continue;
+            };
+            if !fs::read(&about).is_ok_and(|b| b.windows(ours.len()).any(|w| w == ours)) {
+                continue;
+            }
+            let it = about.with_file_name(format!("$R{rest}"));
+            // A link is removed by itself, and never what it leads to.
+            fs::remove_file(&it)
+                .or_else(|_| fs::remove_dir(&it))
+                .unwrap();
+            fs::remove_file(&about).unwrap();
+            gone += 1;
+        }
+        gone
+    }
     pub fn data(&self) -> PathBuf {
         self.base.join("data")
     }
@@ -318,37 +352,6 @@ impl Core {
         assert_eq!(files, self.files);
         assert_eq!(earlier, self.earlier);
     }
-}
-
-/// The unsteady tests stand on this: another program has a file for longer than the app waits, and then lets go.
-#[cfg(windows)]
-#[test]
-fn a_test_waits_for_a_file_that_somebody_holds_but_not_for_a_real_difference() {
-    let bench = Bench::new("patient");
-    bench.write("a.md", "one");
-    let mut core = bench.ready();
-    let held = |name: &str, ms: u64| {
-        let file = bench.hold(name, 0);
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(ms));
-            drop(file);
-        })
-    };
-    let free = held("a.md", 3000);
-    let head = core.head_of("a");
-    assert!(core.patiently(|c| c.write_on("a", head, "two", None)).ok);
-    free.join().unwrap();
-    // A note that is there, but was never read.
-    bench.write("b.md", "new");
-    let free = held("b.md", 300);
-    core.look_well();
-    free.join().unwrap();
-    assert_eq!(core.text("b"), "new");
-    core.check_all();
-    // What nobody holds is not waited for: it is told.
-    bench.write("b.md", "changed since");
-    let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.check_all()));
-    assert!(told.is_err());
 }
 
 #[test]

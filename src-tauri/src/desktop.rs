@@ -607,11 +607,10 @@ mod system {
     }
 
     /// Beside the clock, for a window that nobody sees. `hidden`: only to see that the system takes it.
-    pub fn icon(title: &str, text: &str, hidden: bool) -> Option<(Handle, Icon)> {
+    pub fn icon(title: &str, text: &str) -> Option<(Handle, Icon)> {
         const ONLY_MESSAGES: isize = -3;
         const PROCEDURE: i32 = -4;
         const MESSAGE_ICON_TIP_STATE_TEXT: u32 = 1 | 2 | 4 | 8 | 0x10;
-        const HIDDEN: u32 = 1;
         const LARGE_ICON_OF_OURS_AND_QUIET_WHEN_ASKED: u32 = 4 | 0x20 | 0x80;
         const ADD: u32 = 0;
         // SAFETY: the texts end with a zero and live through the calls, and `Icon` has the shape and size that are documented. The window
@@ -643,17 +642,16 @@ mod system {
             } else {
                 ours
             };
-            let has = MESSAGE_ICON_TIP_STATE_TEXT;
             let icon = Icon {
                 size: size_of::<Icon>() as u32,
                 window,
                 id: 1,
-                has: if hidden { has & !0x10 } else { has },
+                has: MESSAGE_ICON_TIP_STATE_TEXT,
                 message: ICON,
                 icon: ours,
                 tip: fill("Minna"),
-                state: if hidden { HIDDEN } else { 0 },
-                state_mask: HIDDEN,
+                state: 0,
+                state_mask: 1,
                 // Without a text nothing is shown at all.
                 text: fill(if text.is_empty() { " " } else { text }),
                 version: 0,
@@ -688,7 +686,7 @@ mod system {
         let (title, text) = (title.to_string(), text.to_string());
         waiting(
             move || {
-                let shown = icon(&title, &text, false)?;
+                let shown = icon(&title, &text)?;
                 // SAFETY: it belongs to this thread, and nothing is called.
                 unsafe { SetTimer(0, 0, MINUTE, null()) };
                 Some(shown)

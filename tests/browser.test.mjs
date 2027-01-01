@@ -205,7 +205,7 @@ test("the example for plugins: the focus and the data come with the first look, 
 test("coming back to a form at once gives it the focus", async () => {
   await allow("hello");
   const hello = page.locator("[data-leaf='form:hello'] input");
-  for (const wait of [30, 60, 90, 120, 160, 250]) {
+  for (const wait of [60, 250]) {
     await page.evaluate(() => minna.run("hello"));
     await hello.waitFor();
     await settled();

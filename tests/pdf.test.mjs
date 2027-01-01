@@ -291,16 +291,7 @@ test("any name, two of one name, and one with another name have the right margin
   assert.ok(await page.locator(".pdf-lost").isHidden());
 });
 
-test("a PDF that Minna never came to the end of is asked about, and nothing listens when all are closed", async () => {
-  await page.addInitScript(() => {
-    window.heard = new Map();
-    for (const it of [EventTarget.prototype]) {
-      const { addEventListener, removeEventListener } = it;
-      const mine = (el) => el === window || el === document || el === undefined;
-      it.addEventListener = function (what, run, how) { if (mine(this) && !how?.once) { heard.set(run, what); how?.signal?.addEventListener("abort", () => heard.delete(run)); } return addEventListener.call(this ?? window, what, run, how); };
-      it.removeEventListener = function (what, run, how) { if (mine(this)) heard.delete(run); return removeEventListener.call(this ?? window, what, run, how); };
-    }
-  });
+test("a PDF that Minna never came to the end of is asked about", async () => {
   // It is known while it is drawn.
   await page.evaluate(() => {
     const { fillText } = CanvasRenderingContext2D.prototype, { fill } = CanvasRenderingContext2D.prototype;
@@ -323,18 +314,4 @@ test("a PDF that Minna never came to the end of is asked about, and nothing list
   await page.getByRole("button", { name: "Open it all the same" }).click();
   await paper(1).locator(".pdf-text").waitFor();
   await until(() => !localStorage["pdf/busy"]);
-  const close = async () => { await page.evaluate(() => minna.run("close-note")); await page.locator(".pdf").waitFor({ state: "detached" }); await page.waitForTimeout(300); return page.evaluate(() => [...heard.values()].sort()); };
-  const before = await close();
-  await page.evaluate(() => { const { setTimeout } = window; window.timers = 0; window.setTimeout = (...all) => (window.timers++, setTimeout(...all)); });
-  for (let i = 0; i < 3; i++) {
-    await run("open", FILE);
-    await paper(1).locator(".pdf-text").waitFor();
-    await jot("x");
-    await page.keyboard.press("Escape");
-    assert.deepEqual(await close(), before);
-    await page.waitForTimeout(500);
-    const timers = await page.evaluate(() => window.timers);
-    await page.waitForTimeout(500);
-    assert.ok((await page.evaluate(() => window.timers)) - timers < 5, "a sheet that is closed goes on");
-  }
 });

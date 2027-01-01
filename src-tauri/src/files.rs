@@ -902,6 +902,8 @@ mod tests {
         bin(&path).unwrap();
         drop(held);
         assert_eq!(bench.read("made by a Minna test.md"), None);
+        #[cfg(windows)]
+        assert_eq!(bench.empty_bin(), 1);
     }
 
     #[test]

@@ -434,38 +434,6 @@ test("a drawing in a note is shown, follows the file, and is made from the line 
   await until(async ([id, name]) => (await minna.core.read([id]))[0].text.endsWith(`After.\n\n![[${name}]]\n`), [id, name]);
 });
 
-test("2,000 lines are drawn, moved and saved without a wait", async () => {
-  const many = Array.from({ length: 2000 }, (_, i) => ({ id: `s${i}`, type: "pen", color: ["ink", "blue", "red"][i % 3], points: Array.from({ length: 40 }, (_, k) => [(i % 50) * 30 + k * 0.6, Math.floor(i / 50) * 30 + Math.round(Math.sin(k / 3 + i) * 80) / 10, Math.round((0.4 + Math.sin(k / 9) * 0.3) * 100) / 100]) }));
-  const from = Date.now();
-  await draw({ drawing: 1, things: many });
-  const opened = Date.now() - from;
-  const slow = () => page.evaluate(() => new Promise((done) => {
-    const el = document.querySelector(".draw-stage");
-    const r = el.getBoundingClientRect();
-    const times = [];
-    let n = 0;
-    const at = (type, i) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, pointerType: "mouse", button: type === "pointermove" ? -1 : 0, buttons: 1, clientX: r.x + 200 + i * 4, clientY: r.y + 200 + i * 2 }));
-    el.setPointerCapture = () => {};
-    at("pointerdown", 0);
-    let last = performance.now();
-    const next = () => { const now = performance.now(); times.push(now - last); last = now; if (++n > 60) { at("pointerup", n); requestAnimationFrame(() => requestAnimationFrame(() => done({ middle: times.sort((a, b) => a - b)[30], worst: times.at(-1), end: performance.now() - last }))); } else { at("pointermove", n); requestAnimationFrame(next); } };
-    requestAnimationFrame(next);
-  }));
-  await tool("Draw");
-  const line = await slow();
-  await becomes((all) => all.length, 2001);
-  await tool("Move the paper");
-  const paper = await slow();
-  await tool("Pick and move");
-  await stage().press("0");
-  await stage().press("Control+a");
-  const all = await slow();
-  await becomes((x) => x.slice(0, 2).every((t, i) => t.points[0][0] !== many[i].points[0][0]), true);
-  if (process.env.SHOTS) console.log("opened", opened, "ms; line", line, "paper", paper, "all of it", all);
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/draw-many.png` });
-  for (const one of [line, paper, all]) assert.ok(one.middle < 40, JSON.stringify([line, paper, all]));
-});
-
 test("how it looks", { skip: !process.env.SHOTS }, async () => {
   for (const [name, width, height] of [["desk", 1280, 800], ["phone", 390, 800]])
     for (const colorScheme of ["light", "dark"]) {

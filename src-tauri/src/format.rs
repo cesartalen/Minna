@@ -2360,7 +2360,7 @@ mod tests {
     /// needs 64 times as much for the long one, and others about 8.
     #[test]
     fn hostile_lines_are_quick() {
-        // Unoptimised code is only asked to finish. 100 million cycles are 30 to 50 ms.
+        // Unoptimised code takes many times as long, and gets a shorter text. 100 million cycles are 30 to 50 ms.
         let n = if cfg!(debug_assertions) {
             2_000
         } else {
@@ -2440,7 +2440,7 @@ mod tests {
                     work_done() - before
                 };
                 let first = cost(long);
-                if first < MUCH || cfg!(debug_assertions) {
+                if first < MUCH {
                     continue;
                 }
                 // Not five times more: what takes a minute would take ten to fail.

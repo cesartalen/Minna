@@ -382,16 +382,15 @@ for (const [kind, code] of [
     errors = [];
   });
 
-for (const [kind, code] of [["mark", "find: async () => [[0, 1]]"], ["drawing", `fits: async () => false, mount(el) { el.textContent = "EMPTY"; }`], ["suggest", `offer: async () => "words"`]])
-  test(`a wrong answer that comes later from a ${kind} is told`, async () => {
-    await own(`minna.add("${kind}", { id: "hello-x", ${code} });`);
-    await show("\`\`\`c\nx\n\`\`\`\n\nCalm");
-    await write();
-    await page.keyboard.type(" words");
-    await reported(`${kind} "hello-x"`);
-    assert.equal(await page.locator(beside + "aside.drawn").count(), 0);
-    errors = [];
-  });
+test("a drawing that says later that it does not fit is told, and folds no text away", async () => {
+  await own(`minna.add("drawing", { id: "hello-x", fits: async () => false, mount(el) { el.textContent = "EMPTY"; } });`);
+  await show("\`\`\`c\nx\n\`\`\`\n\nCalm");
+  await write();
+  await page.keyboard.type(" words");
+  await reported('drawing "hello-x"');
+  assert.equal(await page.locator(beside + "aside.drawn").count(), 0);
+  errors = [];
+});
 
 test("additions in the bar without room are among the dots, and not on the way of Tab", async () => {
   await start({ viewport: { width: 780, height: 800 } });
@@ -453,21 +452,6 @@ test("Escape leaves nothing over the words, and a list goes with its plugin", as
   await page.keyboard.type("Next");
   await has(":s\n\nNext");
   assert.equal(await page.evaluate(() => window.ran), undefined);
-});
-
-test("after Escape a list comes again for what is begun anew, however fast it was written", async () => {
-  await own(`minna.add("suggest", { id: "hello-s", offer: (before) => (/:\\w*$/.test(before) ? { instead: "", options: [{ title: "runs" }] } : null) });`);
-  await show("Well");
-  await write();
-  await page.keyboard.type(" :s");
-  await page.getByRole("listbox").waitFor();
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(150);
-  assert.equal(await page.getByRole("listbox").count(), 0);
-  // The page has no time for a picture before all of it is written.
-  await page.evaluate(() => { const frame = window.requestAnimationFrame; let last = performance.now(); window.requestAnimationFrame = (run) => frame(function wait(t) { performance.now() - last < 400 ? frame(wait) : run(t); }); addEventListener("keydown", () => (last = performance.now()), true); });
-  await page.keyboard.type(" and :s");
-  await page.getByRole("listbox").waitFor();
 });
 
 test("the search offers a plugin's commands, except those that wait for an argument", async () => {

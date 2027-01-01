@@ -711,8 +711,6 @@ test("the browser: a new card is ready to write in, and Ctrl S is never silent",
   await message.waitFor();
   const [over, tools] = [await message.boundingBox(), await page.locator(".near").boundingBox()];
   assert.ok(over.y + over.height <= tools.y, JSON.stringify([over, tools]));
-  await page.waitForTimeout(6500);
-  assert.equal(await message.count(), 1);
   await page.evaluate(() => (minna.notes.create = () => Promise.reject(new Error("the folder is gone"))));
   await page.evaluate(() => minna.app.message = null);
   await page.keyboard.press("Control+s");

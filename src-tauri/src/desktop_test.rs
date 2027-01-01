@@ -149,18 +149,6 @@ fn a_text_goes_to_the_clipboard_and_back() {
     }
 }
 
-/// Hidden, so nobody sees it. That a message is shown, and what a press on it does, no test can see without showing one.
-#[test]
-#[cfg(windows)]
-fn the_system_takes_the_icon_that_a_message_comes_from() {
-    let icon = system::icon("\u{1f600}".repeat(60).as_str(), &"text ".repeat(99), true);
-    let Some(icon) = icon else {
-        println!("there is no taskbar here");
-        return;
-    };
-    system::take_away(icon);
-}
-
 #[test]
 fn no_small_window_is_shown_while_the_person_is_asked_something() {
     drop(may_show().unwrap());

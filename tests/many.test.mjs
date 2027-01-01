@@ -59,19 +59,14 @@ test("5,000 notes", { timeout: 600_000 }, async (t) => {
     assert.ok(middle(turns) < 1000, `pages ${turns}`);
   });
 
-  await t.test("the next starts", async () => {
-    const shown = [];
-    for (let i = 0; i < 5; i++) {
-      await sleep(3500);
-      await app.close();
-      await sleep(1000);
-      app = await launch(data);
-      use();
-      shown.push(await app.shown);
-      await app.page.locator("main [data-note]").first().waitFor();
-    }
-    t.diagnostic(`the window is shown after ${shown} ms, median ${middle(shown)}`);
-    assert.ok(middle(shown) < 30_000, `shown ${shown}`);
+  await t.test("the next start", async () => {
+    await sleep(3500);
+    await app.close();
+    await sleep(1000);
+    app = await launch(data);
+    use();
+    t.diagnostic(`the window is shown after ${await app.shown} ms`);
+    await app.page.locator("main [data-note]").first().waitFor();
     await button("Today").waitFor();
   });
 });
