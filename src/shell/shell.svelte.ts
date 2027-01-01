@@ -34,6 +34,8 @@ class Shell {
   space = "";
   /** The column has the open space's name at its top. A plugin's may not. */
   tells = $state(false);
+  /** Minna's own window is shown. In a plugin's, `App.svelte` shows what one must know. */
+  here = $state(false);
   /** What is chosen in "Let an agent help", and what is written there: it stays when the dialog is closed. */
   agent = $state<"tidy" | "questions" | "page" | "plugin">("tidy");
   wish = $state("");

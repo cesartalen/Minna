@@ -5,6 +5,7 @@
   import { run } from "../registry.svelte.ts";
   import { app, go, offers, remember, say, trouble } from "../state.svelte.ts";
   import { offers as suggested } from "../page/offers.svelte.ts";
+  import { shell } from "./shell.svelte.ts";
   import { count } from "./wishes.ts";
 
   const left = $derived(notes.status.total - notes.status.done);
@@ -13,7 +14,7 @@
   /** Put away once, it is only in the settings. If it can do more one day it is told of again. */
   const waits = $derived(plugins.list.find((p) => p.waits && app.remembered.later !== `${p.id} ${p.powers}`));
 
-  const offer = $derived(offers.get(app.page));
+  const offer = $derived(shell.here ? offers.get(app.page) : undefined);
 
   let busy = $state(false);
   /** One at a time: a second click before the first is done would make a second note. */
@@ -40,7 +41,7 @@
 </script>
 
 <!-- One calm line at the top of the page, only when there is something to know. -->
-<div role="status">
+<div class="notice" role="status">
   {#if notes.status.phase === "away"}
     <p><b>Your notes folder is away.</b> <span>Perhaps a drive is not connected. What you see is from last time.</span>
       <button class="tool" onclick={() => (app.dialog = "settings")}>Look for it</button></p>

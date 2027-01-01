@@ -5,6 +5,18 @@ const say = (day, options) => new Intl.DateTimeFormat("en-GB", { ...options, tim
 
 const make = (tag, name, text = "", more = {}) => Object.assign(document.createElement(tag), { className: name, textContent: text }, more);
 
+/** Draws when nobody presses anything in `box`: what is drawn anew under a press is not pressed. `stop` ends it. */
+function calmly(box, draw) {
+  let press, asked = false;
+  const down = () => (press = {});
+  // After the click. On a busy computer the next press may have begun by then, and it is that one which draws.
+  const up = () => { const mine = press; if (mine) setTimeout(() => { if (press !== mine) return; press = undefined; if (asked) run(); }); };
+  const run = () => { asked = !!press; if (!press) draw(); };
+  box.addEventListener("pointerdown", down, true);
+  for (const what of ["pointerup", "pointercancel"]) addEventListener(what, up);
+  return Object.assign(run, { stop() { press = {}; for (const what of ["pointerup", "pointercancel"]) removeEventListener(what, up); } });
+}
+
 function mount(el, props, minna, diary) {
   const box = el.appendChild(make("div", "calendar"));
   const title = make("h2", "calendar-title");
@@ -104,7 +116,7 @@ function mount(el, props, minna, diary) {
     some?.then((all) => {
       if (events.day !== asked || !Array.isArray(all) || !all.length) return;
       events.all = all.slice(0, 50).map(({ title, time }) => ({ title: `${title ?? ""}`, time: `${time ?? ""}` }));
-      draw();
+      calm();
     }, () => {}); // without them the notes are here all the same
   }
 
@@ -146,20 +158,21 @@ function mount(el, props, minna, diary) {
     go(to ? to() : plus(day, step), true);
   };
 
-  const stop = minna.watch(() => [minna.notes.all, minna.notes.parts, minna.settings.get("weeks"), minna.get("tool", "agenda")], () => ((events.day = ""), draw()));
+  const calm = calmly(box, draw);
+  const stop = minna.watch(() => [minna.notes.all, minna.notes.parts, minna.settings.get("weeks"), minna.get("tool", "agenda")], () => ((events.day = ""), calm()));
   // Midnight comes, the computer has slept, or it has travelled to where it is another day.
   let was = today();
   const look = () => {
     if (today() === was) return;
     if (day === was) day = today();
     was = today();
-    draw();
+    calm();
   };
   const clock = setInterval(look, 20_000);
   addEventListener("focus", look);
   return {
-    update(next) { props = next; arrived ||= next.opened; draw(); },
-    stop() { stop(); clearInterval(clock); removeEventListener("focus", look); box.remove(); },
+    update(next) { props = next; arrived ||= next.opened; calm(); },
+    stop() { stop(); calm.stop(); clearInterval(clock); removeEventListener("focus", look); box.remove(); },
   };
 }
 

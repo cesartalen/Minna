@@ -1,0 +1,32 @@
+.draw { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); font-family: var(--face); }
+.draw-bar { zoom: var(--tz, 1); flex: none; display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 4px 10px 8px; border-bottom: 1px solid var(--line); }
+.draw-group { display: flex; flex-wrap: wrap; }
+.draw-tool { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0 6px; border-radius: 6px; color: var(--ink); font-size: 15px; font-weight: 600; }
+.draw-tool:hover { background: var(--hover); }
+.draw-tool:disabled { opacity: 0.35; background: none; }
+.draw-tool[aria-pressed="true"] { background: var(--soft); color: var(--blue); }
+.draw-tool svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.draw-tool[data-name="fill"] svg { fill: currentColor; fill-opacity: 0.3; }
+.draw-tool i { width: 18px; height: 18px; border-radius: 50%; background: var(--it); }
+.draw-tool[aria-pressed="true"] i { outline: 2px solid var(--it); outline-offset: 2px; }
+.draw-tool b { width: 18px; border-radius: 9px; background: currentColor; }
+.draw-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; user-select: none; cursor: crosshair; outline-offset: -2px; }
+.draw-stage[data-tool="pick"] { cursor: default; }
+.draw-stage[data-tool="pan"] { cursor: grab; }
+.draw-stage canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.draw-field { position: absolute; padding: 0; border: 0; resize: none; overflow: hidden; background: var(--bg); font-family: var(--face); line-height: 1.3; white-space: pre; outline: 1.5px solid var(--blue); outline-offset: 3px; }
+.draw-bad { position: absolute; inset: 24px; color: var(--del); overflow-wrap: anywhere; }
+.draw-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.draw-in { position: relative; min-height: 40px; margin: 6px 0; }
+.draw-in canvas { display: block; max-width: 100%; }
+.draw-open { position: absolute; right: 0; top: 0; opacity: 0; }
+.draw-in:hover .draw-open, .draw-open:focus-visible { opacity: 1; }
+.draw-note { padding: 8px 0; color: var(--sub); }
+.draw-note + .draw-open { position: static; opacity: 1; }
+@media (hover: none) { .draw-open { opacity: 1; } }
+@media (max-width: 760px) {
+  .draw-bar { gap: 2px 8px; padding-inline: 6px; }
+  .draw-tool { min-width: 38px; height: 40px; }
+}
+.draw-bad.over { inset: 8px 8px auto; padding: 6px 10px; border-radius: 6px; background: var(--bg); box-shadow: 0 0 0 1px var(--line); pointer-events: none; }
+.draw-less { position: absolute; left: 10px; bottom: 6px; margin: 0; color: var(--sub); pointer-events: none; }

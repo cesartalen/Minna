@@ -1,0 +1,12 @@
+.sky { position: relative; height: 100%; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; outline-offset: -3px; background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--blue) 9%, var(--bg)), var(--bg) 70%); font: 13px/18px var(--face); }
+.sky:active { cursor: grabbing; }
+.sky.star { cursor: pointer; }
+.sky canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sky-names { position: absolute; inset: 0; pointer-events: none; zoom: 1; }
+.sky-names > * { position: absolute; left: 0; top: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); text-shadow: 0 0 3px var(--bg), 0 0 6px var(--bg), 0 0 6px var(--bg); }
+.sky-names > .part { color: var(--ink); font-weight: 600; font-size: 15px; }
+.sky-names > .sky-one { padding: 1px 7px; border-radius: 6px; background: var(--bg); color: var(--ink); font-size: 14px; box-shadow: 0 0 0 1px var(--line); text-shadow: none; }
+.sky-names > .sky-ring { width: 18px; height: 18px; margin: -10px; border: 2px solid var(--blue); border-radius: 50%; overflow: visible; }
+.sky-names > [hidden], .sky-away[hidden] { display: none; }
+.sky-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sky-away { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 0 var(--p); background: var(--bg); color: var(--sub); text-align: center; font-size: 15px; line-height: 22px; }

@@ -6,6 +6,8 @@
   import { notes } from "./notes.svelte.ts";
   import { plugins, uncaught } from "./plugins.svelte.ts";
   import { get, list, ownerOf } from "./registry.svelte.ts";
+  import Notice from "./shell/Notice.svelte";
+  import { shell } from "./shell/shell.svelte.ts";
   import Slot from "./Slot.svelte";
   import { app, FIRST, trouble, zoom } from "./state.svelte.ts";
   import { and, hex } from "./ui.ts";
@@ -88,6 +90,7 @@
 <Slot kind="piece" id="shell" />
 
 <!-- Outside the shell, so that no shell can lose them. -->
+{#if !shell.here && notes.folder && !app.halted}<Notice />{/if}
 {#if making.list.length}
   <div class="making" role="status" data-over>
     <!-- The folder's name, since what a plugin calls itself comes from files that nobody has said yes to. -->

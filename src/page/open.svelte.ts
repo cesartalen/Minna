@@ -1,7 +1,7 @@
 import { type Snippet, tick, untrack } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import type { Json, NoteId } from "../core.ts";
-import { files } from "../files/files.svelte.ts";
+import { files, place } from "../files/files.svelte.ts";
 import { notes } from "../notes.svelte.ts";
 import { run } from "../registry.svelte.ts";
 import { app, changePage, choose, leaf, openPage, remember, say, uid } from "../state.svelte.ts";
@@ -93,10 +93,11 @@ export const besideWidth = (w: number) => (w < 660 ? w : Math.round(Math.max(340
 let origin: { element: Element | null; note: NoteId } | undefined;
 
 /** One has its ending in its name, so it is not taken for a note. */
-const reading = (note: NoteId): Sheet => ({ id: uid(), form: notes.get(note) ? "note" : "file", note });
+const reading = (note: NoteId, at?: string): Sheet => ({ id: uid(), form: notes.get(note) ? "note" : "file", note, ...(at && { data: { place: at } }) });
 export function openNote(id: NoteId) {
   const note = notes.get(id) ?? files.get(id);
   if (!note) return;
+  const at = note.id === id || notes.get(id) ? undefined : place(id);
   const { beside, trail = [] } = opened();
   const before = beside && tree.shown(beside).note;
   const is = (s: Sheet) => s.note === note.id && /^(note|file)$/.test(s.form ?? "");
@@ -106,11 +107,11 @@ export function openNote(id: NoteId) {
     void focus(there.id);
     return flash(there.id);
   }
-  if (before === note.id) return void focus(beside!.id);
+  if (before === note.id && !at) return void focus(beside!.id);
   if (!beside) origin = { element: document.activeElement, note: note.id };
   // The same leaf, so that the sheet stays and only what is in it changes.
-  const next: Leaf = { ...(beside ?? leaf()), tabs: [reading(note.id)] };
-  set({ beside: next, trail: before ? [...trail, before] : [] });
+  const next: Leaf = { ...(beside ?? leaf()), tabs: [reading(note.id, at)] };
+  set({ beside: next, trail: before && before !== note.id ? [...trail, before] : trail });
   void focus(next.id);
 }
 export function closeNote() {

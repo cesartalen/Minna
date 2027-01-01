@@ -215,7 +215,7 @@ test("a sheet on the wall fills the page with its key and its button, and goes b
   const fills = async () => {
     await rest();
     assert.equal(await filled(), "house");
-    assert.equal(await sheet("house").count(), 1);
+    await page.waitForFunction(() => document.querySelectorAll('[data-leaf="house"]').length === 1); // the other one fades away
     assert.ok((await box("house")).w > 900);
     assert.equal(await page.evaluate(() => document.activeElement.dataset.drag), "leaf:house", "the keys go on from there");
   };

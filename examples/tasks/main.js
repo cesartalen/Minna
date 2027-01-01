@@ -75,6 +75,18 @@ function gather(minna) {
   };
 }
 
+/** Draws when nobody presses anything in `box`: what is drawn anew under a press is not pressed. `stop` ends it. */
+function calmly(box, draw) {
+  let press, asked = false;
+  const down = () => (press = {});
+  // After the click. On a busy computer the next press may have begun by then, and it is that one which draws.
+  const up = () => { const mine = press; if (mine) setTimeout(() => { if (press !== mine) return; press = undefined; if (asked) run(); }); };
+  const run = () => { asked = !!press; if (!press) draw(); };
+  box.addEventListener("pointerdown", down, true);
+  for (const what of ["pointerup", "pointercancel"]) addEventListener(what, up);
+  return Object.assign(run, { stop() { press = {}; for (const what of ["pointerup", "pointercancel"]) removeEventListener(what, up); } });
+}
+
 function mount(el, props, minna, book) {
   const box = el.appendChild(make("div", "tasks"));
   const kinds = make("div", "tasks-kinds seg", "", { role: "group", ariaLabel: "Which tasks" });
@@ -216,7 +228,8 @@ function mount(el, props, minna, book) {
   };
 
   book.begin();
-  const stops = [book.listen(draw), minna.watch(() => [minna.notes.all, minna.notes.parts, props.sheet.part && minna.notes.of(props.sheet.part)], draw)];
+  const calm = calmly(box, draw);
+  const stops = [calm.stop, book.listen(calm), minna.watch(() => [minna.notes.all, minna.notes.parts, props.sheet.part && minna.notes.of(props.sheet.part)], calm)];
   if (props.opened) requestAnimationFrame(() => word.focus({ preventScroll: true }));
   return {
     update(next) {

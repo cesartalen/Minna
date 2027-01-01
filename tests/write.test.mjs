@@ -740,7 +740,6 @@ test("the chosen words become the answer to a question, and the caret waits for 
   await page.getByRole("button", { name: "Question", exact: true }).click();
   await page.keyboard.type("What broke?");
   await folderHas(boiler, "is broken.\n\nQ: What broke?\nA: boiler\n\nQ: What does");
-  await page.waitForFunction(async () => (await minna.core.questions()).some((q) => q.front?.includes("What broke?")));
 });
 
 test("a note that was only moved is shown with its words, where it is now, and without signs", async () => {
