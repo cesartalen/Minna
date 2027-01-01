@@ -558,6 +558,21 @@ test("what was done outside: undone and done again, one by one or all, and expla
   await say("The earlier text is a note of its own, in your inbox.");
 });
 
+test("a change to a note that is gone since is not said to be written in, and its earlier text can be kept", async () => {
+  await told([{ id: "901", title: "Milk", kind: "edited", note: "inbox/Milk" }, { id: "902", title: "Tea", kind: "new", note: "inbox/Tea" }]);
+  await page.evaluate(() => {
+    const side = { 901: { before: "# Milk\n\nAs it was.\n", now: null }, 902: { before: null, now: "# Tea\n\nMine.\n" } };
+    minna.core.undo = async (ids) => ({ done: [], refused: ids.map((id) => ({ change: id, note: "inbox/Milk", why: "touched", ...side[id] })), seq: 0 });
+  });
+  await page.getByRole("button", { name: "Undo the change to Milk" }).click();
+  await say("This could not be undone. The note has been taken away since, so nothing was done.");
+  await page.getByRole("button", { name: "Keep the earlier text as a note of its own" }).click();
+  await say("The earlier text is a note of its own, in your inbox.");
+  await page.locator('[data-change="902"]').getByRole("button", { name: /^Undo/ }).click();
+  await say("This could not be undone. It has been written in since, so nothing was done.");
+  assert.equal(await page.getByRole("button", { name: "Keep the earlier text as a note of its own" }).count(), 0);
+});
+
 test("links lead to notes, also to those that do not exist yet, and pictures are shown", async () => {
   await elsewhere(boiler, "1.5 bar, then", "[[Paint colours]] and [[Hot tub]], then");
   await show(boiler);

@@ -522,6 +522,38 @@ fn a_rewording_after_the_person_is_a_change_of_its_own() {
 }
 
 #[test]
+fn what_comes_back_to_its_own_note_has_not_moved_here() {
+    let (gone, tea) = (
+        "The kettle is on the shelf by the door.",
+        "# Tea\n\nGreen.\n",
+    );
+    let (b, mut core) = bench(
+        "back-again",
+        &[
+            ("Tea.md", &format!("{tea}\n{gone}\n")),
+            ("Milk.md", "# Milk\n"),
+        ],
+    );
+    b.write("Tea.md", tea);
+    core.look_now().unwrap();
+    // What the person writes in between makes it two changes in one run.
+    let mine = "# Tea\n\nGreen, two spoons.\n";
+    core.write("Tea", head(&core, "Tea"), mine).unwrap();
+    b.write("Tea.md", format!("{mine}\n{gone}\n"));
+    core.look_now().unwrap();
+    let all = list(&core);
+    let runs: Vec<_> = all.iter().filter(|c| c.by == By::Outside).collect();
+    assert_eq!((runs.len(), runs[0].run), (2, runs[1].run), "{all:#?}");
+    assert!(runs[0].pieces[0].after.as_ref().unwrap().contains("kettle"));
+    assert_eq!(runs[0].pieces[0].from, None);
+    // From another note it has.
+    b.write("Tea.md", mine);
+    b.write("Milk.md", format!("# Milk\n\n{gone}\n"));
+    core.look_now().unwrap();
+    assert_eq!(about(&core, "Milk").pieces[0].from.as_deref(), Some("Tea"));
+}
+
+#[test]
 fn reviews_follow_a_note_that_was_moved_and_put_back() {
     let text = "# Words\n\nA paragraph that is long enough to be counted as a line.\n\n- il pane :: the bread\n";
     let (b, mut core) = bench("reviews", &[("a/w.md", text)]);

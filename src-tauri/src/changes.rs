@@ -501,8 +501,8 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
         }
         if let Some(before) = what.from {
             let from = |p: &str| {
-                let (from, owner) = left?.paragraphs.get(p)?;
-                (*owner != change).then(|| from.clone())
+                let (from, owner, of) = left?.paragraphs.get(p)?;
+                (*owner != change && *of != note).then(|| from.clone())
             };
             let loses = |piece: &format::Changed, undone| match left {
                 Some(left) => left.loses(db, note, piece, undone, &current),
@@ -748,9 +748,9 @@ fn pieces(
 /// What went from one note to another in a run.
 #[derive(Default)]
 struct Left {
-    /// Paragraphs that left a note, with its id and the change. Short ones are left out, since two notes may well both
+    /// Paragraphs that left a note, with its id, the change and the row of the note. Short ones are left out, since two notes may well both
     /// say "Yes."
-    paragraphs: HashMap<String, (String, i64)>,
+    paragraphs: HashMap<String, (String, i64, i64)>,
     /// Words that left some notes and came to others, also when they stand in another way there: which changes, and
     /// whether they came with that. As in `format::known`, with these `short` lines.
     words: HashMap<u64, Vec<(i64, bool)>>,
@@ -853,7 +853,8 @@ fn left_behind(db: &Connection, runs: &BTreeSet<i64>) -> R<HashMap<i64, Left>> {
                 for (_, para) in format::paragraphs(was) {
                     if para.chars().count() >= 20 && !has.contains(para) {
                         let from = names::id(&p.before.path).to_string();
-                        left.paragraphs.insert(para.to_string(), (from, *change));
+                        left.paragraphs
+                            .insert(para.to_string(), (from, *change, p.note));
                     }
                 }
             }
@@ -1243,7 +1244,10 @@ fn with_moved<T>(
     run: impl Fn(&Partly) -> R<T>,
 ) -> R<T> {
     let after = text(&part.after);
-    let came = |p: &str| left.paragraphs.get(p).is_some_and(|l| l.1 != change);
+    let came = |p: &str| {
+        let left = left.paragraphs.get(p);
+        left.is_some_and(|l| l.1 != change && l.2 != part.note)
+    };
     // Also those of an earlier step.
     let earlier = match taken.step() {
         Some((version, _)) => text(&version_state(db, part.note, version)?),
