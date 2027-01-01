@@ -1,5 +1,5 @@
 # Starts a program on a desktop of its own, so that its window neither shows nor takes the keyboard from whoever sits here.
-# Writes the process id, the milliseconds until its window showed (0: never), and at the end its exit code. The line "close" does what the cross in the window's corner does, and "yes" answers Minna's own question.
+# Writes the process id, the milliseconds until its window showed (0: never), and at the end its exit code. The line "close" does what the cross in the window's corner does, "end" asks what Windows asks when it shuts down, and "yes" answers Minna's own question.
 param([string]$exe, [string]$arguments = "")
 Add-Type -TypeDefinition @'
 using System; using System.ComponentModel; using System.Runtime.InteropServices;
@@ -34,9 +34,10 @@ public static class Aside {
         EnumDesktopWindows(desktop, (w, _) => {
           int pid; GetWindowThreadProcessId(w, out pid);
           if (pid != made.pid || GetWindowTextLength(w) == 0) return true;
-          var name = new System.Text.StringBuilder(99); GetClassName(w, name, 99);
+          var kind = new System.Text.StringBuilder(99); GetClassName(w, kind, 99);
           if (line == "close") PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero);
-          else if (name.ToString() == "#32770") PostMessage(w, 0x466, (IntPtr)1001, IntPtr.Zero); // TDM_CLICK_BUTTON, the second one
+          else if (line == "end") PostMessage(w, 0x11, IntPtr.Zero, IntPtr.Zero); // WM_QUERYENDSESSION
+          else if (kind.ToString() == "#32770") PostMessage(w, 0x466, (IntPtr)1001, IntPtr.Zero); // TDM_CLICK_BUTTON, the second one
           return true;
         }, IntPtr.Zero);
     }) { IsBackground = true };

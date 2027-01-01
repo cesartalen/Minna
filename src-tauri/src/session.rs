@@ -1,12 +1,16 @@
 //! When Windows ends, because somebody shuts down or signs out, it asks every window and then ends every program, without the cross. What was
 //! typed or moved in the last moment waits in the page, so the page is asked to save it before Windows gets its yes.
 #![cfg(windows)]
+use crate::App;
 use std::{
     ptr::null_mut,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
-use tauri::WebviewWindow;
+use tauri::{Manager, WebviewWindow};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     System::Threading::SetProcessShutdownParameters,
@@ -66,5 +70,9 @@ fn save(window: &WebviewWindow) {
                 DispatchMessageW(&message);
             }
         }
+    }
+    // It may have hung, and would do so again at each start if nobody knew.
+    if !SAVED.load(Ordering::SeqCst) {
+        window.state::<Arc<App>>().closing();
     }
 }

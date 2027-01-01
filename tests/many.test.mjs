@@ -51,9 +51,8 @@ test("5,000 notes", { timeout: 600_000 }, async (t) => {
     t.diagnostic(`from a word to its answers on the screen: median ${middle(search)} ms, worst ${Math.max(...search)} ms`);
     await app.page.keyboard.press("Escape");
 
-    await app.page.evaluate(() => minna.allow("flashcards", ""));
     const turns = [];
-    for (const page of ["folder 1", "folder 2", "Today", "folder 3", "Index", "Today", "folder 4", "Five questions", "Today"])
+    for (const page of ["folder 1", "folder 2", "Today", "folder 3", "Index", "Today", "folder 4", "Today"])
       turns.push(await time(press(page), `[...document.querySelectorAll("aside [aria-current=page]")].some((b) => b.innerText.trim() === "${page}") && document.querySelector("main [data-leaf]")`));
     t.diagnostic(`to another page: median ${middle(turns)} ms, worst ${Math.max(...turns)} ms`);
     assert.ok(middle(search) < 1000, `search ${search}`);

@@ -49,7 +49,7 @@ export async function run(args, env) {
   const pid = Number((await lines.next()).value);
   if (!pid) throw new Error(`${exe} did not start`);
   const shown = lines.next().then((l) => Number(l.value));
-  return { pid, began: Date.now(), shown, ended: shown.then(() => lines.next()).then((l) => Number(l.value)), close: () => aside.stdin.write("close\n"), yes: () => aside.stdin.write("yes\n"), kill: () => { try { process.kill(pid); } catch {} } };
+  return { pid, began: Date.now(), shown, ended: shown.then(() => lines.next()).then((l) => Number(l.value)), close: () => aside.stdin.write("close\n"), end: () => aside.stdin.write("end\n"), yes: () => aside.stdin.write("yes\n"), kill: () => { try { process.kill(pid); } catch {} } };
 }
 
 export async function launch(data, args = []) {
@@ -87,7 +87,7 @@ export async function launch(data, args = []) {
     await kill();
     throw new Error("the window does not answer");
   }
-  return { page, port, began, shown, pid: app.pid, ended, kill, close, yes };
+  return { page, port, began, shown, pid: app.pid, ended, kill, close, yes, end: app.end };
 }
 
 /** Puts the sample folder there, as somebody who had notes already. */

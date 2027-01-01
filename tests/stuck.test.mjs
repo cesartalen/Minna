@@ -129,3 +129,39 @@ test("writing in a file that never opens: the page goes on, says so, and saves i
     await app.kill();
   }
 });
+
+for (const how of ["the cross", "Windows shutting down"]) test(`a plugin that hangs the window long after its start, then ${how}: the next start is without plugins`, { timeout: 300_000 }, async () => {
+  const [data, notes] = [fresh("hung-data"), fresh("hung-notes")];
+  put(join(notes, "Tea.md"), "# Tea\n");
+  put(join(notes, ".minna/plugins/lamp/plugin.json"), '{"id":"lamp","name":"Lamp","api":1}');
+  put(join(notes, ".minna/plugins/lamp/main.js"), "export const start = () => void setTimeout(() => { for (;;); }, 6000);");
+  choose(data, notes);
+  const starting = () => JSON.parse(readFileSync(join(data, "app.json"), "utf8")).starting;
+  let app = await launch(data);
+  try {
+    await ready(app.page);
+    const { offer } = (await call(app.page, "plugins")).find((p) => p.id === "lamp");
+    let on;
+    const asked = call(app.page, "plugin_allow", { id: "lamp", offer }).then((p) => (on = p));
+    while (!on) await Promise.race([asked, app.yes()]); // the question may take its time on a busy computer
+    assert.equal(on.state, "on");
+    await app.close();
+    app = await launch(data); // `ready` took over the events of the first
+    for (let i = 0; i < 300 && !starting(); i++) await new Promise((ok) => setTimeout(ok, 20));
+    for (let i = 0; i < 300 && starting(); i++) await new Promise((ok) => setTimeout(ok, 50));
+    assert.equal(starting(), false, "the start counts as good");
+    const hung = () => Promise.race([app.page.evaluate(() => false), new Promise((ok) => setTimeout(ok, 1500, true))]);
+    for (let i = 0; i < 20 && !(await hung()); i++) await new Promise((ok) => setTimeout(ok, 500));
+    if (how === "the cross") await app.close();
+    else {
+      app.end();
+      await new Promise((ok) => setTimeout(ok, 5000));
+      await app.kill();
+    }
+    app = await launch(data);
+    assert.equal((await start(app.page)).safe, "failed");
+    await app.close();
+  } finally {
+    await app.kill();
+  }
+});
