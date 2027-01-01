@@ -6,6 +6,7 @@
   import { pageName } from "../page/sheets.ts";
   import { notes } from "../notes.svelte.ts";
   import { app, openPage, spaceOf } from "../state.svelte.ts";
+  import { placed } from "../registry.svelte.ts";
   import type { Page, Part } from "../types.ts";
   import { duplicate, hold, move, pages, put, remove, rename, send, visit } from "./shell.svelte.ts";
   import { removable } from "./wishes.ts";
@@ -73,6 +74,7 @@
         {#if at < of - 1}{@render line("down", "Move down", () => move(id, at + 2))}{/if}
         {#if part && space?.parts}{const held = $derived(space.parts.includes(part.id))}{@render line(held ? "minus" : "plus", held ? `Take out of ${space.name}` : `Keep in ${space.name}`, () => hold(part))}{/if}
         {#if page}{@render line("copy", "Make a copy", () => duplicate(page))}{/if}
+        {#if part}{#each placed("part") as c (c.id)}{@render line("none", c.title, () => c.run(part))}{/each}{/if}
         {#if page && pages().length > 1}
           <hr />{@render line("close", "Remove this page", () => remove(page))}
         {:else if part && removable(part, notes.parts)}

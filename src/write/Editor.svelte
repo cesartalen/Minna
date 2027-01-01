@@ -23,6 +23,7 @@
   import type { Change, ErrorCode, NoteId, Piece } from "../core.ts";
   import { files } from "../files/files.svelte.ts";
   import { changes, notes } from "../notes.svelte.ts";
+  import { near } from "../Near.svelte";
   import { fell } from "../plugins.svelte.ts";
   import { stage } from "../page/open.svelte.ts";
   import { get, list, run } from "../registry.svelte.ts";
@@ -462,6 +463,29 @@
     else ed.focus(ed.caret());
   }
 
+  /** A link or a #tag that the right button or the menu key was pressed on. */
+  function oncontextmenu(e: MouseEvent) {
+    const note = w?.id ?? undefined;
+    const s = getSelection()!;
+    const key = e.button !== 2 && (e as PointerEvent).pointerType !== "touch";
+    const at = key ? { offsetNode: s.focusNode, offset: s.focusOffset } : document.caretPositionFromPoint(e.clientX, e.clientY);
+    const el = key ? at?.offsetNode?.parentElement : (e.target as Element);
+    if (!ed || !at || !el || !page?.contains(el)) return;
+    const to = ed.to(el);
+    if (to) return near(e, "link", to, { to, leads: leads(to), note });
+    const text = at.offsetNode;
+    if (!(text instanceof Text) || el.closest("code, pre")) return;
+    for (const m of text.data.matchAll(TAG)) {
+      const range = new Range();
+      range.setStart(text, m.index);
+      range.setEnd(text, m.index + m[0].length);
+      if (key ? at.offset < m.index || at.offset > range.endOffset : ![...range.getClientRects()].some((r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) continue;
+      return near(e, "tag", m[0], { tag: m[1], note });
+    }
+  }
+  /** As in other programs: at least one letter, and not in the middle of a word or an address. */
+  const TAG = /(?<![\p{L}\p{N}_&/#])#(?=[\d/-]*[\p{L}_])([\p{L}\p{N}_][\p{L}\p{N}\p{M}_/-]*)/gu;
+
   const HELD: Partial<Record<ErrorCode, string>> = {
     busy: "Another program is using the file.",
     full: "The disk is full.",
@@ -477,7 +501,8 @@
 {#snippet body(w: Writing)}
   <div class={["text", { titled: draft, picking }]}>
     {#if under}<div class={["first", { hung: headed }]} bind:this={first} {@attach sized}>{@render under(headed)}</div>{/if}
-    {#key w}<div {@attach put(w)} {@attach sized} onfocusout={() => void w.save()}></div>{/key}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    {#key w}<div {@attach put(w)} {@attach sized} {oncontextmenu} onfocusout={() => void w.save()}></div>{/key}
     {#if draft && blank}<p class="hint" aria-hidden="true">Write anything</p>{/if}
     {#each hung as h, i (h.clash ?? h.piece ?? `${h.drawn!.id} ${i}`)}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions: the arrow keys go into its source -->

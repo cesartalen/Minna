@@ -3,7 +3,7 @@ export function start(minna) {
   const { id } = minna;
   const name = id.at(-1).toUpperCase();
   const log = (...what) => (window.told ??= []).push([id, ...what]);
-  for (const at of ["bar", "page", "sheet", "note", "words", "line"])
+  for (const at of ["bar", "page", "sheet", "note", "words", "line", "part", "list", "link", "tag"])
     minna.add("command", {
       id: `${id}-${at}`,
       title: `${at} ${name}`,

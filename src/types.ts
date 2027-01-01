@@ -184,8 +184,13 @@ export type ViewKind = "piece" | "layout" | "form" | "extra" | "drawing" | "file
  *    sheet   the menu of a sheet     the sheet
  *    note    below a note            its id
  *    words   when words are chosen   the note's id
- *    line    "+" at an empty line    the note's id */
-export type Place = "bar" | "page" | "sheet" | "note" | "words" | "line";
+ *    line    "+" at an empty line    the note's id
+ *    part    the menu of a part      the part, with its `folders`
+ *  With the right button or the menu key:
+ *    list    a note anywhere but in a text    its id
+ *    link    a link in a text        { to, leads, note }: as it is written, the id it leads to if there is one, and the note it stands in
+ *    tag     #word in a text         { tag, note }: without the #, and the note it stands in */
+export type Place = "bar" | "page" | "sheet" | "note" | "words" | "line" | "part" | "list" | "link" | "tag";
 export type TextType = "p" | "h" | "li" | "quote" | "code" | "raw" | "cell";
 /** `embed` is a paragraph that is only ![[name]] or ![](name). `raw` is such as $$ and HTML. */
 export interface Block {

@@ -92,6 +92,80 @@ for (const order of [["adds-a", "adds-b"], ["adds-b", "adds-a"]])
     await look("");
   });
 
+test("a note in a list, a link, a tag and a part have the lines of plugins, by the right button and the menu key", async () => {
+  const menu = page.locator("[popover]:popover-open");
+  const pick = async (name) => { await menu.getByRole("button", { name, exact: true }).click(); await menu.waitFor({ state: "detached" }); };
+  const note = page.locator(".sheets [data-note], [data-leaf] [data-note]").first();
+  const id = await note.getAttribute("data-note");
+  await note.click({ button: "right" });
+  assert.equal(await menu.count(), 0); // nobody has anything to offer
+  await allow("adds-a", "adds-b");
+  await note.click({ button: "right" });
+  assert.deepEqual(await menu.getByRole("button").allTextContents(), ["list A", "list B"]);
+  await pick("list B");
+  assert.deepEqual(await told(), [["adds-b", "list", id, null]]);
+  await note.focus();
+  await page.keyboard.press("Shift+F10");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await told(), [["adds-a", "list", id, null]]);
+
+  await show(`See [[${id}|it]] and [[No such note]], [a site](https://example.com/a#b), #home/heat or \`#code\` and #12. Or x#y.`);
+  const text = page.locator(beside + ".ed");
+  const last = text.locator("p").last();
+  const args = async (at) => (await told()).map(([, place, arg]) => (assert.equal(place, at), arg));
+  const links = last.locator("a");
+  const hit = async (which, at) => { await which.click({ button: "right" }); await pick(`${at} A`); return (await args(at))[0]; };
+  assert.deepEqual(await hit(links.nth(0), "link"), { to: id, leads: id, note: boiler });
+  assert.deepEqual(await hit(links.nth(1), "link"), { to: "No such note", leads: undefined, note: boiler });
+  assert.deepEqual(await hit(links.nth(2), "link"), { to: "https://example.com/a#b", leads: undefined, note: boiler });
+  /** The middle of these letters. */
+  const spot = (words) => last.evaluate((el, words) => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walk.nextNode()); ) if (n.data.includes(words)) {
+      const r = new Range();
+      r.setStart(n, n.data.indexOf(words));
+      r.setEnd(n, n.data.indexOf(words) + words.length);
+      const b = r.getBoundingClientRect();
+      return [b.x + b.width / 2, b.y + b.height / 2];
+    }
+  }, words);
+  const right = async (words) => page.mouse.click(...(await spot(words)), { button: "right" });
+  await right("#home/heat");
+  await pick("tag A");
+  assert.deepEqual(await args("tag"), [{ tag: "home/heat", note: boiler }]);
+  for (const words of ["#code", "#12", "x#y", "and"]) { await right(words); assert.equal(await menu.count(), 0, words); }
+  // While somebody writes, by the menu key with the caret in the tag. Nothing in the text is touched.
+  const before = await inFolder();
+  await write();
+  await page.mouse.click(...(await spot("#home/heat")));
+  await page.keyboard.press("Shift+F10");
+  await pick("tag B");
+  assert.deepEqual(await args("tag"), [{ tag: "home/heat", note: boiler }]);
+  assert.ok(await text.evaluate((el) => el === document.activeElement)); // the hand is in the text again
+  // One after another: the second takes the place of the first. Escape closes it and nothing more.
+  await links.nth(0).click({ button: "right" });
+  await right("#home/heat");
+  assert.deepEqual(await menu.getByRole("button").allTextContents(), ["tag A", "tag B"]);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  assert.equal(await text.count(), 1);
+  assert.equal(await inFolder(), before);
+
+  const part = await page.evaluate(() => minna.notes.here[0].title);
+  await page.locator("aside li").filter({ hasText: part }).last().hover();
+  await page.locator("aside").getByRole("button", { name: `More for ${part}`, exact: true }).click();
+  await pick("part A");
+  assert.deepEqual((await told()).map((x) => x.slice(0, 2)), [["adds-a", "part"]]);
+  // A plugin with a menu of its own, and a plugin that is turned off.
+  await page.evaluate((id) => document.querySelector(`[data-leaf] [data-note="${CSS.escape(id)}"]`).addEventListener("contextmenu", (e) => e.preventDefault(), { once: true }), id);
+  const again = page.locator(`[data-leaf] [data-note="${id}"]`).first();
+  await again.click({ button: "right" });
+  assert.equal(await menu.count(), 0);
+  await deny("adds-a");
+  await again.click({ button: "right" });
+  assert.deepEqual(await menu.getByRole("button").allTextContents(), ["list B"]);
+});
+
 test("buttons by chosen words and by an empty line, and own keys while writing, write in the text", async () => {
   await allow("adds-a", "adds-b");
   await show("Some **bold** words");

@@ -3,6 +3,7 @@
   import { core } from "./core.ts";
   import Icon from "./Icon.svelte";
   import { making } from "./making.svelte.ts";
+  import Near from "./Near.svelte";
   import { notes } from "./notes.svelte.ts";
   import { plugins, uncaught } from "./plugins.svelte.ts";
   import { get, list, ownerOf } from "./registry.svelte.ts";
@@ -88,6 +89,7 @@
 <svelte:window {onkeydown} {onmousedown} {onkeydowncapture} {oninputcapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
 
 <Slot kind="piece" id="shell" />
+<Near />
 
 <!-- Outside the shell, so that no shell can lose them. -->
 {#if !shell.here && notes.folder && !app.halted}<Notice />{/if}

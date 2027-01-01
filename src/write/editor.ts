@@ -75,6 +75,8 @@ export interface Editor {
   shown(paragraph: string, at?: number): HTMLElement | undefined;
   /** Goes to the heading with these words, or the paragraph that ends in "^" and this name, as a link says it. Tells whether there is one. */
   find(place: string): boolean;
+  /** Where the link that this is in leads, as it is written. */
+  to(el: Element): string | undefined;
   /** What one reads, paragraph by paragraph and cell by cell, and where its letters are on the page. */
   lines(): { at: HTMLElement; block: Block; type: Kind; text: string; range(from: number, to: number): Range; beside(some: Aside[]): void }[];
   /** The blocks that somebody else may draw. The name of an embed is as it is written, brackets and all. */
@@ -1328,13 +1330,17 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   });
   // A choice that ends in a picture has its end beside it, also for what comes without a key, such as dictation.
   listen("mouseup", () => void hold());
+  const to = (el: Element) => {
+    const link = el.closest("a");
+    const m = link && marks.get(link);
+    return m ? (m.mark === "w" ? linked(m.as) : link.href) || undefined : undefined;
+  };
   const follows = (e: MouseEvent) => {
     const link = (e.target as Element).closest("a");
-    if (!link) return;
-    const m = marks.get(link)!;
+    if (!link || e.button === 2) return; // the right one is for a menu
     if (root.isContentEditable && !e.ctrlKey && !e.metaKey) return;
     e.preventDefault(); // never away from the app
-    if (m.mark === "w") on.onlink?.({ note: linked(m.as) });
+    if (marks.get(link)!.mark === "w") on.onlink?.({ note: to(link)! });
     else if (link.href) on.onlink?.({ url: link.href });
   };
   listen("click", follows);
@@ -1803,6 +1809,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const i = [at, ...own.keys()].find((i) => some.every((s, k) => own[i + k] && source(own[i + k]!) === s));
       return i === undefined ? i : els[blocks.indexOf(own[i + some.length - 1]!)];
     },
+    to,
     find(place) {
       const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim(); // some signs cannot stand in a link
       const words = plain(place.split("#").pop()!);

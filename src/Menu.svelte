@@ -8,6 +8,7 @@
    * A button and what opens from it: beside it, or from below on a phone. It closes on Escape, a click elsewhere, or `close`.
    * Whatever takes text in it has focus at once, otherwise its first button. Its lines are buttons with the class `mi`;
    * `line` makes one that closes the menu and then runs.
+   * `from` is a place to open at instead of a button, and what had the focus there.
    * `kind` is more classes for the button, such as `sq`. `wide` is for pictures rather than lines.
    */
   let {
@@ -15,18 +16,20 @@
     kind = "",
     wide = false,
     open = $bindable(false),
+    from,
     button,
     children,
-  }: { title: string; kind?: string; wide?: boolean; open?: boolean; button: Snippet; children: Snippet<[close: () => void, line: Snippet<[icon: keyof typeof icons, text: string, run: () => void, more?: string, disabled?: boolean]>]> } = $props();
+  }: { title: string; kind?: string; wide?: boolean; open?: boolean; from?: { x: number; y: number; el: HTMLElement }; button?: Snippet; children: Snippet<[close: () => void, line: Snippet<[icon: keyof typeof icons, text: string, run: () => void, more?: string, disabled?: boolean]>]> } = $props();
 
-  let opener: HTMLButtonElement;
+  let own = $state.raw<HTMLElement>();
+  const opener = $derived(from?.el ?? own!);
   let was = false; // a press on the button closes the menu before the click comes
   const close = () => (open = false);
 
   function show(el: HTMLElement) {
     el.showPopover();
     const place = () => {
-      const [r, { width: w, height: h }, zoom] = [opener.getBoundingClientRect(), el.getBoundingClientRect(), el.currentCSSZoom];
+      const [r, { width: w, height: h }, zoom] = [from ? new DOMRect(from.x, from.y) : opener.getBoundingClientRect(), el.getBoundingClientRect(), el.currentCSSZoom];
       const x = r.left + w > innerWidth - 12 ? r.right - w : r.left;
       const y = r.bottom + 6 + h > innerHeight - 12 && r.top - h > 18 ? r.top - h - 6 : r.bottom + 6;
       el.style.setProperty("--x", `${Math.max(12, x) / zoom}px`);
@@ -53,7 +56,7 @@
   }
 </script>
 
-<button bind:this={opener} class="tool {kind}" {title} aria-label={title} aria-haspopup="dialog" aria-expanded={open} onpointerdown={() => (was = open)} onclick={() => { open = !open && !was; was = false; }}>{@render button()}</button>
+{#if button}<button bind:this={own} class="tool {kind}" {title} aria-label={title} aria-haspopup="dialog" aria-expanded={open} onpointerdown={() => (was = open)} onclick={() => { open = !open && !was; was = false; }}>{@render button()}</button>{/if}
 {#snippet mi(icon: keyof typeof icons, text: string, run: () => void, more = "", disabled = false)}
   <button class={["mi", { del: icon === "close" }]} {disabled} onclick={() => { opener.focus({ preventScroll: true }); close(); run(); }}><Icon of={icon} /><span>{text}</span>{#if more}<small>{more}</small>{/if}</button>
 {/snippet}
