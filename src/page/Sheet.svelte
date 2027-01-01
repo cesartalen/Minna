@@ -247,7 +247,7 @@
   data-leaf={leaf.id}
   aria-label={nameOf(sheet)}
   {inert}
-  class={{ beside, flash: stage.flash === leaf.id, lifted: drag.held?.from === leaf.id && !drag.held.sheet }}
+  class={{ beside, drawn, flash: stage.flash === leaf.id, lifted: drag.held?.from === leaf.id && !drag.held.sheet }}
   style:transform="translate({at.x}px, {at.y}px)"
   style:width="{at.w}px"
   style:height="{at.h}px"

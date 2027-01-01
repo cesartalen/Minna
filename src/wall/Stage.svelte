@@ -247,7 +247,9 @@
   const afar = $derived(drawn < AFAR);
   /** What a sheet is from afar is made while one is on the way there, and does not take the place of the sheet before its pictures are there. */
   function pictured(el: HTMLElement) {
-    const done = () => (el.dataset.pictured = "");
+    const sheet = el.parentElement!;
+    let gone = false;
+    const done = () => gone || (sheet.dataset.pictured = "");
     const count = () => {
       const all = [...el.querySelectorAll("img")];
       if (all.every((img) => !img.hidden && img.complete)) void Promise.allSettled(all.map((img) => img.decode())).then(done);
@@ -256,10 +258,20 @@
     el.addEventListener("load", count, true);
     count();
     return () => {
+      gone = true;
+      delete sheet.dataset.pictured;
       clearTimeout(timer);
       el.removeEventListener("load", count, true);
     };
   }
+  /** Marks the sheet that this lies on, for the style. Rules with :has() are worked out again at every change in any sheet, which made a wall of 150 notes four times slower to open. */
+  const marks = (what: string) => (el: HTMLElement) => {
+    const sheet = el.parentElement!;
+    sheet.setAttribute(what, "");
+    return () => sheet.removeAttribute(what);
+  };
+  const far = marks("data-far");
+  const held = marks("data-picked");
   /** How large a name can be there, and in how many lines. None at all rather than a piece of one. */
   const fitted = (text: string, w: number, h: number, most: number) => {
     const long = Math.max(...text.split(/\s+/).map((word) => word.length));
@@ -911,11 +923,11 @@
       {#if rects[l.id]}
         <Sheet leaf={l} at={rects[l.id]!} unseen={tiny(l.id) || away(l.id)}>
           {#each Object.keys(SIDES) as side (side)}<i class="side {side}" data-side={side}></i>{/each}
-          {#if chosen.has(l.id)}<i class="picked"></i>{/if}
+          {#if chosen.has(l.id)}<i class="picked" {@attach held}></i>{/if}
           {#if tiny(l.id) || tiny(l.id, view.zoom)}
             {const seen = $derived(shown(l).form === "picture" ? undefined : afars(l))}
             {const n = $derived(seen?.picture ? fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h * 0.45, 16) : fitted(name(l.id), rects[l.id]!.w, rects[l.id]!.h, 24))}
-            <span class={["whole", { now: tiny(l.id) }]} {@attach pictured} title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
+            <span class={["whole", { now: tiny(l.id) }]} {@attach pictured} {@attach tiny(l.id) && far} title="{name(l.id)}. Click to come closer" style:font-size="{n.size}px">
               {#if shown(l).form === "picture"}<Picture sheet={shown(l)} />{:else}{#if n.lines > 0 && rects[l.id]!.w > 44}<b style:-webkit-line-clamp={seen?.picture ? Math.min(2, n.lines) : n.lines}>{#if seen?.icon}<img alt="" src={seen.icon} />{/if}{name(l.id)}</b>{/if}{#if seen?.picture}<img class="seen" alt="" src={seen.picture} />{:else}<i class="far"></i>{/if}{/if}
             </span>
           {/if}
@@ -961,7 +973,7 @@
   .quiet:focus-visible, .quiet :global(:is([data-drag]:focus-visible, h1, .small > b)) { outline: none !important; }
   .pans, .pans :global(*) { cursor: grabbing; }
   .placing, .placing :global(*) { cursor: crosshair !important; }
-  .choosing :global([data-leaf]:has(> .picked) *) { cursor: grab !important; }
+  .choosing :global([data-picked] *) { cursor: grab !important; }
   .empty { position: absolute; inset: 0; overflow: auto; cursor: default; }
   /* A picture of its own, so that zooming only scales it. At rest its scale is 1, and the letters are sharp. */
   .layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
@@ -986,11 +998,11 @@
   .whole b { flex: none; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: inherit; }
   /* What is written there, too far away to read. */
   .whole i { flex: 1; min-height: 0; margin-right: 14%; }
-  .layer > :global([data-leaf]:has(.slot) .whole:not([data-pictured])), .whole:not(.now) { opacity: 0; }
+  .layer > :global(.drawn:not([data-pictured]) > .whole), .whole:not(.now) { opacity: 0; }
   .whole:not(.now) { pointer-events: none; }
-  .layer > :global([data-leaf]:has(.whole.now[data-pictured]) .paper > *) { visibility: hidden; content-visibility: hidden; }
-  .layer > :global([data-leaf]:has(.whole.now:not([data-pictured])) header) { visibility: hidden; }
-  .layer > :global([data-leaf]:has(.panel) .whole) { color: #fff; }
+  .layer > :global([data-far][data-pictured] > .paper > *) { visibility: hidden; content-visibility: hidden; }
+  .layer > :global([data-far]:not([data-pictured]) > .paper > header) { visibility: hidden; }
+  .layer > :global([data-leaf] > .panel ~ .whole) { color: #fff; }
   .whole b img { display: inline-block; width: .95em; height: .95em; margin-right: .35em; object-fit: contain; vertical-align: -.1em; border-radius: 2px; }
   .whole .seen { flex: none; width: calc(100% + 14px); height: auto; margin: 0 -7px; }
   .ways { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; stroke: color-mix(in srgb, var(--ink) 38%, var(--wall)); stroke-width: 1.5; }
@@ -1007,7 +1019,7 @@
   .side.bottom.right { left: auto; top: auto; width: 20px; height: 20px; }
   .corner { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; color: var(--blue); cursor: nwse-resize; touch-action: none; }
   .corner::after, .side.bottom.right::after { content: ""; position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; opacity: .55; }
-  :global([data-leaf]:has([data-panel]) > [data-side]) { color: #fff; }
+  :global([data-leaf] > .panel ~ [data-side]) { color: #fff; }
   .picked { position: absolute; inset: 0; box-shadow: inset 0 0 0 2.5px var(--blue); pointer-events: none; }
   .lasso { inset: 0 auto auto 0; z-index: 9001; background: color-mix(in srgb, var(--blue) 12%, transparent); }
   .guide { position: absolute; left: 0; top: 0; z-index: 9001; background: var(--blue); pointer-events: none; }
