@@ -74,6 +74,7 @@ minna.add("file", {
 ```
 
 - They are found by name, opened from `[[Plan.canvas]]` and with `minna.run("open", path)`, and can be put on a page. What is in them is not searched.
+- A link may lead to a place in one: `[[Manual.pdf#page=3]]`. Then `mount` and `update` get `at: { place: "page=3" }`, another object at each press, so compare with `===`. What a place is, you decide.
 - `minna.files.all` is `{ id, size, mark }[]`, where `id` is the path and `mark` changes with the bytes. `get(path)` also takes the name alone. `await read(path)` gives `{ mark, bytes }`, at most 100 MB.
 - `await minna.files.save(path, textOrBytes, mark)` gives `{ ok, mark }`: all or nothing, at most 10 MB, one step to undo, so save when a movement ends and not during it. `mark` is that of what you made it from; leave it out for a new file. `ok` false: somebody else was first, so read again. Files that can run (`.bat`, `.js`, `.lnk` and their like) can be shown but not saved: code `name`.
 - An agent may change the file while the person is in the middle of something: compare with what they began from, and keep both if both have changed. Save also in `stop` and `minna.leaving`. Keep what you do not know in a file, and never write over one you could not read.
