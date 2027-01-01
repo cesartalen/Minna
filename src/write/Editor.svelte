@@ -19,15 +19,16 @@
 </script>
 
 <script lang="ts">
-  import { untrack, type Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import type { Change, ErrorCode, NoteId, Piece } from "../core.ts";
   import { files } from "../files/files.svelte.ts";
   import { changes, notes } from "../notes.svelte.ts";
   import { fell } from "../plugins.svelte.ts";
+  import { stage } from "../page/open.svelte.ts";
   import { get, list, run } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
   import { app, go, say } from "../state.svelte.ts";
-  import type { Block, Entries, Kind, TextType } from "../types.ts";
+  import type { Block, Entries, Hand, Kind, TextType } from "../types.ts";
   import { mount, type Editor } from "./editor.ts";
   import { asking, hand as hands } from "./hand.ts";
   import { addPicture, find, picture, target } from "./links.ts";
@@ -298,7 +299,7 @@
     colourSoon();
   };
   /** To a note, or to a file that a plugin shows. */
-  const leads = (to: string) => find(to) ?? files.get(to)?.id;
+  const leads = (to: string) => to[0] === "#" && w?.id ? w.id : (find(to) ?? files.get(to)?.id);
   const put = (w: Writing) => (root: HTMLElement) =>
     untrack(() => {
       const text = w.text!;
@@ -328,7 +329,8 @@
             return; // the core sees the press itself, and opens the browser
           }
           const id = leads(to.note);
-          if (id) run("open", id);
+          const place = /#(.+)$/s.exec(to.note)?.[1];
+          if (id) run("open", place && !id.endsWith(place) ? `${id}#${place}` : id);
           else say(`There is no note called “${to.note}” yet.${/\.[a-z]\w*$/i.test(to.note) ? " If it is a file, no plugin that is on shows it." : ""}`, { title: "Write it", run: () => run("write", to.note) });
         },
       });
@@ -350,14 +352,28 @@
       const at = w.caret?.();
       const here = () => {
         if (!root.isConnected || !editing) return null;
-        const at = editor.said();
+        return handed(editor.said());
+      };
+      const handed = (at: ReturnType<Editor["said"]>): Hand => {
+        const may = (what: string) => {
+          if (hands.asked) throw new Error(`${what}: nothing can be written from \`find\`, \`fits\`, \`offer\`, \`mount\` or \`update\`. Write from a command, or when something is pressed`);
+          hands.typed = false;
+        };
         return {
           note: w.id ?? undefined,
-          ...at,
-          put(markdown: string) {
-            if (hands.asked) throw new Error("put: nothing can be written from `find`, `fits`, `offer`, `mount` or `update`. Write from a command, or when something is pressed");
-            hands.typed = false;
+          before: at.before,
+          chosen: at.chosen,
+          get from() { return at.from; },
+          get to() { return at.to; },
+          get lines() { return editor.lines().map(({ type, text, block: { level, depth, check } }) => ({ type: type as TextType, text, level, depth, done: check })); },
+          at: (from, to) => handed(at.at(from, to)),
+          put(markdown) {
+            may("put");
             void at.put(String(markdown));
+          },
+          go() {
+            may("go");
+            void at.go();
           },
         };
       };
@@ -379,6 +395,17 @@
       };
     });
   $effect(() => ed?.edit(editing));
+  // A link to a place in this note: when all of it is there.
+  $effect(() => {
+    const to = stage.place;
+    if (!ed || !to || to.note !== w?.id) return;
+    const here = ed;
+    void tick().then(() => {
+      if (stage.place !== to || !page?.checkVisibility()) return;
+      stage.place = null;
+      if (!here.find(to.place)) say(`There is no “${to.place}” in this note.`);
+    });
+  });
   $effect(() => {
     if (w?.adrift && !editing) w.lost();
   });

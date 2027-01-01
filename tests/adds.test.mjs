@@ -265,6 +265,33 @@ test("what a plugin writes goes just where it was asked for, whatever has happen
   assert.doesNotMatch(await inFolder(), /LATE/);
 });
 
+test("a plugin lists the headings and goes to one, mends the word before the caret, and ticks a box", async () => {
+  await own(`
+    minna.add("command", { id: "hello-short", title: "Long", at: "bar", key: "Alt w", run() {
+      const w = minna.writing, word = /\\S+$/.exec(w.before)[0];
+      w.at({ line: w.to.line, at: w.to.at - word.length }, w.to).put("by the way");
+    } });
+    minna.add("command", { id: "hello-next", title: "Next heading", at: "bar", key: "Alt j", run() {
+      const w = minna.writing, lines = w.lines, to = lines.findIndex((l, i) => i > w.from.line && l.type === "h");
+      w.at({ line: to, at: lines[to].text.length }).go();
+    } });`);
+  await show(`first btw\n\n- [x] bought\n\n${"long\n\n".repeat(60)}## Far away\n\nend`);
+  await write();
+  await page.evaluate(() => { const w = M.writing; w.at({ line: w.lines.findIndex((l) => l.text === "first btw"), at: 9 }).go(); });
+  await page.keyboard.press("Alt+w");
+  await page.keyboard.type(", yes");
+  await has("first by the way, yes\n\n- [x] bought");
+  assert.deepEqual(await page.evaluate(() => M.writing.lines.filter((l) => l.type !== "p").map(({ type, text, level, depth, done }) => [type, text, level, depth, done])).then((all) => all.slice(-2)), [["li", "bought", undefined, 0, true], ["h", "Far away", 2, undefined, undefined]].map((l) => l.map((x) => x)));
+  await page.keyboard.press("Alt+j");
+  await page.keyboard.type("!");
+  await has("## Far away!\n\nend");
+  const box = await page.locator(beside + ".ed h2", { hasText: "Far away" }).boundingBox();
+  assert.ok(box.y > 0 && box.y < 800, `it is in sight: ${box.y}`);
+  // Not from where a plugin only answers.
+  await page.evaluate(() => { window.at = M.writing; M.add("mark", { id: "hello-mark", find() { try { at.go(); } catch (e) { window.why = e.message; } return []; } }); });
+  await until(() => /from a command/.test(window.why));
+});
+
 test("a plugin writes without taking the focus from a field", async () => {
   await own(`${WRAP} minna.add("extra", { id: "hello-field", at: "note", mount(el) { el.append(Object.assign(document.createElement("input"), { className: "field" })); } });`);
   await show("The end");

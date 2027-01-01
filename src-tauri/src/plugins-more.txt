@@ -50,7 +50,10 @@ minna.add("command", { id: "todo-line", title: "To do", key: "Alt t", at: "line"
 - **`minna.writing`** is the text somebody writes in, or null: `{ note, before, chosen, put(markdown) }`. `chosen` is Markdown, "" if nothing is.
   - It belongs to the place where the caret was when you read it. So keep it while you wait: `const at = minna.writing; at.put(await answer(at.chosen))`. `put` writes instead of the chosen words, wherever the caret is by then.
   - Several `put` go on after each other, one step to undo each, so an answer can come bit by bit.
-  - `put` throws and writes nothing if those words are gone or changed, the note is no longer open for writing, the person has undone what it wrote (stop then), or only a part of a table or of code was chosen with more. Also inside `find`, `fits`, `offer`, `mount` and `update`: write from a command or a press.
+  - `lines` is all of the text by now: `{ type, text, level, depth, done }` for each paragraph, heading, item and cell, without the signs of Markdown. `from` and `to` tell where the caret was, or what was chosen: `{ line, at }`, which line from 0 and how many letters into its `text`. They follow their words, and are null when those are gone. Read `lines` once and keep it, and count again when you have waited.
+  - `at(from, to)` is the same for any other place, and the caret stays: `w.at({ line: w.to.line, at: w.to.at - 3 }, w.to).put("by the way")` writes instead of the three letters before the caret. `go()` puts the caret there, and the page follows: `w.at({ line: w.lines.findIndex((l) => l.text === "Heating"), at: 0 }).go()`.
+  - For a note that is only read there is no `writing`. `minna.run("open", "The house/Boiler#Heating")` opens it at a heading, as the link `[[Boiler#Heating]]` does.
+  - `put` and `go` throw, and nothing is written, if those words are gone or changed, the note is no longer open for writing, the person has undone what it wrote (stop then), or only a part of a table or of code was chosen with more. Also inside `find`, `fits`, `offer`, `mount` and `update`: write from a command or a press.
 
 ## Files of your own kind
 

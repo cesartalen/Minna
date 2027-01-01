@@ -53,6 +53,38 @@ const elsewhere = (id, from, to, by = "outside") =>
 const shown = () => page.evaluate(() => document.querySelector("section.beside .ed").textContent);
 const say = (words) => page.getByText(words).first().waitFor();
 const steps = () => page.evaluate(() => minna.app.steps.length);
+test("a link to a heading goes there, in another note, in the same one, and in one that is written in", async () => {
+  const far = "The house/Far";
+  await page.evaluate(async () => {
+    await minna.core.create("The house", `# Far\n\n[[#Last one]]\n\n${"Words.\n\n".repeat(80)}## Heating: *hot* water\n\n${"More.\n\n".repeat(80)}## Last one\n\nA line of its own ^own\n`);
+    const [{ head, text }] = await minna.core.read(["The house/Boiler service"]);
+    await minna.core.write("The house/Boiler service", head, `${text.trimEnd()}\n\n[[Far#Heating hot water]] [[Far#Nowhere]] [[Far#^own]]\n`, "outside");
+  });
+  await page.waitForFunction((id) => minna.notes.get(id), far);
+  const top = (words) => page.locator("section.beside .ed :is(h2, p)", { hasText: words }).evaluate((e) => e.getBoundingClientRect().top - e.closest(".scroll").getBoundingClientRect().top);
+  const near = async (words) => { for (let i = 0; i < 40; i++, await page.waitForTimeout(50)) if (await top(words).then((y) => y >= 0 && y < 90, () => false)) return; assert.fail(`${words}: ${await top(words)}`); };
+  await show(boiler);
+  const link = (words) => page.locator("section.beside .ed a", { hasText: words }).click();
+  await link("Heating");
+  await near("Heating");
+  await page.evaluate(() => minna.run("back"));
+  await link("Nowhere");
+  await say("There is no “Nowhere” in this note.");
+  await page.evaluate((id) => minna.run("open", `${id}#Last one`), far);
+  const low = () => page.locator("section.beside .scroll").evaluate((e) => e.scrollTop + e.clientHeight > e.scrollHeight - 2);
+  await page.waitForFunction(() => document.querySelector("section.beside .scroll").scrollTop > 1000);
+  assert.ok(await low());
+  await page.locator("section.beside .scroll").evaluate((e) => e.scrollTo(0, 0));
+  await link("Last one");
+  await page.waitForFunction(() => document.querySelector("section.beside .scroll").scrollTop > 1000);
+  // Written in: the caret goes with it.
+  await page.locator("section.beside").getByRole("button", { name: "Edit" }).click();
+  await page.evaluate((id) => minna.run("open", `${id}#heating HOT water`), far);
+  await near("Heating");
+  await page.keyboard.type("Good ");
+  await folderHas(far, "## Good Heating: *hot* water");
+});
+
 /** A picture of 40 by 30, as from the clipboard. */
 const paste = () =>
   page.evaluate(async () => {

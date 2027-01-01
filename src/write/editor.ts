@@ -2,7 +2,7 @@ import {
   cells, cut, DEEPEST, depthIn, END, farIn, formula, inline, isEmpty, isFormula, kind, letters, linked, make, MARKS, parse, PICTURE, placed, reshape, runs, settled, signs, source, stringify, textOf, withText,
   type Block, type Kind, type Mark, type Plan, type Run, type Type,
 } from "./md.ts";
-import type { Block as Drawn } from "../types.ts";
+import type { Block as Drawn, Hand, Where } from "../types.ts";
 import { address, fromHtml, leads, safe } from "./html.ts";
 import { back as backwards, both, doubtful, explains, mover, whole as wholeSign, type Splice } from "./places.ts";
 import { differences } from "./versions.ts";
@@ -73,8 +73,10 @@ export interface Editor {
   ask(): void;
   /** The element that shows this paragraph now. `at` tells which, if there are more like it. */
   shown(paragraph: string, at?: number): HTMLElement | undefined;
+  /** Goes to the heading with these words, or the paragraph that ends in "^" and this name, as a link says it. Tells whether there is one. */
+  find(place: string): boolean;
   /** What one reads, paragraph by paragraph and cell by cell, and where its letters are on the page. */
-  lines(): { at: HTMLElement; type: Kind; text: string; range(from: number, to: number): Range }[];
+  lines(): { at: HTMLElement; block: Block; type: Kind; text: string; range(from: number, to: number): Range }[];
   /** The blocks that somebody else may draw. The name of an embed is as it is written, brackets and all. */
   blocks(): (Drawn & { at: HTMLElement })[];
   /** The block the caret is in, while somebody writes. */
@@ -88,8 +90,15 @@ export interface Editor {
    * instead of just that, wherever it is by then, and goes on after what it wrote. It throws if that is gone or changed, or the
    * text is not open for writing. The caret and the focus stay where they are, unless the caret was there.
    */
-  said(letters?: number): { before: string; chosen: string; put(markdown: string): void | Promise<void> };
+  said(letters?: number): Said;
 }
+type Said = Pick<Hand, "before" | "chosen" | "from" | "to"> & {
+  /** The same for another place. */
+  at(from: Where, to?: Where): Said;
+  put(markdown: string): void | Promise<void>;
+  /** The caret and the focus go there, and the page follows. */
+  go(): void | Promise<void>;
+};
 
 /** A place in the text: block, cell, letter. */
 export interface Place { b: number; c: number; o: number }
@@ -592,12 +601,16 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const range = document.createRange();
     range.setStart(s.focusNode!, s.focusOffset);
     const at = range.getClientRects()[0] ?? els[selection()?.f.b ?? 0]?.getBoundingClientRect();
+    if (at) follow(at);
+  }
+  /** `first`: it is to be read from there, so it comes to the top. */
+  function follow(at: DOMRect, first = false) {
     let box = root.parentElement;
     while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
-    if (!at || !box) return;
+    if (!box) return;
     const { top: edge, bottom } = box.getBoundingClientRect();
     const top = edge + (parseFloat(getComputedStyle(box).scrollPaddingTop) || 0);
-    if (at.top < top + 8) box.scrollTop -= top + 24 - at.top;
+    if (first || at.top < top + 8) box.scrollTop -= top + 24 - at.top;
     else if (at.bottom > bottom - 8) box.scrollTop += at.bottom - bottom + 24;
   }
 
@@ -1571,13 +1584,15 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   }
   /** The letters before a place, in its paragraph. */
   const ahead = ({ b, c, o }: Place) => letters(cut(read(blocks[b]!, c), 0, o));
+  /** What was chosen is not there any more, or is something else. */
+  const lost = ({ from, to, empty, words, gone }: Spot) => !!gone || (!empty && (order(from, to) >= 0 || wordsOf({ a: from, f: to, from, to, empty }) !== words));
   /** Writes at a place, or instead of the words there, as one step to undo. */
   function write(at: Spot, text: string) {
     if (!root.isConnected || !root.isContentEditable) throw new Error("put: the note is not open for writing any more, so nothing was written");
     sync();
     const [from, to] = [{ ...at.from }, { ...at.to }];
     let s: Selected = at.empty ? only(from) : { a: from, f: to, from, to, empty: false };
-    if (at.gone || (!at.empty && (order(from, to) >= 0 || wordsOf(s) !== at.words))) throw new Error("put: the words it was to write at are gone or changed, so nothing was written");
+    if (lost(at)) throw new Error("put: the words it was to write at are gone or changed, so nothing was written");
     if (!text && at.empty) return;
     const own = caret() ?? seen;
     const [x, y] = [...(own ?? [])].sort(order);
@@ -1623,6 +1638,43 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     stay(a, f);
     if (here && document.activeElement === root) reveal();
     on.onchange?.();
+  }
+  /** A place as others count: which of `lines`, and how far into it. A rule is no line, so it is where the next one begins. */
+  function where({ b, c, o }: Place): Where {
+    const count = (some: Block[]) => some.reduce((n, x) => n + cells(x).length, 0);
+    const line = count(blocks.slice(0, b)) + c;
+    return line < count(blocks) ? { line, at: Math.min(o, size(read(blocks[b]!, c))) } : { line: Math.max(0, line - 1), at: 0 };
+  }
+  function placeOf({ line, at }: Where): Place {
+    let [b, c] = [0, line];
+    while (b < blocks.length && c >= cells(blocks[b]!).length) c -= cells(blocks[b++]!).length;
+    if (!(line >= 0) || line % 1 || !blocks[b] || typeof at !== "number" || isNaN(at)) throw new TypeError(`at: there is no place { line: ${line}, at: ${at} }. Count in \`lines\`, as it is now`);
+    return { b, c, o: Math.max(0, Math.min(Math.trunc(at), size(read(blocks[b]!, c)))) };
+  }
+  /** What stands between two places, for somebody who writes there, now or later. */
+  function told(from: Place, to: Place): Said {
+    // Never inside a sign, such as a flag, wherever a script has put the caret.
+    const sign = (p: Place, early: boolean) => ({ ...p, o: wholeSign(letters(read(blocks[p.b]!, p.c)), p.o, early) });
+    const none = !order(from, to);
+    [from, to] = [sign(from, !none), sign(to, false)];
+    const empty = !order(from, to);
+    const at: Spot = { from: { ...from }, to: { ...to }, empty, words: empty ? "" : wordsOf({ a: from, f: to, from, to, empty }) };
+    spots.add(new WeakRef(at));
+    return {
+      before: ahead(from),
+      chosen: at.words,
+      get from() { return lost(at) ? null : where(at.from); },
+      get to() { return lost(at) ? null : where(at.to); },
+      at: (from, to = from) => told(...([placeOf(from), placeOf(to)].sort(order) as [Place, Place])),
+      put: (text) => soon(() => write(at, text)),
+      go: () => soon(() => {
+        if (!root.isConnected || !root.isContentEditable) throw new Error("go: the note is not open for writing any more");
+        sync();
+        if (lost(at)) throw new Error("go: the words that were there are gone or changed");
+        next = cutAt = null;
+        focus([at.from, at.to]);
+      }),
+    };
   }
   /** What waits for a word that is being composed, in order. */
   let queue: Promise<unknown> | undefined;
@@ -1731,10 +1783,21 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const i = [at, ...own.keys()].find((i) => some.every((s, k) => own[i + k] && source(own[i + k]!) === s));
       return i === undefined ? i : els[blocks.indexOf(own[i + some.length - 1]!)];
     },
+    find(place) {
+      const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim(); // some signs cannot stand in a link
+      const words = plain(place.split("#").pop()!);
+      const name = /^\^\S+$/.test(place) && ` ${place}`;
+      const b = blocks.findIndex((x) => (name ? x.type !== "table" && letters(read(x)).endsWith(name) : x.type === "h" && !!words && plain(letters(read(x))) === words));
+      if (b < 0) return false;
+      if (root.isContentEditable) focus([{ b, c: 0, o: 0 }, { b, c: 0, o: 0 }], false);
+      follow(els[b]!.getBoundingClientRect(), true);
+      return true;
+    },
     lines: () =>
       blocks.flatMap((block, b) =>
         cells(block).map((_, c) => ({
           at: els[b]!,
+          block,
           type: kind(block),
           get text() {
             return letters(read(block, c));
@@ -1773,14 +1836,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const end = endOf(blocks.length - 1);
       let [from, to] = (s ? [s.from, s.to] : [...(seen ?? [end, end])].sort(order)) as [Place, Place];
       if (instead) from = { ...to, o: Math.max(0, to.o - instead) };
-      // Never inside a sign, such as a flag, wherever a script has put the caret.
-      const sign = (p: Place, early: boolean) => ({ ...p, o: wholeSign(letters(read(blocks[p.b]!, p.c)), p.o, early) });
-      const none = !order(from, to);
-      [from, to] = [sign(from, !none), sign(to, false)];
-      const empty = !order(from, to);
-      const at: Spot = { from: { ...from }, to: { ...to }, empty, words: empty ? "" : wordsOf({ a: from, f: to, from, to, empty }) };
-      spots.add(new WeakRef(at));
-      return { before: ahead(from), chosen: at.words, put: (text) => soon(() => write(at, text)) };
+      return told(from, to);
     },
   };
 }

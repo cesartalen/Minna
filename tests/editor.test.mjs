@@ -1795,6 +1795,74 @@ test("what a plugin was given stays with its words, and writes nothing when they
   await same("oneABC\n");
 });
 
+test("a plugin reads the lines, where the caret is, and writes at, or goes to, any other place", async () => {
+  const first = "# Top\n\none two three\n\n***\n\n- [x] done\n  - deep **bold** end\n\n| a | b |\n|---|---|\n| c | d |\n\nlast 👍🏽 line\n";
+  await mount(first);
+  await caret("one |two", "two|");
+  const at = () => page.evaluate(() => { const { from, to, chosen, before } = E.said(); return [from, to, chosen, before]; });
+  assert.deepEqual(await at(), [{ line: 1, at: 4 }, { line: 1, at: 7 }, "two", "one "]);
+  const lines = await page.evaluate(() => E.lines().map((l) => l.text));
+  assert.deepEqual(lines, ["Top", "one two three", "done", "deep bold end", "a", "b", "c", "d", "last 👍🏽 line"]);
+  // Somewhere else, and the caret stays where it is.
+  const there = (from, to) => page.evaluate(([from, to]) => { const { before, chosen } = (window.there = E.said().at(from, to)); return [before, chosen]; }, [from, to]);
+  assert.deepEqual(await there({ line: 3, at: 5 }, { line: 3, at: 9 }), ["deep ", "**bold**"]);
+  await page.evaluate(() => there.put("new"));
+  await same(first.replace("**bold**", "new"));
+  assert.deepEqual(await at(), [{ line: 1, at: 4 }, { line: 1, at: 7 }, "two", "one "]);
+  assert.deepEqual(await page.evaluate(() => [there.from, there.to]), [{ line: 3, at: 8 }, { line: 3, at: 8 }]);
+  // The two in any order, past the end of a line, and never inside a sign.
+  assert.deepEqual(await there({ line: 7, at: 1 }, { line: 7, at: 0 }), ["", "d"]);
+  assert.deepEqual(await there({ line: 8, at: 7 }, { line: 8, at: 99 }), ["last ", "👍🏽 line"]);
+  // It stays with its words, also when lines come before it, and the caret goes there.
+  await there({ line: 1, at: 8 }, { line: 1, at: 13 });
+  await caret("To|p");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("More");
+  assert.deepEqual(await page.evaluate(() => there.from), { line: 2, at: 8 });
+  await page.evaluate(() => { document.activeElement.blur(); there.go(); });
+  assert.deepEqual((await at()).slice(0, 3), [{ line: 2, at: 8 }, { line: 2, at: 13 }, "three"]);
+  await page.keyboard.type("3");
+  await same(first.replace("**bold**", "new").replace("Top\n", "Top\n\nMore\n").replace("three", "3"));
+  const fault = (run) => page.evaluate((run) => { try { new Function(run)(); } catch (e) { return e.message; } }, run);
+  await caret("|3", "3|");
+  await page.evaluate(() => (window.there = E.said()));
+  await page.keyboard.press("Delete");
+  assert.deepEqual(await page.evaluate(() => [there.from, there.to]), [null, null]);
+  assert.match(await fault("there.go()"), /gone or changed/);
+  for (const where of ["{ line: 10, at: 0 }", "{ line: -1, at: 0 }", "{ line: .5, at: 0 }", "{ line: 1 }", "{ line: 1, at: NaN }"]) assert.match(await fault(`E.said().at(${where})`), /there is no place/, where);
+  await page.evaluate(() => { window.there = E.said(); E.edit(false); });
+  assert.match(await fault("there.go()"), /not open for writing/);
+  // A rule is no line.
+  await mount("one\n\n***\n");
+  assert.equal(await page.evaluate(() => { E.focus([{ b: 1, c: 0, o: 0 }, { b: 1, c: 0, o: 0 }]); return JSON.stringify(E.said().from); }), '{"line":0,"at":0}');
+});
+
+test("places that are counted and read back are the same, in any text", async () => {
+  const wrong = await page.evaluate((odd) => {
+    const out = [];
+    const texts = [odd, "", "***\n", "***\n\n***\n", "a\n\n***\n\n| x | |\n|---|---|\n\n![p](pictures/a.png)\n\n```\n1\n2\n```\n"];
+    for (const text of texts) {
+      const root = document.createElement("div");
+      document.querySelector("#app").replaceChildren(root);
+      const E = Editor.mount(root, text, { picture: show });
+      root.focus();
+      E.lines().forEach((l, line) => {
+        for (const at of [0, l.text.length]) {
+          const hand = E.said().at({ line, at });
+          if (hand.from?.line !== line || hand.from.at !== at || hand.before !== l.text.slice(0, at)) out.push([text.slice(0, 20), line, at, hand.from, hand.before]);
+          hand.go();
+          const now = E.said();
+          if (now.from?.line !== line || (now.from.at !== at && l.text.length > 1)) out.push(["go", text.slice(0, 20), line, at, now.from]);
+        }
+      });
+      if (E.text() !== text && text) out.push(["changed", text.slice(0, 20)]);
+    }
+    return out;
+  }, odd);
+  assert.deepEqual(wrong, []);
+});
+
 test("a plugin that writes anything anywhere: nothing else is lost, the caret stays, and one undo takes it back", async () => {
   const wrong = await page.evaluate(() => {
     let x = 11;

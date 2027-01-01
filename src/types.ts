@@ -202,6 +202,23 @@ export interface Offer {
   /** `text` is Markdown, and nothing if it is missing. `run` comes after it. */
   options: { title: string; more?: string; text?: string; run?(): void }[];
 }
+/** A place in a text: which of `lines`, from 0, and how many letters into its `text`. */
+export interface Where {
+  line: number;
+  at: number;
+}
+/** A paragraph, heading, item or cell, or all of a piece of code. */
+export interface Line {
+  readonly type: TextType;
+  /** Without the signs of Markdown. A picture is one letter. */
+  readonly text: string;
+  /** Of a heading, 1 to 6. */
+  readonly level?: number;
+  /** Of an item, from 0. */
+  readonly depth?: number;
+  /** Of an item with a box. */
+  readonly done?: boolean;
+}
 /** The text somebody writes in now. */
 export interface Hand {
   /** Missing until a new note is kept. */
@@ -215,6 +232,15 @@ export interface Hand {
    *  words are gone or changed, if the person has undone what it wrote, if only a part of a table or of code was chosen with more, if the note is not open for writing any more, or if it is called from `find`, `fits`, `offer`,
    *  `mount` or `update`. */
   put(markdown: string): void;
+  /** All of the text as it is now. */
+  readonly lines: Line[];
+  /** Where the caret was, or what was chosen begins and ends, by now. null when it is gone. */
+  readonly from: Where | null;
+  readonly to: Where | null;
+  /** The same for another place, or for what stands between two, to read, write at or go to. The caret stays. Throws if there is no such line. */
+  at(from: Where, to?: Where): Hand;
+  /** The caret goes there, or chooses what is there, and the page follows. Throws as `put` does. */
+  go(): void;
 }
 /** What an area's `index.ts` exports a list of. */
 export type Entry = { [K in Kind]: [kind: K, entry: Entries[K]] }[Kind];

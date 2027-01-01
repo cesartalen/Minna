@@ -52,6 +52,8 @@ class Stage {
   choices = $state.raw<Snippet<[close: () => void]> | null>(null);
   /** The leaf that was put down while somebody reads something else: a wall does not go to it. */
   still = "";
+  /** Where in a note one is to read, until it shows: "Heating" of "The house/Boiler#Heating". */
+  place = $state.raw<{ note: NoteId; place: string } | null>(null);
   /** A note opens or closes, and every sheet is set anew in the same frame. */
   atOnce = false;
 }
@@ -95,9 +97,11 @@ let origin: { element: Element | null; note: NoteId } | undefined;
 /** One has its ending in its name, so it is not taken for a note. */
 const reading = (note: NoteId, at?: string): Sheet => ({ id: uid(), form: notes.get(note) ? "note" : "file", note, ...(at && { data: { place: at } }) });
 export function openNote(id: NoteId) {
-  const note = notes.get(id) ?? files.get(id);
+  const [found, heading] = notes.at(id);
+  const note = found ?? files.get(id);
   if (!note) return;
-  const at = note.id === id || notes.get(id) ? undefined : place(id);
+  stage.place = heading ? { note: note.id, place: heading } : null;
+  const at = note.id === id || found ? undefined : place(id);
   const { beside, trail = [] } = opened();
   const before = beside && tree.shown(beside).note;
   const is = (s: Sheet) => s.note === note.id && /^(note|file)$/.test(s.form ?? "");

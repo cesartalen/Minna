@@ -137,6 +137,16 @@ class Notes {
   }
   /** Also finds a note by an earlier id. */
   get = (id: NoteId): Note | undefined => this.#byId.get(id) ?? this.#earlier.get(id);
+  /** The same, with a place in it: "The house/Boiler#Heating". There can be a "#" in both. */
+  at(link: string): [note?: Note, place?: string] {
+    const note = this.get(link);
+    if (note) return [note];
+    for (let i = link.lastIndexOf("#"); i > 0; i = link.lastIndexOf("#", i - 1)) {
+      const note = this.get(link.slice(0, i));
+      if (note) return [note, link.slice(i + 1)];
+    }
+    return [];
+  }
   /** undefined while it is fetched, "" if there is none. */
   text = (id: NoteId): string | undefined => texts.get(id)?.text;
   /** It was read in another way. What has been heard of since is newer. */

@@ -533,7 +533,7 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
     },
     run(command, arg) {
       needs("command", command, "run");
-      if (/^(open|edit)$/.test(command) && arg !== undefined && !notes.get(String(arg)) && !(command === "open" && files.get(String(arg)))) nothing(`run("${command}"): there is no note "${arg}". Give it the id of one`);
+      if (/^(open|edit)$/.test(command) && arg !== undefined && !notes.get(String(arg)) && !(command === "open" && (notes.at(String(arg))[0] || files.get(String(arg))))) nothing(`run("${command}"): there is no note "${arg}". Give it the id of one`);
       registry.run(command, arg);
     },
     watch(read, then) {
