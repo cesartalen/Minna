@@ -210,7 +210,11 @@ impl Core {
         let ending = files::picture_kind(bytes);
         let ending =
             ending.ok_or_else(|| fail(Code::Name, "not a png, jpg, gif or webp").about(note))?;
-        let path = self.known(note)?.path;
+        // Without a note it is for the page, and lies at the top.
+        let path = match note {
+            "" => String::new(),
+            _ => self.known(note)?.path,
+        };
         if names::own(&path) {
             return Err(fail(Code::Name, "this note is Minna's own").about(note));
         }

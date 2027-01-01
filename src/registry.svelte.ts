@@ -10,7 +10,9 @@ export function add<K extends Kind>(kind: K, entry: Entries[K], by = "minna") {
   const key = `${kind}:${entry.id}`;
   const owned = { by, entry };
   untrack(() => (stacks = { ...stacks, [key]: [...(stacks[key] ?? []), owned] }));
-  return () => untrack(() => (stacks = { ...stacks, [key]: stacks[key]!.filter((x) => x !== owned) }));
+  return () => untrack(() => {
+    if (stacks[key]?.includes(owned)) stacks = { ...stacks, [key]: stacks[key].filter((x) => x !== owned) };
+  });
 }
 
 /** The one in use: a person's choice if there is one, otherwise the newest. */
@@ -67,10 +69,23 @@ export const view = <P extends object>(id: string, title: string, C: Component<a
   },
 });
 
-export const watch = <T>(read: () => T, then: (value: T) => void) =>
+/** The same, or plain data that says the same. What has not changed is the very same object, so all the notes take no time. */
+export function same(a: any, b: any, deep = 0): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b || deep > 20) return false;
+  const kind = Object.getPrototypeOf(a);
+  if (kind !== Object.getPrototypeOf(b) || (kind !== Object.prototype && kind !== Array.prototype)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => k in b && same(a[k], b[k], deep + 1));
+}
+/** Only when what is read has become another. So `then` can add an entry, which all that read entries hear of, and not go on for ever. */
+export const watch = <T>(read: () => T, then: (value: T) => void, alike: (a: unknown, b: unknown) => boolean = Object.is) =>
   $effect.root(() => {
+    let was: unknown = watch; // nothing yet
     $effect(() => {
       const value = read();
+      if (alike(value, was)) return;
+      was = value;
       untrack(() => then(value));
     });
   });

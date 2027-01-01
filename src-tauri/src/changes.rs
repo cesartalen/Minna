@@ -416,6 +416,13 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
     let left = left_behind(db, &runs)?;
     let reasons = reasons(db, found.iter().map(|f| f.4).min().unwrap_or(0))?;
     let names = Names::load(db)?;
+    let by_name = by_name(&reasons);
+    let mut leads: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, r) in reasons.iter().enumerate() {
+        if let Some(id) = names.resolve(&r.note) {
+            leads.entry(id).or_default().push(i);
+        }
+    }
     let plugins = plugins(db)?;
     // For each note in a run its changes, newest first, since each may have a reason of its own.
     let mut same: HashMap<(i64, i64), Vec<i64>> = HashMap::new();
@@ -513,12 +520,9 @@ pub fn changes(db: &Connection, since: i64, by: Option<&str>) -> R<Changes> {
             )?;
         }
         if one.by == By::Outside && one.plugin.is_none() {
-            let ours = reasons.iter().filter(|r| {
-                let same = |id: &str| names::key(id) == names::key(&r.note);
-                names.resolve(&r.note) == Some(&one.note)
-                    || same(&one.note)
-                    || from.as_deref().is_some_and(same)
-            });
+            let mut ours = named_so(&by_name, [Some(&one.note), from.as_ref()]);
+            ours.extend(leads.get(one.note.as_str()).into_iter().flatten());
+            let ours = ours.iter().map(|i| &reasons[*i]);
             let turns = &same[&(note, run)];
             let after = turns.iter().take_while(|c| **c != change).count();
             one.why = why(ours, run, at, turns.len() - 1 - after, after == 0);
@@ -593,6 +597,7 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
         found.push(c);
     }
     let reasons = reasons(db, found.iter().map(|c| c.at).min().unwrap_or(i64::MAX))?;
+    let by_name = by_name(&reasons);
     let plugins = plugins(db)?;
     let mut notes = notes.into_iter().peekable();
     for c in found {
@@ -605,10 +610,7 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
         let path = c.path().to_string();
         let from = c.old.as_ref().map(|s| s.path.clone());
         let from = from.filter(|_| kind == Did::Moved);
-        let same = |r: &&Reason| {
-            let named = names::key(&r.note);
-            named == names::key(&path) || from.as_ref().is_some_and(|f| names::key(f) == named)
-        };
+        let ours = named_so(&by_name, [Some(&path), from.as_ref()]);
         out.list.push(Change {
             id: c.id.to_string(),
             run: c.run,
@@ -620,7 +622,7 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
             cut: false,
             why: match plugins.get(&c.run) {
                 Some(_) => String::new(),
-                None => why(reasons.iter().filter(same), c.run, c.at, 0, true),
+                None => why(ours.iter().map(|i| &reasons[*i]), c.run, c.at, 0, true),
             },
             plugin: plugins.get(&c.run).cloned(),
             undone: undone(db, c.id)?.map(|by| by.to_string()),
@@ -639,6 +641,21 @@ fn add_pictures(db: &Connection, since: i64, out: &mut Changes) -> R<()> {
     let (count, some) = pictures::unkept(db)?;
     out.unkept = (count > 0).then_some(Unkept { count, some });
     Ok(())
+}
+
+/// Which reasons are about which name, since there may be a thousand of them, and as many changes.
+fn by_name(reasons: &[Reason]) -> HashMap<String, Vec<usize>> {
+    let mut by: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, r) in reasons.iter().enumerate() {
+        by.entry(names::key(&r.note)).or_default().push(i);
+    }
+    by
+}
+/// Those about any of these names, in their order and each once.
+fn named_so(by: &HashMap<String, Vec<usize>>, ids: [Option<&String>; 2]) -> BTreeSet<usize> {
+    let found = ids.into_iter().flatten();
+    let found = found.filter_map(|id| by.get(&names::key(id)));
+    found.flatten().copied().collect()
 }
 
 /// The reasons written in the same run, in their order: the first change to a note (`turn` 0) has the first, and the

@@ -334,11 +334,6 @@ test("a plugin asks first, and a person chooses who draws what", async () => {
   await start();
   await page.evaluate(() => minna.run("settings"));
   await button("Turn on Another list").click();
-  await page.getByText("will be able to read all your notes, change them, and send them").waitFor();
-  assert.equal(await page.locator(".clash").count(), 0);
-  await button("Not now").click();
-  await button("Turn on Another list").click();
-  await button("I trust it, turn it on").click();
   await page.locator(".clash").first().waitFor();
   await page.getByRole("radiogroup", { name: "List" }).getByRole("radio", { name: "Minna" }).click();
   await page.locator(".clash").first().waitFor({ state: "detached" });
@@ -346,18 +341,17 @@ test("a plugin asks first, and a person chooses who draws what", async () => {
   await page.getByRole("radiogroup", { name: "List" }).waitFor({ state: "detached" });
 });
 
-test("what a plugin may do outside Minna is told before the yes, and again when it is more", async () => {
+test("what a plugin may do outside Minna is told in Settings, and it can no more when it is off", async () => {
   await start();
   await page.evaluate(() => {
     const { plugins } = minna.core;
     minna.core.plugins = async () => (await plugins()).map((p) => (p.id === "outside" ? { ...p, ...window.other } : p));
     minna.run("settings");
   });
-  const box = page.getByRole("group", { name: "Turn on Outside?" });
-  await button("Turn on Outside").click();
-  assert.match(await box.innerText(), /asks to start programs on this computer, use the internet, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer\. There is no wall[^]*A program that a plugin starts can do anything you can do[^]*A plugin that can use any file can read all[^]*What you copy can be passwords/);
+  const row = page.locator("#plugin-outside");
+  assert.match(await row.innerText(), /It asks to start programs on this computer, use the internet, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer\./);
   assert.equal(await page.evaluate(() => typeof window.outside), "undefined");
-  await button("I trust it, turn it on").click();
+  await button("Turn on Outside").click();
   await until(() => window.outside);
   const said = await page.evaluate(async () => {
     const { out } = await outside.programs.run("echo", ["hi"]);
@@ -369,33 +363,15 @@ test("what a plugin may do outside Minna is told before the yes, and again when 
   // Also when the answer breaks: the browser itself would only say that it failed to fetch.
   const codes = await page.evaluate(() => Promise.all(["text", "json", "blob", "arrayBuffer", "bytes", "formData"].flatMap((how) => [(a) => a, (a) => a.clone()].map(async (which) => which(await outside.internet.fetch("https://a.test/cut"))[how]().catch((e) => e.code)))));
   assert.deepEqual(codes, Array(12).fill("outside"));
-  // One that asks for nothing can do the same by way of this one, and that is told.
-  await button("Turn on Another list").click();
-  assert.match(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /no wall[^]*also be able to use the internet, start programs on this computer, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer by way of Outside\.[^]*can do anything you can do/);
-  await button("Not now").click();
-  const row = page.locator("#plugin-outside");
   assert.match(await row.innerText(), /On, with its files as they were \d{4}-\d\d-\d\d \d\d:\d\d\. It can start programs on this computer, use the internet, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer\./);
 
-  // Its files ask for more than what runs has.
-  await page.evaluate(async () => { window.other = { state: "changed", offer: "2", had: ["internet"] }; await minna.refresh(); });
-  await button("Use the new one").click();
-  assert.match(await row.innerText(), /New since you last said yes: start programs on this computer, read and write any file on this computer, read what you copy and show windows over other programs and keep passwords and keys on this computer\./);
-  await button("Not now").click();
   await button("Turn off Outside").click();
   assert.equal(await page.evaluate(() => window.program.exit), null, "what it had going has stopped");
   assert.match(await page.evaluate(() => outside.programs.run("echo").catch((e) => e.name)), /AbortError/);
-  // One that did not ask says nothing of it, when nobody else has it either.
-  await page.evaluate(() => { window.other = undefined; return minna.refresh(); });
-  await button("Turn on Another list").click();
-  assert.doesNotMatch(await page.getByRole("group", { name: "Turn on Another list?" }).innerText(), /asks to|by way of/);
-  await button("Not now").click();
-
-  // The core has asked them once more, outside the page, and they said no.
+  // The core asks them, outside the page, and they said no.
   await page.evaluate(() => { minna.core.pluginAllow = async () => { throw { code: "power", message: "You said no, so nothing was changed." }; }; });
   await button("Turn on Outside").click();
-  await button("I trust it, turn it on").click();
   await page.getByText("You said no, so nothing was changed.").waitFor();
-  assert.equal(await page.getByRole("group", { name: "Turn on Outside?" }).count(), 0);
 });
 
 test("a plugin that got its yes while the page was loaded again begins by itself, and only once", async () => {
@@ -411,9 +387,8 @@ test("a plugin that got its yes while the page was loaded again begins by itself
   assert.ok(await first.evaluate((x) => x === window.outside), "the others go on as they were");
   // Turned on here, it is started once, although the core tells of it too.
   await button("Turn off Outside").click();
-  await button("Turn on Outside").click();
   await page.evaluate(() => { window.times = 0; Object.defineProperty(window, "outside", { configurable: true, set: () => window.times++ }); });
-  await button("I trust it, turn it on").click();
+  await button("Turn on Outside").click();
   await button("Turn off Outside").waitFor();
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => window.times), 1);
@@ -571,22 +546,6 @@ test("a folder that is open already is no first start, and the reason stays", as
   meant();
 });
 
-test("a plugin is turned on by a press of its own, never by a held key or a double click", async () => {
-  await start();
-  await page.evaluate(() => minna.run("settings"));
-  const running = () => page.evaluate(() => minna.plugins.running.includes("clash"));
-  await button("Turn on Another list").focus();
-  await hold("Enter");
-  await button("I trust it, turn it on").waitFor();
-  assert.equal(await focus(), "Not now");
-  assert.equal(await running(), false);
-  await button("I trust it, turn it on").focus();
-  await page.keyboard.down("Enter"); // a new press
-  await page.keyboard.up("Enter");
-  await until(() => minna.plugins.running.includes("clash"));
-  assert.equal(await focus(), "Turn off");
-});
-
 test("yes is only for the code the question was about", async () => {
   await start();
   await page.evaluate(() => {
@@ -601,21 +560,15 @@ test("yes is only for the code the question was about", async () => {
       return pluginAllow(id, offer);
     };
   });
-  const yes = button("I trust it, turn it on");
-  await button("Turn on Another list").click();
+  const yes = button("Turn on Another list");
   await page.evaluate(() => { window.offer = "2"; }); // the window has not been told
   await yes.click();
-  await page.getByText("were changed while you were being asked").waitFor();
-  assert.equal(await focus(), "Not now");
-  await page.evaluate(() => { window.offer = "3"; return minna.refresh(); }); // the window has been told
-  await page.waitForTimeout(600); // not a double click
-  await yes.click();
-  await page.waitForTimeout(100);
+  await page.getByText("The files of Another list have just changed.").waitFor();
   assert.deepEqual(await page.evaluate(() => window.allowed), []);
-  await page.waitForTimeout(600);
   await yes.click();
   await until(() => minna.plugins.running.includes("clash"));
-  assert.deepEqual(await page.evaluate(() => window.allowed), ["3"]);
+  assert.equal(await focus(), "Turn off");
+  assert.deepEqual(await page.evaluate(() => window.allowed), ["2"]);
 });
 
 test("nothing is said to be done that was not", async () => {
@@ -777,11 +730,55 @@ test("text of any size: the frame follows, and nothing is cut or outside the win
   for (const [i, small] of (await bars()).entries()) assert.ok(large[i] > small * 1.12, `${i}: ${small} and ${large[i]}`);
 });
 
-test("what comes with Minna is turned off and on again", async () => {
+test("words of the app are not marked, but what one reads, and what a plugin shows, are", async () => {
+  await start();
+  const marked = async (what, options) => {
+    await what.dblclick(options);
+    return page.evaluate(() => String(getSelection()).trim());
+  };
+  assert.equal(await marked(page.locator("aside").getByText("Minna", { exact: true }).first()), "");
+  await page.evaluate(() => {
+    minna.add("piece", { id: "help", title: "Help", mount: (el) => void (el.textContent = "Theirs") }, "test");
+    minna.run("help");
+  });
+  assert.equal(await marked(page.getByText("Theirs", { exact: true }), { position: { x: 20, y: 10 } }), "Theirs");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => minna.run("open", "The house/Boiler service"));
+  await page.locator("section.beside").waitFor();
+  await page.waitForTimeout(500);
+  const { x, y } = await page.locator("section.beside .ed p").first().boundingBox();
+  await page.mouse.move(x + 1, y + 12);
+  await page.mouse.down();
+  await page.mouse.move(x + 200, y + 12, { steps: 5 });
+  await page.mouse.up();
+  const words = await page.evaluate(() => String(getSelection()).trim());
+  assert.match(words, /^The boiler showed/);
+  await page.evaluate(() => addEventListener("copy", () => (window.copied = String(getSelection()).trim())));
+  await page.keyboard.press("Control+c");
+  assert.equal(await page.evaluate(() => window.copied), words);
+  await page.mouse.click(120, 540); // beside it, among the app's own
+  assert.equal(await page.evaluate(() => String(getSelection())), "");
+  await page.keyboard.press("Control+a");
+  assert.doesNotMatch(await page.evaluate(() => String(getSelection())), /Make it yours|Settings/);
+  await page.evaluate(() => minna.run("settings"));
+  assert.equal(await marked(page.getByText("Plugins change what Minna")), "");
+  assert.notEqual(await marked(page.locator("dialog .path")), "");
+});
+
+test("Five questions is off until somebody wants it, and off it leaves no button", async () => {
   await start();
   const quiz = button("Five questions").first();
-  await quiz.waitFor();
+  await until(() => minna.questions.ready && minna.notes.status.phase === "ready");
+  for (const go of ["today", "part:italian", "note:The house/Boiler service"]) {
+    await page.evaluate((go) => minna.go(go), go);
+    await until(() => document.querySelector("main [data-leaf] .slot")?.innerText.trim());
+    assert.equal(await page.getByRole("button", { name: /^(Five questions|Question)$/ }).count(), 0, go);
+  }
+  // A page of its own that was open the last time shows the notes instead.
+  await page.evaluate(() => minna.go("form:quiz"));
+  await page.locator("main [data-note]").first().waitFor();
   await page.evaluate(() => minna.run("settings"));
+  await button("Turn on Five questions").click();
   await button("Turn off Five questions").click();
   await button("Turn on Five questions").click();
   await button("Turn off Five questions").waitFor();
@@ -791,6 +788,7 @@ test("what comes with Minna is turned off and on again", async () => {
 
 test("Five questions is listed when there is a question, from the first moment of the next start", async () => {
   await start();
+  await page.evaluate(() => minna.allow("flashcards", ""));
   const quiz = page.locator('.foot [data-drag="form:quiz"]');
   await quiz.waitFor();
   const ask = (some) => page.evaluate((some) => {
@@ -841,7 +839,7 @@ test("quick capture is off until somebody wants it, and then a line from its sma
   await small.getByText("Enter keeps it in your inbox.").waitFor();
   const field = small.locator("input");
   assert.equal(await field.evaluate((e) => e === document.activeElement), true);
-  assert.equal(await small.evaluate(() => document.documentElement.style.cssText), await page.evaluate(() => document.documentElement.style.cssText));
+  await small.waitForFunction((look) => document.documentElement.style.cssText === look, await page.evaluate(() => document.documentElement.style.cssText));
 
   await page.evaluate(() => { window.create = minna.core.create; minna.core.create = async () => { throw { code: "full", message: "the disk is full" }; }; });
   await field.fill("Ask Noor about Porto");
@@ -853,6 +851,27 @@ test("quick capture is off until somebody wants it, and then a line from its sma
   await small.waitForFunction(() => document.querySelector("input").value === "");
   await until(() => computer.windows["capture.html"] === "hide");
   assert.deepEqual(await inbox(), ["Ask Noor about Porto", ...before]);
+
+  // What is typed while a line is on its way stays, and so does the window.
+  await page.evaluate(() => {
+    computer.press("Alt Shift N");
+    minna.core.create = async (...all) => (await new Promise((go) => (window.goOn = go)), window.create(...all));
+  });
+  await until(() => computer.windows["capture.html"] === "show");
+  for (const [sent, then, left] of [["Buy rye", " Call Noor", " Call Noor"], ["Pay the rent", "", ""]]) {
+    await field.fill(sent);
+    await field.press("Enter");
+    await until(() => window.goOn);
+    await field.pressSequentially(then);
+    await page.evaluate(() => (window.goOn(), void (window.goOn = null)));
+    await until((title) => minna.notes.all.some((n) => n.title === title), sent);
+    await small.waitForTimeout(300);
+    assert.equal(await field.inputValue(), left);
+    assert.equal(await page.evaluate(() => computer.windows["capture.html"]), left ? "show" : "hide");
+  }
+  await page.evaluate(() => { minna.core.create = window.create; });
+  for (const _ of [1, 2]) await page.evaluate(() => minna.undo());
+  await until((n) => minna.notes.all.filter((x) => x.folder === "inbox").length === n, before.length + 1);
 
   await field.fill("Half a thou");
   await field.press("Escape");
@@ -1016,6 +1035,7 @@ test("what is new since one last looked, and how much waits, is told in the colu
   await button("What changed").waitFor();
   await until(() => minna.changes.all.length);
   assert.equal(await sign("night").count(), 0);
+  await page.evaluate(() => minna.allow("flashcards", ""));
   await page.evaluate(() => minna.add("form", { ...minna.get("form", "quiz"), waits: () => 12 }, "test"));
   await until(() => document.querySelector('.foot [data-drag="form:quiz"] small')?.innerText === "12");
 });

@@ -61,6 +61,15 @@ test("a plugin replaces the whole window, uses our editor, and leaves nothing be
   await allow("atlas");
   await settled();
   assert.deepEqual([await count(".atlas"), await count(".shell")], [1, 0]);
+  // Only the keys that do something there, and none makes a step that nobody sees.
+  await page.keyboard.press("Control+b");
+  assert.equal(await page.evaluate(() => minna.app.steps.length), 0);
+  await page.evaluate(() => minna.run("help"));
+  await page.getByText("Keys", { exact: true }).click();
+  const keys = await page.locator("dl dt").allInnerTexts();
+  assert.ok(["Ctrl Z", "Ctrl Y", "/ or Ctrl F", "?"].every((k) => keys.includes(k)), `${keys}`);
+  assert.ok(!keys.some((k) => /^(Ctrl B|F|E|Esc|Tab.*|On a.*|.*[←→↑↓])$/.test(k)), `${keys}`);
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Boiler service" }).click();
   await page.waitForFunction(() => document.querySelector(".atlas .ed[contenteditable=true]")?.textContent.includes("E4"));
   await stop("atlas");
@@ -124,7 +133,6 @@ test("a view that throws is taken out, and the message names the plugin", async 
 test("turned on by a person in Settings, on after a reload, off in safe mode", async () => {
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Turn on The Atlas" }).click();
-  await page.getByRole("button", { name: "I trust it, turn it on" }).click();
   await page.locator(".atlas").waitFor();
   assert.equal(await count("dialog[open]"), 1, "no shell can lose Settings");
   await page.reload();
@@ -214,6 +222,7 @@ test("coming back to a form at once gives it the focus", async () => {
 });
 
 test("a strong colour is there from the first frame when the layout is switched", async () => {
+  await page.evaluate(() => minna.allow("flashcards", ""));
   const seen = await page.evaluate(async () => {
     const frame = () => new Promise((ok) => requestAnimationFrame(ok));
     const strong = (all) => [...document.querySelectorAll(`${all} [data-leaf]`)].filter((e) => e.querySelector(".panel")).length;

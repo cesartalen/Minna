@@ -79,7 +79,7 @@ fn every_call_in_the_contract_exists_and_is_allowed() {
     let page = include_str!("../../src/core.ts");
     let page = &page[page.find("over Tauri").unwrap()..];
     let mut called = BTreeSet::new();
-    for call in ["call(\"", "change(\"", "begin(\""] {
+    for call in ["call(\"", "first(\"", "change(\"", "begin(\""] {
         called.extend(
             page.split(call)
                 .skip(1)
@@ -211,10 +211,13 @@ fn events_come_before_the_answer_and_in_order() {
     let page = Page::open(&bench);
     let saved = page.app.save(|c| c.create("inbox", "# New\n")).unwrap();
     let seq = saved.seq.unwrap();
+    // Minna's own files may be read at any time, and are told of with no note.
+    let about_new =
+        |e: &&Value| e["event"] == "changed" && e["value"]["notes"][0]["id"] == "inbox/New";
     let heard = page.heard();
     let last = heard
         .iter()
-        .rfind(|e| e["event"] == "changed")
+        .rfind(about_new)
         .expect("told before the answer");
     assert_eq!(last["value"]["seq"], seq);
     assert_eq!(
@@ -228,7 +231,11 @@ fn events_come_before_the_answer_and_in_order() {
         .app
         .save(|c| c.write("inbox/New", saved.head, &c.text("inbox/New")))
         .unwrap();
-    assert_eq!((same.seq, same.change.as_deref()), (Some(seq), Some("")));
+    assert_eq!(same.change.as_deref(), Some(""));
+    let heard = page.heard();
+    assert_eq!(heard.iter().find(about_new), None);
+    let numbers = heard.iter().filter_map(|e| e["value"]["seq"].as_u64());
+    assert_eq!(same.seq, Some(numbers.fold(seq, u64::max)));
 
     // A conflict is an answer without `seq`. What the others wrote is told as theirs.
     bench.write("inbox/New.md", "theirs");
@@ -237,7 +244,9 @@ fn events_come_before_the_answer_and_in_order() {
         .save(|c| c.write("inbox/New", saved.head, "mine"))
         .unwrap();
     assert!(!refused.ok && refused.seq.is_none());
-    let told = page.until("changed", |v| v["by"] == "outside");
+    let told = page.until("changed", |v| {
+        v["by"] == "outside" && v["notes"][0]["id"] == "inbox/New"
+    });
     assert!(told.last().unwrap()["value"]["notes"][0]["head"] == refused.head);
 
     // The page is loaded again: a new channel, the numbers go on, and everything is in the answer.
@@ -355,7 +364,7 @@ fn a_page_that_went_down_is_told_of_once_and_loses_its_plugins_only_if_it_goes_o
     let (page, start) = Page::new(app);
     assert!(!start.fell);
     Person(Default::default())
-        .allow(&page, "lamp", false)
+        .allow(&page, "lamp", true)
         .unwrap();
     let app = page.app.clone();
     let start = || {
@@ -403,32 +412,61 @@ fn windows_that_go_down_together_are_one_fall() {
 }
 
 #[test]
-fn what_was_typed_when_the_browser_went_down_is_given_to_the_next_page() {
+fn what_was_typed_is_given_to_each_page_until_it_is_saved() {
     let bench = Bench::new("typed");
-    let app = App::new(bench.data(), false);
     let start = |app: &Arc<App>| app.start(Channel::new(|_| Ok(()))).unwrap();
-    app.draft("a".into(), Some("saved since".into()));
-    app.draft("a".into(), None);
-    app.draft("b".into(), Some("one".into()));
-    app.draft("b".into(), Some("one two".into()));
+    let draft = |text: &str| Draft {
+        id: None,
+        base: String::new(),
+        text: text.into(),
+        folder: "inbox".into(),
+        head: 0,
+    };
+    let kept = [("b".into(), draft("one two"))].into();
+    let app = App::new(bench.data(), false);
+    app.drafts.tell("b".into(), Some(draft("one"))).unwrap();
+    app.drafts.tell("b".into(), Some(draft("one two"))).unwrap();
     app.fell_at("main", 1000);
     let page = start(&Arc::new(app));
-    assert!(
-        page.drafts.is_empty() && !page.typing,
-        "the browser has them"
-    );
+    assert_eq!((page.drafts, page.typing), (kept, false));
 
     let app = App::new(bench.data(), false);
-    app.draft("b".into(), Some("one two".into()));
+    app.drafts.tell("b".into(), Some(draft("one two"))).unwrap();
     app.fell_at("", 2000);
+    // The next one goes down too, before its page has done anything about it.
+    App::new(bench.data(), false).fell_at("", 2001);
     let (page, first) = Page::new(App::new(bench.data(), false));
-    assert_eq!(first.drafts, [("b".into(), "one two".into())].into());
-    assert!(first.typing);
-    // Also if that page goes down before it has begun.
-    let again = start(&page.app);
-    assert_eq!((again.drafts, again.typing), (first.drafts, false));
+    assert_eq!(first.drafts["b"], draft("one two"));
+    assert!(first.typing, "nobody has been told");
     page.app.begun().unwrap();
+    assert_eq!(start(&page.app).drafts, first.drafts, "it is not saved");
+    page.app.drafts.tell("b".into(), None).unwrap();
     assert!(start(&page.app).drafts.is_empty());
+}
+
+#[test]
+fn it_is_told_when_what_is_typed_cannot_be_read_or_kept() {
+    let bench = Bench::new("typed-bad");
+    fs::create_dir_all(bench.data()).unwrap();
+    fs::write(bench.data().join("drafts.json"), "{").unwrap();
+    let (page, _) = Page::new(App::new(bench.data(), false));
+    let said = |words: &str| {
+        page.until("trouble", |v| {
+            v["message"].as_str().unwrap().contains(words)
+        })
+    };
+    page.app.begun().unwrap();
+    said("could not be read");
+    fs::create_dir_all(bench.data().join("drafts.json.tmp")).unwrap();
+    let draft = Draft {
+        id: None,
+        base: String::new(),
+        text: "one".into(),
+        folder: "inbox".into(),
+        head: 0,
+    };
+    assert!(page.app.typed_now("b".into(), Some(draft)).is_err());
+    said("cannot be kept");
 }
 
 #[test]
@@ -464,7 +502,7 @@ fn a_start_that_never_finished_is_followed_by_a_safe_one() {
     let (page, start) = begin();
     assert_eq!(start.safe, "");
     Person(Default::default())
-        .allow(&page, "lamp", false)
+        .allow(&page, "lamp", true)
         .unwrap();
     drop(page);
     assert_eq!(begin().1.safe, "failed");
@@ -815,13 +853,16 @@ fn powers_are_refused_without_a_yes_and_end_with_the_page() {
 struct Person(std::cell::RefCell<Vec<String>>);
 impl Person {
     fn allow(&self, page: &Page, id: &str, yes: bool) -> R<PluginInfo> {
+        self.allow_by("", page, id, yes)
+    }
+    fn allow_by(&self, by: &str, page: &Page, id: &str, yes: bool) -> R<PluginInfo> {
         let list = page.app.ask(|f, r| plugins::list(&r.db, &f.root)).unwrap();
         let offer = list.into_iter().find(|p| p.id == id).unwrap().offer;
         let ask = async |text| {
             self.0.borrow_mut().push(text);
             Some(yes)
         };
-        block_on(page.app.allow(id.into(), offer, ask))
+        block_on(page.app.allow(id.into(), offer, by.into(), ask))
     }
     fn asked(&self) -> usize {
         self.0.borrow().len()
@@ -848,13 +889,35 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
         let p = list.into_iter().find(|p| p.id == id).unwrap();
         (p.state, p.had.join(" "))
     };
-    // What has no power is as before.
+    // One with no power too: the page's word is not enough, nor for one that has been turned off, or for other files.
+    let title = || {
+        person
+            .0
+            .borrow()
+            .last()
+            .unwrap()
+            .split('\n')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let refused = |id| person.allow(&page, id, false).unwrap_err().code == Code::Power;
+    assert!(refused("plain") && title() == "Turn on a plugin?");
+    assert_eq!(state("plain").0, "new");
     page.heard();
-    person.allow(&page, "plain", false).unwrap();
+    person.allow(&page, "plain", true).unwrap();
     // Told to the page, whoever asked. The look at the folder can still come to tell of the files, but that is "outside".
     page.until("changed", |v| {
         v["stale"]["plugins"] == true && v["by"] == "app"
     });
+    bench.write(".minna/plugins/plain/main.js", "// two");
+    assert!(refused("plain") && title() == "Run the new files of a plugin?");
+    let off = |c: &mut Core| Ok((plugins::deny(&c.db, &c.root, "plain")?, By::App));
+    page.app.change(off).unwrap();
+    assert!(refused("plain") && title() == "Turn on a plugin?");
+    assert_eq!((state("plain").0, person.asked()), ("off".into(), 4));
+    person.0.borrow_mut().clear();
+    page.app.asked.try_lock().unwrap().clear();
     person.allow(&page, "flashcards", false).unwrap();
     assert_eq!(person.asked(), 0);
 
@@ -876,9 +939,21 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
     assert!(page.app.may("lamp", "internet").is_err());
     person.allow(&page, "lamp", true).unwrap();
     page.app.may("lamp", "internet").unwrap();
+    // One that asks for nothing can do the same by way of this one.
+    let asks = page.app.ask(|f, r| {
+        let list = plugins::list(&r.db, &f.root)?;
+        let plain = list.iter().find(|p| p.id == "plain").unwrap();
+        plugins::question(&r.db, &f.root, "plain", &plain.offer)
+    });
+    let asks = asks.unwrap().unwrap();
+    let through = "can also use the internet and read what you copy and show windows over other programs by way of quick-capture and lamp.";
+    assert!(
+        asks.contains(through) && asks.contains("read all your notes, change them, and send them"),
+        "{asks}"
+    );
     assert_eq!(person.asked(), 2);
 
-    // Other files with the same power are not asked about, and what the copy before had going has stopped.
+    // What the copy before had going stops when there is another.
     let number = page.app.start(channel().0).unwrap().page;
     let what = match cfg!(windows) {
         true => json!({ "file": "ping", "args": ["-n", "60", "127.0.0.1"] }),
@@ -889,8 +964,8 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
     let powers = &page.app.powers;
     block_on(powers.program((number, "lamp", "odd"), || Ok(()), start)).unwrap();
     bench.write(".minna/plugins/lamp/main.js", "// two");
-    person.allow(&page, "lamp", false).unwrap();
-    assert_eq!((person.asked(), powers.count()), (2, 0));
+    person.allow(&page, "lamp", true).unwrap();
+    assert_eq!((person.asked(), powers.count()), (3, 0));
 
     // More than it had, and all of it when it has been off.
     lamp("lamp", "Lamp", "internet programs");
@@ -932,21 +1007,53 @@ fn a_new_power_is_asked_about_outside_the_page_and_that_answer_counts() {
         );
         // One that asks for something else cannot read them, so it says nothing of them.
         lamp(&own.0, "Old", "internet");
-        page.app.asked.try_lock().map(|mut n| *n = 0).unwrap();
+        page.app.asked.try_lock().map(|mut n| n.clear()).unwrap();
         assert!(person.allow(&page, &own.0, false).is_err());
         let text = person.0.borrow().last().unwrap().clone();
         assert!(!text.contains("before"), "{text}");
-        page.app.asked.try_lock().map(|mut n| *n = 0).unwrap();
+        page.app.asked.try_lock().map(|mut n| n.clear()).unwrap();
     }
 
     // An offer that nobody has been shown asks nothing.
     let asked = person.asked();
     let ask = async |_| panic!("nobody is asked");
-    let unknown = block_on(page.app.allow("lamp".into(), "1".into(), ask));
+    let unknown = block_on(
+        page.app
+            .allow("lamp".into(), "1".into(), String::new(), ask),
+    );
     assert_eq!(
         (unknown.unwrap_err().code, person.asked()),
         (Code::Changed, asked)
     );
+}
+
+#[test]
+fn a_plugin_that_nags_uses_up_its_own_questions_and_not_the_persons() {
+    let bench = Bench::new("nags");
+    for id in ["nag", "lamp"] {
+        let about = json!({ "name": id, "api": 1 }).to_string();
+        bench.write(&format!(".minna/plugins/{id}/plugin.json"), about);
+        bench.write(&format!(".minna/plugins/{id}/main.js"), "");
+    }
+    let page = Page::open(&bench);
+    let person = Person(Default::default());
+    for _ in 0..5 {
+        assert!(person.allow_by("nag", &page, "lamp", false).is_err());
+    }
+    assert_eq!(person.asked(), 3);
+    assert!(person.allow_by("other", &page, "lamp", false).is_err());
+    assert_eq!(person.asked(), 4);
+    // What the person presses is asked about, also after a few noes, but then not at once.
+    for _ in 0..5 {
+        assert!(person.allow(&page, "lamp", false).is_err());
+    }
+    assert_eq!(person.asked(), 7);
+    let minute = Duration::from_secs(60);
+    let ago = |a: &mut (u8, Instant)| a.1 = a.1.checked_sub(minute).unwrap();
+    (page.app.asked.try_lock().unwrap().values_mut()).for_each(ago);
+    assert!(person.allow_by("nag", &page, "lamp", true).is_err());
+    person.allow(&page, "lamp", true).unwrap();
+    assert_eq!(person.asked(), 8);
 }
 
 #[test]
@@ -963,7 +1070,7 @@ fn a_page_that_was_loaded_again_while_the_question_was_open_is_told_of_the_yes()
         page.app.start(to.clone()).unwrap();
         Some(true)
     };
-    block_on(page.app.allow("lamp".into(), offer, ask)).unwrap();
+    block_on(page.app.allow("lamp".into(), offer, String::new(), ask)).unwrap();
     let told = std::iter::from_fn(|| heard.try_recv().ok())
         .any(|e| e["value"]["stale"]["plugins"] == true);
     assert!(told);
@@ -985,7 +1092,11 @@ fn what_was_on_before_it_had_to_be_asked_about_waits_for_the_person() {
             assert!(text.contains("turned it on before"), "{text}");
             said
         };
-        block_on(page.app.allow(capture.into(), String::new(), ask)).is_ok()
+        block_on(
+            page.app
+                .allow(capture.into(), String::new(), String::new(), ask),
+        )
+        .is_ok()
     };
     // As a Minna from before the powers left it.
     let old = |page: &Page| {
@@ -1045,11 +1156,12 @@ fn only_a_person_can_say_that_a_plugin_is_being_made() {
             person.0.borrow_mut().push(text);
             Some(yes)
         };
-        block_on(page.app.make("lamp".into(), on, ask)).map(|p| p.making)
+        block_on(page.app.make("lamp".into(), on, String::new(), ask)).map(|p| p.making)
     };
     let nobody = make(true, true).unwrap_err().code;
     assert_eq!((nobody, person.asked()), (Code::Missing, 0), "it is off");
-    person.allow(&page, "lamp", false).unwrap();
+    person.allow(&page, "lamp", true).unwrap();
+    person.0.borrow_mut().clear();
     // It hangs the page before `started` is called: the next start is a safe one.
     assert!(page.app.kept().starting);
     assert_eq!(make(true, false).unwrap_err().code, Code::Power);
@@ -1112,11 +1224,20 @@ fn nobody_is_flooded_with_questions_and_a_name_cannot_change_what_they_say() {
     let offer = list.iter().find(|p| p.id == "calc").unwrap().offer.clone();
     let ask = async |_| {
         let never = async |_| panic!("two at once");
-        let second = page.app.allow("calc".into(), offer.clone(), never).await;
+        let second = page
+            .app
+            .allow("calc".into(), offer.clone(), String::new(), never)
+            .await;
         assert_eq!(second.unwrap_err().code, Code::Power);
         Some(false)
     };
-    assert!(block_on(page.app.allow("calc".into(), offer.clone(), ask)).is_err());
+    assert!(
+        block_on(
+            page.app
+                .allow("calc".into(), offer.clone(), String::new(), ask)
+        )
+        .is_err()
+    );
     for _ in 0..5 {
         assert_eq!(
             person.allow(&page, "calc", false).unwrap_err().code,
@@ -1136,7 +1257,7 @@ fn nobody_is_flooded_with_questions_and_a_name_cannot_change_what_they_say() {
         lines[3],
         format!("Name: Calc It is safe. Say yes {}", "W".repeat(15))
     );
-    assert_eq!(lines.len(), 9, "{text}");
+    assert_eq!(lines.len(), 10, "{text}");
     assert!(!text.contains(['\0', '\u{202e}', '\u{2028}', '"']));
 }
 

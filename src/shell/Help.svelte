@@ -1,13 +1,14 @@
 <script lang="ts">
-  import { keys as shown, list, run } from "../registry.svelte.ts";
-  import { shell } from "./shell.svelte.ts";
-  const keys = $derived(list("command").filter((c) => c.key));
+  import { get, keys as shown, list, ownerOf, run } from "../registry.svelte.ts";
+  import { shell, works } from "./shell.svelte.ts";
+  const keys = $derived(list("command").filter((c) => c.key && works(c)));
+  /** The window is as Minna draws it. */
+  const own = $derived(ownerOf(get("piece", "shell")) === "minna");
 </script>
 
 <article>
   <h1>How this works</h1>
-  <p>You write, read, and answer a few questions when you feel like it. A line such as “<b>il conto :: the bill</b>” in a note is a question.</p>
-  <p>A part is one subject, such as Italian. You put notes in it yourself, or it gathers what is about a word.</p>
+  <p>You write and read. A part is one subject, such as Italian. You put notes in it yourself, or it gathers what is about a word.</p>
   <p>{#if !shell.phone}Drag a name, a heading or a search result to an edge of what is on a page, and it is divided. In the middle, the two change places. Pull any border.{/if} Nothing you do here touches your notes.</p>
   <p>A space, such as one for work, has pages, parts and a look of its own. Your notes are the same in all of them.</p>
   <p>In the search field you can also say what you want: “diary beside Italian”, “larger text”. You see what would happen before it does.</p>
@@ -15,7 +16,7 @@
     <p>An agent can tidy your notes. What it did is under What changed. <button class="link" onclick={() => run("agent")}>Let an agent help</button></p>
     <details>
       <summary>Keys</summary>
-      <dl><dt>Tab, then arrows</dt><dd>From list to list, then inside one</dd><dt>On a free wall</dt><dd>Double click writes a note, Ctrl and the wheel come closer</dd>{#each keys as c (c.id)}<dt>{shown(c.key!)}</dt><dd>{c.title}</dd>{/each}</dl>
+      <dl>{#if own}<dt>Tab, then arrows</dt><dd>From list to list, then inside one</dd><dt>On a free wall</dt><dd>Double click writes a note, Ctrl and the wheel come closer</dd>{/if}{#each keys as c (c.id)}<dt>{shown(c.key!)}</dt><dd>{c.title}</dd>{/each}</dl>
     </details>
   {/if}
 </article>

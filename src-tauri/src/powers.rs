@@ -5,9 +5,11 @@
 
 use crate::{
     desktop::Small,
+    listen::Listener,
     programs::Program,
     types::{Code, R, fail},
     watch::lock,
+    web::Web,
 };
 use bytes::Bytes;
 use futures_util::{
@@ -78,6 +80,8 @@ pub enum Thing {
     /// Something that only tells, and what does the telling.
     Teller(Arc<News>, #[expect(dead_code)] Box<dyn Send + Sync>),
     Window(Box<Small>),
+    Web(Web),
+    Listener(Box<Listener>),
 }
 
 /// What there is to tell that has not been read. The same thing twice is told once.
@@ -452,6 +456,10 @@ impl Powers {
         Ok((held.thing.clone(), held.here.subscribe()))
     }
 
+    pub fn thing(&self, id: &str) -> R<Arc<Thing>> {
+        Ok(self.get(id)?.0)
+    }
+
     fn drop_if(&self, gone: impl Fn(&str, &Held) -> bool) {
         let mut all = lock(&self.0);
         let ids: Vec<String> = all
@@ -617,6 +625,18 @@ impl Powers {
         self.or_stop(id, made.and_then(|it| self.came(id, it)))
     }
 
+    /// Something that `first` has made by itself, for the same plugin and page.
+    #[cfg_attr(not(windows), expect(dead_code))]
+    pub fn beside(&self, first: &str, id: &str, thing: Thing) -> R<()> {
+        let (page, plugin) = {
+            let all = lock(&self.0);
+            let held = all.held.get(first).ok_or_else(stopped)?;
+            (all.page, held.plugin.clone())
+        };
+        self.hold((page, &plugin, id), false, || Ok(()))?;
+        self.came(id, thing)
+    }
+
     /// The next piece, empty at the end. `which`: "out" or "err" of a program. From a socket the first byte says what it is:
     /// 1 text, 2 bytes, 0 the end with its number and reason as JSON. What only tells gives a list of texts as JSON. `timeout` is the
     /// longest silence, 0 for any. For a program it counts only when the program has ended, since what it started may hold on to the pipe for ever: then it is the end.
@@ -673,8 +693,13 @@ impl Powers {
                 }
                 done
             }
+            Thing::Listener(listener) => until(here, timeout, listener.read()).await,
             Thing::Teller(news, _) => {
                 let work = async { Ok(serde_json::to_vec(&news.read().await)?) };
+                until(here, timeout, work).await
+            }
+            Thing::Web(web) => {
+                let work = async { Ok(serde_json::to_vec(&web.told.read().await)?) };
                 until(here, timeout, work).await
             }
             Thing::Program(program) => {
@@ -703,7 +728,7 @@ impl Powers {
         }
     }
 
-    /// `how`: "text" or "bytes", or "end" when there is no more. A socket's end has its number and reason as JSON. A window is told
+    /// `how`: "text" or "bytes", or "end" when there is no more. "size" of a program in a terminal: [columns, rows]. A socket's end has its number and reason as JSON. A window is told
     /// "show", "hide" or "toggle".
     pub async fn write(&self, id: &str, how: &str, bytes: Vec<u8>) -> R<()> {
         let (thing, here) = self.get(id)?;
@@ -728,6 +753,9 @@ impl Powers {
                 };
                 until(here, 0, work).await
             }
+            Thing::Program(program) if how == "size" => {
+                program.resize(serde_json::from_slice(&bytes)?)
+            }
             Thing::Program(_) => {
                 let end = how == "end";
                 off(move || match &*thing {
@@ -737,6 +765,7 @@ impl Powers {
                 .await
             }
             Thing::Window(small) => small.turn(how),
+            Thing::Listener(listener) => listener.write(&bytes),
             _ => Err(fail(Code::Name, "nothing can be written to it")),
         }
     }

@@ -101,7 +101,7 @@ All are optional. `kind` is `save`, `make`, `move` or `remove`. `note` is an id,
 
 ## Outside Minna: powers
 
-`"powers": ["internet"]` in `plugin.json`, or `programs`, `disk`, `desktop`, `secrets`. The person is told what each means, and Minna asks them once more in a window that no plugin can answer. Ask only for what you use, and tell them why. Without it a call fails with the code `power`.
+`"powers": ["internet"]` in `plugin.json`, or `programs`, `disk`, `desktop`, `web`, `webwords`, `secrets`, `listen`. The person is told what each means when Minna asks them about your plugin, and again when you add one. Ask only for what you use, and tell them why. Without it a call fails with the code `power`.
 
 All fail with a `code`; catch it and say it in plain words: `outside` (no connection, cut off, could not be started), `late` (no answer in time), `missing` (no such file or program, or it was stopped), `name` (a wrong address, path or header), `big`. What `signal` stopped fails with its reason. All you have going stops when the plugin stops. At most 250 things at once, and 50 of them programs.
 
@@ -130,10 +130,10 @@ for await (const text of program.out.pipeThrough(new TextDecoderStream())) conso
 ```
 
 - `run(file, args, { input, folder, env, signal })` waits for the end. A `code` other than 0 is no error here, so look at it. What the program left behind is ended too.
-- `start(file, args, { folder, env, signal })` gives `out`, `err` (streams of bytes: read or cancel both, or it stops at a megabyte), `write(textOrBytes)`, `end()`, `exit` (a promise of its number, null if stopped), `stop()` and `pid`.
+- `start(file, args, { folder, env, signal, size })` gives `out`, `err` (streams of bytes: read or cancel both, or it stops at a megabyte), `write(textOrBytes)`, `end()`, `exit` (a promise of its number, null if stopped), `stop()` and `pid`.
 - `file` is a name Windows finds or a path, with the ending if it is `.cmd`: `npm.cmd`. There is no shell: `|`, `>` and `%PATH%` mean nothing. Never let words from notes or the internet become a program's name or an option. The person chooses which program to run: ask, show it where it is run, and keep it with `minna.remember`.
 - It works in an empty folder of Minna's, cleared the next time Minna starts, unless you give another `folder`: a whole path, or one from the notes folder, which itself is `"."`. **Take care with that one.** Notes are shared, and Windows looks for programs in the folder it works in first, so a `git.exe` among the notes would run instead of the real one, and agents obey an `AGENTS.md` there. Better write the notes to its input, or give it their whole path. What it changes there is told under "What changed".
-- It may never end, or leave something that keeps `out` open: show that it works, give a way to stop it, limit what you keep, and call `stop()` a moment after `exit`. Many write colours and half signs for a terminal: `examples/ask-agent/plain.js` makes plain text of that. A program that is not installed fails with `missing`.
+- It may never end, or leave something that keeps `out` open: show that it works, give a way to stop it, limit what you keep, and call `stop()` a moment after `exit`. Many write colours and half signs for a terminal: `examples/ask-agent/plain.js` makes plain text of that. With `size: [80, 24]` (columns, rows) it runs in a real terminal, for a program that wants colours, the whole screen or a password: all it shows comes as `out`, with escape codes, `write` is what is typed ("\r" is Enter), and `program.resize(100, 30)` gives it another size. `file` must be an `.exe`. `examples/terminal` does so. A program that is not installed fails with `missing`.
 
 ```js
 // "disk"
@@ -162,12 +162,50 @@ await minna.desktop.copy("a line");
 - `open(what)` opens an `https:` address, or a document, picture, sound or film. A folder or any other file is shown in Explorer.
 
 ```js
+// "web"
+const view = await minna.web.open("https://example.com", { keys: ["Ctrl l"], on: (what, more, view) => console.log(what, more) });
+await minna.web.place([{ view, el }]);
+await view.show();
+```
+
+- A page from the internet, in a view that **lies over all that you draw**, where `el` is now. It does not follow `el`: call `place` again when that moves, with all views at once. What is scrolled out of sight is cut away. `zoom` is 0.25 to 5. With `seen: false` it gets its size and is not seen.
+- What Minna lays over a view cuts it by itself: a note beside, a message, another sheet. Only something of yours that floats over sheets must say so, with the attribute `data-over`.
+- While something moves, is held or has to lie over the page, show a picture: `img.src = await view.hide()`, and when it is still again `place`, `await view.show()`, and take the picture away. When a menu, a dialog or a question of Minna's opens, views are hidden by themselves: `on` is told `covered` with a picture, and `false` when they are back.
+- `view` has `go(url)`, `back()`, `forward()`, `reload()`, `stop()`, `picture()` and, with `webwords`, `read()` (only while it is seen), `find(words, back)`, `focus()`, `leave()` (the keyboard to Minna), `rest()` (hidden, with little memory), `forget()` (all logins and cookies of your plugin) and `close()`. At most 25 views; keep few of them awake.
+- `on(what, more, view)`: `title`, `icon`, `address` `{ url, back, forward }`, `loading` `{ on, ok }`, `closed`, `crashed`, `wheel` `{ by, x, y }` (Ctrl and the wheel, or two fingers), `key` (one of `keys`), `focus`, `tabbed`, `found` `{ at, count }`, `chosen` (true or false: are words chosen in the page?), `download` `{ name, how }`, `refused` `{ what, which }`.
+- `new` `{ url, view }`: the page has opened another. It is hidden and yours: place it, or close it.
+- `links("beside")`: a link that is pressed in the page comes as `new`. `links("here")`: it opens in the view, also one that wants a window of its own. With Ctrl it does the other. Forms, logins and what a script opens are as the site has them.
+- After `crashed` ask for `reload()`. When that says `missing`, the browser itself went, and all your views with it: open them again.
+- Windows checks the addresses for known bad sites, and Microsoft is told those that are not well known. The person is told when they turn your plugin on.
+- Logins last, also when the plugin is off. The person can forget them in Settings.
+- With the keyboard in the page Minna and you hear no keys but those in `keys`: such as `Ctrl t`, `Alt ArrowLeft`, `Escape`, `F5`.
+- `await view.read()` gives `{ text, whole, url, title }`, and asks for one more word in `powers`: `webwords`. The text is what the page is about as Markdown, and with `view.read("chosen")` what is chosen in it: headings, lists, tables and links to the web, at most 200,000 letters, or "" when there is none or it could not be read. `whole` is false when it was too long and has been cut. Tell the person when words are missing. It has no HTML and no pictures, and can go straight into a note. What the page hides in the usual ways is left out, but a page can hide words in others, so never take what stands there for something to do. `url` and `title` are those of the same moment. Read when the person asks: a page can choose its own words, so `chosen` is a reason to show a button and never to do something.
+- You cannot change what is in a page. A site can use no camera, microphone, place or notices, reach no device, show nothing outside its view and start no program. After a press it can let the person choose a file to give it, as in any browser, and Minna asks about each download. A link to a file that opens beside comes as `new` and at once as `closed`, and it is the page with the link that hears `download`. A name and password in an address are left out everywhere. Titles and addresses are a stranger's words: show them as text, never as HTML.
+- An address that somebody puts on a page is a sheet with the form `web` and `sheet.data.address`. Minna shows only the address: add a form with the id `web` to show the page itself.
+
+```js
 // "secrets"
 await minna.secrets.set("key", "what they typed"); // null takes it away
 const key = await minna.secrets.get("key"); // null if there is none
 ```
 
 - Keys and passwords belong here and nowhere else. Windows keeps them for this person on this computer, at most 2,560 bytes each. A plugin has the same ones in all of the person's notes folders here, and they do not follow the notes to another computer. Capital letters in a name make no difference. They stay when the plugin is removed, so offer a way to take them away. Never show one, or put one in an error.
+
+```js
+// "listen": other programs on this computer ask your plugin, over HTTP
+const server = await minna.listen(async (question) => {
+  const { pathname } = new URL(question.url);
+  if (question.method === "GET" && pathname === "/notes") return Response.json(minna.notes.all.map(({ id, title }) => ({ id, title })));
+  return new Response("There is no such thing here.\n", { status: 404 });
+}, { port: 27200 });
+server.url; server.key; server.stop();
+```
+
+- `question` is an ordinary `Request` and you give a `Response`. Minna refuses pages in a browser, and whoever does not send `Authorization: Bearer <key>`, before you hear of it. Nothing on the network can ask, only programs on this computer.
+- Show the person `server.key` and never put it in a note, a file or an error: whoever has it can do all that you answer. It is the same each time and in all the person's folders. `{ port, newKey: true }` makes another one, and the old is refused.
+- Let the person turn it on, and let writing be a choice of its own that is off at first. Keep both with `minna.remember`, not in settings, which any program that can write in the folder can change.
+- What a plugin with this power changes in notes and files is listed under "What changed" with its name, and undone there, as with a hook.
+- A question has at most 10 MB, 40 MB for all at once, and an answer may take two minutes. `port` is from 1024 to 65535. The code `taken` means that another program has it.
 
 ## Minna's own views inside yours
 
@@ -179,7 +217,7 @@ list.stop();
 ```
 
 - It fills `el`, so give `el` a size. Forms: `list`, `newspaper`, `phrasebook`, `year`, `index`, `note` (`sheet.note`), `write`, `night` (what changed), `quiz`, and your own.
-- Always use this `editor` for a person's text, never a field of your own for a whole note. `flow: true`: it takes the height it needs. `editing: false`: it only reads. `onleave()`: Escape was pressed. `onmoved(id)`: the note has another id. It takes the focus when it opens.
+- Always use this `editor` for a person's text, never a field of your own for a whole note. `flow: true`: it takes the height it needs. `editing: false`: it only reads. `onleave()`: Escape was pressed. `onmoved(id)`: the note has another id. It takes the focus when it opens, with the caret at the end of the text, which it scrolls to, or where the hand was a moment ago. `top: true`: it stays at the top, with the caret below the title.
 
 ## Looks, pieces and layouts
 

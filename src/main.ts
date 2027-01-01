@@ -1,4 +1,5 @@
 import "./app.css";
+import "./refuse.ts";
 import { mount } from "svelte";
 import App from "./App.svelte";
 import { core } from "./core.ts";
@@ -22,6 +23,8 @@ addEventListener("contextmenu", (e) => e.preventDefault());
 // Pressing the cross hides the window. It goes when this has answered.
 // A page that still answers does not hang, also when a plugin is on its way.
 addEventListener("closing", () => void Promise.allSettled([core.started(), state.end()]).then(core.closed));
+// Windows is about to end, which it may still give up, so Minna goes on.
+addEventListener("ending", () => void state.end().finally(core.saved));
 // From a terminal, for whoever makes a plugin.
 addEventListener("again", () => void plugins.rested().then(state.end).then(() => location.reload()));
 const asked = new URLSearchParams(location.search).has("safe");
@@ -47,6 +50,7 @@ const start = await folder
   .then(async (start) => {
     if (start.status.phase === "away") throw { code: "folder", message: "" };
     if (start.folder) await state.open(start.parts.list);
+    state.renamed((id) => folder.notes.get(id)?.id ?? id); // while Minna was closed
     return start;
   })
   .catch(state.halt);

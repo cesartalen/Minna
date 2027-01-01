@@ -14,7 +14,7 @@ export interface Run {
   c?: string;
   /** A link's address with its brackets. */
   a?: string;
-  /** The note that a [[link]] leads to. */
+  /** The note that a [[link]] leads to, and after it "|" or "||" where `named` says so. */
   w?: string;
 }
 export type Mark = "b" | "i" | "s" | "c" | "a" | "w";
@@ -311,26 +311,54 @@ export function stringify({ front, blocks, end, eol }: File) {
 
 // ------------------------------------------------------------------ text
 
+/** Where the runs of ` begin, by how long they are, in the last few texts that were asked about: found once, however many there are. */
+const ticked: { s: string; at: Map<number, number[]> }[] = [];
+/** The first run of just `n` of them from `i`, or -1. */
+function ticksFrom(s: string, n: number, i: number) {
+  let known = ticked.find((x) => x.s === s);
+  if (!known) {
+    known = { s, at: new Map() };
+    for (const { 0: run, index } of s.matchAll(/`+/g)) {
+      const same = known.at.get(run.length);
+      if (same) same.push(index);
+      else known.at.set(run.length, [index]);
+    }
+    ticked.unshift(known);
+    ticked.length = Math.min(ticked.length, 4);
+  }
+  const all = known.at.get(n) ?? [];
+  let [from, to] = [0, all.length];
+  while (from < to) {
+    const half = (from + to) >> 1;
+    if (all[half]! < i) from = half + 1;
+    else to = half;
+  }
+  return all[from] ?? -1;
+}
 /** One step to the right: over an escaped letter, a piece of code or a [[link]] as a whole. */
-function skip(s: string, i: number) {
+export function skip(s: string, i: number) {
   if (s[i] === "\\") return i + 2;
   if (s[i] === "`") {
     let n = 1;
     while (s[i + n] === "`") n++;
-    const fence = "`".repeat(n);
-    for (let j = s.indexOf(fence, i + n); j > 0; ) {
-      let k = n;
-      while (s[j + k] === "`") k++;
-      if (k === n) return j + n;
-      j = s.indexOf(fence, j + k);
-    }
-    return i + n;
+    const j = ticksFrom(s, n, i + n);
+    return j < 0 ? i + n : j + n;
   }
   if (s[i] === "[" && s[i + 1] === "[") {
     const j = s.indexOf("]]", i);
     if (j > 0 && !s.slice(i, j).includes("\n")) return j + 2;
   }
   return i + 1;
+}
+
+/** `s` with each sign written anew, but not in code, in a [[link]] or after a \\. */
+export function stepped(s: string, write: (sign: string, at: number) => string) {
+  const out: string[] = [];
+  for (let i = 0, to; i < s.length; i = to) {
+    to = skip(s, i);
+    out.push(to === i + 1 ? write(s[i]!, i) : s.slice(i, to));
+  }
+  return out.join("");
 }
 
 /** Where the mark opened before `i` ends, or -1. A scanner and no regular expression: those can take minutes on hostile text. */
@@ -353,13 +381,14 @@ function closing(s: string, i: number, mark: string) {
   return -1;
 }
 
+/** None of these looks through the same letters again for each place where it could begin: hostile text would take minutes. */
 const PIECES = new RegExp(
   [
     "(\\\\[!-/:-@\\[-`{-~])",
     "(&(?:amp|lt|gt|quot|nbsp|#32|#9);)",
-    "(`+)(?!`)(.+?)(?<!`)\\3(?!`)",
-    "(!\\[[^\\]\\n]*\\]\\([^)\\n]*\\)|!\\[\\[[^\\]\\n]+\\]\\])",
-    "\\[\\[([^\\]|\\n]+)(?:\\|([^\\]\\n]+))?\\]\\]",
+    "(`+)", // the end is found by `ticksFrom`
+    "(!\\[(?:(?!!\\[)[^\\]\\n])*\\]\\((?:(?!!\\[)[^)\\n])*\\)|!\\[\\[(?:(?!\\[\\[)[^\\]\\n])+\\]\\])",
+    "\\[\\[((?:(?!\\[\\[)[^\\]|\\n])+)(?:\\|((?:(?!\\[\\[)[^\\]\\n])+))?\\]\\]",
     '\\[((?:\\\\.|[^\\\\[\\]\\n])+)\\](\\([^()\\s]*(?:\\([^()\\s]*\\)[^()\\s]*)*(?:[ \\t]+"[^"\\n]*")?\\))',
     "(\\*\\*|~~|\\*|(?<![\\p{L}\\p{N}_])(?:__|_))(?=\\S)",
     "(\\r?\\n)",
@@ -368,6 +397,23 @@ const PIECES = new RegExp(
 );
 const ENTITY: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&nbsp;": "\u00a0", "&#32;": " ", "&#9;": "\t" };
 export const MARKS: Mark[] = ["b", "i", "s", "c", "a", "w"];
+/** The note alone, as it is written in a link. In a table the sign after it may be escaped. */
+export const linked = (w: string) => w.replace(/\\?\|+$/, "").replace(/\\$/, "");
+/** What a link without a name of its own shows: the name of the note, and not the folders it lies in. */
+const leaf = (note: string) => (note.includes("://") ? note : note.replace(/^[^#]*\/(?=[^\s/])/, ""));
+/**
+ * `w` as it has to be for what the link shows. "a/b|" is [[a/b]], which shows "b", and "a|" + "|" is [[a|a]]. Everything else is
+ * written from what is shown: [[a]], or [[a/b|c]].
+ */
+function named(r: Run): Run {
+  if (!r.w) return r;
+  const to = r.w.replace(/\|+$/, "");
+  const [as, short] = [r.w.slice(to.length), leaf(to)];
+  const now = r.t === to && (as === "||" || short !== to) ? "||" : r.t === short && short !== to && as === "|" ? "|" : "";
+  return now === as ? r : { ...r, w: to + now };
+}
+/** A [[link]], as it is written. */
+const written = ({ t, w }: Run) => (w!.endsWith("||") ? `[[${w!.slice(0, -1)}${t}]]` : w!.endsWith("|") ? `[[${w!.slice(0, -1)}]]` : w === t ? `[[${w}]]` : `[[${w}|${t}]]`);
 const same = (x: Run, y: Run) => MARKS.every((k) => x[k] === y[k]);
 /** Adds a run, joined with the one before when nothing tells them apart. */
 export function push(out: Run[], r: Run) {
@@ -397,8 +443,23 @@ export function runs(text: string, kind: Kind, eol = "\n", far?: string): Run[] 
     let next = 0;
     for (let x; (PIECES.lastIndex = next), (x = PIECES.exec(s)); next = Math.max(at, next)) {
       let all = x[0];
-      let mark = x[10];
-      const [, escaped, entity, ticks, code, picture, note, name, label, address, , line] = x;
+      let mark = x[9];
+      const [, escaped, entity, ticks, picture, note, name, label, address, , line] = x;
+      if (ticks) {
+        // As many of them as there are at the end, in the same line.
+        const from = x.index + ticks.length;
+        let [n, to] = [ticks.length, -1];
+        for (; n; n--) {
+          to = ticksFrom(s, n, from);
+          if (to > 0 && !/[\n\r\u2028\u2029]/.test(s.slice(from, to))) break;
+        }
+        next = from;
+        if (!n) continue;
+        push(out, { ...marks, t: s.slice(at, from - n) });
+        push(out, { ...marks, t: s.slice(from, to), c: "`".repeat(n) });
+        at = to + n;
+        continue;
+      }
       // Three stars: what ends first is innermost.
       if (mark === "**" && s[x.index + 2] === "*" && !marks.i) {
         const [two, one] = [closing(s, x.index + 2, "**"), closing(s, x.index + 1, "*")];
@@ -416,9 +477,8 @@ export function runs(text: string, kind: Kind, eol = "\n", far?: string): Run[] 
       at = from;
       if (escaped) push(out, { ...marks, t: escaped[1]!, e: escaped });
       else if (entity) push(out, { ...marks, t: ENTITY[entity]!, e: entity });
-      else if (ticks) push(out, { ...marks, t: code!, c: ticks });
       else if (picture) push(out, { ...marks, t: PICTURE, e: picture });
-      else if (note) push(out, { ...marks, t: name || note, w: note });
+      else if (note) push(out, { ...marks, t: name || leaf(note), w: note + (name ? (name === note ? "||" : "") : leaf(note) === note ? "" : "|") });
       else if (label) inner(label, { ...marks, a: address! });
       else if (mark && k) {
         inner(s.slice(from, to), { ...marks, [k]: mark });
@@ -446,7 +506,7 @@ function write(rs: Run[], escape = false) {
     out += k === "a" ? `]${as}` : as;
   };
   // Spaces at the edge of bold or italic must be outside the marks.
-  const parts = rs.flatMap((r) => ((r.b || r.i || r.s) && !r.c && !r.e ? r.t.split(/^(\s+)|(\s+)$/).filter(Boolean).map((t) => ({ ...r, t })) : [r]));
+  const parts = rs.flatMap((r) => ((r.b || r.i || r.s) && !r.c && !r.e ? r.t.split(/^(\s+)|(?<!\s)(\s+)$/).filter(Boolean).map((t) => ({ ...r, t })) : [r]));
   parts.forEach((r, i) => {
     let want = ORDER.flatMap((k): Open[] => (r[k] ? [[k, r[k]]] : []));
     if (!r.t.trim() && !r.c && (!r.e || isBreak(r))) {
@@ -470,10 +530,10 @@ function write(rs: Run[], escape = false) {
       open.push(mark);
     }
     if (r.e) out += r.e;
-    else if (r.w) out += r.w === r.t ? `[[${r.w}]]` : `[[${r.w}|${r.t}]]`;
+    else if (r.w) out += written(r);
     else if (r.c) {
       const ticks = r.t.match(/`+/g) ?? [];
-      const fence = ticks.some((t) => t.length === r.c!.length) ? "`".repeat(Math.max(...ticks.map((t) => t.length)) + 1) : r.c;
+      const fence = ticks.some((t) => t.length === r.c!.length) ? "`".repeat(ticks.reduce((most, t) => Math.max(most, t.length), 0) + 1) : r.c;
       out += fence + r.t + fence;
     } else out += escape ? r.t.replace(/[\\*_`~[\]]|&(?=(?:amp|lt|gt|quot|nbsp|#32|#9);)/g, "\\$&") : r.t;
   });
@@ -524,13 +584,24 @@ function fit(rs: Run[], kind: Kind) {
     if (r.t === PICTURE && r.e) r = { ...r, a: undefined, w: undefined, c: undefined };
     if (oneLine && r.t.includes("\n")) r = { ...r, t: r.t.replace(/\n/g, " "), e: undefined };
     if (r.w) r = { ...r, a: undefined, c: undefined };
-    const apart = r.w ? /([\]\n]+)/ : r.c ? /(\n|^`+|`+$)/ : r.a ? /(\n)/ : null;
+    const apart = r.w ? /([\]\n]+)/ : r.c ? /(\n|^`+|(?<!`)`+$)/ : r.a ? /(\n)/ : null;
     if (!apart) add(r);
     else r.t.split(apart).forEach((t, i) => add(i % 2 ? { ...r, t, w: undefined, c: undefined, a: undefined } : { ...r, t }));
   }
-  return out;
+  return out.map(named);
 }
 
+/** Something between $$ and $$, which is a formula for others who read the file, and its own source here. */
+export const isFormula = (t: string) => /^\$\$(?!\$)/.test(t) && /[^\s$]\s*\$\$$/.test(t) && !/\n\s*\n/.test(t);
+/** A paragraph that was written as a formula, sign for sign: an escape in it would be a part of the formula. Otherwise nothing. */
+export function formula(b: Block, eol: string): Block | undefined {
+  const rs = b.type === "p" && b.depth === undefined && b.live && /^\\?\$\$/.test(b.text) ? b.live.rs : [];
+  // One that was escaped in the file is meant to be seen as it is.
+  if (rs.some((r) => r.e && !isBreak(r)) || !isFormula(letters(rs))) return;
+  return { type: "raw", pre: "", text: write(rs).replace(/\r?\n/g, eol), post: "", sep: b.sep, fresh: true };
+}
+/** What was typed, also the signs that made something bold. */
+export { write as signs };
 const BLOCKISH = /^( {4}| {0,3}(\t|#{1,6}([ \t]|$)|>|```|~~~|[-*+][ \t]|(\+|\d+[.)])([ \t]|$)|([-*_])([ \t]*\6)*[ \t]*$|=+[ \t]*$|<[a-z!/?]|\$\$|\[[^\]]+\]:|\[[ x]\]([ \t]|$)|[-:|][-:| \t]*$))/i;
 const shield = (line: string) =>
   !BLOCKISH.test(line) ? line : /^( {4}| *\t)/.test(line) ? (line[0] === "\t" ? "&#9;" : "&#32;") + line.slice(1) : line.replace(/^( *)(\d+)?/, "$1$2\\");
@@ -538,8 +609,8 @@ const isMore = (line: string) => STARTS.test(line) || ITEM.test(line) || /^ {0,3
 /** A line must not become another kind of block, nor a cell end too early. */
 function guard(s: string, kind: Kind) {
   const all = (test: (b: Block, i: number) => boolean) => parse(`x\n\n${kind === "li" ? "- " : kind === "h" ? "# " : ""}${s}`).blocks.slice(1).every((b, i, some) => test(b, i) && (i === some.length - 1 || /\n\s*\n/.test(b.sep)));
-  if (kind === "cell") return s.replace(/(\\.|\[\[[^\]]*\]\]|(`+)(?!`).*?(?<!`)\2(?!`))|\|/g, (_, whole) => whole || "\\|");
-  if (kind === "h") return all((b) => !b.post) ? s : s.replace(/#+[ \t]*$/, "\\$&");
+  if (kind === "cell") return stepped(s, (sign) => (sign === "|" ? "\\|" : sign));
+  if (kind === "h") return all((b) => !b.post) ? s : s.replace(/(?<!#)#+[ \t]*$/, "\\$&");
   if (kind === "quote" || all((b, i) => (kind === "li" && !i ? b.type === "li" && b.check === undefined : b.type === "p"))) return s;
   return s.split(kind === "li" ? /(\r?\n[ \t]*)/ : /(\r?\n)/).map(shield).join("");
 }

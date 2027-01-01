@@ -1,9 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ask;
+#[cfg(windows)]
+mod browser;
 mod changes;
 mod commands;
+#[cfg(windows)]
+mod console;
 mod desktop;
+mod drafts;
 mod edit;
 mod elsewhere;
 mod encoding;
@@ -11,6 +16,7 @@ mod fallen;
 mod files;
 mod folder;
 mod format;
+mod listen;
 mod look;
 mod meant;
 mod names;
@@ -24,6 +30,8 @@ mod repair;
 mod save;
 mod search;
 mod secrets;
+#[cfg(windows)]
+mod session;
 mod shot;
 mod store;
 mod terminal;
@@ -31,6 +39,11 @@ mod types;
 mod underway;
 mod wait;
 mod watch;
+#[cfg(windows)]
+mod web;
+#[cfg(not(windows))]
+#[path = "web_none.rs"]
+mod web;
 mod when;
 mod whose;
 
@@ -47,6 +60,7 @@ use tauri::{
     Assets, Manager, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry,
     http::header::{CONTENT_SECURITY_POLICY, HeaderValue},
     utils::assets::{AssetKey, AssetsIter, CspHash},
+    webview::{PermissionKind, PermissionResponse},
     window::Color,
 };
 
@@ -145,6 +159,15 @@ fn is_page(to: &Url, page: &str, developing: Option<&Url>) -> bool {
     })
 }
 
+/// The camera, the microphone, the place and the like are no powers, and Settings has said nothing of them. So nobody is asked. What is
+/// left as it was: to paste, and to play a sound.
+fn may_ask(what: &PermissionKind) -> PermissionResponse {
+    match what {
+        PermissionKind::ClipboardRead | PermissionKind::Autoplay => PermissionResponse::Default,
+        _ => PermissionResponse::Deny,
+    }
+}
+
 /// A window with a page of Minna's own in it, or of a plugin's, which it never leaves. Not shown yet.
 fn own_window<'a, M: Manager<Wry>>(
     app: &'a M,
@@ -158,8 +181,13 @@ fn own_window<'a, M: Manager<Wry>>(
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .visible(false)
         .data_directory(data.into())
+        // Else Tauri takes what is dragged in from another program, and the page never hears of it.
+        .disable_drag_drop_handler()
         // Else the browser keeps what is typed in fields in a file of its own, also a private address in Settings.
         .general_autofill_enabled(false)
+        // Minna fetches no files this way. A plugin could, with a press of its own, and put any program among the person's downloads.
+        .on_download(|_, _| false)
+        .on_permission_request(|_, what| may_ask(&what))
         .on_navigation(move |to| is_page(to, &own, developing.as_ref()))
         // Only pages have the policy from Tauri. Without one a script that is started as a worker would have none.
         .on_web_resource_request(|_, answer| {
@@ -171,7 +199,10 @@ fn own_window<'a, M: Manager<Wry>>(
         });
     match cfg!(debug_assertions) {
         true => window, // the page is on a server while one develops
-        false => window.additional_browser_args(BROWSER),
+        // Print, load again, find and the like belong to a browser. What edits text still works.
+        false => window
+            .browser_accelerator_keys(false)
+            .additional_browser_args(BROWSER),
     }
 }
 
@@ -230,6 +261,9 @@ fn first(data: &Path) -> Option<fs::File> {
         }
         thread::sleep(Duration::from_millis(100));
     }
+    tell(
+        "Minna is running already, but does not show its window. It may be busy with closing. Wait a minute and start it again, and if that does not help, start the computer again. Your notes are in their folder as before.",
+    );
     None
 }
 
@@ -263,12 +297,24 @@ fn bring_forward(_: isize) -> bool {
 
 /// How many times Minna has started itself because it got no window.
 const TRIES: &str = "MINNA_TRIES";
+static TRIED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+
+/// Whatever is started later must not have it: it is only about this start, and another fall begins from nothing.
+/// Called before anything else runs.
+fn take_tries() -> u32 {
+    let tries = std::env::var(TRIES).ok().and_then(|n| n.parse().ok());
+    // SAFETY: there is no other thread yet.
+    unsafe { std::env::remove_var(TRIES) };
+    tries.unwrap_or(0)
+}
 
 /// The browser that shows the window may not begin, such as when the one before it has just gone down and not let go of
 /// everything. Nothing would be seen of that, so Minna starts itself again a few times, and then says it.
 fn once_more(why: &str) -> ! {
-    let tries = std::env::var(TRIES).ok().and_then(|n| n.parse().ok());
-    let tries: u32 = tries.unwrap_or(0);
+    while fallen::AGAIN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        thread::park(); // somebody else sees to it, and ends this
+    }
+    let tries = *TRIED.get().unwrap_or(&0);
     eprintln!("no window, try {tries}: {why}");
     thread::sleep(Duration::from_millis(400 * u64::from(tries + 1)));
     let again = || {
@@ -315,6 +361,7 @@ fn data_folder(identifier: &str) -> Option<PathBuf> {
 }
 
 fn main() {
+    let _ = TRIED.set(take_tries());
     let mut context = tauri::generate_context!();
     let data = data_folder(&context.config().identifier).expect("no place to keep data");
     let words: Vec<String> = std::env::args_os()
@@ -330,6 +377,10 @@ fn main() {
     let Some(only) = first(&data) else {
         return;
     };
+    // The Minna that had it has ended, and its browser should have too.
+    #[cfg(windows)]
+    browser::end(&data, Duration::from_secs(5));
+    web::end(&data);
     let own = PathBuf::from(folder::shown(&data));
     thread::spawn(move || programs::clear(&own));
     let app = Arc::new(App::new(
@@ -351,6 +402,8 @@ fn main() {
     let early = app.clone();
     thread::spawn(move || early.prepare().is_ok());
 
+    fallen::guard(app.clone());
+
     let kept = app.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -360,6 +413,7 @@ fn main() {
             commands::started,
             commands::painted,
             commands::closed,
+            commands::saved,
             commands::colours,
             commands::pick_folder,
             commands::inspect_folder,
@@ -403,6 +457,7 @@ fn main() {
             commands::http,
             commands::socket,
             commands::program,
+            commands::listen,
             commands::file_read,
             commands::file_write,
             commands::file_list,
@@ -415,6 +470,11 @@ fn main() {
             commands::desktop_copy,
             commands::desktop_copied,
             commands::desktop_open,
+            commands::web_open,
+            commands::web_place,
+            commands::web_act,
+            commands::web_cover,
+            commands::web_forget,
             commands::secret_get,
             commands::secret_set,
             commands::power_read,
@@ -432,6 +492,10 @@ fn main() {
             paint_as_kept(&window, &kept, window.theme()?);
             desktop::links(&window);
             fallen::watch(&window);
+            #[cfg(windows)]
+            session::watch(&window);
+            #[cfg(windows)]
+            browser::noted(&window, &data);
             #[cfg(windows)]
             fs::write(data.join("window"), (window.hwnd()?.0 as isize).to_string())?;
             let (seen, told) = (window.clone(), window.clone());
@@ -474,6 +538,7 @@ fn main() {
                 return;
             };
             match event {
+                tauri::WindowEvent::Moved(_) => web::moved(),
                 tauri::WindowEvent::ThemeChanged(theme) => {
                     paint_as_kept(&window, &window.state::<Arc<App>>(), *theme);
                 }
@@ -481,13 +546,22 @@ fn main() {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     wait::hurry();
+                    // First, since a browser that has hung holds up what comes after it here too.
+                    let held = window.clone();
+                    #[cfg(windows)]
+                    let data = window.state::<Arc<App>>().data.clone();
+                    thread::spawn(move || {
+                        thread::sleep(CLOSING);
+                        // The page has hung, and then the browser that it is in would live on.
+                        #[cfg(windows)]
+                        browser::end(&data, Duration::ZERO);
+                        #[cfg(windows)]
+                        browser::end(&data.join(web::FOLDER), Duration::ZERO);
+                        let _ = held.destroy();
+                    });
                     let _ = window.hide();
                     window.state::<Arc<App>>().closing();
                     let _ = window.eval("dispatchEvent(new Event('closing'))");
-                    thread::spawn(move || {
-                        thread::sleep(CLOSING);
-                        let _ = window.destroy();
-                    });
                 }
                 _ => {}
             }
@@ -501,6 +575,7 @@ fn main() {
                 if !fallen::AGAIN.load(std::sync::atomic::Ordering::SeqCst) {
                     let _ = only.unlock();
                 }
+                web::end(&app.data);
             }
         });
 }
@@ -508,6 +583,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_is_asked_about_what_settings_says_nothing_of() {
+        use PermissionKind::*;
+        for kind in [Microphone, Camera, Geolocation, Notifications, Other] {
+            assert_eq!(may_ask(&kind), PermissionResponse::Deny, "{kind:?}");
+        }
+        assert_eq!(may_ask(&ClipboardRead), PermissionResponse::Default);
+    }
+
+    #[cfg(windows)] // where another thread may read it meanwhile
+    #[test]
+    fn a_later_start_does_not_hear_of_the_tries_of_this_one() {
+        // SAFETY: always so on Windows.
+        unsafe { std::env::set_var(TRIES, "4") };
+        assert_eq!([take_tries(), take_tries()], [4, 0]);
+        assert_eq!(std::env::var_os(TRIES), None);
+    }
 
     #[test]
     fn a_window_stays_on_its_one_page() {

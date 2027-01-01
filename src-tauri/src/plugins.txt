@@ -29,20 +29,21 @@ export function start(minna) {
 }
 ```
 
+- All plugins and Minna share one page. The functions of arrays, texts, `JSON` and `Object` cannot be replaced there: `Array.prototype.map = ...` does nothing. New names can be added, and a class of your own can have a `map` of its own.
 - `start` is not async, and adds everything before it returns. What you added goes away by itself when the plugin stops. End anything else (a timer, a listener on `window`) in a function that `start` returns, or give `minna.signal` to `addEventListener`.
 - Other files may lie beside these: js, css, html, json, svg, png, jpg, webp, woff2, at most 5 MB in all. `minna.url("moon.svg")` is the address of one, and `import "./tides.js"` works.
 - `plugin.json` can also have `"files"` (kinds of files it shows) and `"powers"` (what it does outside Minna): see the other file.
 
 ## Turn it on, and see how it goes
 
-**You cannot turn a plugin on.** Ask the person to open Settings (Ctrl and comma), press "Turn on" and then "I trust it, turn it on". They are told that a plugin can read all notes, change them and send them to others, and that Minna cannot check what it does. After you change files the old version runs on, until they press "Use the new one" and say yes again.
+**You cannot turn a plugin on.** Ask the person to open Settings (Ctrl and comma), press "Turn on" and say yes when Minna asks, in a window of its own that no plugin can answer. They are told that a plugin can read all notes, change them and send them to others, and that Minna cannot check what it does. After you change files the old version runs on, until they press "Use the new one" and say yes again.
 
-To be spared that, ask them to press **"Run each save at once"** under the plugin's name in Settings and say yes to the question, which is a small window of its own that Windows shows. It lasts until they press "Stop" at the foot of the window, so remind them when you are done. Then:
+To be spared that, ask them to press **"Run each save at once"** under the plugin's name in Settings and say yes to that question too. It lasts until they press "Stop" at the foot of the window, so remind them when you are done. Then:
 
 - Save `main.js` last, wait two seconds and read `.minna/errors.txt`. "runs since" has the time: if that is before your save, the new files did not start, and it says why. While the person is typing, the new files wait.
 - What you write with `console.log` is there too: the last 40 lines, 500 letters each, begun anew at each save.
 - For a picture of the window, write anything in `shot.txt` in the plugin's folder. Soon `errors.txt` says that it is in `.minna/shot.png`, or why not. It shows what the person has in front of them, perhaps their notes: take no more than you need, and keep it to yourself. For another page ask them to open it, or end `start` with `minna.go("form:titles")` while you try.
-- A new power still needs "Use the new one".
+- A new power, or a new kind of file, still needs "Use the new one".
 
 If `minna` is a command on this computer, `minna errors` shows the file, and while each save runs at once `minna screenshot` takes the picture and `minna reload` loads the window again.
 
@@ -106,7 +107,9 @@ export function start(minna) {
 - Scroll inside your own element, and draw less when `w` and `h` are small. `update` is called often: keep what somebody has written.
 - `opened` is true once, in `mount` or `update`, when a person has just come here. Take the focus then and at no other time: going to a page that is open already gives it too, but does not move the focus by itself.
 - `minna.go("form:titles", { any: "data" })` opens its own page, with the data in `sheet.data`. To see it with one part: `minna.go("part:italian")`, and choose it there.
-- Optional: `sizes: [["Headline", 0, 0], ["Front page", 480, 458]]`, what it shows from which size, smallest first. `panel(sheet, w, h)`, true if your outermost element has `data-panel`: a strong colour with white text. `waits()`, how much waits for the person, as a number in the left column. All three must be quick. `waits` is asked again when something of Minna's changes, and not for your own variables: keep the number with `minna.remember`.
+- Optional: `more: "A web page from the internet"`, a few words below the title under "Add", which finds the form by them too. `sizes: [["Headline", 0, 0], ["Front page", 480, 458]]`, what it shows from which size, smallest first. `panel(sheet, w, h)`, true if your outermost element has `data-panel`: a strong colour with white text. `waits()`, how much waits for the person, as a number in the left column. `panel` and `waits` must be quick. `waits` is asked again when something of Minna's changes, and not for your own variables: keep the number with `minna.remember`.
+- Also optional: `afar(sheet)`, the address of a picture that stands under its name on a wall seen from far away, or `{ picture, icon }`. Read `minna.state` there, and the wall follows it.
+- `from` in a sheet is the id of the sheet it came from: `minna.run("put", { what: JSON.stringify({ form: "web", from: sheet.id, data }), beside })`. On a wall it then lies beside that one, where there is room, with a thin line between. With `still: true` the wall and the focus stay where they are.
 - In your form every key is yours if you call `preventDefault`, also arrows and plain letters. Leave Tab, Escape and what has Ctrl or Alt. Whatever can be done with the mouse should have a key too.
 
 What has `data-note` can be dragged, by mouse or finger. Let go of at the edge of something on a page, the note is put there in a sheet of its own. Your form can take it instead:
@@ -161,7 +164,8 @@ Read: true                 meta.read     "true", and not true
 stars: 4                   meta.stars    "4"
 author: "Le Guin, Ursula"  meta.author   "Le Guin, Ursula"
 genres: [fantasy, 'a, b']  meta.genres   ["fantasy", "a, b"]. Also with "- fantasy" on lines of their own
-series: [[Earthsea]]       meta.series   "[[Earthsea]]"
+series: [[Earthsea]]       meta.series   "[[Earthsea]]", as it is written
+parts: ["[[Tehanu]]", B]   meta.parts    ["Tehanu", "B"]. In a list, or in quotes, a link is only what it leads to
 later:                     meta.later    "". What is not there at all is undefined
 ---
 ```
@@ -169,7 +173,7 @@ later:                     meta.later    "". What is not there at all is undefin
 A person may write `genres: fantasy` too: `[note.meta.genres ?? []].flat()` is always a list. There are no comments and nothing deeper: `stars: 4 # good` is "4 # good".
 
 - Of many notes at once: `await minna.core.read(ids)` gives the texts of at most 1,000, null for one that is missing. `search` gives at most 50 hits, by words and not by signs such as `- [ ]`; `const [found] = await minna.core.gather(["boiler"])` gives the ids of all, in `core` and `rest`.
-- `minna.watch(read, run)` calls `run(read())` now, and again when anything of the above, or a setting, that `read` used changes. It gives a function that ends it. Inside `mount` the first call comes just after `mount` has returned. Your own variables are not followed.
+- `minna.watch(read, run)` calls `run(read())` now, and again when anything of the above, or a setting, that `read` used has changed and `read` gives something else than last time. Lists and plain objects are the same when all in them is, so let `read` give all that `run` uses: `[minna.notes.all, minna.state.remembered["my-id/year"]]`. It gives a function that ends it. Inside `start` and `mount` the first call comes just after they have returned. Your own variables are not followed. What `run` does must not change what `read` gives, or it goes round for ever: then it is ended, and the person is told.
 - `await minna.core.pictures([{ note: note.id, link: note.picture.link }])` gives addresses for `<img src>`, null for one that is missing.
 - The note open beside the page: `const open = minna.state.remembered.open; const id = open?.page === minna.state.page ? open.beside?.tabs[open.beside.on].note : undefined`.
 - Spaces, such as work and home, have parts, pages and a look of their own. `minna.state.arrangement` has `pages` and `look` of the open one, `spaces` (`{ id, name }[]`, or undefined) and `space`, the open one's id.
@@ -182,6 +186,7 @@ minna.go("today")                  // "part:italian", "form:titles". null goes b
 minna.run("open", note.id)         // a command
 minna.choose({ label: "Lisbon", notes: [note.id] })   // marks them everywhere. null ends it
 minna.undo(); minna.redo()
+await minna.together("Keeping a quotation", async () => { ... })   // all steps made inside are one step
 
 await minna.notes.set(id, "read", true)                       // one line of front matter. null takes it away
 await minna.notes.change(id, (text) => text.replace("- [ ] Milk", "- [x] Milk"), "Ticking Milk")   // the whole file. The last is what Ctrl Z says
@@ -197,7 +202,7 @@ await minna.notes.remove(id)                                  // to the bin
 - `save` is for when you must know what you had seen: `const [now] = await minna.core.read([id])`, and give `now.head`. If `ok` is false somebody else was first and nothing was written.
 - `create` takes the title from the first line after any front matter, or from `title:` in it. The file is named after it, without what a name cannot have, and with a number if there is one already: "Dune 2". So use the `id` it answers. The date is today unless `date:` says another. A diary day has its date as title: `---\ntitle: 2026-10-14\n---\n`.
 - What fails throws an error with a `code`. All of them: `busy` (another program holds the file), `readonly`, `full`. All but `create`: `missing` (there is no such note). `save`, `change`, `set` and `create`: `big` (over 4 MB). `rename`: `taken` (there is one with that name) and `name` (not allowed), which `set` also says of a key. `remove`, `change` and `set`: `changed` (somebody else changes it just now). What you do not catch is told to the person.
-- Commands that exist: `open` and `edit` (a note's id), `write` (a part's id or a first line), `put` ("form:titles", "part:italian" or "note:Diary/2026-12-20": adds a sheet to the page), `quiz` (a part's id), `space` (its id), `back`, `close-note`, `find`, `settings`, `help`, `agent`, `column`, `yours`, `add`.
+- Commands that exist: `open` and `edit` (a note's id), `write` (a part's id or a first line), `put` ("form:titles", "part:italian" or "note:Diary/2026-12-20": adds a sheet to the page), `quiz` (a part's id, only while "Five questions" is on, which it is not from the start), `space` (its id), `back`, `close-note`, `find`, `settings`, `help`, `agent`, `column`, `yours`, `add`.
 
 Keeping things:
 
@@ -208,7 +213,9 @@ Keeping things:
 | where they were, or half written | `minna.remember("my-id/open", value)`, null takes it away | `minna.state.remembered["my-id/open"]` |
 | what happened, never changed | `await minna.log.append(data)`, at most 64 kB | `await minna.log.read()`: `{ id, at, data }[]`, oldest first |
 
-`minna.leaving(run)` calls `run` before the plugin stops, also when the window closes, which `stop` is not called for. Save there what somebody is writing. A promise is waited for, at most two seconds. It gives a function that takes it back.
+`minna.change` and `minna.remember` are for small things: all that one plugin puts there may be 100 kB, and more than that throws. What is larger belongs in a file of your own in `.minna/data/my-id/`, written with `minna.notes.save` or `minna.core.write`, or in `minna.log`.
+
+`minna.leaving(run)` calls `run` before the plugin stops, also when the window closes, which `stop` is not called for. Save there what somebody is writing. A promise is waited for, at most two seconds. It can be called more than once, as when Windows was about to shut down and then did not. It gives a function that takes it back.
 
 `minna.core` is all the app itself can do, such as `history(id)` and `versionText(version)` (older texts), `related(text, count)` (ids) and `savePicture(noteId, bytes)` (gives the link to write). What it changes is not a step for Ctrl Z, so use `minna.notes` for notes.
 
@@ -236,6 +243,7 @@ minna.watch(() => minna.settings.get("place"), (place) => console.log(place));  
 ```
 
 - Minna draws them in Settings, folded away under the plugin's name, so make no page of your own. `minna.run("settings", minna.id)` opens them: give a view with nothing to show yet a button for it. Types: `text`, `number` (`min`, `max`, `step`), `switch`, `choice`, `list` (texts), `note` (an id), `folder` and `secret`; a note and a folder may be "". `value` is the standard and is needed.
+- `more` beside `fields` is a line in Settings while the plugin is on: `more: "Press Add and choose Tides."`. Say there how one begins, since whoever has just turned it on sees it. `fields` may be `[]`.
 - Add them in `start` before you read them. `get` always gives a value that fits. A chosen note may be gone since.
 - `await minna.settings.set(id, value)`, one step to undo, for when they choose it in your own view. `undefined` is the standard again. For a list that others may write in too, give a function, as for `notes.change`: `minna.settings.set("places", (now) => now.filter((one) => one !== "Porto"))`.
 - They lie in `.minna/data/tide-table/settings.json`, only what differs: `{ "place": "Porto" }`. Write there when the person asks you to set something; it is heard at once. It is plain text, with a history: a key, a password or the address of a private calendar is a `secret`, and never one of the other types.

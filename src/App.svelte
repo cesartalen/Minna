@@ -14,11 +14,13 @@
 
   const serif = '"Text Serif", Georgia, serif';
 
+  let painting: ReturnType<typeof setTimeout> | undefined;
+  const own = $derived(get("look", app.look.id) ?? get("look", "clear"));
   // A look is variables on the root, and everything else follows by itself. What is undefined is as in app.css.
   // Before the forms fit themselves, which measure with the size of text.
   $effect.pre(() => {
     const v = app.look;
-    const look = get("look", v.id) ?? get("look", "clear");
+    const look = own;
     const { dark } = app;
     const vars: Record<string, string | undefined> = {
       "--h": `${v.hue}`,
@@ -37,7 +39,10 @@
     root.classList.toggle("tinted", (app.space ?? FIRST) !== FIRST);
     for (const [name, value] of Object.entries(vars)) if (value) root.style.setProperty(name, value);
     const now = getComputedStyle(root);
-    core.colours(hex(now.getPropertyValue("--col")), hex(now.getPropertyValue("--ink"))).catch(trouble);
+    const told = () => void core.colours(hex(now.getPropertyValue("--col")), hex(now.getPropertyValue("--ink"))).catch(trouble);
+    // When it has come to rest, but the first time before the window is seen: the core writes them down.
+    clearTimeout(painting);
+    painting = setTimeout(told, painting ? 100 : 0);
     return () => Object.keys(vars).forEach((name) => root.style.removeProperty(name));
   });
 
@@ -74,16 +79,20 @@
     e.preventDefault();
     command.run();
   }
+  /** What is marked is let go of by a press beside it, which the browser does only where words can be marked. */
+  function onmousedown(e: MouseEvent) {
+    if (!e.defaultPrevented && getComputedStyle(e.target as Element).userSelect === "none") getSelection()?.removeAllRanges();
+  }
 </script>
 
-<svelte:window {onkeydown} {onkeydowncapture} {oninputcapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
+<svelte:window {onkeydown} {onmousedown} {onkeydowncapture} {oninputcapture} onerror={(e) => uncaught((e as unknown as ErrorEvent).error, (e as unknown as ErrorEvent).filename)} onunhandledrejection={(e) => uncaught(e.reason)} />
 
 <Slot kind="piece" id="shell" />
 
 <!-- Outside the shell, so that no shell can lose them. -->
 {#if !shell.here && notes.folder && !app.halted}<Notice />{/if}
 {#if making.list.length}
-  <div class="making" role="status">
+  <div class="making" role="status" data-over>
     <!-- The folder's name, since what a plugin calls itself comes from files that nobody has said yes to. -->
     <span><b>{and(making.list.map((p) => p.id))}</b> {making.list.length > 1 ? "are" : "is"} being made. {plugins.safe ? "Plugins are off this time, so nothing that is saved there runs." : "What is saved there runs at once."}</span>
     <button onclick={() => making.list.forEach((p) => void making.set(p.id, false))}>Stop</button>
@@ -93,7 +102,7 @@
   <!-- Each has its own: the last one tells that it is closed when the next may be open already. -->
   {#key app.dialog}
   {const id = app.dialog}
-  <dialog closedby="any" aria-label={(get("piece", id) as { title?: string } | undefined)?.title} {@attach modal} onclose={() => app.dialog === id && (app.dialog = null)}>
+  <dialog class={{ wide: id === "settings" }} closedby="any" aria-label={(get("piece", id) as { title?: string } | undefined)?.title} {@attach modal} onclose={() => app.dialog === id && (app.dialog = null)}>
     <button class="tool sq" aria-label="Close" onclick={() => (app.dialog = null)}><Icon of="close" /></button>
     <Slot kind="piece" {id} />
     {@render message()}
@@ -105,7 +114,7 @@
 {#snippet message()}
 {#if app.message}
   {const { text, actions } = $derived(app.message)}
-  <div class={["message", { up: app.pick, over: making.list.length }]} role="status" popover={app.dialog ? undefined : "manual"} {@attach (el) => { el.onmousedown = (e) => e.preventDefault(); if (el.popover) el.showPopover(); }}>
+  <div class={["message", { up: app.pick, over: making.list.length }]} role="status" data-over popover={app.dialog ? undefined : "manual"} {@attach (el) => { el.onmousedown = (e) => e.preventDefault(); if (el.popover) el.showPopover(); }}>
     <span>{text}</span>
     {#each actions as { title, run } (title)}<button onclick={() => { const go = run; app.message = null; go(); }}>{title}</button>{/each}
     <button aria-label="Close" onclick={() => (app.message = null)}>×</button>
@@ -115,7 +124,8 @@
 
 <style>
   /* `--ui`: a message or menu in here is as large as this already. */
-  dialog { --ui: 1; zoom: var(--tz); margin: auto; width: min(560px, calc((100vw - 32px) / var(--tz))); max-height: calc((100dvh - 32px) / var(--tz)); overflow: auto; padding: 28px 32px; border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 24px 80px #0006; }
+  dialog { user-select: none; --ui: 1; zoom: var(--tz); margin: auto; width: min(var(--across, 560px), calc((100vw - 32px) / var(--tz))); max-height: calc((100dvh - 32px) / var(--tz)); overflow: auto; padding: 28px 32px; border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 24px 80px #0006; }
+  .wide { --across: 680px; }
   dialog:focus-visible { outline: 0; }
   .sq { float: right; position: sticky; z-index: 1; top: -12px; margin: -12px -16px 0 8px; background: var(--bg); }
   dialog::backdrop { background: #0a142870; }
@@ -125,6 +135,8 @@
   .making button { padding: 3px 8px; font-weight: 700; }
   .making button:hover { text-decoration: underline; }
   .message { zoom: var(--ui, var(--tz)); position: fixed; inset: auto auto 20px 50%; translate: -50%; display: flex; align-items: center; gap: 12px; min-height: 40px; max-width: calc((100vw - 24px) / var(--tz)); padding: 3px 6px 3px 16px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-weight: 500; }
+  /* Above the tools of a wall. */
+  :global(body:has(.stage + .near)) .message { bottom: 68px; }
   .message.over { margin-bottom: 40px; }
   .message button { padding: 6px 10px; font-weight: 700; }
   .message button:focus-visible { outline-color: var(--bg); }

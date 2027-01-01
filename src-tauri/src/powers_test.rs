@@ -122,6 +122,9 @@ fn serve(mut to: TcpStream, tell: mpsc::Sender<String>) {
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
         ),
     }
+    // Goes when the other has read it all. One that goes at once can take back what is still on its way.
+    let _ = to.shutdown(std::net::Shutdown::Write);
+    let _ = std::io::copy(&mut to, &mut std::io::sink());
 }
 
 fn picture() -> Vec<u8> {
@@ -314,12 +317,16 @@ fn where_a_site_sends_us_is_gone_to_as_a_browser_does_it() {
     });
 }
 
-/// How the system sees our ends of the connections to a site.
+/// Our ends of the connections to a site that somebody holds, as the system sees them. Those that wait out their time are no
+/// one's, and can be another program's from when it had a guest at the port that our site has got now.
 #[cfg(windows)]
 fn lines(site: &str) -> Vec<String> {
     let all = Command::new("netstat").args(["-n", "-p", "TCP"]).output();
     let all = String::from_utf8_lossy(&all.unwrap().stdout).to_string();
-    let ours = |l: &&str| l.split_whitespace().nth(2) == Some(site);
+    let ours = |l: &&str| {
+        let mut words = l.split_whitespace().skip(2);
+        words.next() == Some(site) && words.next() == Some("ESTABLISHED")
+    };
     all.lines().filter(ours).map(|l| l.trim().into()).collect()
 }
 
@@ -338,13 +345,12 @@ fn an_upload_that_is_stopped_lets_go_of_a_site_that_never_reads() {
     };
     came.recv_timeout(Duration::from_secs(20)).unwrap();
     thread::sleep(Duration::from_millis(500));
-    assert_eq!(lines(&site).len(), 1);
+    let held = lines(&site);
+    assert_eq!(held.len(), 1, "{held:?}");
     powers.stop("a");
     assert_eq!(sending.join().unwrap().unwrap_err().code, Code::Missing);
     // What the system has taken over it still offers the site, but nobody holds on to it.
-    soon("nobody holds the connection", || {
-        !lines(&site).iter().any(|l| l.contains("ESTABLISHED"))
-    });
+    soon("nobody holds the connection", || lines(&site).is_empty());
 }
 
 #[test]
@@ -568,6 +574,7 @@ fn me(role: &str, folder: &std::path::Path) -> What {
             .into(),
         folder: folder.to_string_lossy().into(),
         env: [(ROLE.to_string(), Some(role.to_string()))].into(),
+        size: None,
     }
 }
 
@@ -577,19 +584,22 @@ struct Other(std::os::windows::io::OwnedHandle);
 #[cfg(windows)]
 impl Other {
     fn written(file: std::path::PathBuf) -> Other {
-        use std::os::windows::io::{FromRawHandle, RawHandle};
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn OpenProcess(access: u32, inherit: i32, id: u32) -> RawHandle;
-        }
         let mut id = None;
         soon("the program has started", || {
             id = fs::read_to_string(&file).ok().and_then(|t| t.parse().ok());
             id.is_some()
         });
+        Other::new(id.unwrap())
+    }
+    fn new(id: u32) -> Other {
+        use std::os::windows::io::{FromRawHandle, RawHandle};
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, id: u32) -> RawHandle;
+        }
         // SAFETY: a handle that is not null is ours. 0x100000 is only to wait for it.
         unsafe {
-            let handle = OpenProcess(0x10_0000, 0, id.unwrap());
+            let handle = OpenProcess(0x10_0000, 0, id);
             assert!(!handle.is_null());
             Other(std::os::windows::io::OwnedHandle::from_raw_handle(handle))
         }
@@ -717,6 +727,7 @@ fn what_lies_among_the_notes_does_not_run_in_place_of_a_program() {
             args,
             folder,
             env,
+            size: None,
         };
         begin(&powers, id, what, notes).unwrap();
         String::from_utf8_lossy(&block_on(all(&powers, id, "out")).unwrap()).into_owned()
@@ -766,6 +777,7 @@ fn the_folders_that_programs_work_in_are_found_and_cleared_whatever_lies_there()
             args: args.iter().map(|a| a.to_string()).collect(),
             folder: String::new(),
             env: env.into_iter().collect(),
+            size: None,
         };
         let (notes, data) = (bench.base.clone(), data.clone());
         let start = move || Program::start(&what, &notes, &data);
@@ -1076,4 +1088,116 @@ fn the_thread_that_stands_still_is_the_one_that_is_woken() {
         crate::programs::tree::resume(std::process::id()).is_err(),
         "nobody is left to wake"
     );
+}
+
+/// The programs that `parent` has started and that still run.
+#[cfg(windows)]
+fn started_by(parent: u32) -> Vec<(u32, String)> {
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+    let mut found = vec![];
+    // SAFETY: `one` says its own size, and the handle is closed.
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        let mut one: PROCESSENTRY32W = std::mem::zeroed();
+        one.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(all, &mut one);
+        while more != 0 {
+            if one.th32ParentProcessID == parent {
+                let name = String::from_utf16_lossy(&one.szExeFile);
+                found.push((one.th32ProcessID, name.trim_end_matches('\0').to_string()));
+            }
+            more = Process32NextW(all, &mut one);
+        }
+        windows_sys::Win32::Foundation::CloseHandle(all);
+    }
+    found
+}
+
+#[cfg(windows)]
+#[test]
+fn a_program_in_a_terminal_has_a_size_and_colours_and_leaves_nothing() {
+    let bench = Bench::new("powers-terminal");
+    let notes = bench.base.join("Räksmörgås & co");
+    fs::create_dir_all(&notes).unwrap();
+    let powers = Powers::default();
+    let start = |id: &str, file: &str, args: &[&str]| {
+        let what = What {
+            file: file.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            folder: ".".into(),
+            env: [("LAMP".to_string(), Some("å=1".to_string()))].into(),
+            size: Some((90, 30)),
+        };
+        let (notes, data) = (notes.clone(), bench.base.join("data"));
+        let start = move || Program::start(&what, &notes, &data);
+        block_on(powers.program((0, "lamp", id), yes, start))
+    };
+    let until = |id: &str, what: &str| {
+        let mut text = String::new();
+        while !text.contains(what) {
+            let next = async {
+                let next = powers.read(id, "out", 0);
+                tokio::time::timeout(Duration::from_secs(20), next).await
+            };
+            let piece = block_on(next).map_or(vec![], Result::unwrap);
+            assert!(!piece.is_empty(), "{what:?} never came: {text:?}");
+            text += &String::from_utf8_lossy(&piece);
+        }
+        text
+    };
+    let write = |how: &str, text: &str| block_on(powers.write("a", how, text.into())).unwrap();
+    let conhosts = || {
+        let all = started_by(std::process::id()).into_iter();
+        all.filter(|(_, name)| name.to_lowercase().contains("con"))
+            .count()
+    };
+    let before = conhosts();
+    // SAFETY: it only sets a mark, which what we start inherits: deaf to Ctrl C.
+    unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 1) };
+    let pid = start("a", "cmd", &["/d", "/q", "/k", "prompt $G"]).unwrap();
+    write("bytes", "mode con\r");
+    until("a", " 90");
+    write("size", "[101,31]");
+    write("bytes", "mode con\r");
+    until("a", " 101");
+    write("bytes", "chcp 65001 >nul & echo \"%LAMP%, %CD%\"\r");
+    until("a", "Räksmörgås & co\"");
+    write("bytes", "prompt $E[31mred$E[m$G\r");
+    until("a", "\x1b[31m");
+    write("bytes", "ping -n 100 127.0.0.2\r");
+    until("a", "127.0.0.2:");
+    write("bytes", "\x03");
+    until("a", "^C");
+    // It is stopped with what it has started, and so is the console that nobody saw.
+    write("bytes", "ping -n 100 127.0.0.1\r");
+    until("a", "127.0.0.1:");
+    let pings = started_by(pid);
+    let ping = pings
+        .iter()
+        .find(|(_, name)| name.eq_ignore_ascii_case("ping.exe"));
+    let ping = Other::new(ping.unwrap().0);
+    assert!(ping.runs());
+    powers.stop("a");
+    soon("ping ends", || !ping.runs());
+    soon("the console ends", || conhosts() == before);
+    // One that ends by itself: all it wrote comes, then the end, and its number.
+    start("b", "cmd.exe", &["/d", "/c", "echo last words& exit 7"]).unwrap();
+    let all = block_on(all(&powers, "b", "out")).unwrap();
+    assert!(String::from_utf8_lossy(&all).contains("last words"));
+    assert_eq!(block_on(powers.wait("b")).unwrap(), Some(7));
+    assert!(block_on(powers.read("b", "err", 0)).unwrap().is_empty());
+    soon("the console ends", || conhosts() == before);
+    // Not from where it works, and nothing that cmd would have to read.
+    fs::write(notes.join("lamp.exe"), "").unwrap();
+    assert!(matches!(start("c", "lamp", &[]), Err(e) if e.code == Code::Missing));
+    fs::write(notes.join("lamp.bat"), "").unwrap();
+    let whole = notes.join("lamp.bat");
+    let e = start("d", whole.to_str().unwrap(), &[]).unwrap_err();
+    assert!(e.message.contains("only an .exe"), "{}", e.message);
+    // Many at once, and none is left.
+    for i in 0..12 {
+        start(&format!("m{i}"), "cmd", &["/d"]).unwrap();
+    }
+    powers.stop_all();
+    soon("all consoles end", || conhosts() == before);
 }

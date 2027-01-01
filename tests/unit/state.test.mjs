@@ -80,6 +80,67 @@ test("undo of a removal, a new name and parts", async () => {
   assert.equal(notes.parts[0].title, "News");
 });
 
+test("a page follows its note, and not the name it had: on every page, in other spaces, in the steps, and what is remembered", async () => {
+  const before = app.arrangement;
+  const { id } = await notes.create("# Ideas\n\nold");
+  const to = "The house/Ideas";
+  const on = (name) => state.leaf({ id: `s ${name}`, form: "note", note: id });
+  change("Two sheets", (draft) => {
+    draft.pages.push({ id: "mine", name: "Mine", layout: "tidy", root: { t: "row", size: [0.5, 0.5], kids: [on("a"), on("b")] } });
+    draft.spaces = [{ id: state.FIRST, name: "One" }, { id: "work", name: "Work", pages: [{ id: "there", name: "There", layout: "tidy", root: on("c") }] }];
+    draft.space = state.FIRST;
+    draft.plugins.other = { note: id };
+  });
+  change("Another hue", (draft) => void (draft.look.hue = 77));
+  state.remember("open", { page: "mine", beside: on("d"), trail: [id, boiler] });
+  state.remember("read:x", id);
+  const now = () => {
+    const { plugins, ...others } = app.arrangement;
+    const all = JSON.stringify([others, app.steps.at(-1).was?.pages, app.remembered.open, app.remembered["read:x"]]);
+    return [id, to].map((x) => all.split(JSON.stringify(x)).length - 1);
+  };
+  const same = app.arrangement.pages[0];
+  assert.deepEqual(now(), [8, 0]);
+  await core.rename(id, to); // as when an agent does it: no step
+  await settled();
+  assert.deepEqual(now(), [0, 8]);
+  assert.equal(app.arrangement.pages[0], same, "a page without it is the very same");
+  assert.equal(app.steps.at(-1).was.pages[0], same);
+  assert.deepEqual(app.arrangement.plugins.other, { note: id }, "what a plugin keeps is its own");
+  const other = await notes.create("# Ideas\n\nnew");
+  assert.equal(other.id, id, "another note has the name now");
+  await undo(); // of the new one
+  await undo(); // of the hue
+  assert.deepEqual(app.arrangement.pages.at(-1).root.kids.map((k) => k.tabs[0].note), [to, to]);
+  await redo();
+  assert.equal(app.arrangement.look.hue, 77);
+  await undo();
+  // Moved in Minna: a step, whose undo gives the names back.
+  await notes.rename(to, "Diary/Ideas");
+  await settled();
+  assert.equal(app.arrangement.pages.at(-1).root.kids[0].tabs[0].note, "Diary/Ideas");
+  const steps = app.steps.length;
+  await undo();
+  await settled();
+  assert.equal(app.steps.length, steps - 1, "the step is gone, and not there twice");
+  assert.equal(app.arrangement.pages.at(-1).root.kids[0].tabs[0].note, to);
+  state.remember("open", null);
+  state.remember("read:x", null);
+  await undo();
+  assert.deepEqual(app.arrangement, before);
+});
+
+test("two notes that change names with each other, and one that is renamed twice, are followed", async () => {
+  const note = (id) => ({ ...notes.get(boiler), id, was: [] });
+  const tell = (renamed, all) => notes.apply({ seq: 1, by: "outside", renamed, removed: [], files: [], notes: all.map(note), parts: null, stale: {} });
+  tell([], ["x/A", "x/B", "x/C"]);
+  change("Three", (draft) => void draft.pages.push({ id: "three", name: "", layout: "tidy", root: state.leaf(...["A", "B", "C"].map((n) => ({ id: n, form: "note", note: `x/${n}` }))) }));
+  tell([{ from: "x/A", to: "x/B" }, { from: "x/B", to: "x/A" }, { from: "x/C", to: "x/D" }, { from: "x/D", to: "x/E" }], ["x/A", "x/B", "x/E"]);
+  assert.deepEqual(app.arrangement.pages.at(-1).root.tabs.map((s) => s.note), ["x/B", "x/A", "x/E"]);
+  notes.apply({ seq: 1, by: "outside", renamed: [], removed: ["x/A", "x/B", "x/E"], files: [], notes: [], parts: null, stale: {} });
+  await undo();
+});
+
 test("a new part and the page it is put on are one step", async () => {
   const steps = app.steps.length;
   const parts = notes.parts.length;

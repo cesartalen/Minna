@@ -11,7 +11,7 @@ beforeEach(async () => {
   page = await context.newPage();
   page.setDefaultTimeout(8000);
   errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("pageerror", (e) => errors.push(e.stack));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(app.url);
   await sheet("news").waitFor();
@@ -37,6 +37,7 @@ const rest = async () => {
     [last, now] = [now, await where()];
   }
 };
+const shot = (name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
 const free = () => page.evaluate(() => minna.openPage().data.free);
 const says = () => page.evaluate(() => minna.app.steps.map((s) => s.say));
 const undo = async () => { await page.evaluate(() => minna.undo()); await rest(); };
@@ -124,6 +125,38 @@ test("zooming goes towards the pointer, is remembered, and settles in the middle
   assert.equal(await tool(/percent/).innerText(), "100%");
 });
 
+test("where one looks is kept also when the window closes before the wall has come to rest", async () => {
+  const kept = () => page.evaluate(async () => Object.values((await minna.core.settings("app")).remembered?.wall ?? {}).map((v) => v.zoom));
+  const [was] = await kept();
+  const now = await page.getByRole("group", { name: "The wall" }).evaluate(async (wall) => {
+    const { x, y, width, height } = wall.getBoundingClientRect();
+    wall.dispatchEvent(new WheelEvent("wheel", { deltaY: -90, ctrlKey: true, bubbles: true, cancelable: true, clientX: x + width / 2, clientY: y + height / 2 }));
+    let closed;
+    const gone = new Promise((ok) => (closed = ok));
+    minna.core.closed = async () => closed();
+    dispatchEvent(new Event("closing"));
+    await gone;
+    return Object.values((await minna.core.settings("app")).remembered?.wall ?? {}).map((v) => v.zoom);
+  });
+  assert.equal(now.length, 1);
+  assert.ok(now[0] > (was ?? 0) + 0.01, `${now} after ${was}`);
+});
+
+test("what was moved is kept at once, and not when some time has gone", async () => {
+  await page.waitForTimeout(500);
+  const [quick, many] = await page.evaluate(async () => {
+    const real = minna.core.setSetting, told = [], start = performance.now();
+    minna.core.setSetting = (...all) => (told.push(performance.now() - start), real(...all));
+    minna.remember("x", 1);
+    await new Promise((ok) => setTimeout(ok, 60));
+    const first = told.length;
+    for (let i = 0; i < 30; i++) { minna.remember("x", i); await new Promise((ok) => setTimeout(ok, 10)); }
+    return [first, told.length];
+  });
+  assert.equal(quick, 1);
+  assert.ok(many < 8, `${many} times`);
+});
+
 test("the wall itself is pulled along, and rolls with the wheel outside what rolls itself", async () => {
   await zoom([700, 400], -100, 2);
   const before = await box("news");
@@ -176,6 +209,31 @@ test("a named place takes its own along, and nothing it lands on", async () => {
   assert.deepEqual([now.areas.length, Object.keys(now.at).length], [0, 5]);
 });
 
+test("a sheet on the wall fills the page with its key and its button, and goes back to its place", async () => {
+  const filled = () => page.evaluate(() => minna.app.remembered.open?.fill);
+  const before = await box("house");
+  const fills = async () => {
+    await rest();
+    assert.equal(await filled(), "house");
+    assert.equal(await sheet("house").count(), 1);
+    assert.ok((await box("house")).w > 900);
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.drag), "leaf:house", "the keys go on from there");
+  };
+  await grip("house").focus();
+  await page.keyboard.press("f");
+  await fills();
+  await shot("wall-filled");
+  await page.keyboard.press("f");
+  await rest();
+  assert.deepEqual([await filled(), await box("house")], [undefined, before]);
+  await sheet("house").hover();
+  await sheet("house").getByRole("button", { name: "Fill the page" }).click();
+  await fills();
+  await page.keyboard.press("Escape");
+  await rest();
+  assert.deepEqual([await filled(), await box("house")], [undefined, before]);
+});
+
 test("a sheet too small to use is a handle, and a click comes closer", async () => {
   await zoom([700, 400], 100, 9);
   const small = await box("house");
@@ -185,6 +243,63 @@ test("a sheet too small to use is a handle, and a click comes closer", async () 
   await page.mouse.click(now.x + 10, now.y + now.h / 2);
   await rest();
   assert.equal(await tool(/percent/).innerText(), "100%");
+});
+
+test("a press on a far sheet brings all of it into sight, and a second press right after does nothing more", async () => {
+  await page.evaluate(() => minna.changePage("Far", (p) => void (p.data.free.at.news.x = -2500)));
+  for (const wait of [80, 400]) for (const side of [4, -4]) {
+    await rest();
+    await tool("See all").click();
+    await rest();
+    const far = await box("house");
+    await page.mouse.move(side > 0 ? far.x + side : far.x + far.w + side, far.y + far.h - 4);
+    for (const clickCount of [1, 2]) {
+      await page.mouse.down({ clickCount });
+      await page.mouse.up({ clickCount });
+      await page.waitForTimeout(wait);
+    }
+    await rest();
+    const [b, wall] = [await box("house"), await page.locator(".stage").boundingBox()];
+    assert.ok(b.x >= wall.x && b.y >= wall.y && b.x + b.w <= wall.x + wall.width && b.y + b.h <= wall.y + wall.height, JSON.stringify([wait, side, b, wall]));
+    assert.equal(await tool(/percent/).innerText(), "100%");
+    assert.equal((await says()).at(-1), "Far");
+    assert.equal(await page.evaluate(() => minna.app.remembered.open?.fill), undefined);
+  }
+  await shot("wall-near");
+});
+
+test("the wheel right after a press on a far sheet is meant for that sheet, and the wall stands still", async () => {
+  await page.evaluate(() => minna.changePage("Far", (p) => {
+    p.data.free.at.news.x = -2500;
+    p.root.kids.push({ t: "leaf", id: "card", on: 0, tabs: [{ id: "card", form: "web", data: { address: "https://example.org/a", title: "A card" } }] });
+    p.root.size = p.root.kids.map(() => 1 / p.root.kids.length);
+    p.data.free.at.card = { x: 1500, y: 100, w: 420, h: 320, z: 9 };
+  }));
+  await tool("See all").click();
+  await rest();
+  const far = await box("card");
+  await page.mouse.click(far.x + far.w / 2, far.y + far.h / 2);
+  await rest();
+  const near = await box("card");
+  assert.ok(near.w > 400, "it is near");
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, 120);
+  await page.waitForTimeout(200);
+  assert.deepEqual(await box("card"), near);
+  // Beside it the wheel is the wall's, and after a while also over it.
+  await page.waitForTimeout(3000);
+  await page.mouse.wheel(0, 120);
+  await rest();
+  assert.notDeepEqual(await box("card"), near);
+});
+
+test("that a double click writes is said once on an empty wall, and not over what can be put there", async () => {
+  await page.evaluate(() => { minna.change("", (d) => d.pages.push({ id: "other", name: "Other", layout: "free", root: null })); minna.go("other"); });
+  await page.getByText("What goes on").waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => minna.app.message), null);
+  assert.equal(await page.getByText("Double click anywhere to write").count(), 1);
+  await page.evaluate(() => minna.run("put", "part:diary"));
+  await page.locator(".hint").waitFor();
 });
 
 test("tidying up leaves nothing on top of anything", async () => {
@@ -361,6 +476,7 @@ test("what is written on the wall is there after a reload, and becomes that very
 });
 
 test("keys in a text field on the wall never touch the tidy page behind it", async () => {
+  await page.evaluate(() => minna.allow("flashcards", ""));
   await page.evaluate(() => minna.run("put", "form:quiz"));
   await rest();
   const guess = page.getByRole("textbox", { name: "Your guess" });
@@ -566,8 +682,11 @@ test("a place that grows for a note makes room for itself, and from afar its who
   assert.ok(a.x + a.w <= at.house.x, JSON.stringify([a, at.house]));
   for (const id of ["news", "house"]) assert.ok(!a.has.includes(id));
   await set({ news: [0, 0, 592, 276], house: [24, 360, 540, 300], rest: [4000, 3000, 400, 300] }, [place("a", "At home", 0, 336, 592, 348, ["house"])]);
+  // As far away as one can come. Nothing can be read there but large places, so the rest is asked a little closer.
   await zoom([700, 400], 200, 12);
-  assert.equal(await tool(/percent/).innerText(), "15%");
+  assert.equal(await tool(/percent/).innerText(), "5%");
+  while (parseInt(await tool(/percent/).innerText()) < 15) await tool("Larger").click();
+  await rest();
   const [t, f] = [await page.locator(".tab").boundingBox(), await page.locator(".area").boundingBox()];
   assert.ok(t.x + t.width <= f.x + f.width + 1);
   for (const id of ["news", "house"]) {
@@ -671,6 +790,121 @@ test("what is written from afar keeps something else in sight, undo takes it all
   assert.equal(await page.locator("[data-leaf]").count(), 6, "an empty one is gone again");
 });
 
+test("a note that is only half written can be copied, and so can one just begun beside others", async () => {
+  await set({ news: [0, 0, 300, 240] });
+  const s = await stage().boundingBox();
+  await page.mouse.dblclick(s.x + 560, s.y + 420);
+  await page.waitForFunction(() => document.activeElement.isContentEditable);
+  await page.keyboard.type("Half a thought");
+  const id = await page.locator("[data-leaf]:has(.here)").getAttribute("data-leaf");
+  await press(id, "Shift");
+  assert.deepEqual(await chosen(), [id]);
+  await page.locator(".stage").focus();
+  const data = await lift();
+  await rest();
+  await give("paste", 0, data);
+  await page.waitForFunction(() => document.querySelectorAll("[data-leaf]").length === 3);
+  await rest();
+  const some = await made("note");
+  assert.equal(some.length, 2);
+  assert.equal(some[0].note, some[1].note);
+});
+
+test("a note seen from half way says its first lines, or shows that it has some", async () => {
+  const at = await page.evaluate(async () => {
+    const { id } = await minna.notes.create("# The idea\n\n" + "A game about a lighthouse whose keeper has forgotten why it was lit. ".repeat(6));
+    const kids = [[400, 340], [400, 260], [400, 170]].map(([w, h], i) => ({ leaf: { t: "leaf", id: `n${i}`, on: 0, tabs: [{ id: `s${i}`, form: "note", note: id }] }, at: { x: i * 440, y: 0, w, h, z: 1 } }));
+    minna.changePage("Three", (p) => {
+      p.root = { t: "row", size: [1 / 3, 1 / 3, 1 / 3], kids: kids.map((k) => k.leaf) };
+      p.data = { free: { at: Object.fromEntries(kids.map((k) => [k.leaf.id, k.at])), areas: [] } };
+    });
+    return minna.app.page;
+  });
+  for (const zoom of [0.4, 0.5, 0.55, 0.6, 0.75, 1]) {
+    await page.evaluate(([at, zoom]) => minna.remember("wall", { [at]: { x: -60, y: -60, zoom } }), [at, zoom]);
+    await page.reload();
+    await sheet("n2").waitFor();
+    await rest();
+    if (process.env.SHOTS) for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: `${process.env.SHOTS}/note-${zoom * 100}-${colorScheme}.png` });
+    }
+    for (const id of ["n0", "n1", "n2"]) {
+      const seen = await sheet(id).evaluate((el) => {
+        const [words] = [...el.querySelectorAll(".start, .ed p, .far, .whole i")].filter((e) => e.checkVisibility({ visibilityProperty: true }));
+        const [r, s] = [words?.getBoundingClientRect(), el.getBoundingClientRect()];
+        return !!r && r.height > 10 && r.top < s.bottom - 10 && (words.matches(".ed p") || r.bottom <= s.bottom);
+      });
+      assert.ok(seen, `${id} at ${zoom} looks empty`);
+    }
+  }
+  await page.evaluate(() => minna.remember("wall", null));
+});
+
+test("a picture is there all the way when one sees all, also when it takes its time", async () => {
+  await page.evaluate(async () => {
+    const picture = await minna.core.savePicture("", Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0)));
+    const all = Array.from({ length: 2 }, (_, i) => ({ t: "leaf", id: `p${i}`, on: 0, tabs: [{ id: `s${i}`, form: "picture", data: { picture } }] }));
+    minna.changePage("Two", (p) => {
+      p.root = { t: "row", size: [0.5, 0.5], kids: all };
+      p.data = { free: { at: { p0: { x: 0, y: 0, w: 400, h: 300, z: 1 }, p1: { x: 3600, y: 2400, w: 400, h: 300, z: 1 } }, areas: [] } };
+    });
+  });
+  await tool(/percent/).click();
+  await rest();
+  await page.evaluate(() => minna.run("put", JSON.stringify(minna.openPage().root.kids[0].tabs[0])));
+  await rest();
+  await page.waitForFunction(() => document.querySelector('[data-leaf="p0"] img')?.checkVisibility({ opacityProperty: true }));
+  await rest();
+  const gone = await page.evaluate(async () => {
+    const { pictures } = minna.core;
+    minna.core.pictures = async (of) => (await new Promise((ok) => setTimeout(ok, 600)), pictures(of));
+    [...document.querySelectorAll('[aria-label="The wall"] button')].find((b) => b.textContent === "See all").click();
+    let gone = 0;
+    for (const start = performance.now(); performance.now() - start < 1500; await new Promise(requestAnimationFrame))
+      gone += ![...document.querySelectorAll('[data-leaf="p0"] img')].some((img) => img.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }));
+    return gone;
+  });
+  assert.equal(gone, 0);
+  await sheet("p0").locator(".whole img").waitFor();
+  assert.equal(await sheet("p0").locator(".body img").evaluate((img) => img.checkVisibility({ visibilityProperty: true })), false);
+});
+
+test("a note made from words in another sheet is as large as they need", async () => {
+  await set({ news: [0, 0, 1000, 900] });
+  const sizes = await page.evaluate(async () => {
+    const from = minna.openPage().root.kids?.[0].tabs?.[0].id ?? minna.openPage().root.tabs[0].id, all = [];
+    for (const words of [4, 60, 900]) {
+      const { id } = await minna.notes.create(`# Quote ${words}\n\n${"word ".repeat(words)}`);
+      minna.run("put", { what: JSON.stringify({ form: "note", note: id, from }) });
+      await new Promise((ok) => setTimeout(ok, 400));
+      const { w, h } = Object.values(minna.openPage().data.free.at).at(-1);
+      all.push([w, h]);
+    }
+    return all;
+  });
+  assert.deepEqual([sizes[0], sizes[2]], [[400, 340], [400, 520]]);
+  assert.ok(sizes[1][1] > 440 && sizes[1][1] < 520, `${sizes[1]}`);
+});
+
+test("Read it all on a small note shows all of it", async () => {
+  const id = await page.evaluate(() => {
+    const { id } = minna.notes.all.find((n) => n.start && n.kind === "note");
+    minna.changePage("One", (p) => {
+      p.root = { t: "leaf", id: "small", on: 0, tabs: [{ id: "s", form: "note", note: id }] };
+      p.data = { free: { at: { small: { x: 0, y: 0, w: 260, h: 220, z: 1 } }, areas: [] } };
+    });
+    return id;
+  });
+  await tool(/percent/).click();
+  await rest();
+  await sheet("small").getByText("Read it all").click();
+  await page.locator("[data-leaf=small] article").waitFor();
+  await page.keyboard.press("Escape");
+  await sheet("small").getByText("Read it all").waitFor();
+});
+
 test("a sheet that is taken away before what is in it has followed its frame asks for nothing more", async () => {
   await page.evaluate(async () => {
     minna.changePage("Wider", (p) => { for (const r of Object.values(p.data.free.at)) r.w += 60; });
@@ -713,4 +947,520 @@ test("a name typed before the frame is pulled is the name, and no command", asyn
   await rest();
   assert.equal(await page.evaluate(() => minna.openPage().data.free.areas.at(-1).name), "Garden");
   assert.equal(await tool("Name a place").getAttribute("aria-pressed"), "false");
+});
+
+// ------------------------------------------------------------------ the board: things from elsewhere, and several at once
+
+/** Lets go of something from another program at a point, or pastes it. `png`: how many pictures, 60 by 30. Tells whether somebody took it. */
+const give = (kind, at, { png = 0, file, ...texts } = {}) => page.evaluate(async ([kind, at, png, file, texts]) => {
+  const data = new DataTransfer();
+  for (const [type, text] of Object.entries(texts)) data.setData(type, text);
+  for (let i = 0; i < png; i++) {
+    const canvas = new OffscreenCanvas(60, 30);
+    const paint = canvas.getContext("2d");
+    paint.fillStyle = "teal";
+    paint.fillRect(0, 0, 60, 30);
+    data.items.add(new File([await canvas.convertToBlob()], i ? `tram ${i}.png` : "tram.png", { type: "image/png" }));
+  }
+  if (file) data.items.add(new File(["x"], file, { type: "application/pdf" }));
+  if (kind === "paste") {
+    const e = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+    (document.activeElement ?? document.body).dispatchEvent(e);
+    return e.defaultPrevented;
+  }
+  const on = document.elementFromPoint(...at);
+  const how = { dataTransfer: data, bubbles: true, cancelable: true, clientX: at[0], clientY: at[1] };
+  const over = new DragEvent("dragover", how);
+  on.dispatchEvent(over);
+  const drop = new DragEvent("drop", how);
+  on.dispatchEvent(drop);
+  return { over: over.defaultPrevented, drop: drop.defaultPrevented, on: `${on.localName}.${on.className}` };
+}, [kind, at, png, file, texts]);
+/** Copies or cuts, and gives what the clipboard would have. */
+const lift = (kind = "copy") => page.evaluate((kind) => {
+  const data = new DataTransfer();
+  (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent(kind, { clipboardData: data, bubbles: true, cancelable: true }));
+  return Object.fromEntries([...data.types].map((t) => [t, data.getData(t)]));
+}, kind);
+const sheets = () => page.evaluate(() => {
+  const walk = (n) => (!n ? [] : n.t === "leaf" ? [{ ...n.tabs[0], id: n.id }] : n.kids.flatMap(walk));
+  return walk(minna.openPage().root).map(({ id, form, part, note, data }) => ({ id, form, part, note, data }));
+});
+const made = async (form) => (await sheets()).filter((s) => s.form === form);
+const chosen = () => page.locator("[data-leaf]:has(> .picked)").evaluateAll((all) => all.map((e) => e.dataset.leaf).sort());
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const covers = async (id) => { const { at } = await free(); return Object.keys(at).filter((x) => x !== id && overlap(at[x], at[id])); };
+/** A wall with twelve small things in four columns, and nothing else. */
+async function twelve() {
+  await page.evaluate(() => minna.changePage("", (p) => {
+    const kids = Array.from({ length: 12 }, (_, i) => ({ t: "leaf", id: `t${i}`, on: 0, tabs: [{ id: `s${i}`, form: "web", data: { address: `https://example.org/${i}`, title: `Thing ${i}` } }] }));
+    p.root = { t: "row", size: kids.map(() => 1 / 12), kids };
+    p.data = { free: { at: Object.fromEntries(kids.map((k, i) => [k.id, { x: (i % 4) * 240, y: Math.floor(i / 4) * 170, w: 200, h: 130, z: i + 1 }])), areas: [] } };
+  }));
+  await page.evaluate(() => (minna.app.steps = []));
+  await tool("See all").click();
+  await rest();
+}
+const press = async (id, modifiers) => { const [x, y] = await handle(id); await page.keyboard.down(modifiers); await page.mouse.click(x - 60, y); await page.keyboard.up(modifiers); };
+
+test("an address becomes a card with the title that came along, and nothing is fetched", async () => {
+  const asked = [];
+  page.on("request", (r) => asked.push(r.url()));
+  await twelve();
+  const [x, y] = [1100, 620];
+  assert.equal((await give("drop", [x, y], { "text/uri-list": "https://www.example.com/a/b?c=1", "text/html": '<a href="https://www.example.com/a/b?c=1">Tram <b>28</b></a><img src="https://example.com/x.png">' })).drop, true);
+  await rest();
+  let card = (await sheets()).find((s) => s.data?.address?.includes("example.com"));
+  assert.deepEqual(card.data, { address: "https://www.example.com/a/b?c=1", title: "Tram 28" });
+  await sheet(card.id).getByRole("heading", { name: "Tram 28" }).waitFor();
+  assert.equal(await sheet(card.id).getByRole("link").getAttribute("href"), "https://www.example.com/a/b?c=1");
+  assert.deepEqual(await covers(card.id), []);
+  assert.deepEqual(await says(), ["Adding Tram 28"]);
+  // Without a title it is its address.
+  assert.equal(await give("paste", 0, { "text/plain": " https://www.example.net/plain/ " }), true);
+  await rest();
+  card = (await sheets()).find((s) => s.data?.address === "https://www.example.net/plain/");
+  assert.equal(card.data.title, undefined);
+  await sheet(card.id).getByRole("heading", { name: "example.net/plain" }).waitFor();
+  assert.deepEqual(await covers(card.id), [], "nothing is covered by itself");
+  // What is no address, or hides where it leads, is none.
+  const before = (await sheets()).length;
+  for (const bad of ["javascript:alert(1)", "file:///C:/x", "https://bank.com@evil.test/", "some words", `https://a.test/${"x".repeat(2100)}`]) await give("paste", 0, { "text/plain": bad });
+  assert.equal((await sheets()).length, before);
+  await undo();
+  await undo();
+  assert.equal((await sheets()).length, 12);
+  assert.deepEqual(asked.filter((u) => !u.startsWith(app.url) && !/^(data|blob):/.test(u)), []);
+});
+
+test("pictures are kept in the folder, lie side by side, and in the place they were dropped in", async () => {
+  await twelve();
+  await page.evaluate(() => minna.changePage("", (p) => (p.data.free.areas = [{ id: "trip", name: "Trip", x: 1000, y: 0, w: 500, h: 400, has: [] }])));
+  await tool("See all").click();
+  await rest();
+  const r = await page.locator('[data-frame="trip"]').boundingBox();
+  await give("drop", [r.x + 40, r.y + 40], { png: 1 });
+  await until(() => made("picture"));
+  await rest();
+  await sheet((await made("picture"))[0].id).locator("img:not([hidden])").waitFor();
+  const [one] = await made("picture");
+  assert.match(one.data.picture, /^pictures\/[\d-]+\.png$/);
+  assert.equal(one.data.title, "tram");
+  assert.deepEqual((await free()).areas[0].has, [one.id]);
+  assert.ok((await free()).at[one.id].w >= 180);
+  await give("paste", 0, { png: 2 });
+  await until(async () => (await made("picture")).length === 3);
+  await rest();
+  assert.equal((await chosen()).length, 2);
+  for (const s of await made("picture")) assert.deepEqual(await covers(s.id), []);
+  assert.deepEqual(await says(), ["Adding tram", "Adding 2 things"]);
+  await undo();
+  await undo();
+  assert.equal((await made("picture")).length, 0);
+  // Something else is said, and nothing happens.
+  await give("drop", [r.x + 40, r.y + 40], { file: "bill.pdf" });
+  await page.getByText("Only png, jpg, gif and webp pictures can be kept.").waitFor();
+  assert.equal((await sheets()).length, 12);
+});
+const until = async (what) => { for (let i = 0; i < 100; i++) { const got = await what(); if (Array.isArray(got) ? got.length : got) return got; await page.waitForTimeout(50); } assert.fail(`never: ${what}`); };
+
+test("what nobody takes is refused, on the bar, on a plugin's form and beside a page", async () => {
+  await page.evaluate(() => {
+    window.took = [];
+    minna.add("form", { id: "taker", title: "Taker", mount(el) { const box = el.appendChild(Object.assign(document.createElement("div"), { className: "taker", textContent: "here" })); box.style.height = "100%"; box.ondragover = (e) => e.preventDefault(); box.ondrop = (e) => { e.preventDefault(); took.push([...e.dataTransfer.types]); }; } }, "test");
+    minna.add("form", { id: "deaf", title: "Deaf", mount(el) { el.appendChild(Object.assign(document.createElement("div"), { className: "deaf", textContent: "here" })); } }, "test");
+  });
+  await layout("tidy");
+  const middle = async (what) => { const b = await page.locator(what).first().boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  const refused = async (where) => { for (const what of [{ file: "a.pdf" }, { png: 1 }, { "text/uri-list": "https://example.org" }]) {
+    const { over, drop, on } = await give("drop", await middle(where), what);
+    assert.deepEqual([over, drop], [true, true], `${where} ${on} ${JSON.stringify(what)}`);
+  } };
+  await refused('button[aria-label="Undo"], header button');
+  await refused("aside, nav");
+  await page.evaluate(() => minna.go("form:deaf"));
+  await refused(".deaf");
+  await page.evaluate(() => minna.go("form:taker"));
+  assert.deepEqual(await give("drop", await middle(".taker"), { file: "a.pdf" }).then((x) => x.drop), true);
+  assert.deepEqual(await page.evaluate(() => took), [["Files"]]);
+  assert.ok(page.url().startsWith(app.url));
+  // The small window refuses the same.
+  await page.goto(new URL("capture.html", app.url).href);
+  assert.deepEqual(await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "a.pdf"));
+    return ["dragover", "drop"].map((what) => !document.body.dispatchEvent(new DragEvent(what, { dataTransfer: data, bubbles: true, cancelable: true })));
+  }), [true, true]);
+});
+
+test("a plugin that shows pages takes over the cards with an address", async () => {
+  await twelve();
+  const heading = sheet("t0").getByRole("link");
+  await heading.waitFor();
+  const off = await page.evaluateHandle(() => minna.add("form", { id: "web", title: "Page", mount(el, sheet) { el.append(Object.assign(document.createElement("p"), { className: "living", textContent: JSON.stringify(sheet) })); } }, "test"));
+  await sheet("t0").locator(".living").getByText("https://example.org/0").waitFor();
+  await page.evaluate((off) => off(), off);
+  await heading.waitFor();
+});
+
+test("several are chosen by a frame, by presses and by keys, and moved as one step that undo takes back", async () => {
+  await twelve();
+  await page.keyboard.down("Shift");
+  const [a, b] = [await box("t0"), await box("t5")];
+  await drag([a.x - 8, a.y - 8], [b.x + b.w / 2 - a.x + 8, b.y + b.h / 2 - a.y + 8]);
+  await page.keyboard.up("Shift");
+  assert.deepEqual(await chosen(), ["t0", "t1", "t4", "t5"]);
+  await page.getByRole("status").getByText("4 chosen").waitFor();
+  await press("t5", "Shift");
+  await press("t2", "Shift");
+  assert.deepEqual(await chosen(), ["t0", "t1", "t2", "t4"]);
+  const was = (await free()).at;
+  await drag(await handle("t1"), [0, -140]);
+  const now = (await free()).at;
+  const [dx, dy] = [now.t0.x - was.t0.x, now.t0.y - was.t0.y];
+  assert.ok(dy < -100);
+  for (const id of ["t1", "t2", "t4"]) assert.deepEqual([now[id].x - was[id].x, now[id].y - was[id].y], [dx, dy], id);
+  assert.deepEqual(now.t5, was.t5);
+  assert.deepEqual(await says(), ["Moving 4 things"]);
+  await undo();
+  assert.deepEqual((await free()).at, was);
+  // By keys: many presses are one step.
+  await page.keyboard.down("Alt");
+  await page.keyboard.down("Shift");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+  await page.keyboard.up("Shift");
+  await page.keyboard.up("Alt");
+  await rest();
+  assert.deepEqual([(await free()).at.t0.x - was.t0.x, (await free()).at.t5.x - was.t5.x], [48, 0]);
+  assert.deepEqual(await says(), ["Moving 4 things"]);
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await chosen(), []);
+  await grip("t3").focus();
+  await page.keyboard.press("Shift+Enter");
+  assert.deepEqual(await chosen(), ["t3"]);
+  await page.keyboard.press("Control+a");
+  assert.equal((await chosen()).length, 12);
+  // A press on the bare wall lets go of them.
+  await page.mouse.click(...(await bare()));
+  assert.deepEqual(await chosen(), []);
+});
+const bare = () => page.evaluate(() => { const r = document.querySelector(".stage").getBoundingClientRect(); for (let y = r.y + 6; y < r.bottom; y += 7) for (let x = r.x + 6; x < r.right; x += 7) if (document.elementFromPoint(x, y)?.matches(".stage, .layer")) return [x, y]; });
+
+test("they are taken away, copied, cut and pasted together, with their places and the frame around them", async () => {
+  await twelve();
+  await page.locator(".stage").focus();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await rest();
+  assert.equal((await sheets()).length, 0);
+  await undo();
+  assert.equal((await sheets()).length, 12);
+  assert.deepEqual(await says(), []);
+  await page.keyboard.press("Escape");
+  await press("t0", "Shift");
+  await press("t1", "Shift");
+  await tool("Name a place").click();
+  await page.getByRole("textbox", { name: "Name of this place" }).fill("Hotels");
+  await page.keyboard.press("Enter");
+  await rest();
+  let { areas: [area], at } = await free();
+  assert.deepEqual([area.name, area.has.toSorted()], ["Hotels", ["t0", "t1"]]);
+  await page.keyboard.press("Escape");
+  const name = page.getByRole("button", { name: "Hotels", exact: true });
+  await name.focus();
+  await page.keyboard.press("Shift+Enter");
+  assert.deepEqual(await chosen(), ["t0", "t1"]);
+  const clip = await lift();
+  assert.equal(clip["text/plain"], "https://example.org/0\nhttps://example.org/1");
+  await give("paste", 0, clip);
+  await rest();
+  const now = await free();
+  assert.equal(now.areas.length, 2);
+  const copy = now.areas.find((a) => a.id !== area.id);
+  assert.equal(copy.name, "Hotels");
+  assert.equal(copy.has.length, 2);
+  assert.ok(!overlap(copy, now.areas.find((a) => a.id === area.id)));
+  assert.equal(now.at[copy.has[1]].x - now.at[copy.has[0]].x, at.t1.x - at.t0.x);
+  assert.equal((await says()).at(-1), "Adding 3 things");
+  await undo();
+  assert.equal((await free()).areas.length, 1);
+  // A mark that somebody else has written is worth nothing but its text.
+  const before = (await sheets()).length;
+  await give("paste", 0, { "text/x-minna-wall": "made-up", "text/plain": '{"form":"terminal"}' });
+  assert.equal((await sheets()).length, before);
+  // Cut, and pasted on another page.
+  await page.keyboard.press("Escape");
+  await press("t7", "Shift");
+  const cut = await lift("cut");
+  await rest();
+  assert.ok(!(await sheets()).some((s) => s.id === "t7"));
+  assert.equal((await says()).at(-1), "Taking away Thing 7");
+  await page.evaluate(() => { minna.change("", (d) => d.pages.push({ id: "other", name: "Other", layout: "free", root: null })); minna.go("other"); });
+  await page.getByText("What goes on").waitFor();
+  await give("paste", 0, cut);
+  await rest();
+  assert.deepEqual((await sheets()).map((s) => s.data.title), ["Thing 7"]);
+});
+
+test("a frame that is pulled with others takes what is in it along, and the button chooses without Shift", async () => {
+  await twelve();
+  await page.evaluate(() => minna.changePage("", (p) => (p.data.free.areas = [{ id: "a", name: "First", x: -24, y: -24, w: 488, h: 178, has: ["t0", "t1"] }])));
+  await tool("See all").click();
+  await rest();
+  await tool("Choose").click();
+  const from = await box("t0");
+  const to = await box("t5");
+  await drag([from.x - 60, from.y - 60], [to.x + to.w + 100 - from.x, to.y + to.h + 65 - from.y]);
+  assert.deepEqual(await chosen(), ["t0", "t1", "t4", "t5"]);
+  await page.getByRole("status").getByText("5 chosen").waitFor();
+  const was = await free();
+  await drag(await handle("t4"), [0, 100]);
+  const now = await free();
+  assert.equal(now.areas[0].y - was.areas[0].y, now.at.t4.y - was.at.t4.y);
+  assert.equal(now.at.t0.y - was.at.t0.y, now.at.t4.y - was.at.t4.y);
+  assert.deepEqual(now.areas[0].has.toSorted(), ["t0", "t1"]);
+});
+
+test("while one chooses, a pull on what is chosen moves all of it, and a press lets go of it", async () => {
+  await twelve();
+  await tool("Choose").click();
+  for (const id of ["t0", "t1"]) { const b = await box(id); await page.mouse.click(b.x + b.w / 2, b.y + b.h / 2); }
+  assert.deepEqual(await chosen(), ["t0", "t1"]);
+  const was = (await free()).at, steps = (await says()).length;
+  const b = await box("t0");
+  await drag([b.x + b.w / 2, b.y + b.h / 2], [37, 260], { hold: async () => assert.equal(await page.locator(".lasso").count(), 0) });
+  const now = (await free()).at, by = (id) => [now[id].x - was[id].x, now[id].y - was[id].y];
+  assert.ok(by("t0")[1] > 200, String(by("t0")));
+  assert.deepEqual(by("t1"), by("t0"));
+  assert.deepEqual(by("t2"), [0, 0]);
+  assert.equal((await says()).length, steps + 1);
+  assert.deepEqual(await chosen(), ["t0", "t1"]);
+  await tool("Copy").waitFor();
+  // And begun again with one of them chosen: a press on it lets go.
+  await page.keyboard.press("Escape");
+  await tool("Choose").click();
+  for (const chosenThen of [["t2"], []]) {
+    const { x, y, w, h } = await box("t2");
+    await page.mouse.click(x + w / 2, y + h / 2);
+    assert.deepEqual(await chosen(), chosenThen);
+  }
+});
+
+test("all is seen from far away, and a second press goes back", async () => {
+  await twelve();
+  await page.evaluate(() => minna.changePage("", (p) => (p.data.free.at.t11.x = 12000)));
+  await tool("Back to full size").click().catch(() => {});
+  await page.locator(".stage").focus();
+  await page.keyboard.press("0");
+  await rest();
+  const was = await page.locator(".layer").getAttribute("style");
+  await page.keyboard.press("9");
+  await rest();
+  for (const id of ["t0", "t11"]) { const b = await box(id); assert.ok(b.x > 0 && b.x + b.w < 1281, id); }
+  await tool("Go back").click();
+  await rest();
+  assert.equal(await page.locator(".layer").getAttribute("style"), was);
+  await tool("See all").waitFor();
+});
+
+test("on a phone cards and pictures come one at a time like the rest", async () => {
+  await twelve();
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.getByRole("link", { name: /example\.org/ }).first().waitFor();
+  await until(async () => (await stage().count()) === 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test("a hundred things move together within a frame's time", async () => {
+  await page.evaluate(() => minna.changePage("", (p) => {
+    const kids = Array.from({ length: 100 }, (_, i) => ({ t: "leaf", id: `t${i}`, on: 0, tabs: [i % 3 ? { id: `s${i}`, form: "web", data: { address: `https://example.org/${i}`, title: `Thing ${i}` } } : { id: `s${i}`, part: "diary", form: "list" }] }));
+    p.root = { t: "row", size: kids.map(() => 0.01), kids };
+    p.data = { free: { at: Object.fromEntries(kids.map((k, i) => [k.id, { x: (i % 10) * 340, y: Math.floor(i / 10) * 260, w: 300, h: 220, z: i + 1 }])), areas: [] } };
+  }));
+  await tool("See all").click();
+  await rest();
+  const [x, y] = await handle("t44");
+  const measured = async (what) => {
+    await page.evaluate(() => { window.took = []; let last; const on = (now) => { if (last) took.push(now - last); last = now; window.going = requestAnimationFrame(on); }; window.going = requestAnimationFrame(on); });
+    await what();
+    const all = await page.evaluate(() => { cancelAnimationFrame(going); return took.sort((a, b) => a - b); });
+    return { frames: all.length, middle: Math.round(all[all.length >> 1]), most: Math.round(all[Math.floor(all.length * 0.95)]) };
+  };
+  const pull = async () => { await page.mouse.move(x, y); await page.mouse.down(); for (let i = 0; i < 60; i++) { await page.mouse.move(x + Math.sin(i / 8) * 90, y + i); await page.waitForTimeout(10); } await page.mouse.up(); };
+  const one = await measured(pull);
+  await undo();
+  await page.locator(".stage").focus();
+  await page.keyboard.press("Control+a");
+  assert.equal((await chosen()).length, 100);
+  const all = await measured(pull);
+  assert.equal((await says()).at(-1), "Moving 100 things");
+  console.log("one of a hundred:", one, "all of them:", all);
+  assert.ok(all.middle < 100, `${all.middle} ms`);
+});
+
+/** Reading a file takes this long, and how many were read, and at most at once. */
+const slowly = (ms) => page.evaluate((ms) => {
+  window.reads = { all: 0, now: 0, most: 0 };
+  const { arrayBuffer } = File.prototype;
+  File.prototype.arrayBuffer = async function () {
+    reads.all++;
+    reads.most = Math.max(reads.most, ++reads.now);
+    await new Promise((ok) => setTimeout(ok, ms));
+    reads.now--;
+    return arrayBuffer.call(this);
+  };
+}, ms);
+
+test("a film or a picture that is too large is never read", async () => {
+  await twelve();
+  await slowly(0);
+  for (const [name, type, size, says] of [["film.mp4", "video/mp4", 50, "Only png, jpg, gif and webp"], ["large.png", "image/png", 11, "too large. The most is 10 MB"]]) {
+    await page.evaluate(([name, type, size]) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(size << 20)], name, { type }));
+      document.querySelector(".stage").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true, clientX: 700, clientY: 400 }));
+    }, [name, type, size]);
+    await page.getByText(says).waitFor();
+  }
+  assert.equal(await page.evaluate(() => reads.all), 0);
+  assert.equal((await sheets()).length, 12);
+});
+
+test("many pictures come in a grid, one at a time, and are one step", async () => {
+  await twelve();
+  await slowly(60);
+  await give("paste", 0, { png: 40 });
+  await page.getByText(/of 40 pictures are here, and more are coming/).waitFor();
+  const some = (await made("picture")).length;
+  assert.ok(some > 0 && some < 40, `${some}`);
+  await page.getByText("40 of 40 pictures are here.").waitFor({ timeout: 30_000 });
+  const all = await made("picture");
+  assert.equal(all.length, 40);
+  assert.equal(await page.evaluate(() => reads.most), 1);
+  const { at } = await free();
+  assert.equal(new Set(all.map((s) => at[s.id].x)).size, 7);
+  assert.equal(new Set(all.map((s) => at[s.id].y)).size, 6);
+  for (const s of all) assert.deepEqual(await covers(s.id), []);
+  assert.deepEqual(await says(), ["Adding 40 things"]);
+  assert.equal((await chosen()).length, 40);
+  await undo();
+  assert.equal((await sheets()).length, 12);
+  // What could not be kept is told when the others are there.
+  await give("paste", 0, { png: 1, file: "bill.pdf" });
+  await page.getByText("1 of 2 pictures are here. Only png, jpg, gif and webp pictures can be kept.").waitFor();
+  await undo();
+  // Undone while they come, no more of them do. What the person does meanwhile is a step of its own, and undone alone.
+  await give("paste", 0, { png: 40 });
+  await page.getByText(/more are coming/).waitFor();
+  await page.evaluate(() => minna.changePage("Moving Thing 0", (p) => (p.data.free.at.t0.x -= 50)));
+  await until(async () => (await says()).length === 3);
+  assert.deepEqual(await says(), ["Adding 40 things", "Moving Thing 0", "Adding 40 things"]);
+  await undo();
+  await page.waitForTimeout(1500);
+  const left = (await made("picture")).length;
+  assert.ok(left > 0 && left < 40, `${left}`);
+  await undo();
+  await undo();
+  assert.equal((await sheets()).length, 12);
+});
+
+test("a note that is half written is a step before what is done to it, and goes along when it is cut", async () => {
+  await twelve();
+  const write = async (text) => {
+    await page.mouse.dblclick(...(await bare()));
+    await page.waitForFunction(() => document.activeElement.isContentEditable);
+    await page.keyboard.type(text);
+  };
+  // As on a slow disk.
+  await page.evaluate(() => {
+    const { create } = minna.core;
+    minna.core.create = async (...all) => (await new Promise((ok) => setTimeout(ok, 700)), create(...all));
+  });
+  await write("Half a thought");
+  await press("t11", "Shift");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await until(async () => !(await sheets()).length);
+  await rest();
+  assert.match((await says()).at(-1), /^Taking away 13 things/);
+  await undo();
+  assert.equal((await sheets()).length, 13);
+  const { note } = (await sheets()).find((s) => s.form === "note");
+  assert.match(note, /Half a thought/);
+  await page.keyboard.press("Escape");
+  await write("Another one");
+  await press("t11", "Shift");
+  await page.keyboard.press("Control+a");
+  const clip = await lift("cut");
+  assert.match(clip["text/plain"], /Another one/);
+  await until(async () => !(await sheets()).length);
+  await give("paste", 0, clip);
+  await until(async () => (await sheets()).length === 14);
+  assert.ok((await sheets()).some((s) => /Another one/.test(s.note)));
+});
+
+test("what the wall cannot take is told, and so is that a phone has none", async () => {
+  await twelve();
+  await give("paste", 0, { "text/plain": "some words" });
+  await page.getByText("Only pictures and addresses can be put here").waitFor();
+  await page.setViewportSize({ width: 390, height: 780 });
+  await until(async () => (await stage().count()) === 0);
+  await give("paste", 0, { "text/plain": "https://example.org" });
+  await page.getByText("Nothing can be pasted here in a narrow window").waitFor();
+  assert.equal((await sheets()).length, 12);
+});
+
+test("a sheet that goes and comes back at once is measured in peace", async () => {
+  await twelve();
+  for (let i = 0; i < 60; i++) {
+    await page.evaluate(async (i) => {
+      const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      minna.changePage("Sizing", (p) => Object.values(p.data.free.at).forEach((r) => (r.w += (i % 2 ? -1 : 1) * 60, r.h += (i % 3 ? 40 : -80))));
+      if (i % 2) await new Promise(requestAnimationFrame);
+      minna.changePage("Away", (p) => { p.root = null; if (i % 4 > 1) p.data.free.at = {}; });
+      await wait([0, 5, 20, 60, 150, 239, 241][i % 7]);
+      await minna.undo();
+    }, i);
+  }
+  await rest();
+  assert.equal((await sheets()).length, 12);
+});
+
+test("pictures are seen from afar too, and a hundred of them move as smoothly as other things", async () => {
+  await twelve();
+  // All of them are pulled by hand, one place a frame. Gives how long the frame in the middle took.
+  const pull = async (id) => {
+    const b = await box(id);
+    const middle = await page.evaluate(async ([x, y]) => {
+      const took = [];
+      let last;
+      let going = true;
+      requestAnimationFrame(function on(now) { if (last) took.push(now - last); last = now; if (going) requestAnimationFrame(on); });
+      const fire = (type, i) => (type === "pointerdown" ? document.elementFromPoint(x, y) : window).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, clientX: x + Math.sin(i / 8) * 60, clientY: y + i }));
+      fire("pointerdown", 0);
+      for (let i = 1; i < 60; i++) { fire("pointermove", i); await new Promise(requestAnimationFrame); }
+      fire("pointerup", 60);
+      going = false;
+      return took.sort((a, b) => a - b)[took.length >> 1];
+    }, [b.x + b.w / 2, b.y + b.h / 2]);
+    await rest();
+    assert.match((await says()).at(-1), /^Moving 100 things/);
+    return Math.round(middle);
+  };
+  await give("paste", 0, { "text/plain": Array.from({ length: 100 }, (_, i) => `https://example.net/${i}`).join("\n") });
+  await page.keyboard.press("9");
+  await rest();
+  const plain = await pull((await sheets()).at(-20).id);
+  await undo();
+  await undo();
+  await give("paste", 0, { png: 100 });
+  await page.getByText("100 of 100 pictures are here.").waitFor({ timeout: 60_000 });
+  await page.keyboard.press("9");
+  await rest();
+  const ids = (await made("picture")).map((s) => s.id);
+  await until(async () => (await page.locator(".whole img:not([hidden])").count()) === 100);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  const middle = await pull(ids[44]);
+  console.log("a hundred pictures:", middle, "ms, cards:", plain, "ms");
+  assert.ok(middle < plain * 1.5 + 10, `${middle} ms, ${plain} ms`);
 });

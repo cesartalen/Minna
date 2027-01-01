@@ -277,7 +277,7 @@ pub struct Start {
     /// Somebody was typing just then, so the last letters may be missing.
     pub typing: bool,
     /// What the page had told of with `draft` when the whole browser went.
-    pub drafts: BTreeMap<String, String>,
+    pub drafts: BTreeMap<String, crate::drafts::Draft>,
     pub repaired: Repaired,
 }
 

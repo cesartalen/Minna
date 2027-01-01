@@ -226,6 +226,18 @@ test("a plugin sets its own, many at once, and what it describes wrongly is said
   assert.equal(await page.evaluate(() => M.hello.settings.get("a") ?? "none"), "none");
 });
 
+test("a plugin says in Settings how one begins, as long as it is on", async () => {
+  const line = page.locator("#plugin-hello").getByText("Press Add and choose Tides.");
+  await allow("hello", `minna.add("settings", { id: "hello", more: "Press Add and choose Tides.", fields: [] });`);
+  await page.evaluate(() => minna.run("settings"));
+  await line.waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-begin.png` });
+  await deny("hello");
+  await line.waitFor({ state: "detached" });
+  await allow("hook-b", `minna.add("settings", { id: "hook-b", more: { no: 1 }, fields: [] });`);
+  await until(() => window.report?.includes('"more" must be a text'));
+});
+
 test("whatever is wrong with what a plugin says, Settings opens and it can be turned off", async () => {
   const bad = {
     '"x" has the same option twice': `{ id: "x", type: "choice", value: "a", options: ["a", "a"] }`,
@@ -383,4 +395,95 @@ test("a secret: Windows keeps it, and it is neither shown, nor in the file, nor 
   // Without the power there is no such field.
   await allow("hello", `minna.add("settings", { id: "hello", fields: [{ id: "key", type: "secret" }] });`);
   await until(() => window.report?.includes('"secrets" is not among "powers"'));
+});
+
+test("a plugin cannot fill what Minna keeps, neither at once nor bit by bit", async () => {
+  expected = /remember too much/;
+  await allow("hello", "");
+  await allow("hook-b", "");
+  const kept = (key) => page.evaluate((key) => minna.core.settings("app").then((all) => JSON.stringify(all[key] ?? null)), key);
+  const big = () => page.evaluate(() => {
+    const { hello } = M;
+    const tries = { remember: () => hello.remember("hello/x", "x".repeat(1_100_000)), change: () => hello.change("", (draft) => void (draft.plugins.hello = "x".repeat(1_100_000))), go: () => hello.go("today", "x".repeat(1_100_000)) };
+    return Object.entries(tries).map(([what, run]) => { try { run(); return `${what} was let through`; } catch (e) { return e.message; } });
+  });
+  for (const said of await big()) assert.match(said, /^the plugin hello wants Minna to remember too much/);
+  // Many small ones come to an end too, and one that changes what it has does not.
+  const small = await page.evaluate(() => { let n = 0; try { for (; n < 100; n++) M.hello.remember(`hello/${n}`, "x".repeat(9_000)); } catch {} return n; });
+  assert.equal(small, 11);
+  await page.evaluate(() => { for (let i = 0; i < 100; i++) M.hello.remember("hello/0", `${i}`.padEnd(9_000)); });
+  // Another plugin has its own room, and Minna's own is kept as before.
+  await page.evaluate(() => { M["hook-b"].remember("hook-b/x", "mine".repeat(20_000)); minna.remember("jot", "half written"); minna.change("Larger", (draft) => void (draft.look.size = 2)); return minna.keep?.(); });
+  await page.waitForTimeout(600);
+  const all = await kept("remembered");
+  assert.ok(all.includes("half written") && all.includes("minemine") && all.length < 250_000);
+  assert.equal(JSON.parse(await kept("arrangement")).look.size, 2);
+});
+
+/** Opens a note and writes in it, and it must be in the file. */
+async function saves(words) {
+  await page.evaluate(() => minna.run("edit", "The house/Boiler service"));
+  await page.locator("section.beside .ed:focus").waitFor();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(words);
+  await page.waitForFunction(async (words) => (await minna.core.read(["The house/Boiler service"]))[0].text.includes(words), words);
+}
+
+test("watch says only what has become another, so that what it does can add an entry", async () => {
+  await allow("hello", `
+    let mark, off;
+    window.runs = [];
+    minna.watch(() => ({ glasses: minna.state.remembered["hello/n"] ?? 1, parts: minna.notes.parts.map((p) => p.id) }), ({ glasses }) => {
+      runs.push(glasses);
+      off?.();
+      off = minna.add("mark", { id: "hello", find: () => [] });
+    });
+    minna.watch(() => minna.state.remembered["hello/n"], () => setTimeout(() => { mark?.(); mark = minna.add("mark", { id: "hello-2", find: () => [] }); }));`);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => runs), [1]);
+  await page.evaluate(() => { M.hello.remember("hello/n", 2); });
+  await until(() => runs.length === 2);
+  await page.evaluate(() => { M.hello.remember("hello/n", 2); M.hello.add("command", { id: "hello-more", title: "More", run() {} }); });
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => runs), [1, 2]);
+  await saves("quite calm");
+});
+
+test("a plugin that goes round for ever is ended and named, at once or later, and what is written is saved", async () => {
+  expected = /goes round for ever|without end/;
+  // How many go in a second is another thing on each computer, so no time goes while they run.
+  const still = "const real = performance.now, at = performance.now(); performance.now = () => at; window.clock = () => (performance.now = real);";
+  await allow("hello", `${still} let off; window.runs = 0;
+    minna.watch(() => [minna.list("mark").length, Math.random()], () => { runs++; off?.(); off = minna.add("command", { id: "hello-" + runs, title: "Hello", run() {} }); });`);
+  await until(() => window.report?.includes("Hello (hello): runs") && window.report.includes("watch goes round for ever"));
+  await page.evaluate(() => clock());
+  assert.equal(await page.evaluate(() => runs), 300);
+  await saves("after the first");
+  await allow("hook-b", `${still} let off; window.turns = 0;
+    minna.watch(() => [minna.list("mark").length, Math.random()], () => setTimeout(() => { turns++; off?.(); off = minna.add("mark", { id: "hook-b", find: () => [] }); }));`);
+  await until(() => window.report?.includes('the mark "hook-b" is added again and again without end'));
+  await page.evaluate(() => clock());
+  const n = await page.evaluate(() => turns);
+  await page.waitForTimeout(500);
+  assert.ok((await page.evaluate(() => turns)) - n < 3, "and it is still");
+  await saves("after the second");
+});
+
+test("one that goes round and is not caught keeps nothing from the file, and the core is not asked each time", async () => {
+  await page.evaluate(() => { const { colours } = minna.core; window.told = 0; minna.core.colours = (...all) => (told++, colours(...all)); });
+  await allow("hello", `let hue = 0; const go = () => { minna.change("", (draft) => void (draft.look.hue = hue++ % 360)); if (!minna.signal.aborted) setTimeout(go); }; go();`);
+  await saves("in the middle of it");
+  assert.ok((await page.evaluate(() => told)) < 20, `asked ${await page.evaluate(() => told)} times`);
+});
+
+test("what a plugin goes on with when it is off is written down for whoever makes it, and not told to the person", async () => {
+  await allow("hello", `window.reads = 0; const ask = () => minna.core.read(["Diary/2026-12-20"]).then(() => reads++); setInterval(ask, 20); minna.signal.addEventListener("abort", () => Promise.resolve().then(() => { throw minna.signal.reason; }));
+    for (let i = 0; i < 400; i++) ask();`);
+  await until(() => reads > 400);
+  await page.evaluate(() => { const { read } = minna.core; minna.core.read = (...all) => new Promise((ok) => setTimeout(ok, 200)).then(() => read(...all)); });
+  await deny("hello");
+  const before = await page.evaluate(() => reads);
+  await until((before) => reads > before + 3, before);
+  assert.equal(await page.getByText(/has a problem|without reason/).count(), 0);
+  expected = /is not on any more/;
 });

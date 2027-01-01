@@ -1,4 +1,6 @@
-import { layouts } from "./tree.ts";
+import type { Page, Sheet } from "../types.ts";
+import type { Free } from "../wall/wall.ts";
+import { layouts, leaves, type Rect } from "./tree.ts";
 
 /**
  * Pages that an agent suggests, as written in `.minna/pages.md`. A line that cannot be understood affects only itself.
@@ -7,11 +9,14 @@ import { layouts } from "./tree.ts";
  *   lay: one large
  *   - [[People and places/A week in Lisbon]]
  *   - part:italian as phrasebook
- * On a wall every thing can have a place: `- form:night at 0 0 420 360`. Pictures and pages from the internet can come here as more
- * kinds of lines, and so can the wall as it is, written in the same way.
+ *   - [Tram 28](https://example.org/tram)
+ *   - ![[pictures/2026-12-29.png]]
+ * On a wall every thing can have a place: `- form:night at 0 0 420 360`. `- frame Hotels at 0 0 900 500` has what lies there in it.
+ * `add to: Planning` puts them on that wall of the person's, between what is there.
+ * `written` is a wall as it is, in the same way.
  */
 export interface Thing { line: number; what: string; form?: string; at?: [x: number, y: number, w: number, h: number] }
-export interface Section { name: string; why: string; lay: string; things: Thing[] }
+export interface Section { name: string; why: string; lay: string; /** The name of a wall that is there. */ to?: string; things: Thing[] }
 /** What is told to the agent about a line. */
 export interface Fault { line: number; section?: Section; why: string }
 
@@ -19,10 +24,11 @@ export const WALL = "wall";
 /** By how they are written: "side by side". */
 export const lays = Object.fromEntries(Object.entries(layouts).map(([name, make]) => [name.toLowerCase(), make]));
 const [PAGES, THINGS, LINE, ALL] = [12, 24, 500, 100_000];
+const ON_WALL = 100;
 const [FAR, LARGE] = [20_000, 4_000];
 
 /** On one line, without letters that are not seen or turn the direction of writing. */
-const plain = (text: string, most: number) => text.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, most).toWellFormed();
+export const plain = (text: string, most: number) => text.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, most).toWellFormed();
 
 export function read(text: string): { list: Section[]; faults: Fault[] } {
   const list: Section[] = [];
@@ -61,20 +67,37 @@ export function read(text: string): { list: Section[]; faults: Fault[] } {
     else if (/^[-*]\s/.test(l)) {
       const [, what, form, x, y, w, h] = /^[-*]\s+(.+?)(?:\s+as\s+([\w/-]+))?(?:\s+at\s+(-?\d+)[\s,]+(-?\d+)[\s,]+(\d+)[\s,]+(\d+))?$/.exec(l) ?? [];
       const at = [x, y, w, h].map(Number) as [number, number, number, number];
-      if (now.things.length === THINGS) bad(`at most ${THINGS} things on a page`);
+      const most = now.lay === WALL ? ON_WALL : THINGS;
+      if (now.things.length === most) bad(`at most ${THINGS} things on a page, and ${ON_WALL} if a line before them says lay: ${WALL}`);
       else if (!what) bad("nothing after the -");
       else if (!x) now.things.push({ line, what, form });
       else if (Math.abs(at[0]) > FAR || Math.abs(at[1]) > FAR || at[2] > LARGE || at[3] > LARGE) bad(`a place is at most ${FAR} from the middle and ${LARGE} wide and high`);
       else now.things.push({ line, what, form, at });
     } else {
-      const [, key, value = ""] = /^(why|lay):\s*(.*)$/i.exec(l) ?? [];
+      const [, key, value = ""] = /^(why|lay|add to):\s*(.*)$/i.exec(l) ?? [];
       if (key?.toLowerCase() === "why") now.why = plain(value, 200);
-      else if (!key) bad("not understood. A line is why:, lay: or begins with -");
+      else if (!key) bad("not understood. A line is why:, lay:, add to: or begins with -");
+      else if (key.toLowerCase() === "add to") [now.to, now.lay] = [plain(value, 60), WALL];
+      else if (now.to !== undefined) bad("what is added to a wall lies as the wall does");
       else if (value.toLowerCase() === WALL || Object.hasOwn(lays, value.toLowerCase())) now.lay = value.toLowerCase();
       else bad(`lay is one of: ${[...Object.keys(lays), WALL].join(", ")}`);
     }
   }
   return { list, faults };
+}
+
+/** A wall as lines that `read` understands. */
+export function written({ name, root, data }: Page) {
+  const { at = {}, areas = [] } = (data?.free ?? {}) as unknown as Partial<Free>;
+  const where = (r?: Rect) => (r ? ` at ${[r.x, r.y, r.w, r.h].map(Math.round).join(" ")}` : "");
+  const what = ({ form, part, note, data }: Sheet) => {
+    const { title, address, picture } = (data ?? {}) as Record<string, string | undefined>;
+    if (part) return `part:${part}${form ? ` as ${form}` : ""}`;
+    if (note) return `[[${note}]]`;
+    if (address) return title ? `[${title}](${address})` : address;
+    return picture ? `![${title ?? ""}](${encodeURI(picture).replaceAll(")", "%29")})` : `form:${form}`;
+  };
+  return [`## ${name}`, `lay: ${WALL}`, ...areas.map((a) => `- frame ${a.name}${where(a)}`), ...leaves(root).flatMap((l) => l.tabs.map((s) => `- ${what(s)}${where(at[l.id])}`))].join("\n");
 }
 
 /** Short, and the same each time. It tells texts apart, and guards nothing. */

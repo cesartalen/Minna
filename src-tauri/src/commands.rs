@@ -3,9 +3,12 @@
 use crate::{
     ask, changes,
     desktop::{self, How, Small},
+    drafts::{Draft, Drafts},
     edit,
     elsewhere::{Closed, Listed},
-    fallen, files, folder, format, names, others, pictures, plugins,
+    fallen, files, folder, format,
+    listen::{self, Listener},
+    names, others, pictures, plugins,
     powers::{self, Answer, Ask, News, Powers, Thing},
     programs::{Program, What},
     search, secrets, shot,
@@ -13,12 +16,13 @@ use crate::{
     types::*,
     underway, wait,
     watch::{Folder, Reader, Wake, lock},
+    web::{self, Spot},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     borrow::Cow,
-    collections::BTreeMap,
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -95,9 +99,6 @@ pub struct Kept {
     /// When the page has gone down, in seconds, and whether the one after it has not begun yet.
     pub falls: Vec<u64>,
     pub fell: bool,
-    /// What was typed and not saved when the whole browser went, which had perhaps not come to its own storage. By the page's
-    /// key for it, until a page has begun with it.
-    pub drafts: BTreeMap<String, String>,
     /// Somebody was typing just then.
     pub typing: bool,
 }
@@ -110,32 +111,26 @@ struct Blow {
 }
 const BLOW: u64 = 5;
 
-/// What is typed and not saved yet, as the page tells it, and when it last did.
-#[derive(Default)]
-struct Drafts {
-    all: BTreeMap<String, String>,
-    told: Option<Instant>,
-}
-
 pub struct App {
-    data: PathBuf,
+    pub(crate) data: PathBuf,
     /// "", "failed" or "asked"
     safe: &'static str,
     kept: Mutex<Kept>,
     /// Folders the person has pointed at in the system's dialog since the start.
     picked: Mutex<Vec<PathBuf>>,
     now: Mutex<Option<Arc<Folder>>>,
-    events: Arc<Events>,
+    pub events: Arc<Events>,
     /// What plugins have going outside Minna.
     pub powers: Powers,
-    /// Held while a person is asked. How many times in a row they have said no.
-    asked: tokio::sync::Mutex<u8>,
+    /// Held while a person is asked. How many times in a row they have said no to each plugin that made Minna ask, and when last.
+    /// "": to what was pressed in Settings.
+    asked: tokio::sync::Mutex<HashMap<String, (u8, Instant)>>,
     /// Held while they choose a file or folder for a plugin.
     choosing: tokio::sync::Mutex<()>,
     /// A thread is waiting for the folder to come back.
     waiting: AtomicBool,
     blow: Mutex<Blow>,
-    drafts: Mutex<Drafts>,
+    pub(crate) drafts: Drafts,
 }
 
 impl App {
@@ -150,6 +145,7 @@ impl App {
                 (_, true) => "failed",
                 _ => "",
             },
+            drafts: Drafts::new(&data),
             data,
             kept: Mutex::new(kept),
             picked: Mutex::default(),
@@ -160,7 +156,6 @@ impl App {
             choosing: Default::default(),
             waiting: AtomicBool::new(false),
             blow: Mutex::default(),
-            drafts: Mutex::default(),
         }
     }
 
@@ -288,11 +283,7 @@ impl App {
             // Nobody needs to be told of a small window that is there again.
             k.fell |= matches!(window, "" | "main") || then != fallen::Then::Again;
             if window.is_empty() {
-                let drafts = lock(&self.drafts);
-                k.drafts = drafts.all.clone();
-                // The page tells five times a second.
-                let just = |told: Instant| told.elapsed() < Duration::from_millis(1500);
-                k.typing = !drafts.all.is_empty() && drafts.told.is_some_and(just);
+                k.typing |= self.drafts.typing();
             }
         });
         then
@@ -303,27 +294,32 @@ impl App {
         let _ = fs::write(self.data.join("window"), "");
     }
 
-    /// The page has begun, and has what was kept for it.
-    pub(crate) fn begun(&self) -> R<()> {
-        let kept = self.kept();
-        if !kept.starting && kept.drafts.is_empty() {
-            return Ok(());
+    /// About what is typed, see `drafts.rs`.
+    fn tell_news(&self) {
+        if let Some(words) = self.drafts.news() {
+            self.events.trouble(fail(Code::Inside, words));
         }
-        self.keep(|k| {
-            k.starting = false;
-            k.drafts.clear();
-        })
     }
 
-    pub(crate) fn draft(&self, key: String, text: Option<String>) {
-        let mut drafts = lock(&self.drafts);
-        match text {
-            Some(text) => {
-                drafts.told = Some(Instant::now());
-                drafts.all.insert(key, text)
-            }
-            None => drafts.all.remove(&key),
-        };
+    pub(crate) fn typed_now(&self, key: String, draft: Option<Draft>) -> R<()> {
+        let kept = self.drafts.tell(key, draft);
+        if kept.is_err() {
+            self.tell_news();
+        }
+        Ok(kept?)
+    }
+
+    /// The page has begun, and has said what it had to say.
+    pub(crate) fn begun(&self) -> R<()> {
+        self.tell_news();
+        match self.kept().starting {
+            true => self.keep(|k| k.starting = false),
+            false => Ok(()),
+        }
+    }
+
+    pub(crate) fn is_painted(&self) -> bool {
+        self.events.shown.load(Ordering::SeqCst)
     }
 
     /// What waited for the first frame can begin.
@@ -342,7 +338,6 @@ impl App {
         let Kept {
             fell,
             starting,
-            drafts,
             typing,
             ..
         } = self.kept();
@@ -363,7 +358,7 @@ impl App {
             safe: safe(false).into(),
             fell,
             typing,
-            drafts,
+            drafts: self.drafts.all(),
             ..Start::default()
         };
         let folder = match self.folder() {
@@ -450,6 +445,7 @@ impl App {
     pub fn end(self: &Arc<App>) {
         wait::hurry();
         self.powers.stop_all();
+        self.drafts.end();
         let folder = self.now.try_lock().ok().and_then(|now| now.clone());
         let app = self.clone();
         let stopping = thread::spawn(move || app.stop());
@@ -580,13 +576,24 @@ impl App {
         })
     }
 
-    /// A person says yes to an offer. The page's word is enough for most of them, but not for a new power: any plugin can call this
-    /// or press what the page shows. Then `ask` asks them outside the page. It cannot be used to bother somebody.
+    /// The draft with this key is from now on only about what was typed after `text`.
+    fn has(&self, draft: Option<String>, saved: R<Saved>, text: &str, is_new: bool) -> R<Saved> {
+        if let (Some(key), Ok(saved)) = (draft, &saved)
+            && saved.ok
+        {
+            self.drafts.saved(key, &saved.id, saved.head, text, is_new);
+        }
+        saved
+    }
+
+    /// A person says yes to an offer. The page's word is not enough: any plugin can call this or press what the page shows. So `ask`
+    /// asks them outside the page, see `plugins::question`. It cannot be used to bother somebody.
     /// None: they gave no answer.
     async fn allow<Answer: Future<Output = Option<bool>>>(
         self: &Arc<App>,
         id: String,
         offer: String,
+        by: String,
         ask: impl FnOnce(String) -> Answer,
     ) -> R<PluginInfo> {
         let asks = {
@@ -596,7 +603,7 @@ impl App {
         };
         let yes = asks.is_some();
         if let Some(asks) = asks {
-            self.asks(&id, ask(asks)).await?;
+            self.asks(&id, by, ask(asks)).await?;
         }
         let app = self.clone();
         let allow = move |c: &mut Core| {
@@ -634,21 +641,32 @@ impl App {
         powers::off(move || app.change(off)).await.map(|_| ())
     }
 
-    /// One question at a time, and after three noes in a row none at all.
-    async fn asks(self: &Arc<App>, id: &str, answer: impl Future<Output = Option<bool>>) -> R<()> {
+    /// One question at a time. A plugin that has got three noes in a row can ask no more. That takes nothing from the person, who can
+    /// always turn one on: after three noes only a minute has to go, since anything in the page can press what is in Settings.
+    async fn asks(
+        self: &Arc<App>,
+        id: &str,
+        by: String,
+        answer: impl Future<Output = Option<bool>>,
+    ) -> R<()> {
         let not = |why: &str| fail(Code::Power, why).about(id);
-        let mut refused = self
+        let mut asked = self
             .asked
             .try_lock()
             .map_err(|_| not("Another question waits for your answer."))?;
-        if *refused >= 3 {
+        let person = by.is_empty();
+        let (refused, last) = asked.entry(by).or_insert((0, Instant::now()));
+        if *refused >= 3 && !person {
+            return Err(not("It has got no for an answer three times."));
+        }
+        if *refused >= 3 && last.elapsed() < Duration::from_secs(60) {
             return Err(not(
-                "You have said no three times. Minna asks again after it has been restarted.",
+                "You have said no three times. Wait a minute, and press again.",
             ));
         }
         let said = answer.await;
         if said != Some(true) {
-            *refused += 1;
+            (*refused, *last) = (refused.saturating_add(1), Instant::now());
             if said.is_some() {
                 self.keep_off(id.into()).await?;
             }
@@ -661,11 +679,21 @@ impl App {
         Ok(())
     }
 
+    /// Another question, that is not about turning something on. Only one waits at a time, and anything but a yes is a no.
+    #[cfg_attr(not(windows), expect(dead_code))]
+    pub async fn asks_too(&self, answer: impl Future<Output = Option<bool>>) -> bool {
+        match self.asked.try_lock() {
+            Ok(_one) => answer.await == Some(true),
+            Err(_) => false,
+        }
+    }
+
     /// Whether what is saved in a plugin's folder runs at once. Only a person can say yes, outside the page, and no needs no question.
     async fn make<Answer: Future<Output = Option<bool>>>(
         self: &Arc<App>,
         id: String,
         on: bool,
+        by: String,
         ask: impl FnOnce(String) -> Answer,
     ) -> R<PluginInfo> {
         if on {
@@ -674,7 +702,7 @@ impl App {
                 let reader = folder.reader();
                 plugins::making_question(&reader.db, &folder.root, &id)?
             };
-            self.asks(&id, ask(question)).await?;
+            self.asks(&id, by, ask(question)).await?;
         }
         let app = self.clone();
         let make = move |c: &mut Core| {
@@ -740,10 +768,10 @@ pub fn started(app: Now) -> R<()> {
     app.begun()
 }
 
-/// Not on the disk, only in here: should the browser go down, this has what it had not written yet.
+/// What is typed and not saved yet, see `drafts.rs`.
 #[tauri::command(async)]
-pub fn draft(app: Now, key: String, text: Option<String>) {
-    app.draft(key, text);
+pub fn draft(app: Now, key: String, draft: Option<Draft>) -> R<()> {
+    app.typed_now(key, draft)
 }
 
 /// The page's first frame is ready, so the window never flashes white.
@@ -756,6 +784,13 @@ pub fn painted(app: Now, window: WebviewWindow) {
 #[tauri::command(async)]
 pub fn closed(window: WebviewWindow) {
     let _ = window.destroy();
+}
+
+/// See `session.rs`.
+#[tauri::command(async)]
+pub fn saved() {
+    #[cfg(windows)]
+    crate::session::SAVED.store(true, Ordering::SeqCst);
 }
 
 #[tauri::command(async)]
@@ -851,7 +886,8 @@ pub fn pictures(app: Now, of: Vec<Of>) -> R<Vec<Option<String>>> {
 /// as `encodeURIComponent` writes it.
 #[tauri::command(async)]
 pub fn save_picture(app: Now, request: Request<'_>) -> R<String> {
-    let note = told(request.headers(), "note")?;
+    // Nothing for a page, and a header with nothing in it does not come through.
+    let note = told(request.headers(), "note").unwrap_or_default();
     let bytes = body(&request)?;
     let saved = app.change(|c| Ok((c.save_picture(&note, &bytes)?, By::App)));
     saved.map(|s| s.0)
@@ -945,20 +981,31 @@ pub fn write(
     text: String,
     on: Option<String>,
     by: Option<String>,
+    draft: Option<String>,
 ) -> R<Saved> {
-    if by.is_some() {
-        return app.save(|c| c.as_plugin(by, |c| c.write(&id, base, &text)));
-    }
-    let on = on.and_then(|c| c.parse().ok());
-    app.typed(Some(&id), &text, |c| c.write_on(&id, base, &text, on))
+    let saved = match by {
+        Some(_) => app.save(|c| c.as_plugin(by, |c| c.write(&id, base, &text))),
+        None => {
+            let on = on.and_then(|c| c.parse().ok());
+            app.typed(Some(&id), &text, |c| c.write_on(&id, base, &text, on))
+        }
+    };
+    app.has(draft, saved, &text, false)
 }
 
 #[tauri::command(async)]
-pub fn create(app: Now, folder: String, text: String, by: Option<String>) -> R<Saved> {
-    if by.is_some() {
-        return app.save(|c| c.as_plugin(by, |c| c.create(&folder, &text)));
-    }
-    app.typed(None, &text, |c| c.create(&folder, &text))
+pub fn create(
+    app: Now,
+    folder: String,
+    text: String,
+    by: Option<String>,
+    draft: Option<String>,
+) -> R<Saved> {
+    let saved = match by {
+        Some(_) => app.save(|c| c.as_plugin(by, |c| c.create(&folder, &text))),
+        None => app.typed(None, &text, |c| c.create(&folder, &text)),
+    };
+    app.has(draft, saved, &text, true)
 }
 
 #[tauri::command(async)]
@@ -1054,8 +1101,9 @@ pub async fn plugin_allow(
     window: WebviewWindow,
     id: String,
     offer: String,
+    by: Option<String>,
 ) -> R<PluginInfo> {
-    app.allow(id, offer, async |question| {
+    app.allow(id, offer, by.unwrap_or_default(), async |question| {
         ask::ask(&window, question).await
     })
     .await
@@ -1067,9 +1115,12 @@ pub async fn plugin_make(
     window: WebviewWindow,
     id: String,
     on: bool,
+    by: Option<String>,
 ) -> R<PluginInfo> {
-    app.make(id, on, async |question| ask::ask(&window, question).await)
-        .await
+    app.make(id, on, by.unwrap_or_default(), async |question| {
+        ask::ask(&window, question).await
+    })
+    .await
 }
 
 /// A picture of the window in `.minna/shot.png`, for whoever makes this plugin.
@@ -1120,6 +1171,40 @@ pub async fn program(app: Now<'_>, page: u64, plugin: String, id: String, what: 
     let start = move || Program::start(&what, &notes, &data);
     app.powers.program((page, &plugin, &id), may, start).await
 }
+
+/// Gives the key, which stays the same until a new one is asked for, so that other programs can keep it. `powerRead` gives each
+/// question and `powerWrite` takes the answer, see `listen.rs`.
+#[tauri::command]
+pub async fn listen(
+    app: Now<'_>,
+    page: u64,
+    plugin: String,
+    id: String,
+    port: u16,
+    fresh: bool,
+) -> R<String> {
+    app.may(&plugin, "listen")?;
+    let by = plugin.clone();
+    let key = powers::off(move || {
+        let had = match fresh {
+            true => None,
+            false => secrets::get(&by, LISTENS)?,
+        };
+        if let Some(key) = had.filter(|key| key.len() >= 32) {
+            return Ok(key);
+        }
+        let key = listen::key();
+        secrets::set(&by, LISTENS, Some(&key))?;
+        Ok(key)
+    })
+    .await?;
+    let may = || app.may(&plugin, "listen");
+    let its = key.clone();
+    let make = move || Ok(Thing::Listener(Box::new(Listener::start(port, its)?)));
+    app.powers.begin((page, &plugin, &id), may, make).await?;
+    Ok(key)
+}
+const LISTENS: &str = "the key for other programs";
 
 // Files outside the notes. A slow or lost network drive holds a thread, so there is an end to how many.
 static FILES: Semaphore = Semaphore::const_new(32);
@@ -1289,6 +1374,62 @@ pub async fn desktop_copied(app: Now<'_>, plugin: String) -> R<String> {
 pub async fn desktop_open(app: Now<'_>, plugin: String, what: String) -> R<()> {
     app.may(&plugin, "desktop")?;
     powers::off(move || desktop::open(&what)).await
+}
+
+/// A page from the internet in the window, not seen yet. `keys`: what Minna takes before the page gets it. `powerRead` tells what
+/// happens in it, as a list of [what, more].
+#[tauri::command]
+pub async fn web_open(
+    app: Now<'_>,
+    window: WebviewWindow,
+    page: u64,
+    plugin: String,
+    id: String,
+    url: String,
+    keys: Vec<String>,
+) -> R<()> {
+    let may = || app.may(&plugin, "web");
+    let (data, of) = (app.data.clone(), (plugin.clone(), id.clone()));
+    let make = move || {
+        let made = web::open(window.app_handle(), data, of, &url, keys);
+        tauri::async_runtime::block_on(made)
+    };
+    app.powers.begin((page, &plugin, &id), may, make).await
+}
+
+#[tauri::command]
+pub async fn web_place(app: Now<'_>, window: WebviewWindow, spots: Vec<(String, Spot)>) -> R<()> {
+    // One that has been closed meanwhile is passed over.
+    let there = |(id, spot): (String, Spot)| Some((app.powers.thing(&id).ok()?, spot));
+    let spots = spots.into_iter().filter_map(there).collect();
+    web::place(window.app_handle(), spots).await
+}
+
+/// What it does is in `web.rs`.
+#[tauri::command]
+pub async fn web_act(app: Now<'_>, id: String, what: String, arg: String) -> R<serde_json::Value> {
+    match &*app.powers.thing(&id)? {
+        Thing::Web(web) => {
+            if what == "read" {
+                app.may(&web.plugin, "webwords")?;
+            }
+            web.act(&what, arg).await
+        }
+        _ => Err(fail(Code::Name, "it is not a web page")),
+    }
+}
+
+/// For a person who wants no site to know them any more. It needs no yes, and the plugin may be off.
+#[tauri::command]
+pub async fn web_forget(app: Now<'_>, window: WebviewWindow, plugin: String) -> R<()> {
+    app.ask(|f, r| plugins::there(&r.db, &f.root, &plugin))?;
+    web::forget(window.app_handle(), app.data.clone(), plugin).await
+}
+
+/// Something of Minna's own lies over the page, or has gone.
+#[tauri::command]
+pub async fn web_cover(window: WebviewWindow, on: bool) -> R<()> {
+    web::cover(window.app_handle(), on).await
 }
 
 #[tauri::command]

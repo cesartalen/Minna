@@ -4,6 +4,10 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 
 fn ask(page: &Page, place: &Path, words: &str) -> Answer {
+    ask_and(page, place, words, || {})
+}
+/// `save` is done each time that the page is asked to save what is being written.
+fn ask_and(page: &Page, place: &Path, words: &str, save: impl Fn()) -> Answer {
     let nothing = || panic!("no picture of the window, and it stays as it is");
     let place = place.into();
     let words = words.split(' ').map(String::from).collect();
@@ -12,7 +16,10 @@ fn ask(page: &Page, place: &Path, words: &str) -> Answer {
         &Question { words, place },
         nothing,
         |what| match what {
-            "pagehide" => Ok(()),
+            "pagehide" => {
+                save();
+                Ok(())
+            }
             _ => nothing().map(|_| ()),
         },
     )
@@ -120,23 +127,23 @@ fn what_the_person_has_done_again_stays_and_what_they_write_meanwhile_is_told() 
         .unwrap()
         .to_string();
     let before = page.app.ask(|_, r| changes::last(&r.db)).unwrap();
-    let told = thread::scope(|s| {
-        s.spawn(|| {
-            let now = || page.app.ask(|_, r| changes::last(&r.db)).unwrap();
-            while now() == before {
-                thread::sleep(Duration::from_millis(5));
-            }
-            let write = |c: &mut store::Core| {
-                let head = c.head_of("b");
-                Ok((
-                    c.write("b", head, "# B\n\nold\n\nthe agent's, and the person's\n")?,
-                    By::App,
-                ))
-            };
-            page.app.change(write).unwrap();
-        });
-        run(&format!("undo {id}"))
-    });
+    // The page saves when it is asked to, and the first time after the undo there is something.
+    let written = Cell::new(false);
+    let save = || {
+        let now = page.app.ask(|_, r| changes::last(&r.db)).unwrap();
+        if now == before || written.replace(true) {
+            return;
+        }
+        let write = |c: &mut store::Core| {
+            let head = c.head_of("b");
+            Ok((
+                c.write("b", head, "# B\n\nold\n\nthe agent's, and the person's\n")?,
+                By::App,
+            ))
+        };
+        page.app.change(write).unwrap();
+    };
+    let told = ask_and(&page, Path::new(""), &format!("undo {id}"), save);
     assert!(
         told.code == 1 && told.text.contains("the person was writing there"),
         "{told:?}"

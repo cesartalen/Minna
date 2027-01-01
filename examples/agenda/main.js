@@ -29,6 +29,8 @@ function when({ whole, from, to, first, last }) {
   if (from === to) return `${long(first)}, ${clock(from)}`;
   return first === last ? `${long(first)}, ${clock(from)}–${clock(to)}` : `${long(first)}, ${clock(from)}, to ${long(dayText(to))}, ${clock(to)}`;
 }
+/** The hour that is said on one of its days. "": all that day. */
+const hour = ({ whole, first, last, from, to }, d) => (whole || (first < d && last > d) ? "" : first === d ? clock(from) : `to ${clock(to)}`);
 /** Some calendars write their texts as HTML. Read that way nothing in it is run or fetched. */
 function words(text) {
   if (!/<(br|p|a|b|i|ul|li|div|span|html)\b[^>]*>/i.test(text)) return text;
@@ -76,7 +78,21 @@ export function start(minna) {
     undo = minna.add("settings", { id: "agenda", fields });
     before?.();
   }
-  const told = () => (describe(), forms.forEach((draw) => draw()));
+  const told = () => (describe(), lend(), forms.forEach((draw) => draw()));
+
+  /** For other plugins: the titles and hours from one day to another, both with it. "?" after a title: something in it is not followed here.
+   *  Added anew when the calendars have changed, so that whoever watches it asks again. */
+  let lent;
+  function lend() {
+    const now = [...all.values()].map((it) => it.calendar).filter(Boolean);
+    if (lent?.length === now.length && now.every((one, i) => one === lent[i])) return;
+    lent = now;
+    minna.add("tool", { id: "agenda", events: async (first, last = first) => {
+      if (![first, last].every((day) => /^\d{4}-\d\d-\d\d$/.test(day)) || !(wallOf(last) - wallOf(first) <= 366 * DAY)) throw new Error('events takes two days, such as "2026-12-31", at most a year apart');
+      const found = now.flatMap((calendar) => between(calendar, first, last)).sort((a, b) => b.whole - a.whole || a.from - b.from || a.to - b.to);
+      return found.map((event) => ({ title: `${event.cancelled ? "Cancelled: " : ""}${event.title}${event.unsure.length ? " ?" : ""}`, time: hour(event, event.first < first ? first : event.first) }));
+    } });
+  }
 
   let turn = 0;
   async function look() {
@@ -102,6 +118,7 @@ export function start(minna) {
     told();
   }
   describe();
+  lend();
   const stop = minna.watch(() => [Array.from({ length: MOST }, (_, i) => shown.includes(`"${nameOf(i + 1)}"`) && settings.get(nameOf(i + 1))).join(), settings.get("addresses")], () => void look());
   const fresh = () => all.forEach((it) => it.trouble && it.again());
   addEventListener("online", fresh, { signal: minna.signal });
@@ -244,8 +261,7 @@ export function start(minna) {
       return it;
     }
     function eventRow(d, event, i) {
-      const { whole, first, last, from, to } = event;
-      const time = whole || (first < d && last > d) ? "" : first === d ? clock(from) : `to ${clock(to)}`;
+      const { first, last, from } = event, time = hour(event, d);
       const row = make("button", "agenda-event", "", { title: event.title });
       row.dataset.colour = event.colour;
       row.dataset.at = `${d}/${i} ${from} ${event.title}`;

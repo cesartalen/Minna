@@ -20,7 +20,7 @@ export const MARGIN = 24;
 /** What a name needs above its frame. */
 export const TAB = 44;
 export const LEAST: Size = [180, 120];
-const ZOOM: Size = [0.15, 2];
+const ZOOM: Size = [0.05, 2];
 
 const middle = (r: Rect) => [r.x + r.w / 2, r.y + r.h / 2] as const;
 const inside = (r: Rect, [x, y]: readonly [number, number]) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h;
@@ -78,6 +78,14 @@ export function seeAll(all: Rect, size: Size): View {
   const zoom = clamp(Math.min((size[0] - 2 * MARGIN) / all.w, (size[1] - 2 * MARGIN) / all.h, 1), ...ZOOM);
   return centred({ x: 0, y: 0, zoom }, all, size);
 }
+/** `r` with some of what lies around it, and at least a piece of what is nearest, unless that is very far away. */
+export function near(r: Rect, others: Rect[]): Rect {
+  const all = around([r, ...others])!;
+  const far = (o: Rect) => Math.max(o.x - r.x - r.w, r.x - o.x - o.w, o.y - r.y - r.h, r.y - o.y - o.h);
+  const by = Math.max(r.w / 4, r.h / 4, Math.min(1200, Math.min(...others.map(far)) + 200));
+  const [x, y] = [Math.max(all.x, r.x - by), Math.max(all.y, r.y - by)];
+  return { x, y, w: Math.min(all.x + all.w, r.x + r.w + by) - x, h: Math.min(all.y + all.h, r.y + r.h + by) - y };
+}
 /** Moved as little as possible to bring `r` into sight. What is too large shows its upper left corner. */
 export function shows(view: View, r: Rect, [w, h]: Size): View {
   const m = MARGIN / view.zoom;
@@ -107,6 +115,28 @@ export function spot(free: Free, [w, h]: Size, seen: Rect): Rect {
   const open = [middles, ...some].map((p) => ({ ...p, w, h })).filter((r) => taken.every((t) => apart(r, t, GAP)));
   return open.sort((a, b) => far(a) - far(b))[0] ?? { ...middles, w, h };
 }
+
+/** A spot in a frame, in line with something there and as near the middle of `by` as can be. Where there is no room the frame has to grow: rather to the right and downwards. */
+export function spotIn(free: Free, id: string, [w, h]: Size, by: Rect): Rect {
+  const area = free.areas.find((a) => a.id === id)!;
+  const [mine, others] = [true, false].map((is) => Object.entries(free.at).flatMap(([x, p]) => (area.has.includes(x) === is ? [p] : []))) as [Place[], Place[]];
+  // What lies on the frame without belonging to it does not move when it grows.
+  const taken = [...mine, ...others.filter((p) => !apart(p, area, 0))];
+  const some = taken.flatMap((r) => [
+    { x: r.x + r.w + GAP, y: r.y }, { x: r.x, y: r.y + r.h + GAP }, { x: r.x - w - GAP, y: r.y }, { x: r.x, y: r.y - h - GAP },
+  ]);
+  const open = [{ x: area.x + MARGIN, y: area.y + MARGIN }, ...some].map((p) => ({ ...p, w, h })).filter((r) => taken.every((t) => apart(r, t, GAP)));
+  const [x, y] = middle(by);
+  const far = (r: Rect) => {
+    const [a, b] = middle(r);
+    const [left, up, right, down] = [area.x - r.x, area.y - r.y, r.x + r.w - area.x - area.w, r.y + r.h - area.y - area.h].map((d) => Math.max(0, d)) as [number, number, number, number];
+    return Math.hypot(a - x, b - y) + (left || up || right || down ? 1e5 : 0) + 3 * (left + up) + right + down;
+  };
+  return open.sort((a, b) => far(a) - far(b))[0] ?? { x: area.x + area.w, y: area.y + MARGIN, w, h };
+}
+/** The frame that one looks at: more than half of what is seen is in it. */
+export const areaSeen = (areas: Area[], seen: Rect) =>
+  areas.find((a) => Math.max(0, Math.min(a.x + a.w, seen.x + seen.w) - Math.max(a.x, seen.x)) * Math.max(0, Math.min(a.y + a.h, seen.y + seen.h) - Math.max(a.y, seen.y)) > (seen.w * seen.h) / 2);
 
 /** Only what is on the page. */
 export function kept(free: Free, ids: Set<string>): Free {
@@ -142,6 +172,19 @@ export function moveArea(free: Free, id: string, dx: number, dy: number): Free {
   const mine = area.has.flatMap((id) => (free.at[id] ? [[id, free.at[id]!] as const] : [])).sort(([, a], [, b]) => a.z - b.z);
   const moved = Object.fromEntries(mine.map(([id, p]) => [id, { ...p, x: p.x + dx, y: p.y + dy }]));
   return { at: raised({ ...free.at, ...moved }, Object.keys(moved)), areas: free.areas.map((a) => (a === area ? { ...a, x: a.x + dx, y: a.y + dy } : a)) };
+}
+/** Sheets and areas together. What is in one of these areas stays in it, and the other sheets are put down where they come. */
+export function moveAll(free: Free, ids: Set<string>, dx: number, dy: number): Free {
+  const some = free.areas.filter((a) => ids.has(a.id));
+  const inner = new Set(some.flatMap((a) => a.has));
+  for (const a of some) free = moveArea(free, a.id, dx, dy);
+  const loose = Object.entries(free.at).filter(([id]) => ids.has(id) && !inner.has(id));
+  return put(free, Object.fromEntries(loose.map(([id, p]) => [id, { ...p, x: p.x + dx, y: p.y + dy }])));
+}
+/** What a frame pulled around them chooses: the sheets it touches, and the areas that it is all around, with what is in them. */
+export function caught(free: Free, r: Rect): string[] {
+  const areas = free.areas.filter((a) => r.x <= a.x && r.y <= a.y && r.x + r.w >= a.x + a.w && r.y + r.h >= a.y + a.h);
+  return [...Object.entries(free.at).flatMap(([id, p]) => (apart(p, r, 0) ? [] : [id])), ...areas.map((a) => a.id)];
 }
 /** A frame can be made larger, and smaller as far as what is in it allows. */
 export const sizeArea = (free: Free, id: string, w: number, h: number): Free => ({

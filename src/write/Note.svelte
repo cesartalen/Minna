@@ -32,7 +32,9 @@
 
   /** A note, to read, and in the same place to write in. What does not fit in a small sheet is one click away. */
   let { sheet, w, h, onmoved }: { sheet: Sheet; w: number; h: number; onmoved?(to: NoteId): void } = $props();
-  let shows = $state.raw(untrack(() => sheet.note));
+  const given = $derived(sheet.note);
+  /** The one it was given, until it goes on with another. */
+  let shows = $derived(given);
   let editing = $state(false);
   let last: Note | undefined;
   /** While somebody writes in a note it stays here, even if it is taken away: the next letters are words and no commands. */
@@ -48,6 +50,13 @@
     button?.focus({ preventScroll: true });
   }
   const level = $derived(editing ? "full" : h < 130 * zoom() || w < 190 * zoom() ? "title" : h < 280 * zoom() ? "brief" : "full");
+
+  /** Here it is too small to be read, so it fills the page. */
+  const whole = (e: MouseEvent) => {
+    const leaf = (e.currentTarget as Element).closest<HTMLElement>("[data-leaf]")?.dataset.leaf;
+    if (leaf && !opened().fill) run("fill", leaf);
+    else run("open", note!.id);
+  };
 
   const long = { day: "numeric", month: "long", year: "numeric" } as const;
   const written = $derived(note ? date(note.date, w < 420 * zoom() ? { ...long, month: "short" } : long) : "");
@@ -102,9 +111,9 @@
     }
   }
 
-  // A brief note says as many whole lines as there is room for.
+  // A small note says as many whole lines as there is room for. Where there is none for a single one, they are only drawn.
   let room = $state(0);
-  const lines = $derived(Math.max(1, Math.floor(room / 26)));
+  const lines = $derived(level === "brief" ? Math.max(1, Math.floor(room / 26)) : Math.floor(room / 21));
 
   // Another note is read from the top, but not while the hand is in this one: the next letters are words in it.
   $effect.pre(() => {
@@ -165,13 +174,13 @@
     {#if app.steps.at(-1)?.say.startsWith("Removing")}<button class="btn" onclick={() => run("undo")}>Bring it back</button>{/if}
   </div>
 {:else if level !== "full"}
-  <button class={["small", level]} onclick={() => run("open", note.id)} data-note={note.id}>
-    <b>{note.title}</b>
-    {#if level === "brief"}
-      <span class="meta">{news ? note.source : place}, {written}</span>
-      <span class="room" bind:clientHeight={room}><span class="start" style:-webkit-line-clamp={lines}>{note.gist || said(note.start)}</span></span>
-      {#if note.gist || note.start}<span class="link">Read it all</span>{/if}
+  <button class={["small", level]} onclick={whole} data-note={note.id}>
+    <b class={{ one: h < 84 * zoom() }}>{note.title}</b>
+    {#if level === "brief"}<span class="meta">{news ? note.source : place}, {written}</span>{/if}
+    {#if level === "brief" || note.gist || note.start}
+      <span class={["room", { far: !lines }]} bind:clientHeight={room}>{#if lines}<span class="start" style:-webkit-line-clamp={lines}>{note.gist || said(note.start)}</span>{/if}</span>
     {/if}
+    {#if level === "brief" && (note.gist || note.start)}<span class="link">Read it all</span>{/if}
   </button>
 {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -274,10 +283,12 @@
   .small { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; padding: 2px var(--p) 14px; border-radius: 0; }
   .small:focus-visible { outline-offset: -2px; }
   .small b { flex: none; font-size: 24px; line-height: 29px; font-weight: 680; letter-spacing: -.025em; text-wrap: balance; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-  .title b { font-size: 20px; line-height: 25px; }
+  .title b { font-size: 20px; line-height: 25px; margin-bottom: 4px; }
+  .small b.one { -webkit-line-clamp: 1; line-clamp: 1; }
   .small .meta { flex: none; padding: 4px 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .room { flex: 1; min-height: 0; }
   .start { font: 400 17px/26px var(--read); display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+  .title .start { font-size: 15px; line-height: 21px; }
   .small .link { flex: none; padding-top: 8px; }
 
   .gone { height: 100%; overflow: hidden; padding: 4px var(--p); }

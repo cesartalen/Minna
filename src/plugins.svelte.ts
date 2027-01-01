@@ -7,7 +7,7 @@ import { powers } from "./powers.ts";
 import * as registry from "./registry.svelte.ts";
 import * as settings from "./settings.svelte.ts";
 import Slot from "./Slot.svelte";
-import { app, atEnd, atLeave, change, choose, go, redo, remember, say, trouble, undo } from "./state.svelte.ts";
+import { app, atEnd, atLeave, change, choose, go, redo, remember, say, together, trouble, undo } from "./state.svelte.ts";
 import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
 import { held, isPicture } from "./ui.ts";
 import { as } from "./who.ts";
@@ -123,10 +123,13 @@ const owners = new WeakMap<object, string>();
 /** Otherwise a plugin's own address is in the error, or in what the browser says about it. */
 export const whose = (e: unknown, file = "") => owners.get(e as object) ?? /\/plugins\/([a-z0-9-]+)\//.exec(`${(e as Error)?.stack} ${file}`)?.[1];
 
+/** What those that have stopped are told. It is for whoever makes the plugin, and nothing that the person can do anything about. */
+const over = new WeakSet<object>();
 /** What nobody caught. */
 export function uncaught(e: unknown, file?: string) {
   const id = whose(e, file);
-  if (id) failed(id, e);
+  if (id && over.has(e as object)) note(id, shown(e, id));
+  else if (id) failed(id, e);
 }
 /** The page's rules stopped something, such as `style="..."` in HTML. Nothing is thrown then. */
 function blocked({ sourceFile, effectiveDirective, blockedURI, lineNumber }: SecurityPolicyViolationEvent) {
@@ -163,6 +166,15 @@ export function answered<T>(kind: Kind, view: { id: string }, ask: () => T): T |
   } catch (e) {
     queueMicrotask(() => fell(kind, view, e));
   }
+}
+
+interface Times { n: number; at: number }
+/** More than `most` times in so many ms? Then it is so until it has been still for as long. */
+function often(times: Times, most: number, ms: number) {
+  const now = performance.now();
+  if (now - times.at > ms) Object.assign(times, { n: 0, at: now });
+  if (++times.n > most) times.at = now;
+  return times.n > most;
 }
 
 /** An edit in place of the arrangement is neither shown nor kept. Seen by its text, since freezing it would stop Minna too.
@@ -286,10 +298,19 @@ async function start(some: PluginInfo[], patience?: number) {
   together(() => some.forEach((p, i) => got[i] && begin(p, got[i])));
 }
 
+/** Letters that each plugin may put among what Minna keeps of the window. All of that is a few settings, so what cannot be kept there
+ *  would take Minna's own with it. */
+const ROOM = 100_000;
+const weigh = (x: unknown) => JSON.stringify(x)?.length ?? 0;
+
+/** Whether what it does is told in "What changed", by its name: it may do it by itself, or for another program. A plugin can never have it
+ *  the other way, and what it does then is not the person's own. */
+const byItself = (id: string) => registry.has("hook", id) || untrack(() => plugins.list.some((p) => p.id === id && p.powers.includes("listen")));
+
 /** What only reads. */
 const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read", "others", "readOther"]);
 /** Outside Minna nothing is read either. */
-const POWERS = new Set<unknown>(["internet", "programs", "disk", "desktop", "secrets"]);
+const POWERS = new Set<unknown>(["internet", "programs", "disk", "desktop", "web", "webwords", "secrets", "listen"]);
 /** The one place that decides what a plugin can still do when it has stopped: read. All other functions fail, also those that are added later. */
 function guarded<T extends object>(what: T, id: string, signal: AbortSignal, deep = true, reads = READS): T {
   return new Proxy(what, {
@@ -299,7 +320,7 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => {
         if (!signal.aborted || reads.has(key)) {
-          const answer: unknown = as({ id, listed: registry.has("hook", id) }, () => value.apply(from, args));
+          const answer: unknown = as({ id, listed: byItself(id), signal }, () => value.apply(from, args));
           // Given on with its error, so that the page still hears of one that the plugin does not catch.
           return answer instanceof Promise ? answer.catch((e) => {
             if (e && typeof e === "object") owners.set(e, id);
@@ -319,7 +340,7 @@ const PLACES: Partial<Record<Kind, string[]>> = { command: ["bar", "page", "shee
 /** As App.svelte puts together what is pressed. */
 const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
 /** What an entry says about itself, and what it does. */
-const SAYS = ["id", "title", "key", "at", "least", "sizes", "vars", "dark", "values", "every"];
+const SAYS = ["id", "title", "more", "key", "at", "least", "sizes", "vars", "dark", "values", "every"];
 const DOES = ["mount", "run", "fits", "panel", "waits", "find", "offer", "before", "after", "tick"];
 /** An entry as it is kept: what it says is read here, once, as plain data, and never from the plugin again. So nothing that the plugin
  *  does with it later can stop Minna where it is drawn. */
@@ -331,7 +352,7 @@ function plain(entry: any) {
     if (data) one[x] = JSON.parse(data);
     else delete one[x];
   }
-  if (typeof one.title === "string") one.title = one.title.slice(0, 100);
+  for (const x of ["title", "more"]) if (typeof one[x] === "string") one[x] = one[x].slice(0, 100);
   for (const x of DOES) {
     const run = entry[x];
     // The search offers no command that waits for an argument, so its number is kept.
@@ -342,7 +363,7 @@ function plain(entry: any) {
 /** Said to whoever made it, instead of where it would be drawn. */
 function odd(kind: Kind, entry: any): string | undefined {
   if (typeof entry.id !== "string" || !entry.id) return '"id" must be a text';
-  const wrong = ["title", "key"].find((x) => entry[x] !== undefined && typeof entry[x] !== "string");
+  const wrong = ["title", "more", "key"].find((x) => entry[x] !== undefined && typeof entry[x] !== "string");
   if (wrong) return `"${entry.id}": "${wrong}" must be a text`;
   const numbers = (all: unknown, from: number) => Array.isArray(all) && all.length === from + 2 && all.slice(from).every(Number.isFinite);
   if (kind === "form" && entry.least && !numbers(entry.least, 0)) return `"${entry.id}": "least" must be like [260, 200]`;
@@ -379,6 +400,7 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
     ends.add(once);
     return once;
   };
+  const adds = new Map<string, Times>();
   /** Names that do not exist do nothing, without a word. So it is written down. */
   const nothing = (message: string) => note(id, shown({ name: "Did nothing", message, stack: new Error().stack }, id));
   const needs = (kind: Kind, name: string, how: string) => registry.get(kind, name) || away.get(id)?.has(`${kind} "${name}"`) || nothing(`${how}: there is no ${kind} "${name}"`);
@@ -408,6 +430,13 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
     if (!f) nothing(`settings: there is no "${key}" in the fields it has added`);
     return f;
   };
+  let held = 0;
+  /** Refused here, by name, and not when it is to be kept. */
+  const room = (size: number) => {
+    if (size > ROOM) throw new Error(`the plugin ${id} wants Minna to remember too much. ${ROOM / 1000} kB is the most: put it in .minna/data/${id} or in minna.log`);
+    return size;
+  };
+  const fits = (now: unknown, was: unknown) => (held = room(held + weigh(now) - weigh(was)));
   const outside = powers(id, abort.signal);
   let bye: (() => void) | void;
   const mine = new Set<() => unknown>();
@@ -440,8 +469,16 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
         nothing(`add("file"): "${entry.id}" is not in "files" in plugin.json, so the person has not been told of it`);
         return () => {};
       }
+      const what = `${kind} "${entry.id}"`;
+      const times = adds.get(what) ?? { n: 0, at: 0 };
+      adds.set(what, times);
+      if (often(times, 100, 5000)) {
+        // Not an error each time: all that the plugin does goes on, but nothing hears of it.
+        if (times.n === 101) failed(id, new Error(`the ${what} is added again and again without end, so it was left out`));
+        return () => {};
+      }
       if (kind === "settings") {
-        const { fields } = entry as Entries["settings"];
+        const { more, fields } = entry as Entries["settings"];
         const good: Entries["settings"]["fields"] = [];
         if (!Array.isArray(fields)) nothing('add("settings"): "fields" must be a list, such as [{ id: "place", type: "text", value: "" }]');
         else for (const field of fields)
@@ -456,7 +493,7 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
           } catch (e) {
             nothing(`add("settings"): ${(e as Error)?.message ?? e}`);
           }
-        entry = { id, fields: good } as unknown as typeof entry;
+        entry = { id, more, fields: good } as unknown as typeof entry;
         own(registry.watch(() => settings.faults(id, good), (all) => all.forEach((what) => note(id, what))));
       }
       const cut = new AbortController();
@@ -499,7 +536,15 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
       if (/^(open|edit)$/.test(command) && arg !== undefined && !notes.get(String(arg)) && !(command === "open" && files.get(String(arg)))) nothing(`run("${command}"): there is no note "${arg}". Give it the id of one`);
       registry.run(command, arg);
     },
-    watch: (read, then) => own(registry.watch(read, then)),
+    watch(read, then) {
+      const times = { n: 0, at: 0 };
+      const end = own(registry.watch(read, (value) => {
+        if (!often(times, 300, 1000)) return then(value);
+        end();
+        failed(id, new Error("watch goes round for ever, since what it does changes what it reads. It was ended"));
+      }, registry.same));
+      return end;
+    },
     leaving(run) {
       mine.add(run);
       return own(() => void mine.delete(run));
@@ -509,17 +554,22 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
       return app;
     },
     get writing() { return (!hand.hooks?.some((h) => h.id === id) && hand.now?.()) || null; },
-    change: (what, edit) => change(`${what || ""}`, edit),
+    together: (what, run) => together(`${what}`, run),
+    change: (what, edit) => change(`${what || ""}`, (draft) => (edit(draft), fits(draft, app.arrangement), undefined)),
     undo,
     redo,
     go(page, data) {
       if (page?.startsWith("form:")) needs("form", page.slice(5), "go");
       // A shell of a plugin's may have names of its own.
       else if (page && page !== "today" && !page.includes(":") && !app.arrangement.pages.some((p) => p.id === page) && registry.ownerOf(registry.get("piece", "shell")) === "minna") nothing( `go: there is no page "${page}". That of a form is "form:${page}"`);
+      room(weigh(data));
       go(page, data);
     },
     choose,
-    remember,
+    remember(key, value) {
+      fits(value, app.remembered[key]);
+      remember(key, value);
+    },
     drop: (el, over) => own(into(el, over, (e) => failed(id, e))),
     say: (text, ...actions) => say(`${text}`, ...actions.map(({ title, run }) => ({ title: `${title}`, run }))),
     notes,
@@ -562,7 +612,8 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
       console.error(e);
       say("A plugin did not stop cleanly.", { title: "Reload", run: () => location.reload() });
     }
-    abort.abort();
+    abort.abort(new DOMException(`the plugin ${name} is not on any more, but something in it goes on: end that in what start gives back`, "AbortError"));
+    over.add(abort.signal.reason);
     hand.hooks = hand.hooks?.filter((h) => h.id !== id);
     clear(); // and what its clean-up added
     questions.know(null, id);
@@ -578,10 +629,6 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
 }
 export const stop = (id: string) => stops.get(id)?.();
 
-const pressing = new Set<string>();
-function compared(url: string | null, p: PluginInfo) {
-  if (p.had.length && !p.making && url && p.url && url !== p.url) say(`Other files are in use now in the plugin ${p.id}, with all that it may do outside Minna.`, { title: "Look", run: () => registry.run("settings") });
-}
 /** Asks the core again, for example when a plugin's files have changed. */
 let asks = 0;
 let newest = 0;
@@ -591,18 +638,33 @@ export async function refresh() {
   if (mine < newest) return; // what was asked for later is here already
   newest = mine;
   for (const p of list) {
-    const was = plugins.list.find((x) => x.id === p.id);
     if (p.state === "changed" && failing.delete(p.id)) wrong.delete(p.id);
-    // Any plugin can say yes to the files of another, or of its own, as long as they ask for no more. So a person is told, whoever did it.
-    // Not to somebody who has just pressed the button for it.
-    if (was && !pressing.has(p.id)) compared(was.url, p);
   }
   plugins.list = list;
 }
 
 /** A person has said yes to it, also when its files have changed since. */
 export const allowed = (p: PluginInfo) => p.state === "on" || (p.state === "changed" && !!p.url);
+/** What all in the page share stays as it is: one old library with a "map" of its own, and nothing that anybody writes is saved any more.
+ *  Whoever tries is not heard. A list or a class of one's own can have its own "push", as everywhere: were these only read-only, that would
+ *  fail too. What is not there yet can be added, but no `toJSON`, which changes what is saved. */
+function firm() {
+  const { defineProperty } = Object;
+  for (const it of [Array.prototype, String.prototype, JSON, Object]) {
+    const keep = (key: string, value: unknown) =>
+      defineProperty(it, key, {
+        configurable: false,
+        get: () => value,
+        set(own) {
+          if (this !== it) defineProperty(this, key, { value: own, writable: true, enumerable: true, configurable: true });
+        },
+      });
+    for (const [key, { value }] of Object.entries(Object.getOwnPropertyDescriptors(it))) if (typeof value === "function" && !/^(constructor|toString)$/.test(key)) keep(key, value);
+    if ("concat" in it) keep("toJSON", undefined);
+  }
+}
 export async function open(safe: boolean) {
+  if (!import.meta.env.DEV) firm(); // while one develops Svelte has some of its own
   plugins.safe = safe;
   await refresh();
   if (!safe) begin();
@@ -615,27 +677,21 @@ export async function news() {
   await refresh();
   if (opened) await start(due());
 }
-/** Somebody has said yes to exactly this offer. `person`: by pressing here, and not a plugin or the page by itself. */
-export async function allow(id: string, offer: string, person = false) {
+/** Turns on exactly this offer. The core asks the person, outside the page, whoever called this. */
+export async function allow(id: string, offer: string) {
   const { [id]: _, ...others } = plugins.errors;
   plugins.errors = others;
   begin();
-  const its = () => plugins.list.find((p) => p.id === id);
-  let url = its()?.url ?? null;
   waiting++; // from here it can hang the next start
   clearTimeout(fine);
-  if (person) pressing.add(id);
   turning.add(id);
   try {
     const p = await core.pluginAllow(id, offer);
-    url = p.url;
     wrong.delete(id);
     await refresh();
-    if (pressing.delete(id)) compared(url, its()!); // a plugin was quicker with others
     await start([p]);
   } finally {
     turning.delete(id);
-    if (pressing.delete(id)) compared(url, its()!);
     waiting--;
     trial();
   }

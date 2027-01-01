@@ -18,6 +18,20 @@ test("a task is any item with a box, and its day the last word", () => {
   assert.deepEqual(tasksIn("---\n- [ ] a"), [{ line: 1, raw: "- [ ] a", text: "a", day: "", done: false }]);
 });
 
+test("the signs of Obsidian's Tasks: only the day it is due is its day, wherever that stands", () => {
+  const of = (words) => { const [t] = tasksIn(`- [ ] ${words}`); return [t.text, t.day]; };
+  for (const sign of ["➕", "🛫", "⏳", "✅", "❌", "⏳\uFE0F"]) {
+    assert.deepEqual(of(`Buy milk ${sign} 2026-12-01`), [`Buy milk ${sign} 2026-12-01`, ""]);
+    assert.deepEqual(of(`Buy milk ${sign}2026-12-01 ^ab-1`), [`Buy milk ${sign}2026-12-01 ^ab-1`, ""]);
+    assert.deepEqual(of(`Buy milk 📅 2026-12-31 ${sign} 2026-12-01`), [`Buy milk ${sign} 2026-12-01`, "2026-12-31"]);
+    assert.deepEqual(of(`Buy milk ${sign} 2026-12-01 📅 2026-12-31`), [`Buy milk ${sign} 2026-12-01`, "2026-12-31"]);
+  }
+  assert.deepEqual(of("Buy milk 📅 2026-12-31 🔼"), ["Buy milk 🔼", "2026-12-31"]);
+  assert.deepEqual(of("Buy milk 📅 2026-02-30 ➕ 2026-12-01"), ["Buy milk 📅 2026-02-30 ➕ 2026-12-01", ""], "there is no such day");
+  assert.deepEqual(of("Buy milk 🥛 2026-12-31"), ["Buy milk 🥛", "2026-12-31"], "any other sign is only a word");
+  assert.deepEqual(of("📅 2026-12-31"), ["📅 2026-12-31", "2026-12-31"]);
+});
+
 test("a tick is made in the right one of two that are the same, also when lines have come above it", () => {
   const all = tasksIn(TEXT);
   const lines = TEXT.split("\r\n");

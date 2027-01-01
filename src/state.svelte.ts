@@ -1,5 +1,6 @@
 import { MediaQuery } from "svelte/reactivity";
 import { core, type CoreError, type Json, type Part, type Why } from "./core.ts";
+import { inLine } from "./line.ts";
 import type { Arrangement, Leaf, Message, Node, Page, Pick, Sheet } from "./types.ts";
 import { ending, isPicture, shown as endings } from "./ui.ts";
 
@@ -78,9 +79,12 @@ let ready = false;
 /** The last time failed, and that has been said. */
 let failing = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** When it was last written. */
+let wrote = 0;
 async function write() {
   clearTimeout(timer);
   timer = undefined;
+  wrote = Date.now();
   if (!ready) return;
   const { arrangement, remembered, steps, undone } = app;
   const now = { arrangement, remembered, steps, undone };
@@ -106,11 +110,14 @@ export const atEnd = (run: () => Promise<unknown>) => void last.add(run);
 /** What is done before that, by what may write notes and more. */
 const before = new Set<() => Promise<unknown>>();
 export const atLeave = (run: () => Promise<unknown>) => void before.add(run);
+/** Remembers where something is that still moves, such as a list that rolls. It is called when that has come to rest, or the window closes before. */
+export const moving = new Set<() => void>();
 export const settled = () => Promise.allSettled([...last].map((run) => run()));
 export async function end() {
   await Promise.allSettled([...before].map((run) => run()));
   await settled();
   await hops;
+  for (const rest of [...moving]) rest();
   await keep();
 }
 /** `run` opens another folder. From then on nothing is written, since how things lie belongs to the one before. */
@@ -125,8 +132,8 @@ export async function leaving(run: () => Promise<unknown>) {
     throw e;
   }
 }
-/** Many changes in a row, such as scrolling, are written once. */
-const keepSoon = () => (timer ??= setTimeout(keep, 200));
+/** At once, since Windows may end without asking. Many changes in a row, such as scrolling, are written five times a second. */
+const keepSoon = () => (timer ??= setTimeout(keep, Math.max(0, Math.min(200, wrote + 200 - Date.now()))));
 
 /** Until somebody has arranged something, the first day's page is made anew when other parts are found, and is not kept. */
 let untouched: Arrangement | undefined;
@@ -163,6 +170,34 @@ type Saved = { arrangement: Arrangement; remembered: Record<string, Json>; steps
 export function remember(key: string, value: Json) {
   const { [key]: _, ...others } = app.remembered;
   app.remembered = value === null ? others : { ...others, [key]: value };
+  keepSoon();
+}
+
+/** Notes have other names now. What lies on a page is the note and not its name, which another may get: so in every space, in the steps,
+ *  and in what is remembered. What plugins keep is their own. */
+export function renamed(now: (id: string) => string) {
+  const done = new Map<unknown, unknown>(); // the steps share what did not change between them, and go on doing so
+  const walk = <T>(x: T, key = ""): T => {
+    if (typeof x === "string") return (/^(note|trail|draft|read:.*)$/.test(key) ? now(x) : x) as T;
+    if (typeof x !== "object" || x === null || key === "data" || key === "plugins") return x;
+    if (done.has(x)) return done.get(x) as T;
+    const some = Object.entries(x).map(([k, v]) => [k, v, walk(v, Array.isArray(x) ? key : k)] as const).filter(([, v, to]) => v !== to);
+    const to = some.length ? Object.assign(Array.isArray(x) ? [...x] : { ...x }, Object.fromEntries(some.map(([k, , to]) => [k, to]))) : x;
+    done.set(x, to);
+    return to as T;
+  };
+  app.arrangement = walk(app.arrangement);
+  app.remembered = walk(app.remembered);
+  // In the step itself: an undo that waits for the disk has it in its hand.
+  for (const list of ["steps", "undone"] as const) {
+    let other = false;
+    for (const s of app[list]) {
+      const was = walk(s.was);
+      other ||= was !== s.was;
+      s.was = was;
+    }
+    if (other) app[list] = [...app[list]];
+  }
   keepSoon();
 }
 
@@ -205,7 +240,7 @@ export function sharing<T>(was: T, draft: T): T {
 }
 
 /** A page that an agent has suggested. `by` stands for its name and `mark` for exactly what was suggested. */
-export interface Offer { page: Page; by: string; mark: string; why: string }
+export interface Offer { page: Page; by: string; mark: string; why: string; /** The wall that it is suggested for, as it is now: `page` is that one with more on it. */ onto?: Page }
 /** Like "part:diary" they join `pages` when they are first changed, and that is a yes. `page/offers.svelte.ts` knows which there are. */
 export const offers: { get(id: string): Offer | undefined; /** The open one, as it lies now. */ hold(page: Page): void } = { get: () => undefined, hold() {} };
 /** What was answered stays answered: by the name, every version that was. */
@@ -215,6 +250,7 @@ export const answer = (draft: Arrangement, { by, mark }: Offer) => void (draft.a
 export function change(say: string, edit: (draft: Arrangement) => void) {
   const { arrangement: was, page } = app;
   const draft = structuredClone(was);
+  let onto: Page | undefined;
   const offer = offers.get(page);
   if (offer) draft.pages.push(structuredClone(offer.page));
   edit(draft);
@@ -223,13 +259,22 @@ export function change(say: string, edit: (draft: Arrangement) => void) {
     const now = allPages(draft).find((p) => p.id === page);
     const other = now && JSON.stringify(now) !== JSON.stringify(offer.page);
     if (now && other && !say) offers.hold(now);
-    if (now && (draft.answered?.[offer.by]?.includes(offer.mark) || (other && say))) answer(draft, offer);
-    else for (const s of [draft, ...(draft.spaces ?? [])]) s.pages &&= s.pages.filter((p) => p.id !== page);
+    const yes = now && (draft.answered?.[offer.by]?.includes(offer.mark) || (other && say));
+    if (yes) answer(draft, offer);
+    // What was suggested for a wall is on it from now on, and is no page of its own.
+    onto = yes && offer.onto ? allPages(draft).find((p) => p.id === offer.onto!.id) : undefined;
+    if (onto) [onto.root, onto.data] = [now!.root, now!.data];
+    if (!yes || onto) for (const s of [draft, ...(draft.spaces ?? [])]) s.pages &&= s.pages.filter((p) => p.id !== page);
   }
   if (JSON.stringify(draft) === JSON.stringify(was)) return;
   lay(sharing(was, draft));
   if (say) step({ say, page, space: was.space, was });
   else keepSoon();
+  if (!onto) return;
+  // It is seen from where one was.
+  const { [page]: view, ...views } = (app.remembered.wall ?? {}) as Record<string, Json>;
+  if (view) remember("wall", { ...views, [onto.id]: view });
+  go(onto.id);
 }
 
 /** Makes one undo step of all that `run` does, such as a new part and the page it is put on. */
@@ -312,12 +357,14 @@ async function hop(from: "steps" | "undone", to: "steps" | "undone") {
 let turn: Promise<unknown> = Promise.resolve();
 let back: Promise<unknown> = turn;
 let long = 0;
-/** What changes files is done one at a time, so that the steps lie in the order of the core's changes. */
-export function inTurn<T>(run: () => Promise<T>): Promise<T> {
-  const next = turn.then(run);
-  turn = next.catch(() => {});
-  return next;
-}
+/** What changes files is done one at a time, so that the steps lie in the order of the core's changes. Of each plugin only one waits here,
+ *  and its others behind that one, so that a flood of them holds up nobody who writes. */
+export const inTurn = <T>(run: () => Promise<T>): Promise<T> =>
+  inLine(1, () => {
+    const next = turn.then(run);
+    turn = next.catch(() => {});
+    return next;
+  });
 /** For an undo of so many changes. It waits for its turn, but nobody who writes waits for one of hundreds: the core lets them in. */
 export function backInTurn<T>(many: number, run: () => Promise<T>): Promise<T> {
   const next = Promise.all([turn, back]).then(run);
@@ -427,7 +474,7 @@ let away: ReturnType<typeof setTimeout> | undefined;
 export function say(text: string, ...actions: Message["actions"]) {
   clearTimeout(away);
   app.message = { text, actions };
-  away = setTimeout(() => (app.message = null), actions.length ? 6000 : 4000);
+  away = setTimeout(() => (app.message = null), actions.length ? 10_000 : 4000);
 }
 
 const SAID: Partial<Record<CoreError["code"], string>> = {

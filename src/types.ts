@@ -8,8 +8,9 @@ export type * from "./powers.ts";
 /** A page is a tree of rows and columns. Every leaf holds one or more sheets, `on` is the one that shows. */
 export type Node = { t: "leaf"; id: string; on: number; tabs: Sheet[] } | { t: "row" | "col"; size: number[]; kids: Node[] };
 export type Leaf = Extract<Node, { t: "leaf" }>;
-/** Without a `form` a sheet takes the form of its part. */
-export interface Sheet { id: string; form?: string; part?: string; note?: NoteId; query?: string; hue?: number | null; data?: Json }
+/** Without a `form` a sheet takes the form of its part. A `title` in its `data` is its name. `from`: the sheet it came from, by its id. On a wall
+ *  it gets free room beside that one, is as large, and there is a thin line between them. */
+export interface Sheet { id: string; from?: string; form?: string; part?: string; note?: NoteId; query?: string; hue?: number | null; data?: Json }
 /** `data` belongs to the layouts, by their id. */
 export interface Page { id: string; name: string; layout: string; root: Node | null; data?: Record<string, Json> }
 export interface LookValues {
@@ -95,6 +96,8 @@ export interface Entries {
    *  as one does whenever the sheet or its size changes. So `update` must keep what somebody has written or begun. */
   form: View<{ sheet: Sheet; w: number; h: number; opened?: boolean }> & {
     fits?(notes: Note[]): boolean;
+    /** A few words below its title under "Add", which also finds it by them. */
+    more?: string;
     /** The smallest comfortable size, heading included. */
     least?: [w: number, h: number];
     /** What it shows at which size, smallest first, by the `w` and `h` it is given: [["Headline", 0, 0], ["Front page", 480, 458]].
@@ -102,11 +105,15 @@ export interface Entries {
     sizes?: [title: string, w: number, h: number][];
     /** Whether it will have `data-panel`, asked before it is drawn, so that the sheet has its colour from the first frame. */
     panel?(sheet: Sheet, w: number, h: number): boolean;
+    /** The address of a picture of it, `data:` or a file of the plugin's, for a wall so far away that the form is not drawn. It lies under its
+     *  name, whole in its width. `icon` is one too, small beside the name. */
+    afar?(sheet: Sheet): string | { picture?: string; icon?: string } | undefined;
     /** For any form where something waits for the person: how much, told beside its name in the column. It is asked often, so it must be cheap. */
     waits?(): number;
   };
   /** `key`: "Ctrl z", "Alt Shift ArrowLeft", "/ or Ctrl f". `at`: where Minna shows a button or a line in a menu for it. */
-  command: { id: string; title: string; key?: string; at?: Place | Place[]; run(arg?: unknown): void };
+  /** `more`: other words that "Find" knows it by. */
+  command: { id: string; title: string; more?: string; key?: string; at?: Place | Place[]; run(arg?: unknown): void };
   look: { id: string; title: string; vars?: Record<string, string>; dark?: Record<string, string>; values?: Partial<LookValues> };
   /** Something small beside what is there: under the text of every note that is open, or in the bar at the top. `note` is
    *  missing in the bar, and in a note that is just being begun. */
@@ -129,8 +136,9 @@ export interface Entries {
   /** Functions for other plugins, which find them with `minna.get("tool", id)`. There each gives a promise, whatever it gives here. It fails
    *  if the function throws, or when either of the two plugins stops before the answer is here. */
   tool: { id: string; title?: string; [name: string]: any };
-  /** What a person can choose about the plugin, drawn by Minna in Settings. `id` is the plugin's own. Read them with `minna.settings`. */
-  settings: { id: string; fields: Field[] };
+  /** What a person can choose about the plugin, drawn by Minna in Settings. `id` is the plugin's own. Read them with `minna.settings`.
+   *  `more` is a line above them: how one begins, for whoever has just turned it on. */
+  settings: { id: string; more?: string; fields: Field[] };
   /** What may come next while somebody writes. `before` is what stands before the caret in its paragraph. */
   suggest: { id: string; offer(before: string, note?: NoteId): Offer | null | undefined | Promise<Offer | null | undefined> };
 }
@@ -258,6 +266,8 @@ export interface Minna extends Powers {
    *    remember   where they were, such as what is open or half written. The latest is all there is
    *    log        what has happened and is never changed, such as every answer. Counted together when needed */
   change(say: string, edit: (draft: Arrangement) => void): void;
+  /** Makes one undo step of all that `run` does, such as a new note and the sheet it is put in. */
+  together(say: string, run: () => Promise<void>): Promise<void>;
   undo(): void;
   redo(): void;
   /** `data` is given to the sheet that a page such as "form:quiz" is made of. null goes back to the page before, with its data.

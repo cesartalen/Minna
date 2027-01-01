@@ -626,13 +626,20 @@ fn pairs(old: &[String], new: &[String]) -> Vec<(usize, usize)> {
             }
         }
     }
-    let best = |fit: &(usize, usize, usize)| {
-        let as_good = |o: &&(usize, usize, usize)| (o.1 == fit.1 || o.2 == fit.2) && o.0 >= fit.0;
-        fits.iter().filter(as_good).count() == 1
-    };
+    // The best share of each text, and how many fit so well. Notes from one template all fit each other, so each fit is seen once.
+    let mut best = [vec![(0, 0); old.len()], vec![(0, 0); new.len()]];
+    for &(share, i, j) in &fits {
+        let [olds, news] = &mut best;
+        for (most, count) in [&mut olds[i], &mut news[j]] {
+            if share > *most {
+                (*most, *count) = (share, 0);
+            }
+            *count += usize::from(share == *most);
+        }
+    }
     let mut found: Vec<_> = fits
         .iter()
-        .filter(|f| best(f))
+        .filter(|&&(share, i, j)| best[0][i] == (share, 1) && best[1][j] == (share, 1))
         .map(|f| (f.1, f.2))
         .collect();
     found.sort();

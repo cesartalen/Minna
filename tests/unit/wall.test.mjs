@@ -20,7 +20,7 @@ test("zooming keeps what lies under the pointer, and stops at the ends", () => {
     under(view).forEach((v, i) => near(v, before[i]));
   }
   assert.equal(wall.zoomed(view, 90, [0, 0]).zoom, 2);
-  assert.equal(wall.zoomed(view, 0, [0, 0]).zoom, 0.15);
+  assert.equal(wall.zoomed(view, 0, [0, 0]).zoom, 0.05);
 });
 
 test("what fits is centred, what does not stops at its edges", () => {
@@ -47,6 +47,13 @@ test("a view moves no more than it must to show something", () => {
   assert.equal(wall.shows(v, place(300, 0, 5000, 200), [1000, 700]).x, 300 - MARGIN, "too large: its corner");
 });
 
+test("what is new is seen with a piece of what is nearest, but not from very far away", () => {
+  const r = { x: 2000, y: 0, w: 400, h: 300 };
+  assert.deepEqual(wall.near(r, [place(0, 0, 500, 300), place(700, 0, 400, 300)]), { x: 900, y: 0, w: 1500, h: 300 });
+  assert.deepEqual(wall.near(r, [place(-90_000, 0)]), { x: 800, y: 0, w: 1600, h: 300 });
+  assert.deepEqual(wall.near(r, []), r);
+});
+
 test("the wall begins as the tidy page, floated apart", () => {
   const leaf = (id) => ({ t: "leaf", id, on: 0, tabs: [] });
   const at = wall.first({ t: "row", size: [0.5, 0.5], kids: [leaf("a"), { t: "col", size: [0.5, 0.5], kids: [leaf("b"), leaf("c")] }] }, [1000, 700]);
@@ -68,6 +75,34 @@ test("a new sheet lands in the middle if it is free, else in line beside somethi
     for (const p of [...Object.values(at), { x: 0, y: 900 - TAB, w: 500, h: 500 + TAB }]) assert.ok(!over(r, p));
     at[`n${n}`] = { ...r, z: 1 };
   }
+});
+
+test("what comes from a sheet in a frame lies close to it in the frame, which grows when it is full and pushes nothing together", () => {
+  // Room in it: beside the page, and the frame is as it was.
+  const roomy = free({ page: place(24, 24, 400, 300) }, [area("k", 0, 0, 1300, 800, ["page"])]);
+  assert.deepEqual(wall.spotIn(roomy, "k", [400, 300], roomy.at.page), { x: 24, y: 340, w: 400, h: 300 });
+  // Full, with another frame close by and a loose sheet: six more come, one after another.
+  let f = free({ page: place(24, 24, 400, 300), a: place(440, 24, 400, 300), far: place(1000, 100, 300, 200), loose: place(0, 420, 300, 200) }, [area("k", 0, 0, 864, 348, ["page", "a"]), area("m", 976, 76, 348, 248, ["far"])]);
+  const page = rect(f.at.page);
+  for (let n = 0; n < 6; n++) {
+    const was = f.areas.find((a) => a.id === "k");
+    f = wall.parted(wall.put(f, { [`n${n}`]: wall.spotIn(f, "k", [400, 300], f.at.page) }, "k"), "k", was);
+    const [k, m] = f.areas, all = Object.entries(f.at);
+    assert.deepEqual(rect(f.at.page), page, "the page that is read does not move");
+    assert.equal(k.has.length, 3 + n);
+    for (const id of k.has) { const p = f.at[id]; assert.ok(p.x >= k.x && p.y >= k.y && p.x + p.w <= k.x + k.w && p.y + p.h <= k.y + k.h, id); }
+    all.forEach(([, a], i) => all.slice(i + 1).forEach(([, b]) => assert.ok(!over(a, b), `${n}`)));
+    assert.ok(!over(k, m) && !over(k, f.at.loose));
+  }
+  const far = (id) => Math.hypot(f.at[id].x - page.x, f.at[id].y - page.y);
+  assert.ok(far("n0") < 500 && Math.max(...["n1", "n2", "n3"].map(far)) < 1000, "close to it");
+});
+
+test("the frame that is looked at has more than half of what is seen", () => {
+  const some = [area("k", 0, 0, 1000, 800), area("m", 1100, 0, 1000, 800)];
+  assert.equal(wall.areaSeen(some, { x: 100, y: 0, w: 900, h: 700 })?.id, "k");
+  assert.equal(wall.areaSeen(some, { x: 900, y: 0, w: 1100, h: 700 })?.id, "m");
+  assert.equal(wall.areaSeen(some, { x: 0, y: 0, w: 4000, h: 3000 }), undefined);
 });
 
 test("a sheet joins an area only when it is put down in it", () => {
@@ -202,4 +237,20 @@ test("a new sheet stays in sight if it can", () => {
   const f = free({ a: place(372, 134, 460, 520) });
   const at = wall.spot(f, [400, 320], { x: 0, y: 0, w: 1205, h: 788 });
   assert.deepEqual([at.x, at.y], [372 + 460 + GAP, 134]);
+});
+
+test("several move together: what is in a place that goes along stays in it, the others join or leave", () => {
+  const was = free({ a: place(0, 0), b: place(24, 624, 300, 200, 2), c: place(2000, 0, 300, 200, 3) }, [area("in", 0, 600, 400, 300, ["b"]), area("far", 1000, 600, 500, 400)]);
+  const now = wall.moveAll(was, new Set(["a", "in", "b"]), 1050, 700);
+  assert.deepEqual([rect(now.at.a), rect(now.at.b), rect(now.at.c)], [rect(place(1050, 700)), rect(place(1074, 1324)), rect(place(2000, 0))]);
+  assert.deepEqual(now.areas.map((x) => x.has), [["b"], ["a"]]);
+  assert.deepEqual([now.areas[0].x, now.areas[0].y], [1050, 1300]);
+  assert.deepEqual(wall.moveAll(now, new Set(["a"]), -1050, -700).areas[1].has, []);
+});
+
+test("a frame chooses the sheets it touches, and a place only when it is all around it", () => {
+  const all = free({ a: place(0, 0), b: place(400, 0) }, [area("p", -24, -24, 760, 260, ["a", "b"])]);
+  assert.deepEqual(wall.caught(all, { x: 250, y: 50, w: 100, h: 10 }), ["a"]);
+  assert.deepEqual(wall.caught(all, { x: 300, y: 0, w: 100, h: 200 }), []);
+  assert.deepEqual(wall.caught(all, { x: -30, y: -30, w: 800, h: 300 }), ["a", "b", "p"]);
 });

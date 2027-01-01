@@ -84,12 +84,21 @@ export function lay(notes, view) {
     some.splice(0, some.length, ...keyed.map(([, n]) => n));
   }
   if (!view.group) return [{ name: "", notes: some }];
-  const groups = new Map();
-  for (const n of some) for (const name of [valueOf(n, view.group)].flat().concat(Array.isArray(valueOf(n, view.group)) && !valueOf(n, view.group).length ? "" : [])) {
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(n);
+  const groups = new Map(); // "Done" and "done" are one, called what most have written
+  for (const n of some) {
+    const value = valueOf(n, view.group);
+    for (const name of Array.isArray(value) ? (value.length ? value : [""]) : [value]) {
+      const key = name.toLowerCase();
+      if (!groups.has(key)) groups.set(key, { names: new Map(), notes: new Set() });
+      const { names, notes } = groups.get(key);
+      names.set(name, (names.get(name) ?? 0) + 1);
+      notes.add(n);
+    }
   }
-  return [...groups].sort(([a], [b]) => (!a || !b ? !a - !b : compare(a, b))).map(([name, all]) => ({ name: name || `No ${view.group}`, notes: all }));
+  return [...groups.values()]
+    .map(({ names, notes }) => ({ name: [...names].reduce((a, b) => (b[1] > a[1] ? b : a))[0], notes: [...notes] }))
+    .sort(({ name: a }, { name: b }) => (!a || !b ? !a - !b : compare(a, b)))
+    .map(({ name, notes }) => ({ name: name || `No ${view.group}`, notes }));
 }
 
 /** All properties that the notes have, the most common first. */

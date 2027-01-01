@@ -12,11 +12,9 @@ export function start({ desktop, notes }: Minna) {
       return field.postMessage({ theme: dataset.theme, style: style.cssText });
     }
     try {
-      if (data !== "away") {
-        await notes.create(data.text);
-        field.postMessage({ kept: true });
-      }
-      await (await small).hide();
+      if (data === "away") return await (await small).hide();
+      await notes.create(data.text);
+      field.postMessage({ kept: true }); // it answers "away" when nothing more is written there
     } catch (e) {
       field.postMessage({ failed: (e as Error).message });
     }

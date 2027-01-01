@@ -331,6 +331,21 @@ fn notes_that_only_look_alike_are_not_paired() {
     assert_eq!(pairs(&["short\n".into()], &["short\n".into()]), []);
 }
 
+#[test]
+fn many_notes_from_one_template_are_paired_without_a_wait() {
+    let form = "What went well this week, and why?\nWhat was harder than I had thought?\nWhat shall I do another way next time?\n";
+    let week = |i: usize| format!("{form}Week {i}: the one with the number {}.\n", i * 7919);
+    let old: Vec<String> = (0..300).map(week).collect();
+    let new: Vec<String> = (0..300)
+        .rev()
+        .map(|i| week(i) + "Written afterwards.\n")
+        .collect();
+    let from = std::time::Instant::now();
+    let found = pairs(&old, &new);
+    assert!(from.elapsed().as_secs() < 5, "{:?}", from.elapsed());
+    assert_eq!(found, (0..300).map(|i| (i, 299 - i)).collect::<Vec<_>>());
+}
+
 /// The spike's random test: a person, others, restarts. The database always equals the folder, and no text it met is lost.
 #[test]
 fn random_steps_lose_nothing() {

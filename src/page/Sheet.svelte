@@ -33,7 +33,10 @@
    * In the page it is `[data-leaf="<id>"]`, its heading `[data-drag="leaf:<id>"]`.
    * A form can put `data-panel` on its outermost element: then the whole sheet, with its heading, is a strong colour with white text.
    */
-  let { leaf, at, beside = false, unseen = false, inert = false, children }: { leaf: Leaf; at: Rect & { z?: number }; beside?: boolean; unseen?: boolean; inert?: boolean; children?: Snippet } = $props();
+  let { leaf, at: place, beside = false, unseen = false, inert = false, children }: { leaf: Leaf; at: Rect & { z?: number }; beside?: boolean; unseen?: boolean; inert?: boolean; children?: Snippet } = $props();
+  /** Where it was last, when it is off the page already and something here is still told of that. */
+  let had = untrack(() => place);
+  const at = $derived((had = place ?? had));
   const sheet = $derived(shown(leaf));
   const form = $derived(formOf(sheet));
   const open = $derived(opened());
@@ -156,7 +159,7 @@
     const { pick } = app;
     if (!pick || sheet.note || pick.from === sheet.id || itself(sheet, pick)) said = { count: 0, more: "" };
     // Measuring waits until everything has found its place.
-    else wait = setTimeout(() => (said = answer(body, belonging(sheet, pick))), 120);
+    else wait = setTimeout(() => left || (said = answer(body, belonging(sheet, pick))), 120);
   }
   /** Marks whatever carries data-note, also inside a plugin's own form. */
   function marks(el: HTMLElement) {
@@ -193,9 +196,11 @@
     for (const what of ["wheel", "touchmove", "pointerdown", "keydown"]) el.addEventListener(what, reads, { passive: true });
     $effect(mark);
     // What a form hides since it has no room is only counted again.
-    const observer = new MutationObserver((all) => (all.some((e) => e.attributeName !== "hidden") ? mark() : count()));
+    // One that fades away is not told of anything any more.
+    const observer = new MutationObserver((all) => left || (all.some((e) => e.attributeName !== "hidden") ? mark() : count()));
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ["data-note", "data-panel", "hidden"] });
     const scrolls = () => {
+      if (left) return;
       listen();
       count();
     };
@@ -242,7 +247,7 @@
   data-leaf={leaf.id}
   aria-label={nameOf(sheet)}
   {inert}
-  class={{ beside, flash: stage.flash === leaf.id, lifted: drag.held?.from === leaf.id && !drag.held.sheet }}
+  class={{ beside, drawn, flash: stage.flash === leaf.id, lifted: drag.held?.from === leaf.id && !drag.held.sheet }}
   style:transform="translate({at.x}px, {at.y}px)"
   style:width="{at.w}px"
   style:height="{at.h}px"
@@ -311,7 +316,7 @@
         {/if}
       </div>
     </header>
-    <div class="body" bind:this={body} hidden={at.h <= top + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} style:opacity={whole ? null : 0} {@attach marks}>
+    <div class="body text" bind:this={body} hidden={at.h <= top + 1} style:width="{inner.w}px" style:height="{inner.h}px" style:scale={at.w / inner.w} style:opacity={whole ? null : 0} {@attach marks}>
       {#if drawn}{#key sheet.id}<Slot kind="form" id={[form?.id ?? "", "list"]} props={{ sheet, w: inner.w, h: inner.h, opened: fresh }} />{/key}{/if}
     </div>
   </div>

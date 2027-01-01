@@ -2,8 +2,10 @@
 // Its day is the last word on the line, written as in the names of the diary, or there is none. Anybody can read that, and write it.
 
 const TASK = /^((?:[ \t]*>)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[)([ xX])(\][ \t]+)(\S.*)$/;
-/** The sign that Obsidian's plugins put before a day, and a mark for links at the end, are understood too. */
-const DAY = /(?:^|\s)(?:📅\s*)?(\d{4}-\d\d-\d\d)(?:\s+\^[\w-]+)?$/u;
+/** The sign that Obsidian's plugins put before the day it is due, which others may follow. */
+const DUE = /(?:^|\s)📅\uFE0F?\s*(\d{4}-\d\d-\d\d)(?:\s+\^[\w-]+$|(?=\s|$))/u;
+/** Without it, the last word, but for a mark for links. Not the day it was made, begins, is planned for, was done or was given up: ➕ 🛫 ⏳ ✅ ❌ */
+const DAY = /(?:^|\s)(?<![➕🛫⏳✅❌]\uFE0F?\s*)(\d{4}-\d\d-\d\d)(?:\s+\^[\w-]+)?$/u;
 const isDay = (day) => { const at = new Date(`${day}T00:00:00Z`); return !isNaN(at) && at.toISOString().startsWith(day); };
 
 /** `[{ line, raw, text, day, done }]`. What is in code is no task. */
@@ -26,9 +28,10 @@ export function tasksIn(text) {
     if (mark) [fence, deep] = [mark[1], within];
     const [, , box, , words] = TASK.exec(raw) ?? [];
     if (!box) continue;
-    const day = DAY.exec(words.trimEnd());
+    const due = DUE.exec(words.trimEnd());
+    const day = due ?? DAY.exec(words.trimEnd());
     const good = day && isDay(day[1]);
-    found.push({ line: i, raw, text: (good ? words.slice(0, day.index) : words).trim() || words.trim(), day: good ? day[1] : "", done: box !== " " });
+    found.push({ line: i, raw, text: (good ? words.slice(0, day.index) + (due ? words.slice(day.index + day[0].length) : "") : words).trim() || words.trim(), day: good ? day[1] : "", done: box !== " " });
   }
   return found;
 }

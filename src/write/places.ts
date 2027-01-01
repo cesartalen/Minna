@@ -12,7 +12,8 @@ type Move = (n: number, o: number, after?: boolean) => Moved;
 
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 const signs = new Intl.Segmenter();
-const parts = (by: Intl.Segmenter, s: string) => [...by.segment(s)].map((x) => x.segment);
+/** Line by line, since each piece holds a copy of all that was given: 100 KB at once took ten seconds and gigabytes. */
+const parts = (by: Intl.Segmenter, s: string) => s.split(/(?<=\n)/).flatMap((line) => Array.from(by.segment(line), (x) => x.segment));
 /** Never inside what is seen as one sign, such as a flag, or a letter with its accent: the end of it, or its beginning. */
 export function whole(s: string, o: number, early = false) {
   if (o <= 0 || o >= s.length || !/[^\0-\u02ff]/.test(s.slice(o - 1, o + 1))) return o;
@@ -133,7 +134,10 @@ export function doubtful(old: string[], now: string[]) {
 /** Follows a place from one text to another by the words beside it. */
 function reader(a: string, b: string) {
   const [x, y] = [parts(words, a), parts(words, b)];
-  const begins = (some: string[]) => some.reduce((all, t) => [...all, all.at(-1)! + t.length], [0]);
+  const begins = (some: string[]) => {
+    let n = 0;
+    return [0, ...some.map((t) => (n += t.length))];
+  };
   const [at, to] = [begins(x), begins(y)];
   const blank = (k: number) => !/\S/.test(x[k]!);
   const ways = [false, true].map((fromBack) => matches(x, y, fromBack));

@@ -7,7 +7,7 @@
   import type { Sheet } from "../types.ts";
   import { ctrlEnter } from "../ui.ts";
   import { drafts, recovered, type Writing } from "../write/writing.svelte.ts";
-  import { here, isNew, take, WRITING } from "./here.ts";
+  import { dones, ends, here, isNew, take, WRITING } from "./here.ts";
 
   /** A note begun on the wall. When the person is done the sheet is that note, and an empty one is gone. */
   let { sheet }: { sheet: Sheet } = $props();
@@ -18,9 +18,13 @@
   const saved = untrack(() => (sheet.data as { note?: string } | undefined)?.note);
   let ending = false;
 
-  async function done(back = true) {
+  function done(back = true) {
     if (ending) return;
     ending = true;
+    const all = end(back).finally(() => ends.delete(all));
+    ends.add(all);
+  }
+  async function end(back: boolean) {
     await draft?.done();
     const leaf = leaves(openPage().root).find((l) => l.tabs.some((s) => s.id === id));
     // What could not be saved yet stays here, and is tried again.
@@ -38,6 +42,11 @@
     });
     if (back && note) void focus(leaf.id);
   }
+  onMount(() => {
+    const mine = () => done(false);
+    dones.set(id, mine);
+    return () => void (dones.get(id) === mine && dones.delete(id));
+  });
   // After a restart one goes on where one was, or finds the note that all of it was saved in.
   onMount(async () => {
     if (draft) return;

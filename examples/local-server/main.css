@@ -1,0 +1,12 @@
+.local-server { zoom: var(--tz, 1); height: 100%; overflow: auto; padding: 0 var(--p) 24px; font-family: var(--face); font-size: 15px; line-height: 22px; }
+.local-server > * { max-width: 640px; }
+.local-server [hidden] { display: none; }
+.local-server-state { margin: 0 0 14px; font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: -.01em; }
+.local-server-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 14px 0 0; }
+.local-server-row > span { min-width: 64px; color: var(--sub); }
+.local-server :is(code, pre) { font-family: "Cascadia Mono", Consolas, monospace; font-size: 14px; overflow-wrap: anywhere; user-select: text; }
+.local-server-more { margin: 10px 0 0; color: var(--sub); font-size: 14px; line-height: 20px; }
+.local-server-may { display: flex; gap: 10px; align-items: baseline; margin: 16px 0 0; }
+.local-server details { margin-top: 18px; }
+.local-server summary { cursor: pointer; font-weight: 600; }
+.local-server pre { margin: 8px 0 0; padding: 12px 14px; border-radius: 6px; background: var(--hover); white-space: pre-wrap; }

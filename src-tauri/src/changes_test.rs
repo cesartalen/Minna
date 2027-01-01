@@ -608,6 +608,22 @@ fn reasons_and_when_they_count() {
     assert_eq!(about(&core, "b").why, "");
 }
 
+#[test]
+fn reasons_by_any_name_of_the_note_come_in_their_order() {
+    let text = "A line about the harbour.\n";
+    let (b, mut core) = bench("why-names", &[("inbox/a.md", text), ("b.md", "bee")]);
+    b.take_out("inbox/a.md");
+    b.write("Diary/a.md", text);
+    b.write("b.md", "two");
+    b.write(
+        ".minna/runs/x.md",
+        "- [[A]]: First.\n- [[inbox/a]]: Second.\n- [[b]]: Another.\n- [[Diary/A]]: Third.\n- [[a]]: Fourth.\n- [[c]]: Nobody.\n",
+    );
+    core.look_now().unwrap();
+    assert_eq!(about(&core, "Diary/a").why, "First. Second. Third. Fourth.");
+    assert_eq!(about(&core, "b").why, "Another.");
+}
+
 /// The reasons of the changes to a note that was moved and then given a question, newest first.
 fn two_jobs(name: &str, undone_between: bool, second: &str) -> Vec<String> {
     let text = "A line about the harbour.\n";
@@ -853,11 +869,11 @@ fn check_regret(
 }
 
 /// Again when the computer is so busy that nobody could wait for a file. What is done already is not done twice.
-fn patient_undo(core: &mut Core, ids: &[String]) -> Undone {
+pub fn patient_undo(core: &mut Core, ids: &[String]) -> Undone {
     let mut n = 0;
     loop {
         crate::wait::forgive(&core.root);
-        let r = undo(core, ids).unwrap();
+        let r = core.patiently(|core| undo(core, ids));
         n += 1;
         if n > 20 || r.refused.iter().all(|r| r.why != "busy") {
             return r;
@@ -922,6 +938,7 @@ fn an_undo_that_hangs_when_the_program_ends_loses_nothing_that_was_typed() {
         let (b, mut core, ids, wanted) = regret("hangs", setup);
         let gate = core.test.gate.clone();
         let held = gate.lock().unwrap();
+        crate::wait::as_in_the_app(&core.root);
         core.test.slow_at = step;
         let _ = undo(&mut core, &ids);
         core.test.slow_at = 0;
@@ -946,6 +963,7 @@ fn what_a_late_undo_or_rename_wanted_to_write_is_not_offered() {
         let id = about(&core, "ref").id;
         let gate = core.test.gate.clone();
         let held = gate.lock().unwrap();
+        crate::wait::as_in_the_app(&core.root);
         core.test.slow_at = 4;
         match rename {
             true => assert_eq!(core.rename("a", "z").unwrap().left.len(), 1),

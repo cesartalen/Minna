@@ -1,7 +1,7 @@
 import { core, type CoreError } from "../core.ts";
 import { notes } from "../notes.svelte.ts";
 import { say } from "../state.svelte.ts";
-import { isPicture } from "../ui.ts";
+import { isPicture, seen } from "../ui.ts";
 import type { Note, NoteId } from "../types.ts";
 
 const last = (id: string) => id.slice(id.lastIndexOf("/") + 1).toLowerCase();
@@ -19,17 +19,22 @@ export function find(link: string): NoteId | undefined {
 }
 
 const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-/** Notes whose title has all these words, or parts of words, but not the one that is written in. An address is no title. */
+/** Notes whose title has all these words, or parts of words, those of the open space first, but not the one that is written in. An address is no title. */
 export function titled(words: string, not?: NoteId | null) {
   if (/^\S+[.:/]\S+$/.test(words)) return [];
   const some = fold(words).split(/\s+/).filter(Boolean);
   const at = (n: Note) => ` ${fold(n.title)}`;
   const all = notes.all.filter((n) => n.id !== not && some.every((w) => at(n).includes(w)));
-  const first = (n: Note) => (at(n).startsWith(` ${some.join(" ")}`) ? 0 : some.every((w) => at(n).includes(` ${w}`)) ? 1 : 2);
+  const near = (n: Note) => { const part = notes.partOf(n); return notes.here === notes.parts || !part || notes.here.includes(part); };
+  const first = (n: Note) => (near(n) ? 0 : 3) + (at(n).startsWith(` ${some.join(" ")}`) ? 0 : some.every((w) => at(n).includes(` ${w}`)) ? 1 : 2);
   return all.sort((a, b) => first(a) - first(b)).slice(0, 6);
 }
-/** How a link to a note is written: by its title when that leads there. */
-export const nameOf = ({ id, title }: Note) => [title, id.split("/").pop()!].find((name) => !/[[\]|#/]/.test(name) && find(name) === id) ?? id;
+/** How a link to a note is written: by the name of its file, or by its place if another has that name. Not by its title, which the core does
+ *  not look for, and which may become another. */
+export function nameOf({ id }: Note) {
+  const name = id.split("/").pop()!;
+  return find(name) === id && !notes.all.some((n) => n.id !== id && last(n.id) === last(id)) ? name : id;
+}
 
 /** Where ![[name]] or ![](name) leads. */
 export const target = (written: string) =>
@@ -59,17 +64,26 @@ async function show() {
   some.forEach(({ img }, i) => {
     img.hidden = !got[i];
     if (!got[i]) return;
+    img.onload = seen;
     img.src = got[i]!;
     img.classList.toggle("drawing", got[i]!.startsWith("data:image/svg"));
   });
 }
 /** Keeps a picture beside the note, and gives how it is written. */
 export async function addPicture(note: NoteId, picture: File) {
+  const kept = await keepPicture(note, picture);
+  return kept && `![${kept.title}](${encodeURI(kept.picture)})`;
+}
+/** Without a note it is kept at the top of the folder. One at a time, since each is in memory several times meanwhile. */
+export async function keepPicture(note: NoteId, picture: File) {
   try {
+    // Before any of it is read: it may be a film.
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(picture.type)) throw { code: "name" };
+    if (picture.size > 10 << 20) throw { code: "big" };
     const name = picture.name.replace(/\.\w+$/, "").replace(/[[\]\n]/g, " ");
-    return `![${name === "image" ? "" : name}](${encodeURI(await core.savePicture(note, new Uint8Array(await picture.arrayBuffer())))})`;
+    return { picture: await core.savePicture(note, new Uint8Array(await picture.arrayBuffer())), title: name === "image" ? "" : name };
   } catch (e) {
     const { code } = (e ?? {}) as Partial<CoreError>;
-    say(code === "big" ? "That picture is too large. The most is 10 MB." : code === "name" ? "Only png, jpg, gif and webp pictures can be put in a note." : "That picture could not be saved. Try again in a moment.");
+    say(code === "big" ? "That picture is too large. The most is 10 MB." : code === "name" ? "Only png, jpg, gif and webp pictures can be kept." : "That picture could not be saved. Try again in a moment.");
   }
 }

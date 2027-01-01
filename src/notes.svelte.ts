@@ -1,5 +1,5 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
-import { app, backInTurn, inTurn, keep, spaceOf, step, trouble, where } from "./state.svelte.ts";
+import { app, backInTurn, inTurn, keep, renamed, spaceOf, step, trouble, where } from "./state.svelte.ts";
 import { set } from "./front.ts";
 import type { Deed } from "./types.ts";
 import { isPicture } from "./ui.ts";
@@ -172,9 +172,9 @@ class Notes {
 
   /**
    * `base` is the head of the text it was made from: by default the one `text` gave last. A conflict writes nothing.
-   * `on` is the change of the sitting it belongs to.
+   * `on` is the change of the sitting it belongs to, and `draft` as in the core.
    */
-  save = (id: NoteId, text: string, base?: number, on = "", at = where(), say = `Writing in “${this.get(id)?.title ?? id}”`): Promise<Saved> => {
+  save = (id: NoteId, text: string, base?: number, on = "", at = where(), say = `Writing in “${this.get(id)?.title ?? id}”`, draft?: string): Promise<Saved> => {
     const mine = written.get(id);
     const seen = texts.get(id)?.head;
     const by = who();
@@ -182,7 +182,7 @@ class Notes {
       // Our own save that was still on its way is no conflict, unless somebody says exactly what they had seen.
       base ??= written.get(id) !== mine ? written.get(id) : seen;
       base ??= (await core.read([id]))[0]?.head ?? 0;
-      const saved = await as(by, () => core.write(id, base!, text, goesOn(on) ? on : undefined));
+      const saved = await as(by, () => core.write(id, base!, text, goesOn(on) ? on : undefined, draft));
       if (saved.ok) {
         written.set(id, saved.head);
         texts.put(id, { id, head: saved.head, text });
@@ -212,10 +212,10 @@ class Notes {
   /** Changes one thing in the front matter. */
   set = (id: NoteId, key: string, value: Parameters<typeof set>[2], say?: string) => this.change(id, (text) => set(text, key, value), say);
   /** Not placed yet, so it goes to the inbox. */
-  create = (text: string, folder = "inbox", at = where()) => {
+  create = (text: string, folder = "inbox", at = where(), draft?: string) => {
     const by = who();
     return inTurn(async () => {
-      const saved = await as(by, () => core.create(folder, text));
+      const saved = await as(by, () => core.create(folder, text, draft));
       if (!saved.ok) return saved;
       listed(`Writing “${this.get(saved.id)?.title}”`, saved.change, at, by);
       if (hooked.saved) void core.read([saved.id]).then(([now]) => now && hooked.saved!("make", now.id, now.text, now.head, by?.id));
@@ -273,6 +273,14 @@ class Notes {
     for (const id of c.removed) byId.delete(id);
     for (const n of c.notes) byId.set(n.id, n);
     this.#byId = byId;
+    if (c.renamed.length) {
+      const names = new Map(c.renamed.map((r) => [r.from, r.to]));
+      // Twice, if it was renamed twice. But a name that a note has now is where it ends: two may have changed names with each other.
+      renamed((id) => {
+        for (let i = 0; names.has(id) && (!i || !byId.has(id)) && i < names.size; i++) id = names.get(id)!;
+        return id;
+      });
+    }
     if (c.parts) this.#parts = c.parts;
     texts.stale([...c.renamed.flatMap((r) => [r.from, r.to]), ...c.removed, ...c.notes.map((n) => n.id), ...c.files]);
     gathered.stale();

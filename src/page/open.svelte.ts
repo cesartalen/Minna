@@ -50,6 +50,8 @@ class Stage {
   bar = $state.raw<HTMLElement | null>(null);
   /** On a phone: what can be done with the sheet in view, for the menu in the bar. */
   choices = $state.raw<Snippet<[close: () => void]> | null>(null);
+  /** The leaf that was put down while somebody reads something else: a wall does not go to it. */
+  still = "";
   /** A note opens or closes, and every sheet is set anew in the same frame. */
   atOnce = false;
 }
@@ -62,7 +64,11 @@ export function answers(id: string, does: boolean) {
 /** A phone, where one sheet shows at a time. */
 export const narrow = new MediaQuery("max-width: 760px");
 export const calm = new MediaQuery("prefers-reduced-motion: reduce");
-export const frame = (id: string) => document.querySelector<HTMLElement>(`[data-leaf="${CSS.escape(id)}"]`);
+/** The sheet of a leaf. While one fades away in one place and comes in another there are two, and it is the one that comes. */
+export function frame(id: string) {
+  const all = [...document.querySelectorAll<HTMLElement>(`[data-leaf="${CSS.escape(id)}"]`)];
+  return all.find((e) => !e.closest("[inert]")) ?? all[0] ?? null;
+}
 /** Goes to a sheet, which has to be seen: what fills or covers the page makes way, unless it is `rather`. */
 export async function focus(id: string | undefined, rather?: string) {
   await tick();
@@ -196,26 +202,29 @@ export function already(sheet: Sheet) {
   const key = (s: Sheet) => JSON.stringify([s.part ?? s.form, s.note, s.query, s.data]);
   for (const l of tree.leaves(openPage().root)) for (const s of l.tabs) if (key(s) === key(sheet)) return { leaf: l, sheet: s };
 }
-export interface Put { what: string; beside?: string; side?: Side }
+/** `still`: whoever reads something goes on with that, and neither the wall nor the focus moves to the new sheet. */
+export interface Put { what: string; beside?: string; side?: Side; still?: boolean }
 export function put(arg: string | Put) {
-  const { what, beside, side } = typeof arg === "string" ? ({ what: arg } as Put) : arg;
+  const { what, beside, side, still } = typeof arg === "string" ? ({ what: arg } as Put) : arg;
   const sheet = sheetOf(what);
   if (!sheet) return;
   const had = already(sheet);
-  if (opened().fill) unfill();
+  if (opened().fill && !still) unfill();
   if (had && (!side || had.leaf.id === beside)) {
+    stage.still = "";
     show(had.leaf, had.leaf.tabs.indexOf(had.sheet));
     void focus(had.leaf.id);
     return flash(had.leaf.id);
   }
   const alone = had?.leaf.tabs.length === 1;
   const goes = alone ? had!.leaf : leaf(had?.sheet ?? sheet);
+  if (still) stage.still = goes.id;
   changePage(`${had ? "Moving" : "Adding"} ${nameOf(sheet)}`, (p) => {
     const load = { root: goes, from: had?.leaf.id ?? null, sheet: had && !alone ? had.sheet.id : null };
     p.root = side ? tree.land(p.root, load, { id: beside, at: side }) : tree.bestSpot(p.root, goes, stage.size, beside, least);
   });
   flash(goes.id);
-  void focus(goes.id);
+  if (!still) void focus(goes.id);
 }
 
 // ------------------------------------------------------------------ the keyboard

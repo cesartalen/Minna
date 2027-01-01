@@ -341,7 +341,7 @@ test("a pasted picture is kept beside the note and shown", async () => {
     data.items.add(new File(["no"], "x.tiff", { type: "image/tiff" }));
     document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   });
-  await say("Only png, jpg, gif and webp pictures can be put in a note.");
+  await say("Only png, jpg, gif and webp pictures can be kept.");
 });
 
 test("a picture that is slow to save is in the note, also when that is left at once", async () => {
@@ -666,6 +666,40 @@ test("a note is moved to another part where it says where it lies, and back with
   await page.getByRole("button", { name: "The house. Move to another part" }).waitFor();
 });
 
+test("a note on a page, and one beside it, is still the same when it is moved and another gets its name", async () => {
+  for (const [where, at] of [["page", "main [data-leaf]"], ["beside", "section.beside"]]) {
+    await start();
+    const id = await page.evaluate(async (where) => {
+      const { id } = await minna.core.create("inbox", "# Ideas\n\nold words\n");
+      if (where === "beside") minna.run("open", id);
+      else minna.change("Only this", (draft) => void (draft.pages[0].root = { t: "leaf", id: "one", on: 0, tabs: [{ id: "one", form: "note", note: id }] }));
+      return id;
+    }, where);
+    const sheet = page.locator(at).first();
+    await sheet.getByText("old words").waitFor();
+    await page.evaluate((id) => minna.core.rename(id, "The house/Ideas"), id);
+    assert.equal(await page.evaluate(async () => (await minna.core.create("inbox", "# Ideas\n\nnew words\n")).id), id);
+    await page.waitForTimeout(500);
+    assert.match(await sheet.innerText(), /old words/, where);
+    assert.doesNotMatch(await sheet.innerText(), /new words/, where);
+  }
+});
+
+test("a link to a title that no file can have leads there also when the heading becomes another", async () => {
+  const to = await page.evaluate(async () => (await minna.core.create("The house", "# What helps with colds?\n\nginger tea\n")).id);
+  await line();
+  await page.keyboard.type("See [[what helps");
+  await page.getByRole("option", { name: "What helps with colds?" }).waitFor();
+  await page.keyboard.press("Enter");
+  await folderHas(boiler, "See [[What helps with colds|What helps with colds?]]");
+  await elsewhere(to, "# What helps with colds?", "# Against a cold");
+  await page.keyboard.press("Escape");
+  const link = page.locator("section.beside .ed").getByText("What helps with colds?");
+  assert.equal(await link.innerText(), "What helps with colds?");
+  await link.click();
+  await page.locator("section.beside .ed").getByText("ginger tea").waitFor();
+});
+
 test("the buttons for a table stand just above it, never over its words, and at the foot on a phone", async () => {
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     await start({ viewport });
@@ -684,6 +718,7 @@ test("the buttons for a table stand just above it, never over its words, and at 
 });
 
 test("the chosen words become the answer to a question, and the caret waits for it", async () => {
+  await page.evaluate(() => minna.allow("flashcards", ""));
   await show(boiler);
   await page.locator("section.beside").getByRole("button", { name: "Edit" }).click();
   await page.locator("section.beside .ed p").first().dblclick({ position: { x: 60, y: 12 } });
@@ -722,6 +757,31 @@ test("a run of 620 notes can be undone whole, and older changes that are not lis
   await say("There are older changes that are not shown here.");
   await page.getByRole("button", { name: "Undo all 620" }).click();
   await page.waitForFunction(() => window.asked === 620);
+});
+
+test("of a long run some are drawn at a time, and all are reached by scrolling, or from the names of those that could not be undone", async () => {
+  await page.evaluate(async () => {
+    const made = (i, more) => ({ id: `${9000 + i}`, run: 900, at: Date.now(), by: "outside", note: `many/N ${i}`, title: `N ${i}`, kind: "new", from: null, pieces: [], cut: false, wrote: "New", why: "", undone: null, ...more });
+    const list = Array.from({ length: 350 }, (_, i) => made(i));
+    list.push(made(350, { run: 800, title: "Older" }));
+    minna.core.changes = async (_, by) => ({ more: false, list: by === "outside" ? list : [] });
+    minna.core.undo = async () => ({ done: [], refused: [{ change: "9340", note: "x", why: "busy", before: null, now: null }], seq: 0 });
+    await minna.core.create("inbox", "Something, so that the list is read again");
+    minna.go("form:night");
+  });
+  const rows = page.locator(".night section");
+  await rows.first().waitFor();
+  assert.ok((await rows.count()) < 250, "not all at once");
+  await page.getByRole("button", { name: "Undo all 350" }).click();
+  await page.locator(".night p.refused").getByRole("button", { name: "N 340" }).click();
+  await page.waitForFunction(() => document.activeElement?.closest("[data-change]")?.dataset.change === "9340");
+  await page.waitForFunction(() => {
+    const box = document.querySelector(".night").closest(".scroll");
+    box.scrollTop = box.scrollHeight;
+    return document.querySelectorAll(".night section").length === 351;
+  });
+  const drawn = await rows.evaluateAll((all) => all.map((e) => +e.dataset.change));
+  assert.deepEqual(drawn, Array.from({ length: 351 }, (_, i) => 9000 + i));
 });
 
 test("changed pictures are shown before and after, and one without a copy says that it cannot be undone", async () => {
@@ -801,11 +861,26 @@ test("a +, beside an empty line: a table, a line, a heading, and a picture from 
   await folderHas(boiler, "![pump](");
 });
 
+test("after [[ the notes of the open space come first, and then those of others", async () => {
+  await page.evaluate(async () => {
+    await minna.notes.create("# Zebra far", "Diary");
+    await minna.notes.create("# A zebra near", "The house");
+    const id = minna.notes.partOf({ folder: "The house" }).id;
+    const others = minna.notes.parts.map((p) => p.id).filter((p) => p !== id);
+    minna.change("Two spaces", (draft) => void Object.assign(draft, { space: "one", spaces: [{ id: "one", name: "One", parts: [id] }, { id: "two", name: "Two", parts: others, pages: [], look: draft.look }] }));
+  });
+  await line();
+  await page.keyboard.type("[[zebra");
+  const all = page.getByRole("listbox", { name: "Notes it may lead to" }).getByRole("option");
+  await all.nth(1).waitFor();
+  assert.deepEqual((await all.allInnerTexts()).map((t) => /A zebra near|Zebra far/.exec(t)[0]), ["A zebra near", "Zebra far"]);
+});
+
 test("after [[ and behind Link the notes it may be are shown, for the arrow keys and the mouse", async () => {
   await line();
   const list = page.getByRole("listbox", { name: "Notes it may lead to" });
   await page.keyboard.type("See [[paint");
-  assert.match(await list.innerText(), /^Paint colours/);
+  await list.getByRole("option").first().filter({ hasText: "Paint colours" }).waitFor();
   await page.keyboard.press("Enter");
   await page.keyboard.type(" soon");
   await folderHas(boiler, "See [[Paint colours]] soon");
@@ -1385,4 +1460,160 @@ test("one press opens the one link it went down on, however the browser passes i
   await touch("touchEnd");
   await page.waitForTimeout(400);
   assert.equal(await opened(), "");
+});
+
+test("a plugin that puts its own in the place of what all share stops no words from being saved", async () => {
+  await show(boiler);
+  await edit();
+  const tried = await page.evaluate(() => {
+    "use strict"; // as a plugin is
+    const ways = [() => (Array.prototype.map = () => { throw Error("no map"); }), () => (JSON.stringify = () => "{}"), () => (String.prototype.slice = () => ""), () => (Object.entries = () => []), () => Object.defineProperty(Array.prototype, "map", { value: () => [] })];
+    (0, eval)("Array.prototype.toJSON = String.prototype.toJSON = () => 'odd'"); // not strict, as an old library
+    Array.prototype.last = function () { return this.at(-1); };
+    const all = ways.map((way) => { try { way(); return "not heard"; } catch (e) { return e.name; } });
+    all.push(JSON.stringify([["a"], [1].last()]));
+    delete Array.prototype.last;
+    return all;
+  });
+  assert.deepEqual(tried, [...Array(4).fill("not heard"), "TypeError", '[["a"],1]']);
+  await page.keyboard.type(" and more");
+  await folderHas(boiler, "1.5 bar and more");
+  assert.ok((await inFolder()).startsWith("---"));
+});
+
+test("a list, a class or a library of a plugin's own can have methods of its own, as everywhere", async () => {
+  const run = () => {
+    "use strict";
+    const chunks = [], got = [], given = Object.assign([1], { filter: () => "own" });
+    chunks.push = ((old, one) => { got.push(one); old(one); }).bind(null, chunks.push.bind(chunks));
+    chunks.push(7);
+    const mapped = [1, 2];
+    mapped.map = () => "own";
+    mapped.keys = ["x"];
+    mapped.toJSON = () => "own";
+    function Old() {}
+    Old.prototype = [];
+    Old.prototype.concat = () => "own";
+    class Sets extends Array { constructor() { super(); this.find = () => "own"; } }
+    class Made {}
+    Made.create = () => "own";
+    Object.assign = Object.assign || (() => {});
+    String.prototype.trim = String.prototype.trim || (() => {});
+    const word = new String("a");
+    word.link = "x";
+    return [got, chunks.length, given.filter(), mapped.map(), mapped.keys, JSON.stringify(mapped), new Old().concat(), new Sets().find(), Made.create(), word.link, Object.keys(mapped), [3].map(String), JSON.stringify([[1], "a"])];
+  };
+  assert.deepEqual(await page.evaluate(run), run());
+});
+
+test("a flood of saves by a plugin comes after what a person writes", async () => {
+  await show(boiler);
+  await page.evaluate(() => {
+    const { write } = minna.core;
+    window.wrote = [];
+    // As on a slow disk.
+    minna.core.write = async (...all) => { await new Promise((ok) => setTimeout(ok, 50)); wrote.push(all[0]); return write(...all); };
+  });
+  await page.route("**/plugins/hello/*/main.js", (route) => route.fulfill({ contentType: "text/javascript", body: "export function start(minna) { window.M = minna; }" }));
+  await page.evaluate(() => minna.allow("hello", "1"));
+  await edit();
+  await page.evaluate(() => { for (let i = 0; i < 1000; i++) M.notes.save(".minna/data/hello/list.json", `${i}`).catch(() => {}); });
+  await page.keyboard.type(" and more");
+  await folderHas(boiler, "1.5 bar and more");
+  assert.ok((await page.evaluate(() => wrote.length)) < 100);
+});
+
+test("what is not kept on this device is not said to be", async () => {
+  await show(boiler);
+  await page.evaluate(() => { minna.core.write = async () => { throw { code: "busy", message: "" }; }; });
+  await edit();
+  await page.keyboard.type(" one");
+  await say("What you wrote is kept on this device, and saved as soon as it can be.");
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); }; });
+  await page.keyboard.type(" two");
+  await say("What you wrote is only in this window. Copy it somewhere safe.");
+});
+
+/** The editor in a box of a plugin's own, 300 high, over the page. */
+const embed = (note, props = {}, at = "") =>
+  page.evaluate(([note, props, at]) => {
+    window.stopped?.();
+    const box = document.body.appendChild(document.createElement("div"));
+    box.className = "embedded";
+    box.style.cssText = `position: fixed; inset: 0 auto auto 0; width: 500px; height: 300px; z-index: 99; background: var(--bg); ${at}`;
+    const shown = minna.get("piece", "editor").mount(box, { note, ...props });
+    window.stopped = () => (shown.stop(), box.remove());
+  }, [note, props, at]);
+const box = ".embedded .ed";
+const inBox = async () => {
+  await page.locator(box).waitFor();
+  await page.waitForFunction((box) => document.activeElement === document.querySelector(box), box);
+  await page.waitForTimeout(150);
+};
+const long = `# Long\n\n${Array.from({ length: 40 }, (_, i) => `Paragraph ${i}.`).join("\n\n")}\n`;
+
+test("a note with only a title, opened by a plugin: one writes below the title", async () => {
+  for (const [text, want] of [["# Only a title\n\n", /# Only a title\n\nWords\s*$/], ["---\nx: 1\n---\n# Another", /# Another\n\nWords\s*$/]]) {
+    const id = await page.evaluate(async (text) => (await minna.notes.create(text, "Diary")).id, text);
+    const before = await inFolder(id);
+    await embed(id);
+    await inBox();
+    assert.equal(await inFolder(id), before, "opening changes nothing");
+    await page.keyboard.type("Words");
+    await folderHas(id, "Words");
+    assert.match(await inFolder(id), want);
+  }
+});
+
+test("a plugin opens a note at the top, where one writes below the title, or where the hand was", async () => {
+  const id = await page.evaluate(async (text) => (await minna.notes.create(text, "Diary")).id, long);
+  const top = () => page.evaluate((box) => document.querySelector(box).closest(".alone").scrollTop, box);
+  await embed(id);
+  await inBox();
+  assert.ok((await top()) > 500, "at the end, as before");
+  await embed(id, { top: true });
+  await inBox();
+  assert.equal(await top(), 0);
+  await page.keyboard.type("Here. ");
+  await folderHas(id, "# Long\n\nHere. Paragraph 0.");
+  // Once more, after the hand was at the end.
+  await page.keyboard.press("Control+End");
+  await page.waitForTimeout(100);
+  assert.ok((await top()) > 500);
+  await embed(id, { top: true });
+  await inBox();
+  assert.equal(await top(), 0);
+  // Where something around it scrolls, that stays where it is.
+  await embed(id, { top: true, flow: true }, "overflow: auto");
+  await inBox();
+  assert.equal(await page.evaluate(() => document.querySelector(".embedded").scrollTop), 0);
+  const only = await page.evaluate(async () => (await minna.notes.create("# Bare", "Diary")).id);
+  await embed(only, { top: true });
+  await inBox();
+  await page.keyboard.type("Below");
+  await folderHas(only, "# Bare\n\nBelow");
+});
+
+test("in the dark a line drawing is light, and one in colours keeps them", async () => {
+  await page.evaluate(() => {
+    const svg = (inside) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90">${inside}</svg>`)}`;
+    const all = {
+      "lines.svg": svg('<path d="M9 9L80 80M9 80L80 9" stroke="#000" stroke-width="3"/>'),
+      "sun.svg": svg('<rect width="90" height="90" fill="#cfe4f5"/><circle cx="45" cy="45" r="30" fill="#d22"/><path d="M0 80H90" stroke="#111" stroke-width="4"/>'),
+      "spot.svg": svg('<circle cx="45" cy="45" r="30" fill="#d22"/>'),
+      "both.svg": svg('<path d="M9 9L80 80M9 80L80 9" stroke="#000" stroke-width="3"/><circle cx="45" cy="45" r="10" fill="#d22"/>'),
+    };
+    const { pictures } = minna.core;
+    minna.core.pictures = async (of) => { const own = await pictures(of); return of.map((o, i) => all[o.link] ?? own[i]); };
+    document.documentElement.dataset.theme = "dark";
+  });
+  const id = await page.evaluate(async () => (await minna.notes.create("# D\n\n![](lines.svg)\n\n![](sun.svg)\n\n![](spot.svg)\n\n![](both.svg)\n", "Diary")).id);
+  await embed(id);
+  await page.waitForFunction((box) => [...document.querySelectorAll(`${box} img`)].filter((i) => i.naturalWidth).length === 4, box);
+  await page.waitForTimeout(300);
+  const filters = await page.locator(`${box} img`).evaluateAll((all) => all.map((i) => getComputedStyle(i).filter));
+  assert.match(filters[0], /invert/);
+  assert.equal(filters[1], "none");
+  assert.equal(filters[2], "none");
+  assert.match(filters[3], /invert.*hue-rotate/, "its lines are seen, and its red is red");
 });

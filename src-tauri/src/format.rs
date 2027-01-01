@@ -333,6 +333,12 @@ struct Found<'a> {
     end: usize,
 }
 
+/// Whether the sign at `i` is only a sign, since there is a `\` before it that has none itself.
+fn shielded(l: &str, i: usize) -> bool {
+    let before = &l[..i];
+    (before.len() - before.trim_end_matches('\\').len()) % 2 == 1
+}
+
 /// `[[note]]`, `[[note|shown]]`, `[shown](note.md)`, and pictures with `!` before.
 fn marked(l: &str) -> Vec<Found<'_>> {
     let mut out = vec![];
@@ -342,9 +348,12 @@ fn marked(l: &str) -> Vec<Found<'_>> {
     let (mut from, mut wiki_ends) = (0, true);
     let last_round = l.rfind(')').unwrap_or(0);
     while let Some(i) = l[from..].find('[').map(|i| i + from) {
-        let image = l[..i].ends_with('!');
-        let start = if image { i - 1 } else { i };
         from = i + 1;
+        if shielded(l, i) {
+            continue;
+        }
+        let image = l[..i].ends_with('!') && !shielded(l, i - 1);
+        let start = if image { i - 1 } else { i };
         if wiki_ends && l[i..].starts_with("[[") {
             let Some(n) = l[i + 2..].find("]]") else {
                 wiki_ends = false;
@@ -366,10 +375,10 @@ fn marked(l: &str) -> Vec<Found<'_>> {
             });
             continue;
         }
-        let Some(n) = l[from..].find(['[', ']']) else {
+        let ends = l[from..].match_indices(['[', ']']).map(|(n, _)| from + n);
+        let Some(close) = ends.into_iter().find(|&n| !shielded(l, n)) else {
             break;
         };
-        let close = from + n;
         if last_round < close || !l[close..].starts_with("](") {
             from = if l[close..].starts_with('[') {
                 close
@@ -775,9 +784,16 @@ pub fn parse(id: &str, t: &str, born: &str) -> Parsed {
     };
     let (mut asked, places) = questions(t, f.body, title_line, folder);
 
-    // The title is the first line, but a very long line goes on after it.
+    // The title is the first line, but a very long line goes on after it, from the beginning of a word.
     let rest = match untitled {
-        true => title[cut(&title, 200).len()..].trim(),
+        true if cut(&title, 200).len() < title.len() => {
+            let most = cut(&title, 201);
+            title[most
+                .rfind(char::is_whitespace)
+                .unwrap_or(cut(&title, 200).len())..]
+                .trim()
+        }
+        true => "",
         false => "",
     };
     let start = beginning(rest, t, after, &places);
@@ -1955,6 +1971,34 @@ mod tests {
     }
 
     #[test]
+    fn a_link_with_a_backslash_is_none() {
+        let near = |text: &str| parse("a", text, "").note.near;
+        assert_eq!(
+            near(r"\[a\](Diary/x.md) \[a](Diary/x.md) [a\](Diary/x.md) \[\[y\]\] \[[z]\]").len(),
+            0
+        );
+        assert_eq!(near(r"\\[a](Diary/x.md)"), ["Diary/x"]);
+        assert_eq!(
+            near(r"[a \[b\] c](Diary/x.md) and \![d](Diary/y.md)"),
+            ["Diary/x", "Diary/y"]
+        );
+        assert!(parse("a", r"\![d](y.png)", "").note.picture.is_none());
+        // Many of them take no time.
+        parse("a", &r"\[".repeat(100_000), "");
+        parse("a", &"\\".repeat(200_000), "");
+    }
+
+    /// As the browser writes what a stranger's page says, with all that it would like to be.
+    #[test]
+    fn words_from_the_web_are_only_words() {
+        let text = "# Tram \\<28\\> a \\:: b\n\n![Picture of the page](../pictures/a.jpg)\n\nQ\\: Who?\nA\\: You.\n\none \\:: two\n\n- Q\\: again\n- A\\: no\n\n\\[\\[Diary/x\\]\\] and \\<b>\n\n```\na :: b\n```\n";
+        let read = parse("inbox/Tram", text, "2026-12-30");
+        assert_eq!(read.note.title, "Tram <28> a :: b");
+        assert_eq!((read.questions.len(), read.note.near.len()), (0, 0));
+        assert_eq!(read.note.picture.unwrap().link, "../pictures/a.jpg");
+    }
+
+    #[test]
     fn titles_and_beginnings() {
         for (text, title, untitled, start) in [
             ("---\nnever closed\n# T", "T", false, ""),
@@ -2006,8 +2050,9 @@ mod tests {
         let n = note(&long);
         assert_eq!(
             (n.title.chars().count(), n.start.chars().count()),
-            (200, 101)
+            (200, 150)
         );
+        assert!(note(&"word ".repeat(80)).start.starts_with("word "));
         assert_eq!(note(&format!("# x\n{long}")).start.chars().count(), 200);
         assert_eq!(note("One two, 3 -- four\n---").words, 4);
     }
@@ -2050,6 +2095,15 @@ mod tests {
             "---\nTags: [x, 'y z']\nreading time: 5\nurl: https://a.b/c\nempty:\nsaid: \"a\" and \"b\"\n---\n",
         );
         let one = |s: &str| Meta::One(s.into());
+        // As the guide for plugins says: a link alone stays as it is written, and in a list it is what it leads to.
+        let links = note(
+            "---\na: [[X/Y]]\nb: ['[[X/Y]]', \"[[Z|z]]\", B]\nc:\n  - \"[[Y]]\"\n  - [[Z]]\nd: \"[[Y]]\"\n---\n",
+        );
+        let many = |all: &[&str]| Meta::Many(all.iter().map(|s| s.to_string()).collect());
+        assert_eq!(links.meta["a"], one("[[X/Y]]"));
+        assert_eq!(links.meta["b"], many(&["X/Y", "Z", "B"]));
+        assert_eq!(links.meta["c"], many(&["Y", "Z"]));
+        assert_eq!(links.meta["d"], one("Y"));
         assert_eq!(n.meta["tags"], Meta::Many(vec!["x".into(), "y z".into()]));
         assert_eq!(
             (&n.meta["reading time"], &n.meta["url"]),

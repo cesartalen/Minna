@@ -11,7 +11,7 @@ use std::{
     fs,
     io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         Mutex,
         atomic::{AtomicU8, Ordering},
@@ -30,6 +30,9 @@ pub struct What {
     /// Added to Minna's own. None takes one away.
     #[serde(default)]
     pub env: BTreeMap<String, Option<String>>,
+    /// Columns and rows: in a terminal of that size.
+    #[serde(default)]
+    pub size: Option<(u16, u16)>,
 }
 
 #[derive(Default)]
@@ -51,7 +54,9 @@ pub struct Program {
     pub pid: u32,
     out: Pipe,
     err: Pipe,
-    input: Mutex<Option<ChildStdin>>,
+    input: Mutex<Option<Box<dyn Write + Send>>>,
+    #[cfg(windows)]
+    console: Option<crate::console::Console>,
     /// None while it runs, then its number, which one that was ended by the system may lack.
     pub ended: watch::Receiver<Option<Option<i32>>>,
     all: tree::Tree,
@@ -187,7 +192,7 @@ impl Program {
         run.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let (mut child, all) = tree::start(&mut run).map_err(|e| match e.kind() {
+        let wrong = |e: io::Error| match e.kind() {
             ErrorKind::NotFound => {
                 fail(Code::Missing, format!("there is no program {}", what.file))
             }
@@ -195,13 +200,19 @@ impl Program {
                 Code::Outside,
                 format!("{} could not be started: {e}", what.file),
             ),
-        })?;
+        };
+        if let Some(size) = what.size {
+            return Program::terminal(&run, size, own).map_err(wrong);
+        }
+        let (mut child, all) = tree::start(&mut run).map_err(wrong)?;
         let (tell, ended) = watch::channel(None);
         let program = Program {
             pid: child.id(),
             out: Pipe::new(child.stdout.take()),
             err: Pipe::new(child.stderr.take()),
-            input: Mutex::new(child.stdin.take()),
+            input: Mutex::new(child.stdin.take().map(|p| Box::new(p) as _)),
+            #[cfg(windows)]
+            console: None,
             ended,
             all,
             _own: own,
@@ -211,6 +222,43 @@ impl Program {
             let _ = tell.send(Some(code));
         });
         Ok(program)
+    }
+
+    /// All it shows comes as `out`, and `err` is empty.
+    #[cfg(windows)]
+    fn terminal(run: &Command, size: (u16, u16), own: Option<Own>) -> io::Result<Program> {
+        let all = tree::Tree::new()?;
+        let (pid, out, input, console, process) = crate::console::start(run, size, &all)?.split();
+        let (tell, ended) = watch::channel(None);
+        let its = console.clone();
+        thread::spawn(move || {
+            let _ = tell.send(Some(crate::console::Started::wait(&process)));
+            its.close(); // only then does the reading end
+        });
+        Ok(Program {
+            pid,
+            out: Pipe::new(Some(out)),
+            err: Pipe::default(),
+            input: Mutex::new(Some(Box::new(input))),
+            console: Some(console),
+            ended,
+            all,
+            _own: own,
+        })
+    }
+    #[cfg(not(windows))]
+    fn terminal(_: &Command, _: (u16, u16), _: Option<Own>) -> io::Result<Program> {
+        Err(io::Error::other("there are only terminals on Windows yet"))
+    }
+
+    pub fn resize(&self, size: (u16, u16)) -> R<()> {
+        #[cfg(windows)]
+        if let Some(console) = &self.console {
+            console.resize(size);
+            return Ok(());
+        }
+        let _ = size;
+        Err(fail(Code::Name, "it was not started in a terminal"))
     }
 
     fn pipe(&self, err: bool) -> &Pipe {
@@ -327,6 +375,32 @@ pub mod tree {
     pub struct Tree(OwnedHandle);
 
     impl Tree {
+        /// An empty one. What lies in it ends with it.
+        pub fn new() -> io::Result<Tree> {
+            // SAFETY: no name and no security are allowed, `limits` is as large as told, and a handle that is not null is ours.
+            unsafe {
+                let job = CreateJobObjectW(ptr::null(), ptr::null());
+                if job.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+                let job = OwnedHandle::from_raw_handle(job);
+                let limits = Limits {
+                    flags: END_ON_CLOSE,
+                    ..Limits::default()
+                };
+                let size = size_of::<Limits>() as u32;
+                ok(SetInformationJobObject(
+                    job.as_raw_handle(),
+                    EXTENDED_LIMITS,
+                    &limits,
+                    size,
+                ))?;
+                Ok(Tree(job))
+            }
+        }
+        pub fn handle(&self) -> RawHandle {
+            self.0.as_raw_handle()
+        }
         pub fn end(&self) {
             // SAFETY: the handle is ours as long as `self` is.
             unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) };
@@ -342,35 +416,15 @@ pub mod tree {
 
     /// It stands still until it lies in the job, so nothing it starts can get away.
     pub fn start(run: &mut Command) -> io::Result<(Child, Tree)> {
-        // SAFETY: no name and no security are allowed, `limits` is as large as told, and a handle that is not null is ours.
-        let job = unsafe {
-            let job = CreateJobObjectW(ptr::null(), ptr::null());
-            if job.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            let job = OwnedHandle::from_raw_handle(job);
-            let limits = Limits {
-                flags: END_ON_CLOSE,
-                ..Limits::default()
-            };
-            let size = size_of::<Limits>() as u32;
-            ok(SetInformationJobObject(
-                job.as_raw_handle(),
-                EXTENDED_LIMITS,
-                &limits,
-                size,
-            ))?;
-            job
-        };
+        let job = Tree::new()?;
         let mut child = run.creation_flags(SUSPENDED | NO_WINDOW).spawn()?;
         // SAFETY: both handles live.
-        let inside =
-            ok(unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) });
+        let inside = ok(unsafe { AssignProcessToJobObject(job.handle(), child.as_raw_handle()) });
         if let Err(e) = inside.and_then(|_| resume(child.id())) {
             let _ = child.kill();
             return Err(e);
         }
-        Ok((child, Tree(job)))
+        Ok((child, job))
     }
 
     /// The standard library does not give the handle of its first thread, so it is looked up: the one that stands still. A virus

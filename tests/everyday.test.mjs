@@ -601,6 +601,27 @@ test("table: views are chosen on the page and kept in a file that others write t
   assert.equal(await file(VIEWS), "{ nonsense");
 });
 
+test("table: what is half written stays when somebody else changes the views", async () => {
+  await table();
+  await page.getByRole("button", { name: "Change the view" }).click();
+  const [column, condition, value] = [page.getByLabel("Column to look at"), page.getByLabel("Condition"), page.getByLabel("Value", { exact: true })];
+  await page.getByLabel("Group by").fill("aut");
+  await column.fill("rating");
+  await condition.selectOption(">");
+  await value.fill("95");
+  await page.keyboard.press("ArrowLeft");
+  const [first] = await views();
+  await agent(VIEWS, JSON.stringify({ views: [{ ...first, filter: ["words > 0"] }] }));
+  await page.getByRole("button", { name: "Take away words > 0" }).waitFor();
+  assert.deepEqual([await column.inputValue(), await condition.inputValue(), await value.inputValue()], ["rating", ">", "95"]);
+  await page.keyboard.press("Delete");
+  assert.equal(await value.inputValue(), "9", "the caret is where it was");
+  await page.keyboard.press("Enter");
+  await until(() => document.querySelectorAll(".table tbody td[data-column=title]").length === 1);
+  assert.deepEqual((await views())[0].filter, ["words > 0", "rating > 9"]);
+  assert.equal(await column.inputValue(), "", "and now it is written");
+});
+
 test("table: how it looks", { skip: !process.env.SHOTS }, async () => {
   for (const [name, width, height] of [["desk", 1280, 800], ["phone", 390, 800]])
     for (const colorScheme of ["light", "dark"]) {

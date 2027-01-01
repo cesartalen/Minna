@@ -328,6 +328,9 @@ fn what_a_plugin_does_by_itself_has_its_name_and_can_be_undone() {
     let one = write(&mut core, head, "a [[a]]\n\nhis\n");
     assert!(one.ok);
     let two = write(&mut core, one.head, "a [[a]]\n\nhis own\n");
+    // What is refused is nothing that the person has typed.
+    assert!(!write(&mut core, one.head, "too late").ok);
+    assert!(crate::underway::unsaved(&core.db).unwrap().is_empty());
     assert_eq!(one.change, two.change, "one after the other is one");
     let b = core.head_of("b");
     core.as_plugin(who(), |c| c.remove("b", b))
@@ -405,4 +408,42 @@ fn a_plugins_save_that_is_cut_off_asks_nobody() {
         assert!(kept.is_empty(), "{stop}");
         core.check_all();
     }
+}
+
+/// A drawing keeps all of itself at each stroke. That takes no way back from anything else.
+#[test]
+fn a_file_that_is_saved_again_and_again_pushes_out_nothing_but_its_own() {
+    let bench = Bench::new("others-often");
+    bench.write("gone.png", "g".repeat(1000));
+    bench.write("d.canvas", format!("{:01000}", 0));
+    let mut core = ready(&bench, &["canvas"]);
+    bench.take_out("gone.png");
+    look(&mut core);
+    let removed = all(&core)[0].id.clone();
+    later(&mut core, 10 * 24 * 60 * MINUTE);
+    core.pictures.room = 10_500;
+    let draw = |core: &mut Core, n: usize| {
+        let mark = mark_of(core, "d.canvas");
+        save(core, "d.canvas", &mark, &format!("{n:01000}")).change
+    };
+    let mut last = String::new();
+    for n in 1..40 {
+        later(&mut core, MINUTE);
+        last = draw(&mut core, n);
+    }
+    let used: u64 = fs::read_dir(crate::pictures::dir(&core.dir))
+        .unwrap()
+        .map(|f| f.unwrap().metadata().unwrap().len())
+        .sum();
+    assert!(used <= 10_500, "{used}");
+    let can = |core: &Core, id: &str| {
+        all(core)
+            .iter()
+            .any(|c| c.id == id && c.picture == Some(Kept::Yes))
+    };
+    assert!(can(&core, &removed), "removed ten days ago");
+    assert!(undo(&mut core, &last), "the last stroke");
+    assert_eq!(bench.read("d.canvas").unwrap(), format!("{:01000}", 38));
+    assert!(undo(&mut core, &removed));
+    assert_eq!(bench.read("gone.png").unwrap(), "g".repeat(1000));
 }

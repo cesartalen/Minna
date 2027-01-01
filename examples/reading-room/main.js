@@ -183,17 +183,19 @@ export function start(minna) {
     mount(el) {
       const stage = make("main", "stage"), nav = make("nav", "desk");
       const room = el.appendChild(make("div", "room", stage, nav));
+      const questions = button("word", "Questions", () => minna.run("quiz"));
       nav.append(...[
         ["Shelf", () => minna.go("today")],
         ["Write", () => minna.run("write", bookOf(state.page)?.id)],
         ["Find", () => minna.run("find")],
         ["Undo", () => minna.run("undo")],
         ["Settings", () => minna.run("settings")],
-        ["Questions", () => minna.run("quiz")],
+        questions,
         ["What changed", () => minna.go("form:night")],
         ["Make it yours", () => minna.run("yours")],
         ["Help", () => minna.run("help")],
-      ].map(([text, run]) => button("word", text, run)));
+      ].map((x) => (x === questions ? x : button("word", ...x))));
+      const asks = minna.watch(() => !!minna.get("command", "quiz"), (on) => void (questions.hidden = !on)); // a plugin that may be off
 
       let now;
       const stop = minna.watch(() => state.page + (bookOf(state.page)?.id ?? ""), () => {
@@ -205,7 +207,7 @@ export function start(minna) {
         now = part ? book(view, page) : /^(form|piece):/.test(page) ? leaf(view, page) : shelf(view, held);
         held = part?.id ?? held;
       });
-      return { update() {}, stop() { stop(); now?.stop(); room.remove(); } };
+      return { update() {}, stop() { asks(); stop(); now?.stop(); room.remove(); } };
     },
   });
 

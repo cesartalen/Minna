@@ -46,7 +46,7 @@
     <p><b>Your notes folder is away.</b> <span>Perhaps a drive is not connected. What you see is from last time.</span>
       <button class="tool" onclick={() => (app.dialog = "settings")}>Look for it</button></p>
   {:else if lost}
-    <p><b>Something you wrote was not saved{notes.unsaved.length > 1 ? ` (${notes.unsaved.length})` : ""}.</b> <span class="words">“{lost.text.replace(/^---\n[^]*?\n---\n/, "").trim().slice(0, 120)}”</span>
+    <p><b>Something you wrote was not saved{notes.unsaved.length > 1 ? ` (${notes.unsaved.length})` : ""}.</b> <span class="words text">“{lost.text.replace(/^---\n[^]*?\n---\n/, "").trim().slice(0, 120)}”</span>
       <button class="tool" disabled={busy} onclick={() => once(rescue, lost)}>Keep it as a note</button>
       <button class="tool" disabled={busy} onclick={() => once(forget, lost)}>I do not need it</button></p>
   {:else if reading}
@@ -58,7 +58,7 @@
       <button class="tool" onclick={() => remember("later", `${waits.id} ${waits.powers}`)}>Not now</button></p>
   {/if}
   {#if offer}
-    <p><b>An agent suggests this page.</b> <span>{#if offer.why}<q>{offer.why}</q>{" "}{/if}It is yours if you keep it or change anything on it.</span>
+    <p><b>An agent suggests {offer.onto ? `this for ${offer.onto.name}` : "this page"}.</b> <span>{#if offer.why}<q>{offer.why}</q>{" "}{/if}{offer.onto ? "It is put there" : "It is yours"} if you keep it or change anything on it.</span>
       {#if suggested.newer}<button class="tool" onclick={() => go(suggested.newer!.page.id)}>See the newer one</button>{/if}
       <button class="tool" onclick={() => run("keep-page")}>Keep it</button>
       <button class="tool" onclick={() => run("decline-page")}>No thanks</button></p>

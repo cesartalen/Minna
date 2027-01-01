@@ -53,3 +53,9 @@ test("undoes what others did beside one's own words, and refuses in the same par
   assert.deepEqual([none.length, refused[0].why], [0, "touched"]);
   await demo.undo([saved.change]);
 });
+
+test("links in front matter are given to plugins as the core gives them", async () => {
+  const { id } = await demo.create("", "---\na: [[X/Y]]\nb: ['[[X/Y]]', \"[[Z|z]]\", B]\nc:\n  - \"[[Y]]\"\n  - [[Z]]\nd: \"[[Y]]\"\n---\n# Links\n");
+  const { meta } = (await demo.start()).notes.find((n) => n.id === id);
+  assert.deepEqual([meta.a, meta.b, meta.c, meta.d], ["[[X/Y]]", ["X/Y", "Z", "B"], ["Y", "Z"], "Y"]);
+});

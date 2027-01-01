@@ -1,4 +1,4 @@
-import type { Change, Core, CoreError, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
+import type { Change, Core, CoreError, Draft, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
 import { who } from "./who.ts";
 import { merge } from "./write/versions.ts";
 import json from "../tests/demo.json"; // what the Rust core makes of tests/folder.txt
@@ -110,19 +110,21 @@ const blank = (id: NoteId): Note => ({
   source: "", because: "", near: [], meta: {}, start: "", words: 0, picture: null, problem: "",
 });
 const placed = (note: Note): Note => ({ ...note, folder: note.id.includes("/") ? note.id.slice(0, note.id.lastIndexOf("/")) : "" });
-const titled = (text: string) => /^---\n(?:[^]*\n)?title: (.+)\n[^]*?---\n/.exec(text)?.[1];
+const titled = (text: string) => /^---\n(?:[^]*\n)?title: ("?)(.+)\1\n[^]*?---\n/.exec(text)?.[2];
 const body = (text: string) => text.replace(/^---\n[^]*?\n---\n/, "").trim();
 /** The front matter, in its plain forms. */
 function metaOf(text: string) {
   const front = /^---\r?\n(?:([^]*?)\r?\n)?---(?:\r?\n|$)/.exec(text)?.[1];
-  const bare = (s: string) => s.trim().replace(/^(["'])(.*)\1$/, "$2");
+  const unquoted = (s: string) => s.trim().replace(/^(["'])(.*)\1$/, "$2");
+  // A link is what it leads to, but alone on its line it stays as it is written.
+  const bare = (s: string) => unquoted(s).replace(/^\[\[([^\]|#]+)[^\]]*\]\]$/, "$1");
   const meta: Note["meta"] = {};
   let name = "";
   for (const line of front?.split(/\r?\n/) ?? []) {
     const [, key, value = ""] = /^([\p{L}\p{N}_][\p{L}\p{N}_ -]*):(?!\/\/)(.*)$/u.exec(line) ?? [];
     const [, item] = /^\s*- (.*)$/.exec(line) ?? [];
     const list = /^\[(?!\[)(.*)\]$/.exec(value.trim())?.[1];
-    if (key) meta[(name = key.trim().toLowerCase())] = list === undefined ? bare(value) : list.split(",").map(bare).filter(Boolean);
+    if (key) meta[(name = key.trim().toLowerCase())] = list === undefined ? (/^\s*\[\[/.test(value) ? value.trim() : bare(value)) : list.split(",").map(bare).filter(Boolean);
     else if (item && name) meta[name] = [meta[name] || [], bare(item)].flat();
   }
   return front === undefined ? undefined : meta;
@@ -132,7 +134,7 @@ function written(note: Note, text: string): Note {
   const heading = /^# +(.+)/m.exec(all);
   const named = titled(text) ?? heading?.[1];
   const title = named ?? all.split("\n")[0]!;
-  const start = (named ? all : all.slice(Math.min(title.length, 200))).replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const start = (named ? all : all.slice(title.length > 200 ? Math.max(title.lastIndexOf(" ", 200), 0) || 200 : title.length)).replace(/^#.*$|!\[.*?\]\(.*?\)/gm, "").replace(/^(Q: |A: |.* :: ).*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
   const day = /^\d{4}-\d\d-\d\d/.exec(note.id.split("/").pop()!)?.[0];
   const date = /^date: (.+)$/m.exec(text)?.[1] ?? day ?? note.date;
   return placed({ ...note, meta: metaOf(text) ?? note.meta, kind: day && note.kind === "note" ? "day" : note.kind, title: title.slice(0, 200) || note.id.split("/").pop()!, untitled: !named, start, date, words: all.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length });
@@ -347,7 +349,7 @@ function allow(id: string, since: number) {
 
 const may = (id: string, power: string) => plugins().find((p) => p.id === id)?.had.includes(power) || fail("power", `the plugin "${id}" may not use "${power}"`);
 /** What is going on: the pieces that wait to be read, null for the end, and who waits for one. */
-interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined; url?: string; watch?: string; small?: string; key?: string; leaves?: boolean }
+interface Going { pieces: Record<string, (Uint8Array | null)[]>; wake: Set<() => void>; code: number | null | undefined; url?: string; watch?: string; small?: string; key?: string; leaves?: boolean; by?: string }
 const going = new Map<string, Going>();
 const hold = (id: string, pieces: Going["pieces"] = {}) => (going.set(id, { pieces, wake: new Set(), code: undefined }), going.get(id)!);
 const gone = () => fail("missing", "it has been stopped");
@@ -373,12 +375,27 @@ const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwA
 /** What tests look at and press, in place of the computer's own: nothing here touches the real clipboard, keys or windows. */
 const outside = {
   site: undefined as ((url: string, headers: Record<string, string>) => { status?: number; headers?: Record<string, string>; body?: string } | undefined) | undefined,
+  /** What a test's own program does, instead of "echo". */
+  run: undefined as ((file: string, args: string[], env: Record<string, string | null>) => Promise<{ code: number; out: string; err: string }>) | undefined,
+  ask: undefined as ((path: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status: number; headers: Record<string, string>; text: string }>) | undefined,
+  told: {} as Record<number, { status: number; headers: Record<string, string>; text: string }>,
   /** As after an upgrade. */
   upgraded(id: string) {
     world.waits = id;
     emit({}, { changes: false, plugins: true });
   },
   windows: {} as Record<string, string>,
+  /** What was done with web pages, and what a test says that one of them does. */
+  web: [] as unknown[],
+  happens(url: string, ...all: [string, unknown][]) {
+    // One that it opens can do things too.
+    for (const [what, more] of all) if (what === "new") hold((more as { id: string }).id, { "": [] }).url = (more as { url: string }).url;
+    for (const g of going.values()) if (g.url === url) (g.pieces[""]!.push(letters(JSON.stringify(all))), woken(g));
+  },
+  /** What is in a web page: "page" and "chosen". */
+  words: {} as Record<string, unknown>,
+  /** Web pages that are there now. */
+  pages: () => [...going.values()].filter((g) => g.url).length,
   copied: "",
   /** `kept`: from before this page. */
   secrets: ((globalThis as { kept?: object }).kept ?? {}) as Record<string, string>,
@@ -399,6 +416,12 @@ function moved(path: string) {
 
 // ------------------------------------------------------------------ the core
 
+/** What is kept is from now on only about what was typed after this. */
+function savedFrom(key: string | undefined, id: NoteId, head: number, base: string) {
+  const kept = key && store?.getItem(key);
+  if (kept) store!.setItem(key, JSON.stringify({ ...JSON.parse(kept), id, head, base }));
+}
+
 const start = (): Start => ({
   folder: world.folder,
   seq,
@@ -410,7 +433,7 @@ const start = (): Start => ({
   safe: "",
   fell: false,
   typing: false,
-  drafts: {},
+  drafts: Object.fromEntries(Object.keys(store ?? {}).filter((key) => key.startsWith("minna writing ")).map((key) => [key, JSON.parse(store!.getItem(key)!) as Draft])),
   repaired: "",
   ...(away && { status: { phase: "away", done: 0, total: 0 }, notes: [], parts: { head: 0, list: [], bad: [] }, unsaved: [] }),
 });
@@ -431,6 +454,7 @@ export const demo: Core = {
   started: async () => {},
   painted: async () => {},
   closed: async () => {},
+  saved: async () => {},
   colours: async () => {},
   pickFolder: async () => "Documents/Minna",
   inspectFolder: async (path) => ({ path, notes: world.notes.length, more: false, cloud: false, refused: "" }),
@@ -445,7 +469,7 @@ export const demo: Core = {
   read: async (ids) => ids.map((id) => world.files[id] ?? (noteOf(id) ? { id, head: noteOf(id)!.head, text: world.texts[id]! } : null)),
   pictures: async (of) => of.map(({ link }) => pasted[link] ?? svg(link)),
   async savePicture(note, bytes) {
-    if (!noteOf(note)) fail("missing", note);
+    if (note && !noteOf(note)) fail("missing", note);
     if (bytes.length > 10 << 20) fail("big", "a picture may be 10 MB");
     const text = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
     const kind = /^\x89PNG/.test(text) ? "png" : /^\xff\xd8\xff/.test(text) ? "jpeg" : /^GIF8/.test(text) ? "gif" : /^RIFF[^]{4}WEBP/.test(text) ? "webp" : fail("name", "not a png, jpg, gif or webp");
@@ -484,7 +508,7 @@ export const demo: Core = {
     return some.filter((s) => s.score > 2).sort((a, b) => b.score - a.score).slice(0, count).map((s) => s.id);
   },
 
-  async write(id, base, text, on) {
+  async write(id, base, text, on, draft) {
     if (id.startsWith(".minna/")) {
       const now = world.files[id];
       if ((now?.head ?? 0) !== base) return { ok: false, id, head: now?.head ?? 0, text: now?.text ?? null };
@@ -512,9 +536,10 @@ export const demo: Core = {
     const after = { note: { ...written(note, text), head: base + 1 }, text };
     const by = on === "outside" ? on : "app"; // a test may write as another program does
     const change = make(before, after, { by }, on).id;
+    savedFrom(draft, id, base + 1, text);
     return { ok: true, id, head: base + 1, change, seq: tell(before, after, by) };
   },
-  async create(folder, text) {
+  async create(folder, text, draft) {
     const day = new Date().toLocaleDateString("sv-SE"); // 2026-12-22
     const line = (titled(text) ?? body(text).split("\n")[0]!).replace(/^#+ /, "").replace(/[<>:"/\\|?*]/g, "").slice(0, 80).replace(/[. ]+$/, "") || "Note";
     const at = folder && `${folder}/`;
@@ -525,6 +550,7 @@ export const demo: Core = {
     const whole = dated ? text : front ? text.replace("\n", `\ndate: ${day}\n`) : `---\ndate: ${day}\n---\n${text}`;
     const after = { note: { ...written(blank(id), whole), head: 1 }, text: whole };
     const change = make(null, after).id;
+    savedFrom(draft, id, 0, text); // it has a date too, which is still to be read
     return { ok: true, id, head: 1, change, seq: tell(null, after) };
   },
   async rename(id, to) {
@@ -590,7 +616,7 @@ export const demo: Core = {
     }
     return answer;
   },
-  draft: async () => {},
+  draft: async (key, draft) => (draft ? store?.setItem(key, JSON.stringify(draft)) : store?.removeItem(key)),
   history: async (id) =>
     world.changes.filter((c) => c.note === id).map((c) => ({ version: Number(c.id), at: c.at, by: c.by, id, gone: c.kind === "removed", size: world.sides[c.id]![1]?.text.length ?? 0 })),
   versionText: async (version) => world.sides[version]?.[1]?.text ?? "",
@@ -647,11 +673,32 @@ export const demo: Core = {
   },
   /** One program, "echo": writes its arguments and the folder, then all it is told, in capital letters to `err`. Told "exit 3" it does that.
    *  With the argument "leaves" something it started keeps its pipes when it has ended. */
-  async program(plugin, id, { file, args, folder }) {
+  async program(plugin, id, { file, args, folder, env }) {
     may(plugin, "programs");
+    if (outside.run) {
+      const { code, out, err } = await outside.run(file, args, env);
+      hold(id, { out: [letters(out), null], err: [letters(err), null] }).code = code;
+      return 1;
+    }
     if (file !== "echo") fail("missing", `there is no program ${file}`);
     hold(id, { out: [letters(`${JSON.stringify(args)} ${folder}\n`)], err: [] }).leaves = args.includes("leaves");
     return 1;
+  },
+  /** `computer.ask(path, init)` asks the one that began last, as a program with the key would. */
+  async listen(plugin, id, port, fresh) {
+    may(plugin, "listen");
+    if (port === 1) fail("taken", "another program has the port");
+    const g = hold(id, { "": [] });
+    let count = 0;
+    outside.told = {};
+    outside.ask = async (path, { method = "GET", headers = {}, body = "" } = {}) => {
+      const [number, head, more] = [++count, new Uint8Array(4), letters(body)], text = letters(JSON.stringify({ number, method, path, headers: Object.entries(headers) }));
+      new DataView(head.buffer).setUint32(0, text.length, true);
+      g.pieces[""]!.push(new Uint8Array([...head, ...text, ...more]));
+      woken(g);
+      return next(id, () => outside.told[number]);
+    };
+    return fresh ? "new-key" : "made-up-key";
   },
   fileRead: async (plugin, path) => (disk.get(place(plugin, path)) ?? fail("missing", path)) as Uint8Array<ArrayBuffer>,
   async fileWrite(plugin, path, bytes) {
@@ -689,6 +736,15 @@ export const demo: Core = {
   desktopCopy: async (plugin, text) => (may(plugin, "desktop"), void (outside.copied = text)),
   desktopCopied: async (plugin) => (may(plugin, "desktop"), outside.copied),
   desktopOpen: async (plugin, what) => (may(plugin, "desktop"), void outside.opened.push(what)),
+  async webOpen(plugin, id, url) {
+    may(plugin, "web");
+    Object.assign(hold(id, { "": [] }), { url, by: plugin });
+    outside.web.push(["open", url]);
+  },
+  webPlace: async (spots) => void outside.web.push(["place", spots.map(([, spot]) => spot)]),
+  webAct: async (id, what, arg) => (going.has(id) || gone(), what === "read" && may(going.get(id)!.by!, "webwords"), outside.web.push([what, arg]), /picture|hide|rest/.test(what) ? `data:image/png;base64,${DOT}` : what === "read" ? { html: "", plain: "", whole: true, url: going.get(id)!.url, title: "", ...(outside.words[arg] as object) } : null),
+  webCover: async (on) => void outside.web.push(["cover", on]),
+  webForget: async (plugin) => void outside.web.push(["forget all", plugin]),
   secretGet: async (plugin, name) => (may(plugin, "secrets"), outside.secrets[`${plugin}/${name}`] ?? null),
   secretSet: async (plugin, name, value) => (may(plugin, "secrets"), (value?.length ?? 0) > 2560 && fail("big", "a secret is at most 2,560 bytes"), void (value === null ? delete outside.secrets[`${plugin}/${name}`] : (outside.secrets[`${plugin}/${name}`] = value))),
   async powerRead(id, which, timeout) {
@@ -702,6 +758,11 @@ export const demo: Core = {
   async powerWrite(id, how, bytes) {
     const g = going.get(id) ?? gone();
     if (g.small) return void (outside.windows[g.small] = how === "toggle" ? (outside.windows[g.small] === "show" ? "hide" : "show") : how);
+    if (how === "bytes" && bytes[3] === 0 && bytes[4] === 123) {
+      const to = 4 + new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true), { number, status, headers } = JSON.parse(new TextDecoder().decode(bytes.subarray(4, to)));
+      outside.told[number] = { status, headers: Object.fromEntries(headers), text: new TextDecoder().decode(bytes.subarray(to)) };
+      return woken(g);
+    }
     const text = new TextDecoder().decode(bytes);
     if (g.pieces[""]) how === "end" && g.url?.endsWith("/deaf") || g.pieces[""].push(new Uint8Array([["end", "text", "bytes"].indexOf(how), ...bytes]));
     else if (g.code !== undefined) fail("outside", "the program does not listen any more");
