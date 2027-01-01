@@ -218,6 +218,32 @@ test("a link in a note leads to a file, on the wall it is a sheet, and without i
   await page.locator(".canvas-card", { hasText: "Buy flour" }).waitFor();
 });
 
+/** Plays a sound and shows a picture from bytes, and tries to get the same from the web. */
+const SHOWS = async () => {
+  const rate = 8000, wav = new DataView(new ArrayBuffer(44 + rate));
+  [..."RIFF____WAVEfmt "].forEach((c, i) => wav.setUint8(i, c.charCodeAt(0)));
+  [..."data"].forEach((c, i) => wav.setUint8(36 + i, c.charCodeAt(0)));
+  for (const [at, n, size] of [[4, 36 + rate, 4], [16, 16, 4], [20, 1, 2], [22, 1, 2], [24, rate, 4], [28, rate, 4], [32, 1, 2], [34, 8, 2], [40, rate, 4]]) size === 4 ? wav.setUint32(at, n, true) : wav.setUint16(at, n, true);
+  for (let i = 0; i < rate; i++) wav.setUint8(44 + i, 128);
+  const until = (e, good) => new Promise((ok) => { e.addEventListener(good, () => ok("shown")); e.addEventListener("error", () => ok("refused")); setTimeout(() => ok("nothing"), 5000); });
+  const load = (tag, good, src) => { const e = document.createElement(tag), done = until(e, good); e.src = src; return done.then((is) => [is, e]); };
+  const canvas = Object.assign(document.createElement("canvas"), { width: 9, height: 4 });
+  canvas.getContext("2d");
+  const [sound, audio] = await load("audio", "loadedmetadata", URL.createObjectURL(new Blob([wav], { type: "audio/wav" })));
+  const [picture, img] = await load("img", "load", URL.createObjectURL(await new Promise((ok) => canvas.toBlob(ok))));
+  const web = [];
+  for (const [tag, good] of [["audio", "loadedmetadata"], ["video", "loadedmetadata"], ["img", "load"]]) {
+    const blocked = new Promise((ok) => addEventListener("securitypolicyviolation", (e) => ok(e.effectiveDirective), { once: true }));
+    web.push((await load(tag, good, "https://example.invalid/a"))[0], await blocked);
+  }
+  return [sound, audio.duration, picture, img.naturalWidth, web];
+};
+test("a plugin shows pictures and plays sound from bytes, and none of it from the web", async () => {
+  errors.length = 0;
+  assert.deepEqual(await page.evaluate(SHOWS), ["shown", 1, "shown", 9, ["refused", "media-src", "refused", "media-src", "refused", "img-src"]]);
+  errors.splice(0, errors.length, ...errors.filter((e) => !/example\.invalid/.test(e)));
+});
+
 test("two plugins want the same ending: the last wins, the person can choose, and Minna's own are not given away", async () => {
   await canvas();
   await outside("a.bin", [0, 255, 13, 10, 128]);
