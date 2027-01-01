@@ -76,7 +76,7 @@ export interface Editor {
   /** Goes to the heading with these words, or the paragraph that ends in "^" and this name, as a link says it. Tells whether there is one. */
   find(place: string): boolean;
   /** What one reads, paragraph by paragraph and cell by cell, and where its letters are on the page. */
-  lines(): { at: HTMLElement; block: Block; type: Kind; text: string; range(from: number, to: number): Range }[];
+  lines(): { at: HTMLElement; block: Block; type: Kind; text: string; range(from: number, to: number): Range; beside(some: Aside[]): void }[];
   /** The blocks that somebody else may draw. The name of an embed is as it is written, brackets and all. */
   blocks(): (Drawn & { at: HTMLElement })[];
   /** The block the caret is in, while somebody writes. */
@@ -92,6 +92,8 @@ export interface Editor {
    */
   said(letters?: number): Said;
 }
+/** Shown after so many letters of a line, and never part of the text. `by`: whose it is. */
+export interface Aside { at: number; says: string; by: string }
 type Said = Pick<Hand, "before" | "chosen" | "from" | "to"> & {
   /** The same for another place. */
   at(from: Where, to?: Where): Said;
@@ -200,6 +202,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   const pictures = new WeakMap<Node, Run>();
   const marks = new WeakMap<Node, { mark: Mark | "e"; as: string }>();
   const lists = new WeakSet<Node>();
+  /** What is shown beside words in a line, as it was asked for. Only CSS says it, so that there are no letters to read or write in. */
+  const asides = new WeakMap<Node, { as: string; els: HTMLElement[] }>();
 
   const read = (b: Block, c = 0) => textOf(b, c, file.eol);
   const put = (b: Block, c: number, rs: Run[]) => withText(b, c, rs, file.eol);
@@ -248,6 +252,22 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (!rs.length || rs.at(-1)!.t.endsWith("\n")) line.append(el("br")); // or the last line has no height
     lines.add(line);
     return line;
+  }
+  function showBeside(line: HTMLElement, c: number, b: number, some: Aside[]) {
+    const [was, as] = [asides.get(line), JSON.stringify(some)];
+    if (was ? was.as === as && was.els.every((e) => line.contains(e)) : !some.length) return;
+    was?.els.forEach((e) => e.remove());
+    line.normalize();
+    // From the back, so that the places of those before are the same.
+    const made = some.toReversed().sort((x, y) => y.at - x.at).map(({ at, says, by }) => {
+      const e = el("span", { class: "beside", "data-says": says, "data-by": by });
+      const range = new Range();
+      range.setStart(...point({ b, c, o: at }));
+      range.insertNode(e);
+      return e;
+    });
+    some.length ? asides.set(line, { as, els: made }) : asides.delete(line);
+    if (held && points() && document.activeElement === root) saw(); // the caret is as it was, in other nodes
   }
   /** The letters and the pictures in a line, each with the marks it is shown with, as `drawRun` would make them. */
   function leaves(line: Node, marked = "") {
@@ -1808,6 +1828,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
             range.setEnd(...point({ b, c, o: to }));
             return range;
           },
+          beside: (some: Aside[]) => showBeside(linesOf(els[b]!)[c]!, c, b, some),
         })),
       ),
     blocks: () =>

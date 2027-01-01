@@ -265,6 +265,67 @@ test("what a plugin writes goes just where it was asked for, whatever has happen
   assert.doesNotMatch(await inFolder(), /LATE/);
 });
 
+test("text beside a word is seen and is never in the note, and the paragraph with the caret has none", async () => {
+  await own(`
+    minna.add("mark", { id: "hello-km", find(text) { return [...text.matchAll(/(\\d+) miles/g)].map((m) => [m.index, m.index + m[0].length, "= " + Math.round(m[1] * 1.609) + "\\n km"]); } });
+    minna.add("mark", { id: "hello-end", find: (text, type) => (type === "li" ? [[text.length, text.length, "end"]] : []) });`);
+  const text = "Go 3 miles, then **5 miles** and [[Lena|7 miles]] on\n\nPlain words\n\n- item 2 miles\n\n| 1 miles | b |\n|---|---|\n| c | 4 miles |\n\nLast words";
+  await show(text);
+  const seen = () => page.locator(beside + ".ed .beside").evaluateAll((all) => all.map((e) => e.dataset.says));
+  const all = ["= 5 km", "= 8 km", "= 11 km", "= 3 km", "end", "= 2 km", "= 6 km"];
+  const are = async (want, why) => { for (let i = 0; i < 40 && JSON.stringify(await seen()) !== JSON.stringify(want); i++) await page.waitForTimeout(50); assert.deepEqual(await seen(), want, why); };
+  await are(all, "read");
+  assert.equal(await page.locator(beside + ".ed p", { hasText: "Go 3" }).evaluate((e) => e.textContent), "Go 3 miles, then 5 miles and 7 miles on");
+  await write();
+  await are(all, "the caret is in the last one");
+  // With the arrows into each of them and out again, letter by letter.
+  const line = () => page.evaluate(() => { const w = M.writing; return [w.lines[w.from.line].text, w.from.at]; });
+  for (let i = 0; i < 12 && !(await line())[0].startsWith("Go 3"); i++) await page.keyboard.press("ArrowUp");
+  await are(all.slice(3), "in the first");
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowRight");
+  await page.keyboard.type("X");
+  await has("Go 3 milesX, then");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("End");
+  for (let i = 0; i < 2; i++) await page.keyboard.press("ArrowRight");
+  await are(all, "in the plain one");
+  assert.deepEqual(await line(), ["Plain words", 1]);
+  // A press just after the words puts the caret there, whatever stands beside them.
+  await page.locator(beside + ".ed li").click({ position: { x: 60, y: 10 } });
+  await are(all.filter((x) => x !== "= 3 km" && x !== "end"), "in the item");
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await has("- item 2 miles!");
+  await page.locator(beside + ".ed td").last().click();
+  await are(["= 5 km", "= 8 km", "= 11 km", "= 3 km", "end"], "in the table");
+  // A press on, just after, or far beside what is shown is in its own line.
+  for (const [css, words] of [["td", "4 miles"], ["th", "1 miles"], ["li > div", "item"], ["p", "Go 3"]])
+    for (const at of [0.02, 0.3, 0.6, 0.98]) {
+      await page.locator(beside + ".ed p", { hasText: "Plain" }).click({ position: { x: 4, y: 10 } });
+      await are(["= 5 km", "= 8 km", "= 11 km", "= 3 km", "end", "= 2 km", "= 6 km"], "all again");
+      const e = page.locator(beside + ".ed " + css, { hasText: words });
+      const { width } = await e.boundingBox();
+      await e.click({ position: { x: width * at, y: 12 } });
+      assert.match((await line())[0], new RegExp(words), `${words} at ${at}`);
+    }
+  // Chosen over several, and copied: only the text.
+  await page.keyboard.press("Control+a");
+  assert.doesNotMatch(await page.evaluate(() => M.writing.chosen), /km|end/);
+  await page.locator(beside + ".ed p", { hasText: "Go 3" }).click({ position: { x: 4, y: 10 } });
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowDown");
+  const before = await inFolder();
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(700);
+  assert.equal(await inFolder(), before);
+  assert.doesNotMatch(before, /km|beside/);
+  await page.keyboard.press("Control+End");
+  await are(all);
+  await deny("hello");
+  await are([], "the plugin is off");
+});
+
 test("a plugin lists the headings and goes to one, mends the word before the caret, and ticks a box", async () => {
   await own(`
     minna.add("command", { id: "hello-short", title: "Long", at: "bar", key: "Alt w", run() {
@@ -770,6 +831,7 @@ test("what the guide adds to the text works as it is written there", async () =>
   await write();
   await page.keyboard.type(" @t");
   await page.getByRole("option", { name: "Today" }).waitFor();
+  await page.waitForTimeout(200); // it may have come for the "@" alone, and Enter just after a letter is a new line
   await page.keyboard.press("Enter");
   await has(`On ${new Date().toLocaleDateString("sv")}`);
   await page.keyboard.press("Enter");

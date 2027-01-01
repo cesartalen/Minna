@@ -40,7 +40,9 @@ minna.add("suggest", {
 minna.add("command", { id: "todo-line", title: "To do", key: "Alt t", at: "line", run: () => minna.writing?.put("- [ ] ") });
 ```
 
-- **mark** `find(text, type, note)` gives pairs `[from, to]`. It is asked for each paragraph, heading, item and cell in sight, without the signs of Markdown. `type`: `p`, `h`, `li`, `quote`, `code`, `raw` or `cell`. Quick, and not async. CSS can set colour, background and underline there, not size or weight. If the answer depends on something outside the text, take the entry away and add it again when that changes.
+- **mark** `find(text, type, note)` gives pairs `[from, to]`. It is asked for each paragraph, heading, item and cell in sight, without the signs of Markdown. `type`: `p`, `h`, `li`, `quote`, `code`, `raw` or `cell`. Quick, and not async. CSS can set colour, background and underline there, not size or weight.
+  - `[from, to, "≈ 4.8 km"]` also shows that text after the words, of at most 200 letters, without line breaks. A space that must not break is `\u00a0`. It is not in the note and nobody can choose or copy it. It is not shown in the paragraph with the caret. `.beside[data-by="todo-late"]::after` is its CSS. To say something at one place, give `[at, at, text]`.
+  - If the answer depends on something outside the text, take the entry away and add it again when that changes.
 - **drawing** `fits(block)` (not async) and `mount(el, block)`, where `block` is `{ type, name, text, note, open }`. `type`: `code` (`name` is the language), `embed` (a paragraph that is only `![[plan.board]]` or `![](plan.board)`; `name` is where it leads), `quote`, `table` or `raw` ($$ and HTML), where `text` is the Markdown.
   - `open` is true while the caret is in the block; its text then shows too. `update(block)` comes for every letter, so give it, and let what is slow wait for a pause.
   - It has the width of the text and the height it needs. All in a note are mounted at once: leave what is slow until an `IntersectionObserver` with `scrollMargin: "600px"` says that it is near.

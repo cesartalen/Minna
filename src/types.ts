@@ -120,7 +120,7 @@ export interface Entries {
   extra: View<{ note?: NoteId }> & { at: "note" | "bar" };
   /** Letters in the text that look different, and nothing else: CSS says how, with `::highlight(<id>)`. Asked for each paragraph,
    *  item and cell when it has changed, and for all when any state it read has. `text` is as it is read, without the signs of Markdown. */
-  mark: { id: string; find(text: string, type: TextType, note?: NoteId): Iterable<readonly [from: number, to: number]> };
+  mark: { id: string; find(text: string, type: TextType, note?: NoteId): Iterable<readonly [from: number, to: number, beside?: string]> };
   /** Draws a block in the text in its own way. The block's text shows again while the caret is in it: then it is `open`. */
   drawing: View<Block & { open: boolean }> & { fits(block: Block): boolean };
   /** Shows files that are no notes, such as ".canvas". `id` is the ending, in small letters. Of several with one ending the last wins, as with

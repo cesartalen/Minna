@@ -29,7 +29,7 @@
   import Slot from "../Slot.svelte";
   import { app, go, say } from "../state.svelte.ts";
   import type { Block, Entries, Hand, Kind, TextType } from "../types.ts";
-  import { mount, type Editor } from "./editor.ts";
+  import { mount, type Aside, type Editor } from "./editor.ts";
   import { asking, hand as hands } from "./hand.ts";
   import { addPicture, find, picture, target } from "./links.ts";
   import type { Clash } from "./versions.ts";
@@ -147,6 +147,7 @@
   /** Drawings of what is chosen, which show no letters that the browser could colour. */
   let taken = $state.raw<HTMLElement[]>([]);
   function moved() {
+    if (beside && !down && ed?.here() !== bare) marks();
     if (!folded.length && !hung.length) return;
     fold();
     const next = folded.length && page?.contains(getSelection()!.anchorNode) ? ed!.chosen() : [];
@@ -230,14 +231,21 @@
   function clear(...some: (typeof own)[]) {
     for (const all of some.length ? some : [own, theirs]) for (const [name, range] of all.splice(0)) CSS.highlights.get(name)?.delete(range);
   }
+  type Found = [from: number, to: number, beside: string];
+  /** The block with the caret, where nothing is shown beside the words, so that it does not stand in the way of writing. It waits for the pointer, as `within`. */
+  let bare: HTMLElement | undefined;
+  let beside = false;
   /** What plugins have found, by the text they were asked about, until something they have read changes. */
-  let found = new Map<object, Map<string, [number, number][]>>();
+  let found = new Map<object, Map<string, Found[]>>();
   /** Only what is in sight, or a screen away: every range on the page makes each key slower. */
   function marks() {
     if (typeof Highlight === "undefined") return;
     clear(theirs);
+    if (!ed || ed.composing()) return;
     const some = list("mark");
-    if (!some.length || !ed || ed.composing()) return;
+    if (!some.length && !beside) return;
+    if (!down) bare = ed.here();
+    const says = new Map<object, Aside[]>();
     const near = new Map<HTMLElement, boolean>();
     const lines = ed.lines().filter(({ at }) => {
       if (!near.has(at)) {
@@ -249,19 +257,25 @@
     const note = w?.id ?? undefined;
     for (const m of some)
       tried("mark", m, () => {
-        const mine = found.get(m) ?? new Map<string, [number, number][]>();
+        const mine = found.get(m) ?? new Map<string, Found[]>();
         found.set(m, mine);
         if (mine.size > 5000) mine.clear();
-        for (const { type, text, range } of lines) {
+        for (const line of lines) {
+          const { type, text, range } = line;
           const key = `${type} ${text}`;
-          const all = mine.get(key) ?? [...(m.find(text, type as TextType, note) ?? [])].map(([from, to]) => {
+          const all = mine.get(key) ?? [...(m.find(text, type as TextType, note) ?? [])].map(([from, to, beside]) => {
             if (!Number.isInteger(from) || !Number.isInteger(to)) throw new TypeError(`mark "${m.id}": find gives pairs of numbers, [from, to]`);
-            return [Math.max(0, from), Math.min(to, text.length)] as [number, number];
+            return [Math.max(0, from), Math.min(to, text.length), `${beside ?? ""}`.replace(/[\t\n\r ]+/g, " ").slice(0, 200)] as Found;
           });
           mine.set(key, all);
-          for (const [from, to] of all) if (from < to) mark(theirs, m.id, range(from, to));
+          for (const [from, to, words] of all) {
+            if (from < to) mark(theirs, m.id, range(from, to));
+            if (words && from <= to) says.set(line, [...(says.get(line) ?? []), { at: to, says: words, by: m.id }]);
+          }
         }
       });
+    if (beside || says.size) for (const line of some.length ? lines : ed.lines()) line.beside(line.at === bare ? [] : (says.get(line) ?? []));
+    beside = some.length > 0 && (beside || says.size > 0);
   }
   let scrolled: ReturnType<typeof setTimeout> | undefined;
   const passed = () => {
@@ -564,6 +578,8 @@
     .ed strong { font-weight: 680; }
     .ed a { color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; border-radius: 2px; }
     .ed a:hover { text-decoration-thickness: 2px; }
+    .ed .beside { user-select: none; }
+    .ed .beside::after { content: attr(data-says); margin-inline-start: .35em; font: 400 .82em var(--face); color: var(--sub); }
     .ed a.nowhere { color: var(--sub); text-decoration-style: dotted; }
     .ed a[data-lit] { color: var(--ink); background: var(--pen); text-decoration: none; }
     .ed hr { border: 0; padding: 14px 0; background: linear-gradient(var(--line), var(--line)) 0 50% / 72px 1px no-repeat; }
