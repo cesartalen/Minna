@@ -881,7 +881,7 @@ test("after [[ and behind Link the notes it may be are shown, for the arrow keys
   await line();
   const list = page.getByRole("listbox", { name: "Notes it may lead to" });
   await page.keyboard.type("See [[paint");
-  assert.match(await list.innerText(), /^Paint colours/);
+  await list.getByRole("option").first().filter({ hasText: "Paint colours" }).waitFor();
   await page.keyboard.press("Enter");
   await page.keyboard.type(" soon");
   await folderHas(boiler, "See [[Paint colours]] soon");

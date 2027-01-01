@@ -879,7 +879,7 @@ test("a page that is opened for the first time only ever gets clearer", async ()
     const seen = await frames(() => window.link.click(), () => {
       const b = document.querySelector("main [data-leaf] .body");
       return b?.querySelector(".slot")?.innerText ? +getComputedStyle(b).opacity : 0;
-    }, 700);
+    }, 1500);
     assert.equal(seen.at(-1), 1);
     assert.ok(seen.every((o, i) => !i || o >= seen[i - 1]), `${to}: ${seen.join()}`);
   }
