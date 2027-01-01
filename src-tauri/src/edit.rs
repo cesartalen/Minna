@@ -3,7 +3,7 @@
 
 use crate::{
     encoding::{self, Encoding},
-    files, format,
+    files, folder, format,
     names::{self, Names, id, key},
     notes::{Author, Outcome, Put, State, fill, real_path},
     store::{self, Core, Row},
@@ -313,6 +313,7 @@ impl Core {
             .files
             .values()
             .filter(leads)
+            .filter(|r| !folder::GUIDES.iter().any(|(guide, _)| r.path == *guide))
             .map(|r| (r.id, id(&r.path).to_string()))
             .collect();
         others.sort_by(|a, b| names::order(&a.1, &b.1));

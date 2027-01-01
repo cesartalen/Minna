@@ -158,14 +158,17 @@ pub fn show(path: &Path) -> R<()> {
     Ok(())
 }
 
+/// The app's own texts, written anew at each start. What looks like links in them are examples.
+pub const GUIDES: [(&str, &str); 3] = [
+    (".minna/AGENTS.md", AGENTS),
+    (".minna/PLUGINS.md", PLUGINS),
+    (".minna/PLUGINS-MORE.md", MORE),
+];
+
 /// Called with the folder's real path when a folder is opened, before the database. `.minna` and `.minna/id` exist by then.
 /// Writes the app's own texts in `.minna`, and `AGENTS.md` at the top if there is none.
 pub fn welcome(root: &Path) -> R<()> {
-    for (name, text) in [
-        (".minna/AGENTS.md", AGENTS),
-        (".minna/PLUGINS.md", PLUGINS),
-        (".minna/PLUGINS-MORE.md", MORE),
-    ] {
+    for (name, text) in GUIDES {
         let ours = names::inside(root, name)?;
         if fs::read(&ours).ok().as_deref() != Some(text.as_bytes()) {
             fs::write(&ours, text)?;
