@@ -145,6 +145,13 @@ fn letters(w: &str) -> u32 {
 }
 
 impl Words {
+    /// Takes the place of these, unless somebody has searched meanwhile and so has read what is newer.
+    pub fn newer(&mut self, made: Words) {
+        if made.newest > self.newest {
+            *self = made;
+        }
+    }
+
     /// Takes in what has changed. The first time it reads all words, a quarter of a second for 5,000 notes,
     /// so call it in the background before anybody searches.
     pub fn refresh(&mut self, db: &Connection) -> R<()> {

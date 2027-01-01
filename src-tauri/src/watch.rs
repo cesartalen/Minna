@@ -446,12 +446,17 @@ impl Watching {
         !self.folder.events.shown.load(Ordering::SeqCst) && self.begun.elapsed() < FIRST_FRAME
     }
 
-    /// The first search should not have to wait for the list of words.
+    /// The first search should not have to wait for the list of words, nor a note that is opened meanwhile: that takes seconds with many
+    /// notes, so it is made on a connection of its own.
     fn when_ready(&self) {
-        let mut reader = self.folder.reader();
-        let Reader { db, words } = &mut *reader;
-        if let Err(e) = words.refresh(db) {
-            self.folder.noticed(&e);
+        let made = store::connect(&self.folder.dir.join("minna.db")).and_then(|db| {
+            let mut words = Words::default();
+            words.refresh(&db)?;
+            Ok(words)
+        });
+        match made {
+            Ok(words) => self.folder.reader().words.newer(words),
+            Err(e) => self.folder.noticed(&e),
         }
     }
 
