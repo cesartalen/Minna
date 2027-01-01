@@ -36,8 +36,11 @@ export function start(minna) {
   // What was written today is what there is now, less what there was when the day began. News is not one's own writing.
   const own = () => sum(notes.all.filter((note) => note.kind !== "news"));
   const morning = () => state.remembered["word-count/morning"];
+  let last; // before this change, since the first words after midnight are of the new day
   const stop = minna.watch(own, () => {
-    if (notes.all.length && morning()?.day !== today()) minna.remember("word-count/morning", { day: today(), words: own() });
+    if (!notes.all.length) return;
+    if (morning()?.day !== today()) minna.remember("word-count/morning", { day: today(), words: last ?? own() });
+    last = own();
   });
   minna.add("settings", { id: "word-count", fields: [{ id: "goal", title: "Goal for a day", more: "How many words you mean to write.", type: "number", value: 250, min: 1, max: 99999, step: 50 }] });
   const goal = () => minna.settings.get("goal");

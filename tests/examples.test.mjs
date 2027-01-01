@@ -270,6 +270,16 @@ test("word count: it follows what is written, and the goal can be undone", async
   await until(() => document.querySelector(".word-count-goal").value === "250");
 });
 
+test("word count: the first words after midnight count as today's", async () => {
+  await allow("word-count");
+  await until(() => minna.app.remembered["word-count/morning"]);
+  await page.evaluate(() => minna.remember("word-count/morning", { day: "2000-01-01", words: 0 })); // it has been open since another day
+  await page.evaluate(() => minna.core.create("inbox", "Four words after midnight"));
+  await until(() => minna.app.remembered["word-count/morning"].day !== "2000-01-01");
+  await go("form:word-count");
+  await until(() => document.querySelector(".word-count-big")?.textContent === "4");
+});
+
 test("with all of them on, sheets can still be moved, resized and brought back", async () => {
   for (const id of ["constellation", "calendar", "word-count"]) await allow(id);
   await go("today");
