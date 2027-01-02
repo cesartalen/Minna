@@ -38,9 +38,11 @@
     place();
     const resized = new ResizeObserver(place);
     resized.observe(el);
+    window.addEventListener("resize", place);
     el.querySelector<HTMLElement>("input, button:not(:disabled)")?.focus({ preventScroll: true });
     return () => {
       resized.disconnect();
+      window.removeEventListener("resize", place);
       if (el.contains(document.activeElement)) opener.focus();
     };
   }
