@@ -11,7 +11,7 @@ import { app, atEnd, atLeave, change, choose, go, redo, remember, say, together,
 import type { Entries, Kind, LogEntry, Minna, Plugin } from "./types.ts";
 import { held, isPicture } from "./ui.ts";
 import { as } from "./who.ts";
-import { hand } from "./write/hand.ts";
+import { grouped, hand } from "./write/hand.ts";
 
 // Those that ship with the app are part of its code.
 const bundled = import.meta.glob<Plugin>("./plugins/*/main.ts", { eager: true });
@@ -561,8 +561,8 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
       untrack(() => compare(id));
       return app;
     },
-    get writing() { return (!hand.hooks?.some((h) => h.id === id) && hand.now?.()) || null; },
-    together: (what, run) => together(`${what}`, run),
+    get writing() { return (!hand.hooks?.some((h) => h.id === id) && hand.now?.(id)) || null; },
+    together: (what, run) => together(`${what}`, () => grouped(id, run)),
     change: (what, edit) => change(`${what || ""}`, (draft) => (edit(draft), fits(draft, app.arrangement), undefined)),
     undo,
     redo,

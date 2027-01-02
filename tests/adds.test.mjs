@@ -342,6 +342,137 @@ test("what a plugin writes goes just where it was asked for, whatever has happen
   assert.doesNotMatch(await inFolder(), /LATE/);
 });
 
+test("what is written inside together is one step to undo: bit by bit, in many places, and with a person writing between", async () => {
+  await own("");
+  await show("alpha words\n\nbeta\n\n" + Array.from({ length: 300 }, (_, i) => `Line ${i} has cat and cat`).join("\n\n") + "\n\nfinish");
+  const before = await inFolder();
+  await write();
+  const text = () => page.evaluate(() => document.querySelector("section.beside .ed").innerText);
+  const same = async (want) => { await page.waitForTimeout(1200); assert.equal(await inFolder(), want); };
+  // Bit by bit, over several paragraphs and a list.
+  const answer = "One **two** three\n\nfour five\n\n- six\n- seven\n\neight";
+  await page.evaluate(async (answer) => {
+    const w = M.writing;
+    await M.together("An answer", async () => {
+      w.put("\n\nOne");
+      for (const bit of [" **two**", " three", "\n\nfour", " five", "\n\n- six\n- seven", "\n\neight"]) { await new Promise((ok) => setTimeout(ok, 30)); w.put(bit); }
+    });
+    w.put("!");
+  }, answer);
+  await has("eight!");
+  const all = await inFolder();
+  await page.keyboard.press("Control+z");
+  await same(all.replace("eight!", "eight"));
+  await page.keyboard.press("Control+z");
+  await same(before);
+  await page.keyboard.press("Control+y");
+  await same(all.replace("eight!", "eight"));
+  await page.keyboard.press("Control+z");
+  // More places than there are steps to go back, all at once and quick enough.
+  await page.keyboard.type("?");
+  await page.waitForTimeout(800);
+  const took = await page.evaluate(async () => {
+    const start = performance.now(), w = M.writing;
+    const places = w.lines.flatMap(({ text }, line) => [...text.matchAll(/cat/g)].map((m) => w.at({ line, at: m.index }, { line, at: m.index + 3 })));
+    window.many = places.length;
+    await M.together("Dogs", () => places.forEach((at) => at.put("**dog**")));
+    return performance.now() - start;
+  });
+  assert.equal(await page.evaluate(() => window.many), 600);
+  assert.ok(took < 5000, `${took} ms`);
+  await same(before.replace("finish", "finish?").replaceAll("cat", "**dog**"));
+  await page.keyboard.press("Control+z");
+  await same(before.replace("finish", "finish?"));
+  await page.keyboard.press("Control+z");
+  await same(before);
+  // What a person writes between is a step of its own, and undone in the middle the answer comes to its end.
+  await page.evaluate(async () => {
+    const w = M.writing;
+    window.done = M.together("Slow", async () => {
+      w.put(" a1");
+      await new Promise((ok) => (window.more = ok));
+      w.put(" a2");
+      await new Promise((ok) => (window.more = ok));
+      w.put(" a3");
+    }).then(() => "written", (e) => e.message);
+  });
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type("X");
+  await page.evaluate(() => more());
+  await until(() => document.querySelector("section.beside .ed").innerText.includes("finish a1 a2"));
+  await page.keyboard.press("Control+z");
+  assert.match(await text(), /X[^]*finish a1$/);
+  await page.evaluate(() => more());
+  assert.match(await page.evaluate(() => window.done), /gone or changed/);
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await same(before);
+});
+
+// Several carets, by what every plugin has: places that stay with their words, where they are in the window, and together.
+const CARETS = `
+  let carets = [], own;
+  const layer = document.body.appendChild(Object.assign(document.createElement("div"), { className: "carets" }));
+  const draw = () => layer.replaceChildren(...carets.map((c) => c.box).filter(Boolean).map(({ x, y, height }) => Object.assign(document.createElement("i"), { style: "position: fixed; z-index: 99; width: 2px; background: red; left: " + x + "px; top: " + y + "px; height: " + height + "px" })));
+  const text = (e) => e.target.closest?.(".ed[contenteditable=true]");
+  addEventListener("mousedown", (e) => {
+    if (!text(e)) return;
+    if (e.altKey) { if (!carets.length) carets = [minna.writing]; own = true; }
+    else carets = [];
+    draw();
+  }, { capture: true, signal: minna.signal });
+  addEventListener("mouseup", () => { if (!own) return; own = false; carets.push(minna.writing); draw(); }, { capture: true, signal: minna.signal });
+  addEventListener("beforeinput", (e) => {
+    if (!carets.length || !text(e)) return;
+    const back = e.inputType === "deleteContentBackward";
+    if (!back && e.inputType !== "insertText") return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    minna.together("Writing in several places", () => {
+      carets = carets.map((c) => {
+        if (!back) return c.put(e.data.replace(/[\\\\\`*_[\\]<>#+|~$&-]/g, "\\\\$&")), c;
+        const { from } = c;
+        const gone = c.at({ line: from.line, at: from.at - 1 }, from);
+        return gone.put(""), gone;
+      });
+    });
+    draw();
+  }, { capture: true, signal: minna.signal });
+  minna.signal.addEventListener("abort", () => layer.remove());`;
+test("a plugin writes at several carets at once, each letter as one step, and knows where they are in the window", async () => {
+  await own(CARETS);
+  await show("red apple\n\nred **pear** tree\n\n- red plum\n\n\n\nend");
+  const before = await inFolder();
+  await write();
+  const at = async (css, text, x) => { const b = await page.locator(beside + ".ed " + css, { hasText: text }).boundingBox(); return [b.x + x, b.y + 12]; };
+  const red = await page.evaluate(() => { const e = [...document.querySelectorAll("section.beside .ed p")].find((e) => e.textContent === "red apple"), r = new Range(); r.setStart(e.firstChild, 0); r.setEnd(e.firstChild, 3); return r.getBoundingClientRect().width; });
+  await page.mouse.click(...(await at("p", "red apple", red)));
+  await page.keyboard.down("Alt");
+  await page.mouse.click(...(await at("p", "pear", red)));
+  await page.mouse.click(...(await at("li > div", "plum", red)));
+  await page.keyboard.up("Alt");
+  await until(() => document.querySelectorAll(".carets i").length === 3);
+  await page.keyboard.type("dish, *x");
+  await has("reddish, \\*x apple\n\nreddish, \\*x **pear** tree\n\n- reddish, \\*x plum");
+  // Each caret is drawn just after its own last letter.
+  const off = await page.evaluate(() => [...document.querySelectorAll("section.beside .ed :is(p, li > div)")].filter((e) => e.textContent.startsWith("reddish")).map((e, i) => { const r = new Range(), c = document.querySelectorAll(".carets i")[i].getBoundingClientRect(); const all = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let n = all.nextNode(); while (!n.data.includes("x")) n = all.nextNode(); r.setStart(n, n.data.indexOf("x")); r.setEnd(n, n.data.indexOf("x") + 1); const b = r.getBoundingClientRect(); return Math.max(Math.abs(b.right - c.left), Math.abs(b.top - c.top)); }));
+  assert.ok(off.length === 3 && off.every((x) => x < 1.5), `${off}`);
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Backspace");
+  await has("reddish,  apple\n\nreddish,  **pear** tree\n\n- reddish,  plum");
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Control+z");
+  await has("reddish, \\*x apple\n\nreddish, \\*x **pear** tree\n\n- reddish, \\*x plum");
+  for (let i = 0; i < 8; i++) await page.keyboard.press("Control+z");
+  await until((text) => minna.notes.text("The house/Boiler service") === text, before);
+  // An empty line has a place in the window too, and what is gone has none.
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  const [box, line] = await page.evaluate(() => { const r = document.querySelector("section.beside .ed").lastElementChild.getBoundingClientRect(); window.at = M.writing; return [at.box, { x: r.x, y: r.y, height: r.height }]; });
+  assert.ok(Math.abs(box.x - line.x) < 2 && Math.abs(box.y - line.y) < 2 && Math.abs(box.height - line.height) < 2 && !box.width, JSON.stringify([box, line]));
+  await page.evaluate(() => minna.run("close-note"));
+  await until(() => !document.querySelector("section.beside .ed"));
+  assert.equal(await page.evaluate(() => window.at.box), null);
+});
+
 test("text beside a word is seen and is never in the note, and the paragraph with the caret has none", async () => {
   await own(`
     minna.add("mark", { id: "hello-km", find(text) { return [...text.matchAll(/(\\d+) miles/g)].map((m) => [m.index, m.index + m[0].length, "= " + Math.round(m[1] * 1.609) + "\\n km"]); } });

@@ -27,12 +27,12 @@
   import { near } from "../Near.svelte";
   import { fell } from "../plugins.svelte.ts";
   import { stage } from "../page/open.svelte.ts";
-  import { get, list, run, view } from "../registry.svelte.ts";
+  import { get, list, ownerOf, run, view } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
   import { app, go, say } from "../state.svelte.ts";
   import type { Block, Entries, Hand, Handle, Kind, TextType } from "../types.ts";
   import { mount, type Aside, type Editor } from "./editor.ts";
-  import { asking, hand as hands } from "./hand.ts";
+  import { asking, groupOf, hand as hands } from "./hand.ts";
   import { addPicture, find, picture, target } from "./links.ts";
   import type { Clash } from "./versions.ts";
   import { differing, latest, said, when } from "./said.ts";
@@ -182,7 +182,7 @@
       const put = (markdown: string) => {
         may("put");
         const { line, from, to } = x;
-        void here.said().at({ line, at: from }, { line, at: to }).put(String(markdown), true);
+        void here.said().at({ line, at: from }, { line, at: to }).put(String(markdown), true, groupOf(ownerOf(get("inline", x.id))));
       };
       return { kind: "inline", id: x.id, props: { text: x.text, type: x.type, note: w?.id ?? undefined, put } };
     }
@@ -458,22 +458,23 @@
       [page, ed] = [root, editor];
       look();
       const at = w.caret?.();
-      const here = () => {
+      const here = (by?: string) => {
         if (!root.isConnected || !editing) return null;
-        return handed(editor.said());
+        return handed(editor.said(), by);
       };
-      const handed = (at: ReturnType<Editor["said"]>): Hand => {
+      const handed = (at: ReturnType<Editor["said"]>, by?: string): Hand => {
         return {
           note: w.id ?? undefined,
           before: at.before,
           chosen: at.chosen,
           get from() { return at.from; },
           get to() { return at.to; },
+          get box() { return at.box; },
           get lines() { return editor.lines().map(({ type, text, block: { level, depth, check } }) => ({ type: type as TextType, text, level, depth, done: check })); },
-          at: (from, to) => handed(at.at(from, to)),
+          at: (from, to) => handed(at.at(from, to), by),
           put(markdown) {
             may("put");
-            void at.put(String(markdown));
+            void at.put(String(markdown), false, groupOf(by));
           },
           go() {
             may("go");

@@ -98,12 +98,12 @@ export interface Editor {
 export interface Aside { at: number; says: string; by: string }
 /** An element in a line in the place of these letters, which are folded away. Neither it nor what is in it is part of the text. */
 export interface Inside { from: number; to: number; el: HTMLElement }
-type Said = Pick<Hand, "before" | "chosen" | "from" | "to"> & {
+type Said = Pick<Hand, "before" | "chosen" | "from" | "to" | "box"> & {
   /** The same for another place. */
   at(from: Where, to?: Where): Said;
   /** `inside`: by what stands in the line in the place of those letters. Then they look as they did, and it can also be while the text is
-   *  only read, as a box can be ticked. */
-  put(markdown: string, inside?: boolean): void | Promise<void>;
+   *  only read, as a box can be ticked. `group`: all that is written for the same one, with nothing between, is one step to undo. */
+  put(markdown: string, inside?: boolean, group?: object): void | Promise<void>;
   /** The caret and the focus go there, and the page follows. */
   go(): void | Promise<void>;
 };
@@ -115,7 +115,7 @@ type Points = [Node, number, Node, number];
 type Caret = [anchor: Place, focus: Place] | null;
 /** Where `put` writes. */
 interface Spot { from: Place; to: Place; empty: boolean; /** What is chosen, as Markdown. */ words: string; gone?: boolean; /** What it writes looks so. */ next?: Partial<Run> }
-interface Step { i: number; old: Block[]; put: Block[]; before: Caret; after: Caret; typing: boolean; /** Which letters gave way to which, if that is known. */ how?: Splice[]; places: Places }
+interface Step { i: number; old: Block[]; put: Block[]; before: Caret; after: Caret; typing: boolean; /** Which letters gave way to which, if that is known. */ how?: Splice[]; places: Places; /** Those that follow each other with the same one are undone together. */ group?: object }
 /** Where a plugin was to write, counted from the first block of a step. `over`: this is what it wrote itself. */
 type Was = Pick<Spot, "from" | "to" | "gone"> & { over?: boolean };
 /** Those places before and after a step. */
@@ -198,7 +198,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   /** So do these, for as long as somebody has them. */
   const spots = new Set<WeakRef<Spot>>();
   /** While a plugin writes: the caret is not moved until all is done, and then to here if it was there. */
-  let writing: { to?: Place } | null = null;
+  let writing: { to?: Place; group?: object } | null = null;
   let arriving: Promise<unknown> | undefined;
   /** Where words were cut beside a picture, which is chosen now. Put back at once they go there, and not after it. */
   let cutAt: Place | null = null;
@@ -750,32 +750,49 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const now = Date.now();
     const goesOn = step.typing && last?.typing && last.i === step.i && last.put.length === 1 && step.old.length === 1 && step.put.length === 1;
     if (goesOn && (composing ? composed : now - lastTyped < PAUSE)) {
-      Object.assign(last, { put: step.put, after: step.after, how: last.how && step.how && both(last.how, step.how) });
-      for (const ref of spots) {
-        const at = ref.deref();
-        const [first, then] = [at && last.places.get(at), at && step.places.get(at)];
-        if (first && then) first[1] = then[1];
-      }
+      merge(last, step);
       if (last.old.length === 1 && source(last.old[0]!) === source(last.put[0]!)) {
         // Typed and taken away again.
         past.pop();
         blocks[step.i] = { ...blocks[step.i]!, fresh: last.old[0]!.fresh };
       }
     } else past.push(step);
-    if (past.length > 500) past.shift();
+    trim();
     future = [];
     lastTyped = now;
     composed = composing;
+  }
+  /** `step` came just after `last`, and instead of the very blocks that it had put there. */
+  function merge(last: Step, step: Step) {
+    Object.assign(last, { put: step.put, after: step.after, how: last.how && step.how && both(last.how, step.how) });
+    for (const ref of spots) {
+      const at = ref.deref();
+      const [first, then] = [at && last.places.get(at), at && step.places.get(at)];
+      if (first && then) first[1] = then[1];
+    }
+  }
+  /** What is undone together is also forgotten together, and never while it is being written. */
+  function trim() {
+    while (past.length > 500) {
+      const { group } = past[0]!;
+      if (group && group === (writing?.group ?? past.at(-1)!.group)) return;
+      do past.shift();
+      while (group && past[0]?.group === group);
+    }
   }
   function travel(back: boolean) {
     sync();
     if (composing) return;
     const [from, to] = back ? [past, future] : [future, past];
-    const step = from.pop();
+    let step = from.pop();
     if (!step) return void (back || to.length || on.onredo?.());
-    swap(step.i, (back ? step.put : step.old).length, back ? step.old : step.put, back ? step.how && backwards(step.how) : step.how, false, step);
-    to.push(step);
-    step.typing = false;
+    for (;;) {
+      swap(step.i, (back ? step.put : step.old).length, back ? step.old : step.put, back ? step.how && backwards(step.how) : step.how, false, step);
+      to.push(step);
+      step.typing = false;
+      if (!step.group || from.at(-1)?.group !== step.group) break;
+      step = from.pop()!;
+    }
     const where = back ? step.before : step.after;
     if (where) select(...where);
     on.onchange?.();
@@ -1698,7 +1715,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   /** What was chosen is not there any more, or is something else. */
   const lost = ({ from, to, empty, words, gone }: Spot) => !!gone || (!empty && (order(from, to) >= 0 || wordsOf({ a: from, f: to, from, to, empty }) !== words));
   /** Writes at a place, or instead of the words there, as one step to undo. */
-  function write(at: Spot, text: string, inside = false) {
+  function write(at: Spot, text: string, inside = false, group?: object) {
     if (!root.isConnected || !(inside || root.isContentEditable)) throw new Error("put: the note is not open for writing any more, so nothing was written");
     sync();
     const [from, to] = [{ ...at.from }, { ...at.to }];
@@ -1715,7 +1732,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     next = at.empty ? at.next : inside ? null : {}; // what is chosen has told its marks, so that they can be written again, or not
     cutAt = null;
     mine.forEach((p) => kept.add(p));
-    const now: NonNullable<typeof writing> = (writing = {});
+    const now: NonNullable<typeof writing> = (writing = { group });
     try {
       s = cleared(s);
       if (!text) s.empty || remove(s);
@@ -1745,7 +1762,12 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const before = { ...stands(at, front), over: true };
     Object.assign(at, { from: { ...end }, to: { ...end }, empty: true, words: "", gone: false });
     places.set(at, [before, stands(at, front)]);
-    past.splice(-steps, steps, { i: front, old, put: some, before: own, after: [{ ...a }, { ...f }], typing: false, how, places });
+    past.splice(-steps, steps);
+    const step: Step = { i: front, old, put: some, before: own, after: [{ ...a }, { ...f }], typing: false, how, places, group };
+    const above_ = past.at(-1);
+    if (group && above_?.group === group && above_.i === front && above_.put.length === old.length && old.every((b, k) => b === above_.put[k])) merge(above_, step);
+    else past.push(step);
+    trim();
     if (own || root.isContentEditable) stay(a, f);
     if (here && document.activeElement === root) reveal();
     on.onchange?.();
@@ -1762,6 +1784,20 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (!(line >= 0) || line % 1 || !blocks[b] || typeof at !== "number" || isNaN(at)) throw new TypeError(`at: there is no place { line: ${line}, at: ${at} }. Count in \`lines\`, as it is now`);
     return { b, c, o: Math.max(0, Math.min(Math.trunc(at), size(read(blocks[b]!, c)))) };
   }
+  /** Where it is in the window. */
+  function boxOf({ from, to }: Spot) {
+    const range = new Range();
+    range.setStart(...point(from));
+    range.setEnd(...point(to));
+    let { x, y, width, height } = range.getBoundingClientRect();
+    if (!height) {
+      // An empty line has no letters to measure.
+      const line = linesOf(els[from.b]!)[from.c] ?? els[from.b]!;
+      const [at, css] = [line.getBoundingClientRect(), getComputedStyle(line)];
+      [x, y, width, height] = [at.x + parseFloat(css.paddingLeft), at.y + parseFloat(css.paddingTop), 0, parseFloat(css.lineHeight) || at.height];
+    }
+    return { x, y, width, height };
+  }
   /** What stands between two places, for somebody who writes there, now or later. */
   function told(from: Place, to: Place): Said {
     // Never inside a sign, such as a flag, wherever a script has put the caret.
@@ -1776,8 +1812,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       chosen: at.words,
       get from() { return lost(at) ? null : where(at.from); },
       get to() { return lost(at) ? null : where(at.to); },
+      get box() { return lost(at) || !root.isConnected ? null : boxOf(at); },
       at: (from, to = from) => told(...([placeOf(from), placeOf(to)].sort(order) as [Place, Place])),
-      put: (text, inside) => soon(() => write(at, text, inside)),
+      put: (text, inside, group) => soon(() => write(at, text, inside, group)),
       go: () => soon(() => {
         if (!root.isConnected || !root.isContentEditable) throw new Error("go: the note is not open for writing any more");
         sync();

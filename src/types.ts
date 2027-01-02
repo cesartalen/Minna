@@ -249,7 +249,7 @@ export interface Hand {
   /** What is chosen, as Markdown, or as it stands in code. "" if nothing is. */
   readonly chosen: string;
   /** Writes Markdown at the place this was read at, instead of just what was chosen there, wherever the caret is now and
-   *  whatever has changed around it. The next one goes on after it. One undo step each. Throws, and writes nothing, if those
+   *  whatever has changed around it. The next one goes on after it. One undo step each, or one for all that is written inside `minna.together`. Throws, and writes nothing, if those
    *  words are gone or changed, if the person has undone what it wrote, if only a part of a table or of code was chosen with more, if the note is not open for writing any more, or if it is called from `find`, `fits`, `offer`,
    *  `mount` or `update`. */
   put(markdown: string): void;
@@ -258,6 +258,8 @@ export interface Hand {
   /** Where the caret was, or what was chosen begins and ends, by now. null when it is gone. */
   readonly from: Where | null;
   readonly to: Where | null;
+  /** The same in the window, in pixels, for something shown there. Without width if nothing is chosen. */
+  readonly box: { x: number; y: number; width: number; height: number } | null;
   /** The same for another place, or for what stands between two, to read, write at or go to. The caret stays. Throws if there is no such line. */
   at(from: Where, to?: Where): Hand;
   /** The caret goes there, or chooses what is there, and the page follows. Throws as `put` does. */
