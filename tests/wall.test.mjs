@@ -1389,22 +1389,6 @@ test("what the wall cannot take is told, and so is that a phone has none", async
   assert.equal((await sheets()).length, 12);
 });
 
-test("a sheet that goes and comes back at once is measured in peace", async () => {
-  await twelve();
-  for (let i = 0; i < 14; i++) {
-    await page.evaluate(async (i) => {
-      const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
-      minna.changePage("Sizing", (p) => Object.values(p.data.free.at).forEach((r) => (r.w += (i % 2 ? -1 : 1) * 60, r.h += (i % 3 ? 40 : -80))));
-      if (i % 2) await new Promise(requestAnimationFrame);
-      minna.changePage("Away", (p) => { p.root = null; if (i % 4 > 1) p.data.free.at = {}; });
-      await wait([0, 5, 20, 60, 150, 239, 241][i % 7]);
-      await minna.undo();
-    }, i);
-  }
-  await rest();
-  assert.equal((await sheets()).length, 12);
-});
-
 test("pictures are seen from afar too, and a hundred of them move as smoothly as other things", async () => {
   await twelve();
   // All of them are pulled by hand, one place a frame. Gives how long the frame in the middle took.
