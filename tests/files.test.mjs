@@ -321,6 +321,12 @@ test("a plugin moves and removes files, makes a folder and a note with these ver
   const files = (what, ...args) => page.evaluate(([what, args]) => own.files[what](...args).then(() => "ok", (e) => e.code), [what, args]);
   const all = () => page.evaluate(() => minna.core.others().then((x) => x.map((f) => f.id)));
   const from = "The house/Kitchen plan.canvas", to = "Plans/Kitchen.canvas";
+  // Nobody looks at the list meanwhile, and the first who does has it right.
+  assert.equal(await files("remove", from), "ok");
+  await page.waitForTimeout(200);
+  await run("undo");
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate((from) => own.files.get(from)?.id, from), from);
   await run("open", from);
   await card("Buy flour").waitFor();
   assert.equal(await files("move", from, to), "ok");

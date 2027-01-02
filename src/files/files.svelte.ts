@@ -69,16 +69,17 @@ function moved(id: string, to?: string) {
 }
 
 export function start() {
-  core.on("changed", (c) => c.files.some((id) => shown.has(ending(id))) && met.stale());
+  const again = () => {
+    met.stale();
+    void files.all; // before somebody asks: who asks first gets what was known, and a link looks as if it led nowhere
+  };
+  core.on("changed", (c) => c.files.some((id) => shown.has(ending(id))) && again());
   watch(
     () => [notes.folder, ...list("file").map((f) => f.id)].join("\n"),
     () => {
       shown.clear();
       for (const { id } of list("file")) shown.add(id);
-      if (notes.folder) core.showEndings().then(() => {
-        met.stale();
-        void files.all; // before somebody asks, since a link looks as if it led nowhere until then
-      }, trouble);
+      if (notes.folder) core.showEndings().then(again, trouble);
     },
   );
 }
