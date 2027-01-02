@@ -521,9 +521,15 @@ test("a note begun in a small place belongs to it, and Enter begins one without 
   await page.waitForFunction(() => document.activeElement.isContentEditable);
   await page.keyboard.type("Without a mouse");
   await rest();
-  const at = Object.values((await free()).at);
-  const c = await page.locator("[data-leaf] .here").boundingBox();
-  assert.ok(at.length === 3 && c.x >= s.x && c.x + c.width <= s.x + s.width);
+  // Within the wall, when the view has come to rest: on a busy computer that takes a while.
+  let c, n;
+  const within = () => n === 3 && c && c.x >= s.x && c.x + c.width <= s.x + s.width;
+  for (let i = 0; i < 50 && !within(); i++) {
+    if (i) await page.waitForTimeout(100);
+    n = Object.keys((await free()).at).length;
+    c = await page.locator("[data-leaf] .here").boundingBox();
+  }
+  assert.ok(within(), JSON.stringify([n, c, s]));
 });
 
 test("a key in the middle of a pull ends it, and nothing has moved", async () => {
