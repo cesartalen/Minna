@@ -390,6 +390,150 @@ fn what_a_plugin_does_by_itself_has_its_name_and_can_be_undone() {
     core.check_all();
 }
 
+#[test]
+fn a_file_is_moved_and_removed_and_comes_back() {
+    let bench = Bench::new("others-move");
+    for (path, text) in [
+        ("a.canvas", "mine"),
+        ("Plans/b.canvas", "other"),
+        ("c.pdf", "c"),
+        ("d.bat", "d"),
+    ] {
+        bench.write(path, text);
+    }
+    bench.write("pictures/x.png", b"\x89PNG\r\n\x1a\nx");
+    let mut core = ready(&bench, &["canvas", "bat"]);
+    let code =
+        |core: &mut Core, id: &str, to: Option<&str>| core.move_file(id, to).map_err(|e| e.code);
+    for (id, to, why) in [
+        ("none.canvas", None, Code::Missing),
+        ("c.pdf", None, Code::Name),
+        ("d.bat", None, Code::Name),
+        ("../a.canvas", None, Code::Name),
+        (".minna/a.canvas", None, Code::Name),
+        ("a.canvas", Some("Plans/b.canvas"), Code::Taken),
+        ("a.canvas", Some("plans/B.canvas"), Code::Taken),
+        ("a.canvas", Some("a.pdf"), Code::Name),
+        ("a.canvas", Some("a.md"), Code::Name),
+        ("a.canvas", Some("../a.canvas"), Code::Name),
+        ("a.canvas", Some(".minna/a.canvas"), Code::Name),
+        ("a.canvas", Some("x/NUL.canvas"), Code::Name),
+        ("pictures/x.png", Some("x.jpg"), Code::Name),
+    ] {
+        assert_eq!(code(&mut core, id, to), Err(why), "{id} to {to:?}");
+    }
+    assert!(all(&core).is_empty());
+    assert_eq!(code(&mut core, "a.canvas", Some("a.canvas")).unwrap(), "");
+
+    // To a folder that is not there yet, and by a name in other capitals.
+    let moved = core
+        .move_file("A.canvas", Some("New/Deep/z.canvas"))
+        .unwrap();
+    assert_eq!(bench.read("a.canvas"), None);
+    assert_eq!(bench.read("New/Deep/z.canvas").unwrap(), "mine");
+    look(&mut core);
+    assert_eq!(ids(&core), ["d.bat", "New/Deep/z.canvas", "Plans/b.canvas"]);
+    assert!(all(&core).is_empty(), "the person's own");
+    assert!(undo(&mut core, &moved));
+    assert_eq!(bench.read("a.canvas").unwrap(), "mine");
+    assert_eq!(bench.read("New/Deep/z.canvas"), None);
+
+    let gone = core.move_file("a.canvas", None).unwrap();
+    assert_eq!(bench.read("a.canvas"), None);
+    look(&mut core);
+    drop(core);
+    let mut core = ready(&bench, &["canvas"]);
+    assert!(undo(&mut core, &gone), "also after a new start");
+    assert_eq!(bench.read("a.canvas").unwrap(), "mine");
+
+    // What somebody else has just written is theirs, and goes along. A plugin that works by itself is named.
+    later(&mut core, MINUTE);
+    bench.write("a.canvas", "agent's");
+    let who = || Some("tidy".to_string());
+    core.as_plugin(who(), |c| c.move_file("a.canvas", Some("q.canvas")))
+        .unwrap();
+    core.as_plugin(who(), |c| c.move_file("pictures/x.png", None))
+        .unwrap();
+    assert_eq!(bench.read("q.canvas").unwrap(), "agent's");
+    look(&mut core);
+    let list = all(&core);
+    let of = |plugin: Option<&str>| {
+        let its = list.iter().filter(|c| c.plugin.as_deref() == plugin);
+        let mut its: Vec<_> = its.map(|c| (c.note.as_str(), c.kind)).collect();
+        its.sort_by_key(|c| c.0);
+        its
+    };
+    assert_eq!(
+        of(Some("tidy")),
+        [("pictures/x.png", Did::Removed), ("q.canvas", Did::Moved)]
+    );
+    assert_eq!(of(None).len(), 1, "{list:?}");
+    for c in list.iter().filter(|c| c.plugin.is_some()) {
+        assert!(undo(&mut core, &c.id), "{}", c.note);
+    }
+    assert!(bench.root().join("pictures/x.png").exists());
+    assert_eq!(bench.read("a.canvas").unwrap(), "agent's");
+    core.check_all();
+}
+
+#[test]
+fn a_move_that_is_disturbed_loses_nothing() {
+    for (goal, stop, out_at) in [Some("x/b.canvas"), None].iter().flat_map(|goal| {
+        let stops = (1..=5).map(move |n| (*goal, n, 0));
+        stops.chain((2..=5).map(move |n| (*goal, 0, n)))
+    }) {
+        let what = format!("to {goal:?}, stopped at {stop}, others at {out_at}");
+        let bench = Bench::new("others-move-stop");
+        bench.write("a.canvas", "old");
+        let mut core = ready(&bench, &["canvas"]);
+        core.test.stop = stop;
+        core.test.out_at = out_at;
+        *core.test.out.lock().unwrap() = Some(Some("THEIRS"));
+        let moved = core.move_file("a.canvas", goal);
+        let theirs = core.test.out.lock().unwrap().is_none();
+        drop(core);
+        let mut core = ready(&bench, &["canvas"]);
+        look(&mut core);
+        let here = bench.read("a.canvas");
+        let there = goal.and_then(|goal| bench.read(goal));
+        if theirs {
+            let found = [&here, &there].map(|t| t.as_deref() == Some("THEIRS"));
+            assert!(found.contains(&true), "{what}: {here:?} {there:?}");
+        } else if moved.is_ok() {
+            assert_eq!(
+                (here, there.as_deref()),
+                (None, goal.map(|_| "old")),
+                "{what}"
+            );
+        } else if goal.is_some() {
+            let one = [here.as_deref(), there.as_deref()];
+            assert!(one.contains(&Some("old")), "{what}: {one:?}");
+        } else if here.is_none() {
+            let gone = all(&core).into_iter().next();
+            let back = gone.is_none_or(|gone| undo(&mut core, &gone.id));
+            assert!(back, "{what}");
+        }
+        let tmp = fs::read_dir(bench.root().join(".minna/tmp")).unwrap();
+        assert_eq!(tmp.count(), 0, "{what}");
+    }
+}
+
+#[test]
+fn a_folder_is_made_only_inside() {
+    let bench = Bench::new("others-folder");
+    bench.write("a.canvas", "x");
+    let core = ready(&bench, &["canvas"]);
+    for _ in 0..2 {
+        core.new_folder("Plans/2027").unwrap();
+    }
+    assert!(bench.root().join("Plans/2027").is_dir());
+    for bad in ["", "..", "a/../../b", ".minna/x", ".git", "C:", "NUL", "a."] {
+        assert_eq!(core.new_folder(bad).unwrap_err().code, Code::Name, "{bad}");
+    }
+    assert_eq!(core.new_folder("a.canvas").unwrap_err().code, Code::Taken);
+    assert!(core.new_folder("a.canvas/b").is_err());
+}
+
 /// A plugin's save that is cut off is not something the person has typed.
 #[test]
 fn a_plugins_save_that_is_cut_off_asks_nobody() {

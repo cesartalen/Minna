@@ -336,6 +336,8 @@ export interface Minna extends Powers {
     set(id: NoteId, key: string, value: string | number | boolean | string[] | null): Promise<Saved>;
     /** Without a folder it goes to the inbox. */
     create(text: string, folder?: string): Promise<Saved>;
+    /** With this very name, "Diary/2027-01-02", and not a letter more in the file, as `create` does. Error: taken. */
+    make(id: NoteId, text: string): Promise<Saved>;
     /** To another name or folder. What leads to it follows. */
     rename(id: NoteId, to: NoteId): Promise<Renamed>;
     remove(id: NoteId): Promise<void>;
@@ -351,6 +353,13 @@ export interface Minna extends Powers {
     /** Whole or not at all, at most 10 MB. `mark` is that of what it was made from, and is left out for a new file. If the answer has
      *  ok false, somebody else was first and nothing is saved: read again. One undo step. */
     save(id: string, data: string | Uint8Array, mark?: string): Promise<{ ok: boolean; mark: string }>;
+    /** To another name or folder, which is made if needed, with the same ending. Links to it are not changed. Also for pictures, as
+     *  `remove`. At most 10 MB. One undo step. Errors: missing, taken, name, big, busy. */
+    move(id: string, to: string): Promise<void>;
+    /** To the bin. One undo step. */
+    remove(id: string): Promise<void>;
+    /** An empty folder, and those it lies in. */
+    folder(path: string): Promise<void>;
   };
   readonly questions: {
     /** False while they are fetched the first time, so that "none" is not said too early. */

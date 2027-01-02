@@ -182,23 +182,47 @@ impl Core {
             if self.files.contains_key(&key(&path)) {
                 continue;
             }
-            // Always a note of its own: one that was here before and is gone keeps its own history.
-            let to = State::there(&path, text.clone().into_bytes());
-            let put = Put::new(None, 0, &to, Author::User);
-            let result = self.put(put);
-            // If this was a kept text, it is a note now. And if it is kept once more, once is enough.
-            let away = result.as_ref().is_err_and(CoreError::is_away);
-            if away || matches!(result, Ok(Outcome::Done(_))) {
-                self.drop_texts([sent, &text])?;
-            }
-            if away {
-                self.hold(&to.path, None, &to.content, false)?;
-            }
-            if let Outcome::Done(version) = result? {
-                return self.done(self.note_of(version)?, version, 0);
+            if let Some(saved) = self.create_at(&path, sent, &text)? {
+                return Ok(saved);
             }
         }
         Err(fail(Code::Taken, "too many notes with this name").about(&at(1)))
+    }
+
+    /// A note with this very name and these very letters, without a date of Minna's.
+    pub fn create_as(&mut self, new: &str, text: &str) -> R<Saved> {
+        names::check(new)?;
+        let path = names::path(new);
+        if names::own(new) || names::own(&path) {
+            return Err(fail(Code::Name, "this name is Minna's own").about(new));
+        }
+        fits(text.len())?;
+        let free = !self.files.contains_key(&key(&path));
+        let saved = match free {
+            true => self.create_at(&path, text, text)?,
+            false => None,
+        };
+        saved.ok_or_else(|| fail(Code::Taken, "another note has this name").about(new))
+    }
+
+    /// None: something is there already. `sent` is the text as it came.
+    fn create_at(&mut self, path: &str, sent: &str, text: &str) -> R<Option<Saved>> {
+        // Always a note of its own: one that was here before and is gone keeps its own history.
+        let to = State::there(path, text.as_bytes().to_vec());
+        let put = Put::new(None, 0, &to, Author::User);
+        let result = self.put(put);
+        // If this was a kept text, it is a note now. And if it is kept once more, once is enough.
+        let away = result.as_ref().is_err_and(CoreError::is_away);
+        if away || matches!(result, Ok(Outcome::Done(_))) {
+            self.drop_texts([sent, text])?;
+        }
+        if away {
+            self.hold(&to.path, None, &to.content, false)?;
+        }
+        match result? {
+            Outcome::Done(version) => Ok(Some(self.done(self.note_of(version)?, version, 0)?)),
+            _ => Ok(None),
+        }
     }
 
     /// A pasted or dropped picture, in `pictures/` beside the note. Gives the link to put in the text.

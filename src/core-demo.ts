@@ -495,6 +495,20 @@ export const demo: Core = {
     fileUndo.set(change, () => (old ? putFile(id, old.bytes).seq : (others.delete(id), emit({ files: [id] }))));
     return { ok: true, change, ...saved };
   },
+  async moveOther(id, to) {
+    const old = others.get(id) ?? fail("missing", id);
+    if (to !== undefined && to.split(".").pop() !== id.split(".").pop()) fail("name", to);
+    if (to !== undefined && others.has(to)) fail("taken", to);
+    const turn = (from: string | undefined, goal: string | undefined): number => {
+      if (from !== undefined) others.delete(from);
+      if (goal !== undefined) others.set(goal, old);
+      fileUndo.set(String(count + 1), () => turn(goal, from));
+      return emit({ files: [from, goal].filter((f) => f !== undefined) });
+    };
+    const at = turn(id, to);
+    return { change: String(++count), seq: at };
+  },
+  newFolder: async () => {},
   questions: async () => world.questions,
   index: async () => ({ list: world.index, bad: [] }),
   gather: async (about) => about.map(gather),
@@ -539,7 +553,12 @@ export const demo: Core = {
     savedFrom(draft, id, base + 1, text);
     return { ok: true, id, head: base + 1, change, seq: tell(before, after, by) };
   },
-  async create(folder, text, draft) {
+  async create(folder, text, draft, exact) {
+    if (exact) {
+      if (noteOf(folder)) fail("taken", folder);
+      const after = { note: { ...written(blank(folder), text), head: 1 }, text };
+      return { ok: true, id: folder, head: 1, change: make(null, after).id, seq: tell(null, after) };
+    }
     const day = new Date().toLocaleDateString("sv-SE"); // 2026-12-22
     const line = (titled(text) ?? body(text).split("\n")[0]!).replace(/^#+ /, "").replace(/[<>:"/\\|?*]/g, "").slice(0, 80).replace(/[. ]+$/, "") || "Note";
     const at = folder && `${folder}/`;

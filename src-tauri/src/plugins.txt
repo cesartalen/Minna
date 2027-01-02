@@ -191,6 +191,7 @@ await minna.together("Keeping a quotation", async () => { ... })   // all steps 
 await minna.notes.set(id, "read", true)                       // one line of front matter. null takes it away
 await minna.notes.change(id, (text) => text.replace("- [ ] Milk", "- [x] Milk"), "Ticking Milk")   // the whole file. The last is what Ctrl Z says
 await minna.notes.create("# A walk\n\nIt snowed.", "Diary")   // { ok, id }. Without a folder: the inbox
+await minna.notes.make("Diary/2027-01-02", "Snow.\n")          // the same with this very name, and not a letter more in the file: no date is added
 await minna.notes.save(id, wholeText, head)                   // { ok, id, head }. ok false: { text, head } of what is there now
 await minna.notes.rename(id, "The house/Boiler")              // { id }. Links to it follow. Moves it too
 await minna.notes.remove(id)                                  // to the bin

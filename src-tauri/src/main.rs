@@ -427,6 +427,8 @@ fn main() {
             commands::others,
             commands::read_other,
             commands::write_other,
+            commands::move_other,
+            commands::new_folder,
             commands::questions,
             commands::index,
             commands::gather,

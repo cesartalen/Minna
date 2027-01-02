@@ -419,6 +419,11 @@ export interface Core {
    *  is written, and `mark` is of what is there. Errors: name (an ending that nobody shows, or a file that runs, such as .bat), big (10 MB before or after, since there must be a
    *  way back), busy, readonly, full. */
   writeOther(id: string, mark: string, bytes: Uint8Array): Promise<Done & { ok: boolean; mark: string; change: string }>;
+  /** To another name or folder, which is made if needed, or without `to` to the system's bin. Also for pictures. Nothing that leads to it is
+   *  changed. Errors: missing, taken, name (also another ending), big (10 MB, since there must be a way back), busy. */
+  moveOther(id: string, to?: string): Promise<Done & { change: string }>;
+  /** An empty folder. Nothing happens if it is there. Errors: name, taken (by a file). */
+  newFolder(path: string): Promise<void>;
   /** All of them. About 1 MB for 5,000 questions: ask once, and again when `stale.questions`. */
   questions(): Promise<Question[]>;
   index(): Promise<{ list: Term[]; bad: number[] }>;
@@ -435,7 +440,8 @@ export interface Core {
   /** `draft`: the key of what is kept of the same text, which from then on is only about what was typed after it. */
   write(id: NoteId, base: number, text: string, on?: string, draft?: string): Promise<Saved>;
   /** The name comes from the first line, with " 2" and so on if taken. The core adds `date:` unless the name begins with one. */
-  create(folder: string, text: string, draft?: string): Promise<Saved>;
+  /** `exact`: `folder` is the whole id, and the file gets these very letters. Errors: taken, name, big. */
+  create(folder: string, text: string, draft?: string, exact?: boolean): Promise<Saved>;
   /** To another name or folder, which is made if needed. References in other notes, the index and parts follow, all as one change.
    *  Only capital letters may differ. Errors: taken, name, missing, busy. */
   rename(id: NoteId, to: NoteId): Promise<Renamed>;
@@ -669,13 +675,15 @@ const tauri: Core = {
   others: () => call("others"),
   readOther: (id) => call("read_other", { id }).then((all) => new Uint8Array(all as ArrayBuffer)),
   writeOther: (id, base, bytes) => change("write_other", bytes, { id: encodeURIComponent(id), base, by: by() ?? "" }),
+  moveOther: (id, to) => change("move_other", { id, to, by: by() }),
+  newFolder: (path) => call("new_folder", { path }),
   questions: () => call("questions"),
   index: () => call("index"),
   gather: (about) => call("gather", { about }),
   search: (query) => call("search", { query }),
   related: (text, count, except) => call("related", { text, count, except }),
   write: (id, base, text, on, draft) => change("write", { id, base, text, on, draft, by: by() }),
-  create: (folder, text, draft) => change("create", { folder, text, draft, by: by() }),
+  create: (folder, text, draft, exact) => change("create", { folder, text, draft, exact, by: by() }),
   rename: (id, to) => change("rename", { id, to, by: by() }),
   remove: (id, base) => change("remove", { id, base, by: by() }),
   setParts: (base, list) => change("set_parts", { base, list }),

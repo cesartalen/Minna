@@ -307,6 +307,51 @@ test("a new canvas is made from the page's menu, and undone it is gone", async (
   assert.deepEqual(await page.evaluate(() => minna.core.others().then((x) => x.map((f) => f.id))), ["Canvas.canvas"]);
 });
 
+test("a plugin moves and removes files, makes a folder and a note with these very letters, and each is undone by itself", async () => {
+  await page.route("**/plugins/hello/*/main.js", (route) => route.fulfill({ contentType: "text/javascript", body: "export const start = (minna) => { window.own = minna; };" }));
+  await allow("hello");
+  await until(() => window.own);
+  await canvas();
+  await page.evaluate(() => {
+    const { core } = minna;
+    window.folders = [];
+    const { newFolder } = core;
+    core.newFolder = (path) => (folders.push(path), newFolder(path));
+  });
+  const files = (what, ...args) => page.evaluate(([what, args]) => own.files[what](...args).then(() => "ok", (e) => e.code), [what, args]);
+  const all = () => page.evaluate(() => minna.core.others().then((x) => x.map((f) => f.id)));
+  const from = "The house/Kitchen plan.canvas", to = "Plans/Kitchen.canvas";
+  await run("open", from);
+  await card("Buy flour").waitFor();
+  assert.equal(await files("move", from, to), "ok");
+  assert.deepEqual(await all(), [to]);
+  await until((to) => own.files.get("kitchen.canvas")?.id === to, to);
+  await run("undo");
+  assert.deepEqual(await all(), [from]);
+  await card("Buy flour").waitFor();
+  assert.equal(await files("move", from, "a.pdf"), "name");
+  assert.equal(await files("move", "none.canvas", to), "missing");
+  await outside(to, "{}");
+  assert.equal(await files("move", from, to), "taken");
+  assert.equal(await files("remove", from), "ok");
+  assert.deepEqual(await all(), [to]);
+  await page.getByText("This file is not in your folder now.").waitFor();
+  await run("undo");
+  await card("Buy flour").waitFor();
+  await run("redo");
+  await page.getByText("This file is not in your folder now.").waitFor();
+  assert.equal(await files("folder", "Plans/2027"), "ok");
+  assert.deepEqual(await page.evaluate(() => folders), ["Plans/2027"]);
+
+  const text = "# Tea\r\n\r\nNo date.  \n";
+  const made = await page.evaluate((text) => own.notes.make("Synced/Green tea.md", text), text);
+  assert.equal(made.id, "Synced/Green tea");
+  assert.equal(await page.evaluate(async () => (await minna.core.read(["Synced/Green tea"]))[0].text), text);
+  assert.equal(await page.evaluate(() => own.notes.make("Synced/Green tea", "x").catch((e) => e.code)), "taken");
+  await run("undo");
+  await until(() => !minna.notes.get("Synced/Green tea"));
+});
+
 test("what others do to such files is listed as files, with nothing to see before and after", async () => {
   await canvas();
   await page.evaluate(async () => {

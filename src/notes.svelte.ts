@@ -222,16 +222,19 @@ class Notes {
   /** Changes one thing in the front matter. */
   set = (id: NoteId, key: string, value: Parameters<typeof set>[2], say?: string) => this.change(id, (text) => set(text, key, value), say);
   /** Not placed yet, so it goes to the inbox. */
-  create = (text: string, folder = "inbox", at = where(), draft?: string) => {
+  create = (text: string, folder = "inbox", at = where(), draft?: string) => this.#make(() => core.create(folder, text, draft), at);
+  /** With this very name, and not a letter more than `text`. */
+  make = (id: NoteId, text: string) => this.#make(() => core.create(id.replace(/\.md$/i, ""), text, undefined, true), where());
+  #make(ask: () => Promise<Saved>, at: ReturnType<typeof where>) {
     const by = who();
     return inTurn(async () => {
-      const saved = await as(by, () => core.create(folder, text, draft));
+      const saved = await as(by, ask);
       if (!saved.ok) return saved;
       listed(`Writing “${this.get(saved.id)?.title}”`, saved.change, at, by);
       if (hooked.saved) void core.read([saved.id]).then(([now]) => now && hooked.saved!("make", now.id, now.text, now.head, by?.id));
       return saved;
     });
-  };
+  }
   remove = async (id: NoteId, at = where()) => {
     const by = who();
     const wait = hooked.before?.({ kind: "remove", note: id }, by?.id);

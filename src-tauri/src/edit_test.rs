@@ -174,6 +174,46 @@ fn a_file_that_cannot_be_written() {
 }
 
 #[test]
+fn creating_with_these_very_letters() {
+    let bench = Bench::new("create-as");
+    bench.write("Kitchen/Tea.md", "old");
+    let mut core = bench.ready();
+    for (id, text) in [
+        ("Synced/Tea", "# Another title\r\n\r\nNo date.  \r\n"),
+        ("empty", ""),
+        ("front", "---\nread: true\n---\nHello"),
+        ("bom", "\u{feff}# Hi\n\n\n"),
+    ] {
+        let saved = core.create_as(id, text).unwrap();
+        assert_eq!(saved.id, id);
+        assert_eq!(bench.read(&format!("{id}.md")).unwrap(), text, "{id}");
+        let undone = crate::changes::undo(&mut core, &[saved.change.unwrap()]).unwrap();
+        assert!(undone.refused.is_empty());
+        assert_eq!(bench.read(&format!("{id}.md")), None);
+        assert_eq!(core.create_as(id, text).unwrap().id, id, "once more");
+    }
+    let mut code = |id: &str| core.create_as(id, "x").unwrap_err().code;
+    assert_eq!(code("kitchen/tea"), Code::Taken);
+    for bad in [
+        "",
+        "..",
+        "a/../b",
+        ".minna/parts",
+        "agents",
+        "NUL",
+        "a.",
+        "a:b",
+    ] {
+        assert_eq!(code(bad), Code::Name, "{bad:?}");
+    }
+    // Just written by somebody else, and not met yet.
+    bench.write("quick.md", "theirs");
+    assert_eq!(code("quick"), Code::Taken);
+    assert_eq!(bench.read("quick.md").unwrap(), "theirs");
+    assert_eq!(bench.read("Kitchen/Tea.md").unwrap(), "old");
+}
+
+#[test]
 fn creating() {
     let bench = Bench::new("create");
     bench.write("Kitchen/Tea.md", "old");

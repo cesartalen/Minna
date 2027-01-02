@@ -23,6 +23,8 @@
     "allow-others",
     "allow-read-other",
     "allow-write-other",
+    "allow-move-other",
+    "allow-new-folder",
     "allow-questions",
     "allow-index",
     "allow-gather",

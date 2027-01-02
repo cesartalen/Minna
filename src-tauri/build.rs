@@ -20,6 +20,8 @@ const COMMANDS: &[&str] = &[
     "others",
     "read_other",
     "write_other",
+    "move_other",
+    "new_folder",
     "questions",
     "index",
     "gather",

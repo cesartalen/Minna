@@ -934,6 +934,22 @@ pub fn write_other(app: Now, request: Request<'_>) -> R<Wrote> {
     Ok(wrote)
 }
 
+/// Without `to` it goes to the bin.
+#[tauri::command(async)]
+pub fn move_other(app: Now, id: String, to: Option<String>, by: Option<String>) -> R<Gone> {
+    let (change, seq) = app.change(|c| {
+        let moved = c.as_plugin(by, |c| c.move_file(&id, to.as_deref()))?;
+        Ok((moved, By::App))
+    })?;
+    Ok(Gone { seq, change })
+}
+
+#[tauri::command(async)]
+pub fn new_folder(app: Now, path: String) -> R<()> {
+    app.change(|c| Ok((c.new_folder(&path)?, By::App)))?;
+    Ok(())
+}
+
 /// A header, as `encodeURIComponent` writes it.
 fn told(headers: &HeaderMap, name: &str) -> R<String> {
     let value = headers.get(name).and_then(|n| n.to_str().ok());
@@ -1000,10 +1016,15 @@ pub fn create(
     text: String,
     by: Option<String>,
     draft: Option<String>,
+    exact: Option<bool>,
 ) -> R<Saved> {
+    let make = |c: &mut Core| match exact {
+        Some(true) => c.create_as(&folder, &text),
+        _ => c.create(&folder, &text),
+    };
     let saved = match by {
-        Some(_) => app.save(|c| c.as_plugin(by, |c| c.create(&folder, &text))),
-        None => app.typed(None, &text, |c| c.create(&folder, &text)),
+        Some(_) => app.save(|c| c.as_plugin(by, make)),
+        None => app.typed(None, &text, make),
     };
     app.has(draft, saved, &text, true)
 }

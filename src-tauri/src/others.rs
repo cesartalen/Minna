@@ -105,17 +105,103 @@ impl Core {
         self.keep_met()
     }
 
-    /// `base`: the mark of what it was made from, "" for a new file.
-    pub fn write_file(&mut self, id: &str, base: &str, bytes: &[u8]) -> R<Wrote> {
-        self.here()?;
+    /// May a plugin have this file made, changed, moved or removed? Of pictures only the last two.
+    fn may_change(&self, id: &str, picture: bool) -> R<()> {
         names::check(id)?;
-        if id.starts_with('.') || !self.pictures.endings.contains(&files::ending(id)) {
+        let ending = files::ending(id);
+        let shown = self.pictures.endings.contains(&ending) || (picture && files::is_picture(id));
+        if id.starts_with('.') || !shown {
             return Err(fail(Code::Name, "no plugin that is on shows such files").about(id));
         }
-        if RUN.contains(&format!(" {} ", files::ending(id))) {
+        if RUN.contains(&format!(" {ending} ")) {
             let why = "a plugin may show files that run, but not make or change them";
             return Err(fail(Code::Name, why).about(id));
         }
+        Ok(())
+    }
+
+    /// Another name or folder, which is made if needed, or None: to the bin. Gives the change, for `undo`.
+    pub fn move_file(&mut self, id: &str, to: Option<&str>) -> R<String> {
+        self.here()?;
+        self.may_change(id, true)?;
+        let known = self.pictures.known.get(&key(id)).cloned();
+        let known = known.ok_or_else(|| fail(Code::Missing, "no such file").about(id))?;
+        let full = names::inside(&self.root, &known.path)?;
+        let goal = match to {
+            None => None,
+            Some(to) if to == known.path => return Ok(String::new()),
+            Some(to) => {
+                self.may_change(to, true)?;
+                if files::ending(to) != files::ending(id) {
+                    return Err(fail(Code::Name, "it must keep its ending").about(to));
+                }
+                let goal = names::inside(&self.root, to)?;
+                if files::is_there(&goal) {
+                    return Err(fail(Code::Taken, "another file has this name").about(to));
+                }
+                Some((to, goal))
+            }
+        };
+        let read = files::patiently(|| {
+            let path = full.clone();
+            wait::timed(&full, move |_| pictures::bytes(&path))
+        });
+        let (bytes, mark) = read.map_err(|e| CoreError::from(e).about(id))?;
+        let bytes = bytes.ok_or_else(|| fail(Code::Big, MOST).about(id))?;
+        let copy = pictures::name(&bytes);
+        // The way back must be there before anything is changed.
+        self.make_room(mark.1)?;
+        pictures::put_copy(&pictures::dir(&self.dir), &copy, &bytes)?;
+        self.within(|c| {
+            c.has_copy(&copy, mark.1)?;
+            // What somebody else did just before this is a change of theirs.
+            if known.copy != copy {
+                let seen = Seen {
+                    mark,
+                    copy: copy.clone(),
+                    kept: true,
+                };
+                c.changed(Some(known.side()), Some((known.path.clone(), seen)))?;
+            }
+            Ok(())
+        })?;
+        let side = |path: &str| Side {
+            path: path.into(),
+            size: mark.1,
+            copy: copy.clone(),
+        };
+        let sides = [
+            &Some(side(&known.path)),
+            &goal.as_ref().map(|(to, _)| side(to)),
+        ];
+        let to = goal.as_ref().map(|(_, goal)| (goal.clone(), bytes.clone()));
+        let done = pictures::replace(self, None, sides, Some((full, bytes)), to);
+        match done.map_err(|e| e.about(id))? {
+            Ok(change) => Ok(change.to_string()),
+            Err(_) => Err(fail(Code::Busy, "somebody is changing the file").about(id)),
+        }
+    }
+
+    /// An empty folder, and those it lies in. It is there already: nothing is done.
+    pub fn new_folder(&self, path: &str) -> R<()> {
+        self.here()?;
+        names::check(path)?;
+        if path.starts_with('.') {
+            return Err(fail(Code::Name, "this name is Minna's own").about(path));
+        }
+        let full = names::inside(&self.root, path)?;
+        if full.is_file() {
+            return Err(fail(Code::Taken, "a file has this name").about(path));
+        }
+        let at = full.clone();
+        let made = wait::timed(&full, move |_| fs::create_dir_all(&at));
+        made.map_err(|e| CoreError::from(e).about(path))
+    }
+
+    /// `base`: the mark of what it was made from, "" for a new file.
+    pub fn write_file(&mut self, id: &str, base: &str, bytes: &[u8]) -> R<Wrote> {
+        self.here()?;
+        self.may_change(id, false)?;
         let size = bytes.len() as u64;
         let big = || Err(fail(Code::Big, MOST).about(id));
         if size > PICTURE_LIMIT {

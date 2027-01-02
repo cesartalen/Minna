@@ -47,7 +47,26 @@ export const files = {
       return saved;
     });
   },
+  /** To another name or folder, with the same ending. */
+  async move(id: string, to: string) {
+    await moved(id, to);
+  },
+  remove: (id: string) => moved(id),
+  /** An empty one. */
+  folder: (path: string) => core.newFolder(path),
 };
+
+function moved(id: string, to?: string) {
+  const [by, at] = [who(), where()];
+  return inTurn(async () => {
+    const { change } = await as(by, () => core.moveOther(id, to));
+    if (!change) return;
+    listed(`${to === undefined ? "Removing" : last(id) === last(to) ? "Moving" : "Renaming"} “${id.split("/").pop()}”`, change, at, by);
+    const low = id.toLowerCase();
+    met.put("", (met.get("") ?? []).flatMap((f) => (f.id.toLowerCase() !== low ? f : to === undefined ? [] : { ...f, id: to })));
+    met.stale();
+  });
+}
 
 export function start() {
   core.on("changed", (c) => c.files.some((id) => shown.has(ending(id))) && met.stale());

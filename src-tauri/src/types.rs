@@ -335,6 +335,12 @@ pub struct Wrote {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Gone {
+    pub seq: u64,
+    pub change: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Removed {
     Done { seq: u64, ok: bool, change: String },
