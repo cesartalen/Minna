@@ -69,6 +69,13 @@ test("a long word is broken between syllables, never with fewer than three lette
   assert.deepEqual(parts("A sentence of many short words stays"), ["A sentence of many short words stays"]);
 });
 
+test("the index uses one whole letter even when a capital expands", () => {
+  assert.equal(w.letter("ßeta"), "S");
+  assert.equal(w.letter("𠮷野家"), "𠮷");
+  assert.equal(w.letter("Åre"), "A");
+  assert.equal(w.letter("한국"), "ㅎ");
+});
+
 test("the index is in order, whatever a title begins with", () => {
   assert.deepEqual(w.alphabetical(["Tram", "🏡 Tea house", "Bee", "Åre", "“Apple”", "한국"], (x) => x), [["A", ["“Apple”", "Åre"]], ["B", ["Bee"]], ["T", ["🏡 Tea house", "Tram"]], ["ㅎ", ["한국"]]]);
 });
