@@ -54,6 +54,15 @@ test("a link opens a note or a search, also over a dialog, and says so when ther
   }
 });
 
+test("on a phone a link opens the note in front of a search", async () => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await link("minna://find?words=ferries");
+  await page.locator("aside [data-note]", { hasText: "Lisbon adds early ferries" }).first().waitFor();
+  await link(`minna://open?note=${encodeURIComponent(boiler)}`);
+  await beside("Boiler service");
+  await page.waitForFunction(() => { const b = document.querySelector("section.beside").getBoundingClientRect(); return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest("section.beside"); });
+});
+
 test("a link to a note that has only just been written waits for it", async () => {
   await link("minna://open?note=inbox/Fresh");
   await page.waitForTimeout(300);

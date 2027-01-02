@@ -3,6 +3,7 @@ import { files } from "./files/files.svelte.ts";
 import { notes } from "./notes.svelte.ts";
 import { lasting, plugins } from "./plugins.svelte.ts";
 import * as registry from "./registry.svelte.ts";
+import { shell } from "./shell/shell.svelte.ts";
 import { app, say, trouble } from "./state.svelte.ts";
 
 // What other programs ask of Minna: links that begin with minna://, and `minna run` in a terminal.
@@ -16,6 +17,9 @@ async function show(note: string) {
   // Whoever has just written it may ask before the folder has been looked at.
   for (let i = 0; i < 15; i++) {
     if (notes.at(note)[0] || files.get(note)) {
+      // On a phone the search and the column lie over the page.
+      if (shell.phone) shell.leave();
+      shell.over = false;
       app.dialog = null;
       return registry.run("open", note);
     }

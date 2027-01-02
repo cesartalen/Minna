@@ -35,7 +35,7 @@ const serve = (id, body) => page.route(`**/plugins/${id}/*/main.js`, (route) => 
 
 test("every other piece of code in the guide runs, and every name in it is there", async () => {
   const [whole, pieces] = [true, false].map((is) => written("js").filter((code) => code.startsWith("export") === is));
-  assert.deepEqual([whole.length, pieces.length], [2, 13]);
+  assert.deepEqual([whole.length, pieces.length], [2, 14]);
   const run = (some) => `export function start(minna) {\nconst el = document.body;\n${some.map((code) => `(window.ran ??= []).push((async () => {\n${code}\n})());`).join("\n")}\nwindow.its = minna;\n}`;
   // What a plugin shows files or listens with is said in its own `plugin.json`.
   const its = (code) => (code.includes('add("file"') ? "bytes" : code.includes("minna.listen") ? "listens" : code.includes("minna.web") ? "web-page" : "outside");

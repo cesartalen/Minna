@@ -234,6 +234,7 @@ list.stop();
 **outside** `{ id, title, more, terminal(words), link(given) }`: what other programs can ask of the plugin. One of the two functions is enough.
 
 ```js
+const add = (front, back) => minna.notes.create(`# ${front}\n\n${front} :: ${back}\n`, "Cards");
 minna.add("outside", {
   id: "deck-add",
   title: "Add a card",
@@ -243,7 +244,7 @@ minna.add("outside", {
     await add(front, back);
     return `Added ${front}.`;
   },
-  link: ({ front = "", back = "" }) => add(front, back),
+  link: ({ front = "", back = "" }) => void add(front, back),
 });
 ```
 
