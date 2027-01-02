@@ -335,7 +335,7 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
   });
 }
 
-const KINDS: Kind[] = ["form", "command", "look", "piece", "layout", "extra", "mark", "drawing", "suggest", "file", "hook", "tool", "outside", "settings"];
+const KINDS: Kind[] = ["form", "command", "look", "piece", "layout", "extra", "mark", "drawing", "inline", "suggest", "file", "hook", "tool", "outside", "settings"];
 const PLACES: Partial<Record<Kind, string[]>> = { command: ["bar", "page", "sheet", "note", "words", "line", "part", "list", "link", "tag"], extra: ["note", "bar"] };
 /** As App.svelte puts together what is pressed. */
 const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;

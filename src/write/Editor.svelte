@@ -11,7 +11,7 @@
   addEventListener("keydown", (e) => ((moves = /^(Tab|Arrow)/.test(e.key)), (pressed = null)), true);
   addEventListener("focusin", (e) => {
     const target = e.target as HTMLElement;
-    const own = moves || target.contains(pressed);
+    const own = moves || target.contains(pressed) || !!target.closest(".inline");
     given = new WeakSet(own ? [] : [target]);
     // The page goes to the heading of a sheet it has opened, but the hand was in its text already.
     if (!own && !left && target.matches("[data-drag]") && hand?.isContentEditable && target.closest("section")?.contains(hand)) hand.focus({ preventScroll: true });
@@ -22,14 +22,15 @@
   import { tick, untrack, type Snippet } from "svelte";
   import type { Change, ErrorCode, NoteId, Piece } from "../core.ts";
   import { files } from "../files/files.svelte.ts";
+  import { group } from "../forms/words.ts";
   import { changes, notes } from "../notes.svelte.ts";
   import { near } from "../Near.svelte";
   import { fell } from "../plugins.svelte.ts";
   import { stage } from "../page/open.svelte.ts";
-  import { get, list, run } from "../registry.svelte.ts";
+  import { get, list, run, view } from "../registry.svelte.ts";
   import Slot from "../Slot.svelte";
   import { app, go, say } from "../state.svelte.ts";
-  import type { Block, Entries, Hand, Kind, TextType } from "../types.ts";
+  import type { Block, Entries, Hand, Handle, Kind, TextType } from "../types.ts";
   import { mount, type Aside, type Editor } from "./editor.ts";
   import { asking, hand as hands } from "./hand.ts";
   import { addPicture, find, picture, target } from "./links.ts";
@@ -83,6 +84,7 @@
     if (!ed || !page || !w) return;
     headed = page.firstElementChild?.tagName === "H1";
     blank = page.childElementCount === 1 && !page.textContent && !page.querySelector("img, .box");
+    untrack(insides);
     const end = page.lastElementChild as HTMLElement;
     const next: Hung[] = drawings();
     for (const clash of w.clashes) next.push({ at: ed.shown(clash.mine, clash.at) ?? end, clash });
@@ -124,6 +126,94 @@
       return { at, drawn: same ? old : { id, block } };
     });
   }
+
+  /** What a plugin has put in a line. It stays the same element when its words are others, so that a field keeps its focus. */
+  interface Guest { id: string; type: TextType; text: string; line: number; from: number; to: number; el: HTMLElement; slot: Handle<object> }
+  let guests: Guest[] = [];
+  /** The blocks that they stand in. */
+  let filled = new Set<HTMLElement>();
+  const places = new Map<object, Map<string, Found[]>>();
+  /** The block with the caret, where the words show as they are written. */
+  let source: HTMLElement | undefined;
+  function insides() {
+    const some = list("inline").reverse(); // the newest first
+    if (!ed || !(some.length || guests.length) || ed.composing()) return;
+    const here = ed;
+    if (!down) source = ed.here();
+    const lines = ed.lines();
+    const want = lines.flatMap(({ text, type, free }, line) => {
+      const all: (Pick<Guest, "id" | "type" | "text" | "line" | "from" | "to">)[] = [];
+      for (const one of some)
+        for (const [from, to] of tried("inline", one, () => asked("inline", one, places, text, type as TextType)) ?? [])
+          if (from <= to && free(from, to) && !all.some((x) => (from < x.to && x.from < to) || (from === x.from && to === x.to))) all.push({ id: one.id, type: type as TextType, text: text.slice(from, to), line, from, to });
+      return all.sort((a, b) => a.from - b.from || a.to - b.to);
+    });
+    const next: Guest[] = [];
+    for (const id of new Set([...guests, ...want].map((x) => x.id))) {
+      const [old, now] = [guests.filter((x) => x.id === id), want.filter((x) => x.id === id)];
+      // Those with the same words from the beginning and from the end are the same, and those between them in order.
+      let [front, back] = [0, 0];
+      const most = Math.min(old.length, now.length);
+      while (front < most && old[front]!.text === now[front]!.text) front++;
+      while (back < most - front && old.at(-1 - back)!.text === now.at(-1 - back)!.text) back++;
+      now.forEach((x, i) => {
+        const fromEnd = now.length - i;
+        const same = fromEnd <= back ? old.splice(-fromEnd, 1, undefined!)[0] : i < old.length - back ? old.splice(i, 1, undefined!)[0] : undefined;
+        if (same) {
+          const other = same.text !== x.text || same.type !== x.type;
+          Object.assign(same, x);
+          if (other) same.slot.update!(shown(same));
+          next.push(same);
+        } else if (lines[x.line]!.at !== source) next.push(guest(x));
+      });
+      for (const gone of old) if (gone) stop(gone);
+    }
+    guests = next;
+    const by = new Map(group(next, (x) => `${x.line}`));
+    const now = new Set<HTMLElement>();
+    lines.forEach((line, i) => {
+      const mine = line.at === source ? [] : (by.get(`${i}`) ?? []);
+      if (mine.length) now.add(line.at);
+      if (mine.length || filled.has(line.at)) line.inside(mine.sort((a, b) => a.from - b.from || a.to - b.to));
+    });
+    filled = now;
+
+    function shown(x: Omit<Guest, "slot">) {
+      const put = (markdown: string) => {
+        may("put");
+        const { line, from, to } = x;
+        void here.said().at({ line, at: from }, { line, at: to }).put(String(markdown), true);
+      };
+      return { kind: "inline", id: x.id, props: { text: x.text, type: x.type, note: w?.id ?? undefined, put } };
+    }
+    function guest(x: (typeof want)[number]): Guest {
+      const el = document.createElement("span");
+      el.className = "inline";
+      el.contentEditable = "false";
+      const title = get("inline", x.id)?.title;
+      if (title) Object.assign(el, { role: "group", ariaLabel: title });
+      const made = { ...x, el } as Guest;
+      el.onclick = (e) => {
+        if (editing && !e.defaultPrevented && !controls(e, el)) here.said().at({ line: made.line, at: made.from }).go();
+      };
+      made.slot = view<object>("slot", "", Slot).mount(el, shown(made))!;
+      return made;
+    }
+  }
+  function stop(x: Guest) {
+    x.slot.stop!();
+    x.el.remove();
+  }
+  $effect(() => {
+    void ed;
+    places.clear();
+    insides();
+  });
+  const may = (what: string) => {
+    if (hands.asked) throw new Error(`${what}: nothing can be written from \`find\`, \`fits\`, \`offer\`, \`mount\` or \`update\`. Write from a command, or when something is pressed`);
+    hands.typed = false;
+  };
+
   const extras = $derived(list("extra").filter((x) => x.at === "note"));
   /** The block with the caret, whose source is shown. It stays as it is while the pointer is down, so that nothing moves under it. */
   let within = $state.raw<HTMLElement>();
@@ -149,6 +239,7 @@
   let taken = $state.raw<HTMLElement[]>([]);
   function moved() {
     if (beside && !down && ed?.here() !== bare) marks();
+    if (guests.length && !down && ed?.here() !== source) insides();
     if (!folded.length && !hung.length) return;
     fold();
     const next = folded.length && page?.contains(getSelection()!.anchorNode) ? ed!.chosen() : [];
@@ -156,9 +247,9 @@
   }
   /** A drawing is pressed: its source is written in, unless it did something of its own. */
   function unfold(e: MouseEvent & { currentTarget: Element }, at: HTMLElement) {
-    const own = (e.target as Element).closest("a, button, input, select, textarea, summary, [tabindex]");
-    if (editing && !e.defaultPrevented && !e.currentTarget.contains(own)) ed?.into(at);
+    if (editing && !e.defaultPrevented && !controls(e, e.currentTarget)) ed?.into(at);
   }
+  const controls = (e: MouseEvent, within: Element) => within.contains((e.target as Element).closest("a, button, input, select, textarea, summary, label, [tabindex]"));
 
   let first = $state<HTMLElement>();
   let caps = $state<HTMLElement[]>([]);
@@ -238,6 +329,18 @@
   let beside = false;
   /** What plugins have found, by the text they were asked about, until something they have read changes. */
   let found = new Map<object, Map<string, Found[]>>();
+  function asked(kind: "mark" | "inline", m: { id: string; find: Entries["mark"]["find"] }, found: Map<object, Map<string, Found[]>>, text: string, type: TextType) {
+    const mine = found.get(m) ?? new Map<string, Found[]>();
+    found.set(m, mine);
+    if (mine.size > 20_000) mine.clear();
+    const key = `${type} ${text}`;
+    const all = mine.get(key) ?? [...(m.find(text, type, w?.id ?? undefined) ?? [])].map(([from, to, beside]) => {
+      if (!Number.isInteger(from) || !Number.isInteger(to)) throw new TypeError(`${kind} "${m.id}": find gives pairs of numbers, [from, to]`);
+      return [Math.max(0, from), Math.min(to, text.length), `${beside ?? ""}`.replace(/[\t\n\r ]+/g, " ").slice(0, 200)] as Found;
+    });
+    mine.set(key, all);
+    return all;
+  }
   /** Only what is in sight, or a screen away: every range on the page makes each key slower. */
   function marks() {
     if (typeof Highlight === "undefined") return;
@@ -255,21 +358,11 @@
       }
       return near.get(at);
     });
-    const note = w?.id ?? undefined;
     for (const m of some)
       tried("mark", m, () => {
-        const mine = found.get(m) ?? new Map<string, Found[]>();
-        found.set(m, mine);
-        if (mine.size > 5000) mine.clear();
         for (const line of lines) {
           const { type, text, range } = line;
-          const key = `${type} ${text}`;
-          const all = mine.get(key) ?? [...(m.find(text, type as TextType, note) ?? [])].map(([from, to, beside]) => {
-            if (!Number.isInteger(from) || !Number.isInteger(to)) throw new TypeError(`mark "${m.id}": find gives pairs of numbers, [from, to]`);
-            return [Math.max(0, from), Math.min(to, text.length), `${beside ?? ""}`.replace(/[\t\n\r ]+/g, " ").slice(0, 200)] as Found;
-          });
-          mine.set(key, all);
-          for (const [from, to, words] of all) {
+          for (const [from, to, words] of asked("mark", m, found, text, type as TextType)) {
             if (from < to) mark(theirs, m.id, range(from, to));
             if (words && from <= to) says.set(line, [...(says.get(line) ?? []), { at: to, says: words, by: m.id }]);
           }
@@ -370,10 +463,6 @@
         return handed(editor.said());
       };
       const handed = (at: ReturnType<Editor["said"]>): Hand => {
-        const may = (what: string) => {
-          if (hands.asked) throw new Error(`${what}: nothing can be written from \`find\`, \`fits\`, \`offer\`, \`mount\` or \`update\`. Write from a command, or when something is pressed`);
-          hands.typed = false;
-        };
         return {
           note: w.id ?? undefined,
           before: at.before,
@@ -402,6 +491,7 @@
       if (draft ? at || app.page === "form:write" : editing) top ? resume(editor, editor.top(), 90, false) : resume(editor);
       return () => {
         clear();
+        guests.splice(0).forEach(stop);
         clearTimeout(later);
         clearTimeout(scrolled);
         // The same page comes again in another window, such as a plugin's. What is typed until then is kept.
@@ -605,6 +695,9 @@
     .ed a:hover { text-decoration-thickness: 2px; }
     .ed .beside { user-select: none; }
     .ed .beside::after { content: attr(data-says); margin-inline-start: .35em; font: 400 .82em var(--face); color: var(--sub); }
+    .ed .covered { display: none; }
+    .ed .inline { user-select: none; }
+    .ed .inline > .slot { display: inline; }
     .ed a.nowhere { color: var(--sub); text-decoration-style: dotted; }
     .ed a[data-lit] { color: var(--ink); background: var(--pen); text-decoration: none; }
     .ed hr { border: 0; padding: 14px 0; background: linear-gradient(var(--line), var(--line)) 0 50% / 72px 1px no-repeat; }

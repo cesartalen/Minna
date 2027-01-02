@@ -78,7 +78,7 @@ export interface Editor {
   /** Where the link that this is in leads, as it is written. */
   to(el: Element): string | undefined;
   /** What one reads, paragraph by paragraph and cell by cell, and where its letters are on the page. */
-  lines(): { at: HTMLElement; block: Block; type: Kind; text: string; range(from: number, to: number): Range; beside(some: Aside[]): void }[];
+  lines(): { at: HTMLElement; block: Block; type: Kind; text: string; range(from: number, to: number): Range; beside(some: Aside[]): void; /** Whether something can stand in the place of these letters: no picture, and no piece of a link. */ free(from: number, to: number): boolean; inside(some: Inside[]): void }[];
   /** The blocks that somebody else may draw. The name of an embed is as it is written, brackets and all. */
   blocks(): (Drawn & { at: HTMLElement })[];
   /** The block the caret is in, while somebody writes. */
@@ -96,10 +96,14 @@ export interface Editor {
 }
 /** Shown after so many letters of a line, and never part of the text. `by`: whose it is. */
 export interface Aside { at: number; says: string; by: string }
+/** An element in a line in the place of these letters, which are folded away. Neither it nor what is in it is part of the text. */
+export interface Inside { from: number; to: number; el: HTMLElement }
 type Said = Pick<Hand, "before" | "chosen" | "from" | "to"> & {
   /** The same for another place. */
   at(from: Where, to?: Where): Said;
-  put(markdown: string): void | Promise<void>;
+  /** `inside`: by what stands in the line in the place of those letters. Then they look as they did, and it can also be while the text is
+   *  only read, as a box can be ticked. */
+  put(markdown: string, inside?: boolean): void | Promise<void>;
   /** The caret and the focus go there, and the page follows. */
   go(): void | Promise<void>;
 };
@@ -206,6 +210,12 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   const lists = new WeakSet<Node>();
   /** What is shown beside words in a line, as it was asked for. Only CSS says it, so that there are no letters to read or write in. */
   const asides = new WeakMap<Node, { as: string; els: HTMLElement[] }>();
+  const insides = new WeakMap<Node, { as: string; els: HTMLElement[] }>();
+  /** What others have put into lines. All that is asked of the page passes over them. */
+  const guests = new WeakSet<Node>();
+  const guestOf = (n: Node | null): Node | null => (!n || n === root || guests.has(n) ? (n === root ? null : n) : guestOf(n.parentNode));
+  /** Had the focus in one of them when its line was drawn again. */
+  let left: HTMLElement | null = null;
 
   const read = (b: Block, c = 0) => textOf(b, c, file.eol);
   const put = (b: Block, c: number, rs: Run[]) => withText(b, c, rs, file.eol);
@@ -271,10 +281,68 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     some.length ? asides.set(line, { as, els: made }) : asides.delete(line);
     if (held && points() && document.activeElement === root) saw(); // the caret is as it was, in other nodes
   }
+  function free(rs: Run[], from: number, to: number) {
+    let at = 0;
+    return rs.every((r) => {
+      const [start, end] = [at, (at += r.t.length)];
+      return !(r.e || r.a || r.w) || from >= end || to <= start || (!!(r.a || r.w) && from <= start && to >= end);
+    });
+  }
+  function showInside(line: HTMLElement, c: number, b: number, some: Inside[]) {
+    const [was, as] = [insides.get(line), JSON.stringify(some)];
+    const same = was ? was.as === as && was.els.length === some.length && was.els.every((e, i) => e === some[i]!.el && line.contains(e)) : !some.length;
+    if (!same) {
+      const own = points();
+      const now = own && (line.contains(own[0]) || line.contains(own[2])) ? ([place(own[0], own[1]), place(own[2], own[3])] as const) : null; // the browser loses it when letters are moved
+      for (const e of was?.els ?? []) if (line.contains(e)) e.remove();
+      for (const e of line.querySelectorAll(".covered")) e.replaceWith(...e.childNodes);
+      line.normalize();
+      if (some.length && line.querySelector(".hold")) fill(line, read(blocks[b]!, c)); // there may be letters beside its own
+      const kids = [...line.childNodes].map((n) => ({ n, from: 0, to: 0 }));
+      let at = 0;
+      for (const kid of kids) [kid.from, kid.to] = [at, (at += leaves({ childNodes: [kid.n] }).reduce((n, x) => n + x.t.length, 0))];
+      const textIn = (n: Node): Text => (n.nodeType === 3 ? (n as Text) : textIn(n.firstChild!));
+      // From the back, so that the places of those before are the same.
+      for (const { from, to, el: e } of some.toReversed()) {
+        guests.add(e);
+        if (from === to) {
+          const kid = kids.find((k) => k.to >= from && k.to > k.from);
+          if (!kid) line.prepend(e);
+          else if (from === kid.from) line.insertBefore(e, kid.n);
+          else if (from === kid.to) line.insertBefore(e, kid.n.nextSibling);
+          else textIn(kid.n).splitText(from - kid.from).before(e);
+          continue;
+        }
+        let first: Node | undefined;
+        for (const kid of kids) {
+          if (kid.to <= from || kid.from >= to) continue;
+          let n: ChildNode = kid.n;
+          if (kid.from < from || kid.to > to) {
+            n = textIn(n);
+            if (kid.to > to) (n as Text).splitText(to - kid.from);
+            if (kid.from < from) n = (n as Text).splitText(from - kid.from);
+          }
+          const cover = el("span", { class: "covered" });
+          n.replaceWith(cover);
+          cover.append(n);
+          if (kid.n === n) kid.n = cover;
+          kid.to = Math.max(kid.from, Math.min(kid.to, from));
+          first ??= cover;
+        }
+        (first as ChildNode | undefined)?.before(e);
+      }
+      some.length ? insides.set(line, { as, els: some.map((x) => x.el) }) : insides.delete(line);
+      if (now?.[0] && now[1]) stay(now[0], now[1]);
+    }
+    if (!left || !line.contains(left)) return;
+    if (document.activeElement === document.body) left.focus({ preventScroll: true });
+    left = null;
+  }
   /** The letters and the pictures in a line, each with the marks it is shown with, as `drawRun` would make them. */
-  function leaves(line: Node, marked = "") {
+  function leaves(line: { childNodes: Iterable<Node> }, marked = "") {
     const out: { t: string; as: string }[] = [];
     for (const n of line.childNodes) {
+      if (guests.has(n)) continue;
       const [picture, mark] = [pictures.get(n), marks.get(n)];
       if (picture) out.push({ t: PICTURE, as: `${marked}e${picture.e}` });
       else if (n.nodeType === 3) inHold(n) && n.nodeValue === HOLD ? 0 : out.push({ t: inHold(n) ? n.nodeValue!.replace(HOLD, "") : n.nodeValue!, as: marked });
@@ -312,7 +380,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     if (b.depth !== undefined) setDepth(e, b);
     return e;
   }
-  const linesOf = (e: Element): HTMLElement[] => (lines.has(e) ? [e as HTMLElement] : [...e.querySelectorAll<HTMLElement>("td, th, li > div, pre > code")]);
+  const linesOf = (e: Element): HTMLElement[] => (lines.has(e) ? [e as HTMLElement] : [...e.querySelectorAll<HTMLElement>(":is(td, th, li > div, pre > code):not(.inline *)")]);
   /** The child of the page a block is in: itself, or its list. */
   const outer = (e: HTMLElement) => (lists.has(e.parentNode!) ? e.parentElement! : e);
 
@@ -411,7 +479,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   }
   const stands = ({ from, to, gone }: Spot, i: number): Was => ({ from: { ...from, b: from.b - i }, to: { ...to, b: to.b - i }, gone });
   function swap(i: number, count: number, some: Block[], how?: Splice[], typing = false, step?: Step) {
-    const here = root.contains(document.activeElement);
+    const guest = guestOf(document.activeElement);
+    if (guest) left = document.activeElement as HTMLElement;
+    const here = !guest && root.contains(document.activeElement);
     for (const e of els.splice(i, count, ...some.map(draw))) {
       const whole = outer(e);
       e.remove();
@@ -476,6 +546,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
         n += off;
         return true;
       }
+      if (guests.has(x)) return x.contains(node);
       if (pictures.has(x)) {
         const inside = x.contains(node);
         if (!inside || off) n++;
@@ -520,7 +591,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     return a && f && root.contains(a) && root.contains(f) ? [a, anchorOffset, f, focusOffset] : null;
   }
   /** Where the browser can write: in a line, and not in the name of a picture. */
-  const canWrite = (n: Node | null): boolean => !!n && n !== root && !pictures.has(n) && (lines.has(n) || canWrite(n.parentNode));
+  const canWrite = (n: Node | null): boolean => !!n && n !== root && !pictures.has(n) && !guests.has(n) && (lines.has(n) || canWrite(n.parentNode));
   /** Before anything is written: puts the caret back if the browser has moved it by itself. Tells whether it had. */
   function hold() {
     const now = points();
@@ -581,7 +652,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const line = linesOf(e)[c];
     if (!line) return [e.parentNode!, [...e.parentNode!.childNodes].indexOf(e)];
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (n) =>
-      pictures.has(n) || n.nodeType === 3 ? NodeFilter.FILTER_ACCEPT : pictures.has(n.parentNode!) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP,
+      guests.has(n) ? NodeFilter.FILTER_REJECT : pictures.has(n) || n.nodeType === 3 ? NodeFilter.FILTER_ACCEPT : pictures.has(n.parentNode!) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP,
     );
     let left = o;
     let found: [Node, number] | null = null;
@@ -1123,7 +1194,19 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
 
   // ---------------------------------------------------------------- what the browser tells
 
-  const listen = <K extends keyof HTMLElementEventMap>(name: K, run: (e: HTMLElementEventMap[K]) => void) => root.addEventListener(name, run);
+  const listen = <K extends keyof HTMLElementEventMap>(name: K, run: (e: HTMLElementEventMap[K]) => void) =>
+    root.addEventListener(name, (e) => {
+      const at = e.target as HTMLElement;
+      if (at === root || !guestOf(at)) return run(e);
+      // What happens in something that stands in a line is its own, but for what it has no use for.
+      const field = at.isContentEditable || at.matches("input, textarea, select");
+      if (/^drag(over)$|^drop$/.test(name) && !field && !e.defaultPrevented) return run(e);
+      if (name === "mouseup" && document.activeElement === root) return run(e);
+      const { key, ctrlKey, metaKey, shiftKey } = e as KeyboardEvent;
+      if (name !== "keydown" || field || e.defaultPrevented || !(ctrlKey || metaKey) || !/^[zy]$/i.test(key)) return;
+      e.preventDefault();
+      travel(key.toLowerCase() === "z" && !shiftKey);
+    });
 
   listen("beforeinput", (e) => {
     const type = e.inputType;
@@ -1404,7 +1487,9 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       const said = cells(b).map((_, c) => flat(read(b, c))[0]!.t);
       return b.rows ? b.rows.map((r) => said.splice(0, r.cells.length).join("\t")).join("\n") : said.join();
     }).join("\n"));
-    data.setData("text/html", el("div", {}, getSelection()!.getRangeAt(0).cloneContents()).innerHTML.replaceAll(HOLD, ""));
+    const page = el("div", {}, getSelection()!.getRangeAt(0).cloneContents());
+    for (const e of page.querySelectorAll(".inline, .covered")) e.replaceWith(...(e.className === "covered" ? e.childNodes : []));
+    data.setData("text/html", page.innerHTML.replaceAll(HOLD, ""));
     data.setData("text/x-minna", markdown(mine));
     if (e.type !== "cut" || !root.isContentEditable) return;
     remove(s);
@@ -1613,8 +1698,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
   /** What was chosen is not there any more, or is something else. */
   const lost = ({ from, to, empty, words, gone }: Spot) => !!gone || (!empty && (order(from, to) >= 0 || wordsOf({ a: from, f: to, from, to, empty }) !== words));
   /** Writes at a place, or instead of the words there, as one step to undo. */
-  function write(at: Spot, text: string) {
-    if (!root.isConnected || !root.isContentEditable) throw new Error("put: the note is not open for writing any more, so nothing was written");
+  function write(at: Spot, text: string, inside = false) {
+    if (!root.isConnected || !(inside || root.isContentEditable)) throw new Error("put: the note is not open for writing any more, so nothing was written");
     sync();
     const [from, to] = [{ ...at.from }, { ...at.to }];
     let s: Selected = at.empty ? only(from) : { a: from, f: to, from, to, empty: false };
@@ -1627,7 +1712,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     const [last, was, look] = [past.at(-1), [...blocks], next];
     const { b, i, s: struck } = cut(read(blocks[from.b]!, from.c), from.o - 1, from.o)[0] ?? {};
     at.next = (here ? next : null) ?? at.next ?? { b, i, s: struck }; // what is written after it looks like what is before it
-    next = at.empty ? at.next : {}; // what is chosen has told its marks, so that they can be written again, or not
+    next = at.empty ? at.next : inside ? null : {}; // what is chosen has told its marks, so that they can be written again, or not
     cutAt = null;
     mine.forEach((p) => kept.add(p));
     const now: NonNullable<typeof writing> = (writing = {});
@@ -1661,7 +1746,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
     Object.assign(at, { from: { ...end }, to: { ...end }, empty: true, words: "", gone: false });
     places.set(at, [before, stands(at, front)]);
     past.splice(-steps, steps, { i: front, old, put: some, before: own, after: [{ ...a }, { ...f }], typing: false, how, places });
-    stay(a, f);
+    if (own || root.isContentEditable) stay(a, f);
     if (here && document.activeElement === root) reveal();
     on.onchange?.();
   }
@@ -1692,7 +1777,7 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
       get from() { return lost(at) ? null : where(at.from); },
       get to() { return lost(at) ? null : where(at.to); },
       at: (from, to = from) => told(...([placeOf(from), placeOf(to)].sort(order) as [Place, Place])),
-      put: (text) => soon(() => write(at, text)),
+      put: (text, inside) => soon(() => write(at, text, inside)),
       go: () => soon(() => {
         if (!root.isConnected || !root.isContentEditable) throw new Error("go: the note is not open for writing any more");
         sync();
@@ -1836,6 +1921,8 @@ export function mount(root: HTMLElement, text: string, on: Options = {}): Editor
             return range;
           },
           beside: (some: Aside[]) => showBeside(linesOf(els[b]!)[c]!, c, b, some),
+          free: (from: number, to: number) => free(read(block, c), from, to),
+          inside: (some: Inside[]) => showInside(linesOf(els[b]!)[c]!, c, b, some),
         })),
       ),
     blocks: () =>

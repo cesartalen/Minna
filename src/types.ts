@@ -121,6 +121,9 @@ export interface Entries {
   /** Letters in the text that look different, and nothing else: CSS says how, with `::highlight(<id>)`. Asked for each paragraph,
    *  item and cell when it has changed, and for all when any state it read has. `text` is as it is read, without the signs of Markdown. */
   mark: { id: string; find(text: string, type: TextType, note?: NoteId): Iterable<readonly [from: number, to: number, beside?: string]> };
+  /** A button, a field or anything else in a line, in the place of the letters that `find` gives, as for a mark. Those letters are in the file and
+   *  show again while the caret is in their paragraph. `[at, at]` takes the place of nothing. A piece of a link or a picture stays as it is. */
+  inline: View<Inline> & { find(text: string, type: TextType, note?: NoteId): Iterable<readonly [from: number, to: number]> };
   /** Draws a block in the text in its own way. The block's text shows again while the caret is in it: then it is `open`. */
   drawing: View<Block & { open: boolean }> & { fits(block: Block): boolean };
   /** Shows files that are no notes, such as ".canvas". `id` is the ending, in small letters. Of several with one ending the last wins, as with
@@ -182,7 +185,7 @@ export interface Deed {
   by: string;
 }
 export type Kind = keyof Entries;
-export type ViewKind = "piece" | "layout" | "form" | "extra" | "drawing" | "file";
+export type ViewKind = "piece" | "layout" | "form" | "extra" | "drawing" | "inline" | "file";
 /** Where a command can be offered, and what its `run` gets there.
  *    bar     a button at the top     nothing
  *    page    the page's menu         nothing
@@ -205,6 +208,14 @@ export interface Block {
   /** What is in the code. For others the Markdown, signs and all. */
   text: string;
   note?: NoteId;
+}
+export interface Inline {
+  /** The letters it stands for. Another text comes in an `update`. */
+  text: string;
+  type: TextType;
+  note?: NoteId;
+  /** Writes Markdown in the place of those letters, as one step to undo, also when the note is only read. Throws if it is called from `mount` or `update`. */
+  put(markdown: string): void;
 }
 export interface Offer {
   /** The end of `before` that the choice takes the place of, such as ":smi". */

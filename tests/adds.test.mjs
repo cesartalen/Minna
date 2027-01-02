@@ -673,6 +673,160 @@ test("Ctrl Z in an empty field undoes what was done last, but brings back what w
   assert.ok(await page.evaluate(() => minna.notes.all.some((n) => n.title === "Zork")));
 });
 
+// "(5 kg)" is a button that adds one and a field, "due:x" a field that writes as one types, and every item has a button after it.
+const INLINE = `
+  const put = (tag, props) => Object.assign(document.createElement(tag), props);
+  window.ups = { mount: 0, stop: 0 };
+  minna.add("inline", {
+    id: "hello-kg", title: "Weight",
+    find: (text) => [...text.matchAll(/\\((\\d+) kg\\)/g)].map((m) => [m.index, m.index + m[0].length]),
+    mount(el, given) {
+      window.ups.mount++;
+      let now = given;
+      const button = put("button", { className: "kg", onclick: () => now.put("(" + (Number(/\\d+/.exec(now.text)) + 1) + " kg)") });
+      const draw = () => (button.textContent = now.text.slice(1, -1));
+      draw();
+      el.append(button, put("span", { className: "plain", textContent: " ⚖" }));
+      return { update(next) { now = next; draw(); }, stop: () => window.ups.stop++ };
+    },
+  });
+  minna.add("inline", {
+    id: "hello-due",
+    find: (text) => [...text.matchAll(/due:(\\w*)/g)].map((m) => [m.index, m.index + m[0].length]),
+    mount(el, given) {
+      let now = given;
+      const field = put("input", { className: "due", value: now.text.slice(4), oninput: () => now.put("due:" + field.value) });
+      el.append(field);
+      return { update(next) { now = next; if (field.value !== now.text.slice(4)) field.value = now.text.slice(4); } };
+    },
+  });
+  minna.add("inline", { id: "hello-end", find: (text, type) => (type === "li" ? [[text.length, text.length]] : []), mount: (el, given) => el.append(put("button", { className: "done", textContent: "Done", onclick: () => given.put(" (done)") })) });`;
+const INSIDE = "Lift **(5 kg)** and (7 kg) now\n\nPay due:soon please\n\n- milk\n\n| (1 kg) | b |\n|---|---|\n| c | due:x |\n\nLast words";
+
+test("a button and a field in a line write in its own words only, in one step each, and the words show where the caret is", async () => {
+  await own(INLINE);
+  await show(INSIDE);
+  const before = await inFolder();
+  const all = (css) => page.locator(`${beside}.ed ${css}`);
+  const are = async (css, want, why) => { let now; for (let i = 0; i < 60; i++) { now = await all(css).evaluateAll((all) => all.map((e) => e.value || e.textContent)); if (JSON.stringify(now) === JSON.stringify(want)) return; await page.waitForTimeout(50); } assert.deepEqual(now, want, why); };
+  await are(".kg", ["5 kg", "7 kg", "1 kg"], "read");
+  await are(".due", ["soon", "x"]);
+  await are(".done", ["Done"]);
+  assert.equal(await all("p").filter({ hasText: "Lift" }).evaluate((e) => e.innerText.replace(/\s+/g, " ")), "Lift 5 kg ⚖ and 7 kg ⚖ now");
+  // While reading, as a box can be ticked.
+  await all(".kg").nth(1).click();
+  await has("Lift **(5 kg)** and (8 kg) now");
+  await write();
+  assert.equal(await inFolder(), before.replace("7 kg", "8 kg"));
+  await all(".kg").first().click();
+  await all(".kg").first().click();
+  await has("Lift **(7 kg)** and (8 kg) now");
+  await are(".kg", ["7 kg", "8 kg", "1 kg"]);
+  assert.equal(await page.evaluate(() => document.activeElement.className), "kg", "the button keeps the focus");
+  await page.keyboard.press("Enter");
+  await has("Lift **(8 kg)** and");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Control+z");
+  await has("Lift **(5 kg)** and (8 kg) now");
+  await page.keyboard.press("Control+y");
+  await has("Lift **(6 kg)** and (8 kg) now");
+  // A field that writes for every letter keeps its focus and its caret.
+  await all(".due").first().click();
+  await page.keyboard.press("Home");
+  await page.keyboard.type("very");
+  await has("Pay due:verysoon please");
+  assert.deepEqual(await page.evaluate(() => [document.activeElement.className, document.activeElement.selectionStart]), ["due", 4]);
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Enter");
+  await has("Pay due:veroon please");
+  await all(".due").nth(1).fill("y1");
+  await has("| c | due:y1 |");
+  await all(".done").click();
+  await has("- milk (done)");
+  // With the arrows, letter by letter: the words are there as soon as the caret is in the paragraph.
+  await all("p").filter({ hasText: "Last words" }).click();
+  await page.keyboard.press("Control+End");
+  const line = () => page.evaluate(() => { const w = M.writing; return [w.lines[w.from.line].text, w.from.at]; });
+  for (let i = 0; i < 12 && !(await line())[0].startsWith("Lift"); i++) { await page.keyboard.press("ArrowUp"); await page.waitForTimeout(30); }
+  await are(".kg", ["1 kg"], "in the first");
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+  await page.keyboard.type("1");
+  await has("Lift **(16 kg)** and (8 kg) now");
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowRight");
+  await are(".kg", ["16 kg", "8 kg", "1 kg"]);
+  // A press on what is no button goes to the words.
+  await all(".plain").nth(1).click();
+  await are(".kg", ["1 kg"]);
+  assert.deepEqual(await line(), ["Lift (16 kg) and (8 kg) now", 17]);
+  await page.keyboard.type("Z");
+  await has("and Z(8 kg) now");
+  assert.equal(await inFolder(), before.replace("(5 kg)** and (7", "(16 kg)** and Z(8").replace("due:soon", "due:veroon").replace("due:x", "due:y1").replace("- milk", "- milk (done)"));
+  await deny("hello");
+  await until(() => !document.querySelector(".ed .inline, .ed .covered"));
+  const ups = await page.evaluate(() => window.ups);
+  assert.equal(ups.mount, ups.stop);
+});
+
+test("with things inside its lines a text is chosen, copied, cut and written in as it is in the file", async () => {
+  await own(INLINE);
+  await show("Before (3 kg)[a (4 kg) b](https://example.com)[(5 kg)](https://example.org) it\n\nPay due:soon\n\nEnd");
+  const before = await inFolder();
+  await write();
+  await until(() => document.querySelectorAll(".ed .kg").length === 2); // a piece of a link stays as it is
+  const copied = () => page.evaluate(() => { const data = new DataTransfer(); document.querySelector("section.beside .ed").dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true })); return ["text/plain", "text/html", "text/x-minna"].map((x) => data.getData(x)); });
+  await page.keyboard.press("Shift+ArrowUp");
+  await page.keyboard.press("Control+a");
+  const [plain, html, own1] = await copied();
+  assert.match(plain, /Before \(3 kg\)a \(4 kg\) b\(5 kg\) it\nPay due:soon\nEnd$/);
+  assert.ok(own1.includes("Pay due:soon"));
+  assert.ok(html.includes("(3 kg)") && !/button|input|covered|inline|⚖/.test(html), html);
+  await page.keyboard.press("Delete");
+  await until((text) => minna.notes.text("The house/Boiler service") !== text, before);
+  await page.keyboard.press("Control+z");
+  await until((text) => minna.notes.text("The house/Boiler service") === text, before);
+  await page.keyboard.press("Control+End");
+  // Somebody else changes the line while a field in it has the focus.
+  await page.locator(beside + ".due").click();
+  await page.keyboard.press("End");
+  await page.evaluate(async () => { const [{ head, text }] = await minna.core.read(["The house/Boiler service"]); await minna.core.write("The house/Boiler service", head, text.replace("Pay due:soon", "You pay due:soon"), "outside"); });
+  await until(() => document.querySelector("section.beside .ed").textContent.includes("You pay"));
+  await page.keyboard.type("er");
+  await has("You pay due:sooner");
+  // Chosen from above to below with the pointer, over what stands in the lines.
+  const box = (text) => page.locator(beside + ".ed p", { hasText: text }).boundingBox();
+  const [p, q] = [await box("Before"), await box("End")];
+  await page.mouse.move(p.x + 10, p.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(p.x + 60, p.y + 30, { steps: 3 });
+  await page.mouse.move(q.x + 3, q.y + 12, { steps: 6 });
+  await page.mouse.move(q.x + 200, q.y + 12, { steps: 3 });
+  await page.mouse.up();
+  await page.keyboard.type("X");
+  await has("X");
+  assert.ok(!(await inFolder()).includes("due:"), await inFolder());
+});
+
+for (const [what, code, words] of [
+  ["find that throws", `find() { throw new Error("no luck"); }, mount() {}`, "no luck"],
+  ["find that promises", `find: async () => [], mount() {}`, "iterable"],
+  ["find that gives something else", `find: () => [["a", 2]], mount() {}`, "pairs of numbers"],
+  ["mount that throws", `find: (t) => [[0, t.length]], mount() { throw new Error("no luck"); }`, "no luck"],
+  ["mount that writes", `find: (t) => [[0, t.length]], mount(el, { put }) { put("X"); }`, "nothing can be written from"],
+])
+  test(`an inline ${what} is taken out, and the text is as it was`, async () => {
+    await own(`minna.add("inline", { id: "hello-x", ${code} });`);
+    await show("Some words");
+    await reported(words);
+    await until(() => !document.querySelector(".ed .inline, .ed .covered"));
+    assert.match(await inFolder(), /Some words$/);
+    await write();
+    await page.keyboard.type("!");
+    await has("Some words!");
+    errors = [];
+  });
+
 test("words chosen with the pointer to a drawing or from it: nothing below it goes with them", async () => {
   await own(`minna.add("drawing", { id: "hello-d", fits: (b) => b.name === "box", mount(el) { el.append(Object.assign(document.createElement("div"), { className: "hd", style: "height: 80px", textContent: "drawn words" })); } });`);
   await show("above words\n\n\`\`\`box\none\ntwo\n\`\`\`\n\nbelow words");
