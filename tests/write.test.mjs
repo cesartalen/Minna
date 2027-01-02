@@ -919,8 +919,9 @@ test("after [[ the notes of the open space come first, and then those of others"
   await line();
   await page.keyboard.type("[[zebra");
   const all = page.getByRole("listbox", { name: "Notes it may lead to" }).getByRole("option");
-  await all.nth(1).waitFor();
-  assert.deepEqual((await all.allInnerTexts()).map((t) => /A zebra near|Zebra far/.exec(t)[0]), ["A zebra near", "Zebra far"]);
+  const seen = async () => (await all.allInnerTexts()).map((t) => /A zebra near|Zebra far/.exec(t)?.[0] ?? t);
+  for (let i = 0; i < 60 && (await seen()).join() !== "A zebra near,Zebra far"; i++) await page.waitForTimeout(50); // until it has heard all of the word
+  assert.deepEqual(await seen(), ["A zebra near", "Zebra far"]);
 });
 
 test("after [[ and behind Link the notes it may be are shown, for the arrow keys and the mouse", async () => {
