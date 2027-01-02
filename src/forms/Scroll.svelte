@@ -122,6 +122,7 @@
     const go = (times: number) => {
       const at = document.activeElement!;
       box.scrollTo({ top: end ? box.scrollHeight : 0, behavior: "instant" });
+      for (const look of pieces) look(); // or a slow computer draws what is here after the last time
       if (!end) at.scrollIntoView({ block: "nearest", behavior: "instant" });
       if (!times) return;
       setTimeout(() => {

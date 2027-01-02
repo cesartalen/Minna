@@ -882,7 +882,15 @@ test("what is far away is let go", async () => {
 
 test("five thousand notes: only what is near is drawn, whatever is chosen, and End leads to the last", async () => {
   await start([1000, 1]);
+  // On a slow computer, which tells late of what has come near.
+  await page.evaluate(() => {
+    const Real = IntersectionObserver;
+    window.IntersectionObserver = class extends Real {
+      constructor(tell, options) { super((all, eye) => setTimeout(() => tell(all, eye), 600), options); }
+    };
+  });
   await show([[1000, 700]]);
+  await page.waitForTimeout(700);
   for (const form of Object.keys(PARTS)) {
     const box = page.locator(`#${form}-1000x700 .scroll`).first();
     const count = () => box.evaluate((e) => e.querySelectorAll("*").length);
