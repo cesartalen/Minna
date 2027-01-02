@@ -548,11 +548,17 @@ test("a sheet that fades away is not asked what it shows any more", async () => 
       const without = (n) => (n.t === "leaf" ? n : { ...n, kids: n.kids.map(without).map((k) => (k.id === "diary" ? null : k)).filter(Boolean), size: n.kids.filter((k) => k.id !== "diary").map((_, __, all) => 1 / all.length) });
       p.root = without(p.root);
     });
+    // Half way out, for as long as this takes.
+    while (out.isConnected && !out.getAnimations().length) await wait(0);
+    const fading = out.getAnimations();
+    for (const x of fading) x.pause();
     await wait(40);
     minna.add("form", { id: "list", title: "Another list", mount() {} }, "test");
     out.querySelector(".body").append(Object.assign(document.createElement("b"), { hidden: true }));
     await wait(0);
-    return out.isConnected;
+    const there = out.isConnected && fading.length > 0;
+    for (const x of fading) x.finish();
+    return there;
   });
   assert.equal(faded, true);
   assert.deepEqual(warned, []);

@@ -274,8 +274,10 @@ const busy = (timers, core) => page.evaluate(([timers, core]) => {
 }, [timers, core]);
 const press = async (it, during) => {
   // Where it is when it has come to rest: a note that opens beside it makes it move.
-  await it.evaluate(async (el) => { for (let was = "", now, still = 0; still < 10; was = now) { await new Promise(requestAnimationFrame); const r = el.getBoundingClientRect(); now = [r.x, r.y, r.width].join(); still = now === was ? still + 1 : 0; } });
-  const { x, y, width, height } = await it.boundingBox();
+  const rests = () => it.evaluate(async (el) => { for (let was = "", now, still = 0; ; was = now) { await new Promise(requestAnimationFrame); if (!el.isConnected) return null; const { x, y, width, height } = el.getBoundingClientRect(); now = [x, y, width].join(); still = now === was ? still + 1 : 0; if (still === 10) return { x, y, width, height }; } });
+  let at;
+  while (!at) at = await rests(); // it may be drawn anew meanwhile
+  const { x, y, width, height } = at;
   await page.mouse.move(x + width / 2, y + Math.min(height / 2, 12));
   await page.mouse.down();
   await during?.();

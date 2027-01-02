@@ -1449,6 +1449,8 @@ fn a_program_that_ends_while_a_save_hangs_loses_nothing() {
         }
         // The next start finds the disk as the save has left it.
         wake(&core, "n", held);
+        // A program that starts has not waited in vain for anything yet.
+        wait::forgive(&core.root);
         drop(core);
         let mut core = bench.ready();
         let texts = core.all_texts();
