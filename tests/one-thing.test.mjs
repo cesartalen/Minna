@@ -107,7 +107,8 @@ test("five others work in it: their pages, keys, buttons, what they choose, and 
   }
   await until(() => document.activeElement?.matches(".word-count-goal, .one-thing-stage *"));
   await page.locator(".word-count-goal").focus();
-  await key("Escape"); // out of the field
+  await key("Escape"); // out of the field, which takes a moment
+  await until(() => !document.activeElement.matches("input"));
   await key("Escape");
   await page.locator(".sky").waitFor();
   await until(() => document.activeElement?.matches(".sky"));

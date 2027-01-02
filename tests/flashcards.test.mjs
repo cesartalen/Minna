@@ -417,8 +417,14 @@ test("the guess is on the line where the question ends, and in a very large wind
     await page.setViewportSize({ width, height });
     await quiz();
     await guess().waitFor();
-    await page.waitForTimeout(300);
-    const [q, g, all] = [await page.locator(".quiz h1").boundingBox(), await guess().boundingBox(), await page.locator(".quiz").boundingBox()];
+    // All at one moment, and when the page has come to rest in its new size.
+    const boxes = () => guess().evaluate((g) => JSON.stringify([document.querySelector(".quiz h1"), g, document.querySelector(".quiz")].map((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return { x, y, width, height }; })));
+    let [was, now] = ["", await boxes()];
+    for (let still = 0; still < 3; still = was === now ? still + 1 : 0) {
+      await page.waitForTimeout(150);
+      [was, now] = [now, await boxes()];
+    }
+    const [q, g, all] = JSON.parse(now);
     assert.ok(Math.abs(q.y + q.height - g.y - g.height) < 12, JSON.stringify([q, g]));
     assert.ok(g.x + g.width - q.x <= 1500);
     assert.ok(Math.abs(q.x - all.x - (all.x + all.width - g.x - g.width)) < 12, "in the middle");
