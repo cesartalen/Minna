@@ -3,6 +3,7 @@
 mod ask;
 #[cfg(windows)]
 mod browser;
+mod calls;
 mod changes;
 mod commands;
 #[cfg(windows)]
@@ -374,7 +375,12 @@ fn main() {
         let _ = std::io::stdout().write_all(answer.text.as_bytes());
         std::process::exit(answer.code);
     }
+    let link = words.first().filter(|w| meant::is_link(w)).cloned();
     let Some(only) = first(&data) else {
+        // It goes to the Minna that is open.
+        if let Some(no) = link.and_then(|link| terminal::open(&data, link)) {
+            tell(&no);
+        }
         return;
     };
     // The Minna that had it has ended, and its browser should have too.
@@ -385,8 +391,11 @@ fn main() {
     thread::spawn(move || programs::clear(&own));
     let app = Arc::new(App::new(
         data.clone(),
-        std::env::args().any(|a| a == "--safe"),
+        link.is_none() && words.iter().any(|w| w == "--safe"),
     ));
+    if let Some(link) = link {
+        app.calls.link(link);
+    }
 
     let nothing = Files {
         own: None,
@@ -411,6 +420,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::start,
             commands::started,
+            commands::asked,
+            commands::answered,
             commands::painted,
             commands::closed,
             commands::saved,

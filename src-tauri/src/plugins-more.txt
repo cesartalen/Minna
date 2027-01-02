@@ -231,6 +231,27 @@ list.stop();
 
 **look** `{ id, title, vars, dark, values }`: colours and letters, chosen under "Make it yours". `vars` sets CSS variables and `dark` those that differ in the dark. `values`: `mode` "auto", "light" or "dark"; `hue` 0 to 360; `ink` true for no colour; `face` "plain", "book" or "narrow"; `read` "book" or "plain"; `paint` true for a colour for each part; `size` 0 to 3; `dense` 0 to 2.
 
+**outside** `{ id, title, more, terminal(words), link(given) }`: what other programs can ask of the plugin. One of the two functions is enough.
+
+```js
+minna.add("outside", {
+  id: "deck-add",
+  title: "Add a card",
+  more: 'Words: "front" "back"',                  // shown by `minna run`
+  async terminal([front, back]) {
+    if (!back) throw new Error("Give a front and a back.");
+    await add(front, back);
+    return `Added ${front}.`;
+  },
+  link: ({ front = "", back = "" }) => add(front, back),
+});
+```
+
+- `terminal` is called by `minna run deck-add sol sun`, from an agent, a script or the person, while Minna is open. `words` is what came after the id, also `--json`. What it gives, or promises, is printed: a text as it is, all else as JSON, and nothing as "Done." What it throws is printed too, and the program ends with 1. It has two minutes. `minna run` alone lists all there are.
+- `link` is called for `minna://run/deck-add?front=sol&back=sun`, with `{ front: "sol", back: "sun" }`, all texts. Write such links with `encodeURIComponent`. Any page on the web can have one, so Minna shows the person what it asks for, and calls you only if they press "Do it". Still trust nothing in it: no HTML, no address to fetch.
+- Minna's own links need no plugin: `minna://open?note=The%20house%2FBoiler` opens a note (or `...Boiler%23Heating` a heading in it), and `minna://find?words=boiler` searches. They work where Minna was installed with its installer.
+- What a plugin with an `outside` does to notes and files is told in "What changed", by its name.
+
 **piece** `{ id, title, mount(el, props) }`: replaces a part of the window: `shell` (all of it), `column` (left), `bar` (top), `find`, `settings`, `help`, `agent`, `yours` (looks), `layouts`, `jot` (the quick note), `editor`. Only one plugin can have a piece, so see first if a command with `at` or an `extra` is enough. To keep what was there, take `const old = minna.get("piece", "bar")` before you add yours, call `old.mount(el, props)` in your `mount`, and pass on `update` and `stop`.
 
 **layout** `{ id, title, mount(el, { page }) }`: how a page's sheets lie. There are `tidy` and `free`.

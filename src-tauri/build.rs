@@ -4,6 +4,8 @@ use std::{env, fs, path::Path};
 const COMMANDS: &[&str] = &[
     "start",
     "started",
+    "asked",
+    "answered",
     "painted",
     "closed",
     "saved",

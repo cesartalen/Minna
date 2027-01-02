@@ -305,7 +305,7 @@ const weigh = (x: unknown) => JSON.stringify(x)?.length ?? 0;
 
 /** Whether what it does is told in "What changed", by its name: it may do it by itself, or for another program. A plugin can never have it
  *  the other way, and what it does then is not the person's own. */
-const byItself = (id: string) => registry.has("hook", id) || untrack(() => plugins.list.some((p) => p.id === id && p.powers.includes("listen")));
+const byItself = (id: string) => registry.has("hook", id) || registry.has("outside", id) || untrack(() => plugins.list.some((p) => p.id === id && p.powers.includes("listen")));
 
 /** What only reads. */
 const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read", "others", "readOther"]);
@@ -335,13 +335,13 @@ function guarded<T extends object>(what: T, id: string, signal: AbortSignal, dee
   });
 }
 
-const KINDS: Kind[] = ["form", "command", "look", "piece", "layout", "extra", "mark", "drawing", "suggest", "file", "hook", "tool", "settings"];
+const KINDS: Kind[] = ["form", "command", "look", "piece", "layout", "extra", "mark", "drawing", "suggest", "file", "hook", "tool", "outside", "settings"];
 const PLACES: Partial<Record<Kind, string[]>> = { command: ["bar", "page", "sheet", "note", "words", "line", "part", "list", "link", "tag"], extra: ["note", "bar"] };
 /** As App.svelte puts together what is pressed. */
 const KEY = /^(?!.*\b(esc|space|up|down|left|right|del|return)$)(ctrl (alt )?(shift )?|(alt )?(shift (?=..))?)( |\+|[^ +]+)$/;
 /** What an entry says about itself, and what it does. */
 const SAYS = ["id", "title", "more", "key", "at", "least", "sizes", "vars", "dark", "values", "every"];
-const DOES = ["mount", "run", "fits", "panel", "waits", "find", "offer", "before", "after", "tick"];
+const DOES = ["mount", "run", "fits", "panel", "waits", "find", "offer", "before", "after", "tick", "terminal", "link"];
 /** An entry as it is kept: what it says is read here, once, as plain data, and never from the plugin again. So nothing that the plugin
  *  does with it later can stop Minna where it is drawn. */
 function plain(entry: any) {
@@ -366,6 +366,7 @@ function odd(kind: Kind, entry: any): string | undefined {
   const wrong = ["title", "more", "key"].find((x) => entry[x] !== undefined && typeof entry[x] !== "string");
   if (wrong) return `"${entry.id}": "${wrong}" must be a text`;
   const numbers = (all: unknown, from: number) => Array.isArray(all) && all.length === from + 2 && all.slice(from).every(Number.isFinite);
+  if (kind === "outside" && !entry.terminal && !entry.link) return `"${entry.id}": there must be a "terminal" or a "link"`;
   if (kind === "form" && entry.least && !numbers(entry.least, 0)) return `"${entry.id}": "least" must be like [260, 200]`;
   if (kind === "form" && entry.sizes && !(Array.isArray(entry.sizes) && entry.sizes.every((s: unknown) => numbers(s, 1) && typeof (s as unknown[])[0] === "string"))) return `"${entry.id}": "sizes" must be like [["Small", 0, 0], ["Large", 480, 458]]`;
   if (kind === "look" && [entry.vars, entry.dark].some((all) => all && Object.values(all).some((v) => typeof v !== "string"))) return `"${entry.id}": every variable must be a text`;
@@ -379,8 +380,15 @@ function checkKey(id: string, { id: command, key }: Entries["command"]) {
   }
 }
 
-/** Ends when a tool is taken away. */
+/** Ends when a tool, or what other programs use, is taken away. */
 const cuts = new WeakMap<object, AbortSignal>();
+/** What `run` promises, or an error if the plugin stops before. */
+export const lasting = <T>(entry: object, run: () => T) =>
+  new Promise<Awaited<T>>((ok, no) => {
+    const signal = cuts.get(entry);
+    signal?.addEventListener("abort", () => no(signal.reason), { once: true });
+    Promise.resolve(run()).then(ok, no);
+  });
 
 function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, link?: HTMLLinkElement) {
   stop(id);
@@ -497,7 +505,7 @@ function run({ id, name, url, shows, powers: can }: PluginInfo, code: Plugin, li
         own(registry.watch(() => settings.faults(id, good), (all) => all.forEach((what) => note(id, what))));
       }
       const cut = new AbortController();
-      if (kind === "tool") cuts.set(entry, cut.signal);
+      if (kind === "tool" || kind === "outside") cuts.set(entry, cut.signal);
       const out = registry.add(kind, entry, id);
       const end = own(() => {
         out();

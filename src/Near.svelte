@@ -5,7 +5,7 @@
   interface Near { at: Place; title: string; arg: unknown; from: { x: number; y: number; el: HTMLElement } }
   let now = $state.raw<Near | null>(null);
 
-  /** What plugins offer for what was pressed with the right button, or the menu key. Without any there is no menu. */
+  /** The commands for what was pressed with the right button, or the menu key. Without any there is no menu. */
   export function near(e: MouseEvent, at: Place, title: string, arg: unknown) {
     if (!placed(at).length) return;
     e.preventDefault();

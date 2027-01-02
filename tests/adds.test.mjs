@@ -97,15 +97,18 @@ test("a note in a list, a link, a tag and a part have the lines of plugins, by t
   const pick = async (name) => { await menu.getByRole("button", { name, exact: true }).click(); await menu.waitFor({ state: "detached" }); };
   const note = page.locator(".sheets [data-note], [data-leaf] [data-note]").first();
   const id = await note.getAttribute("data-note");
+  const own = "Copy a link for other programs"; // Minna's
   await note.click({ button: "right" });
-  assert.equal(await menu.count(), 0); // nobody has anything to offer
+  assert.deepEqual(await menu.getByRole("button").allTextContents(), [own]);
+  await page.keyboard.press("Escape");
   await allow("adds-a", "adds-b");
   await note.click({ button: "right" });
-  assert.deepEqual(await menu.getByRole("button").allTextContents(), ["list A", "list B"]);
+  assert.deepEqual(await menu.getByRole("button").allTextContents(), [own, "list A", "list B"]);
   await pick("list B");
   assert.deepEqual(await told(), [["adds-b", "list", id, null]]);
   await note.focus();
   await page.keyboard.press("Shift+F10");
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   assert.deepEqual(await told(), [["adds-a", "list", id, null]]);
 
@@ -163,7 +166,7 @@ test("a note in a list, a link, a tag and a part have the lines of plugins, by t
   assert.equal(await menu.count(), 0);
   await deny("adds-a");
   await again.click({ button: "right" });
-  assert.deepEqual(await menu.getByRole("button").allTextContents(), ["list B"]);
+  assert.deepEqual(await menu.getByRole("button").allTextContents(), [own, "list B"]);
 });
 
 test("buttons by chosen words and by an empty line, and own keys while writing, write in the text", async () => {

@@ -7,6 +7,8 @@
   "permissions": [
     "allow-start",
     "allow-started",
+    "allow-asked",
+    "allow-answered",
     "allow-painted",
     "allow-closed",
     "allow-saved",

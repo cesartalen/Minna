@@ -140,7 +140,7 @@
   /* Above the tools of a wall. */
   :global(body:has(.stage + .near)) .message { bottom: 68px; }
   .message.over { margin-bottom: 40px; }
-  .message button { padding: 6px 10px; font-weight: 700; }
+  .message button { padding: 6px 10px; font-weight: 700; white-space: nowrap; }
   .message button:focus-visible { outline-color: var(--bg); }
   /* Above the pages along the bottom, and above what is chosen. */
   @media (max-width: 760px) {

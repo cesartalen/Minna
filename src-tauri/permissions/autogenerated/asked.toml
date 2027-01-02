@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-asked"
+description = "Enables the asked command without any pre-configured scope."
+commands.allow = ["asked"]
+
+[[permission]]
+identifier = "deny-asked"
+description = "Denies the asked command without any pre-configured scope."
+commands.deny = ["asked"]

@@ -2,18 +2,26 @@
 
 use std::path::Path;
 
-const COMMANDS: [&str; 10] = [
+const COMMANDS: [&str; 11] = [
     "changes",
     "undo",
     "search",
     "errors",
     "screenshot",
     "reload",
+    "run",
     "help",
     "--help",
     "-h",
     "--json",
 ];
+
+/// A link from another program, as Windows gives it. It can come from any page on the web.
+#[allow(dead_code)] // only `minna.exe` asks
+pub fn is_link(word: &str) -> bool {
+    let first = word.get(..6);
+    first.is_some_and(|w| w.eq_ignore_ascii_case("minna:")) && word.len() <= 20_000
+}
 
 /// Is it a command, also a misspelt one? Otherwise it is how the window is opened, such as with a file or a folder.
 pub fn is_meant(words: &[String]) -> bool {

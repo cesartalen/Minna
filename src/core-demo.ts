@@ -1,4 +1,4 @@
-import type { Change, Core, CoreError, Draft, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
+import type { Call, Change, Core, CoreError, Draft, ErrorCode, Events, Found, Json, LogEntry, Note, NoteId, Part, PluginInfo, Question, Range, Start, Term, Text } from "./core.ts";
 import { who } from "./who.ts";
 import { merge } from "./write/versions.ts";
 import json from "../tests/demo.json"; // what the Rust core makes of tests/folder.txt
@@ -173,7 +173,7 @@ function put(side: Side, id: NoteId) {
   world.texts[side.note.id] = side.text;
 }
 
-const listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { changed: new Set(), status: new Set(), trouble: new Set() };
+const listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { changed: new Set(), status: new Set(), trouble: new Set(), asked: new Set() };
 /** Keeps everything, and tells the page what is new. */
 function emit(more: Partial<Events["changed"]>, stale: Partial<Events["changed"]["stale"]> = {}) {
   store?.setItem(KEY, JSON.stringify(world));
@@ -372,6 +372,7 @@ async function next<T>(id: string, look: (g: Going) => T | undefined, timeout = 
   }
 }
 const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+let calls = 0;
 /** What tests look at and press, in place of the computer's own: nothing here touches the real clipboard, keys or windows. */
 const outside = {
   site: undefined as ((url: string, headers: Record<string, string>) => { status?: number; headers?: Record<string, string>; body?: string } | undefined) | undefined,
@@ -383,6 +384,15 @@ const outside = {
   upgraded(id: string) {
     world.waits = id;
     emit({}, { changes: false, plugins: true });
+  },
+  calls: [] as Call[],
+  answers: {} as Record<number, [code: number, text: string]>,
+  /** As a browser does with a link, or a terminal with `minna run`. */
+  call(what: string | string[]) {
+    const number = ++calls;
+    outside.calls.push({ number, link: typeof what === "string" ? what : "", words: typeof what === "string" ? [] : what });
+    for (const run of listeners.asked) run(undefined);
+    return number;
   },
   windows: {} as Record<string, string>,
   /** What was done with web pages, and what a test says that one of them does. */
@@ -452,6 +462,8 @@ export const demo: Core = {
   },
   start: async () => (running ? fail("running", "") : start()),
   started: async () => {},
+  asked: async () => outside.calls.splice(0),
+  answered: async (number, code, text) => void (outside.answers[number] = [code, text]),
   painted: async () => {},
   closed: async () => {},
   saved: async () => {},

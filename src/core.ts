@@ -368,7 +368,11 @@ export interface Events {
   status: Status;
   /** Saving, reading or watching failed with nobody waiting for the answer. */
   trouble: CoreError;
+  /** Something waits in `asked`. */
+  asked: undefined;
 }
+/** A link that begins with minna://, or what came after `minna run` in a terminal. Then `link` is "", and it waits for `answered`. */
+export interface Call { number: number; link: string; words: string[] }
 
 // ------------------------------------------------------------------ the core
 
@@ -380,6 +384,10 @@ export interface Core {
   start(): Promise<Start>;
   /** Three seconds have gone since the last plugin began or failed, or the window is closed as usual. Until then the next start is a safe one. */
   started(): Promise<void>;
+  /** What other programs want, each given once. Ask when there is a folder and the plugins have started, and at each event `asked`. */
+  asked(): Promise<Call[]>;
+  /** For a terminal. The code is 0 when it was done, 1 when it was not, 2 when the command is wrong. */
+  answered(number: number, code: number, text: string): Promise<void>;
   /** Shows the window. */
   painted(): Promise<void>;
   /** The answer to the window event `closing`: all is saved. Without it the window, hidden by then, goes after five seconds. */
@@ -570,7 +578,7 @@ export interface Outside { plugin: string; id: string; url: string; headers: [st
 // ------------------------------------------------------------------ the real one, over Tauri
 
 type Told = { [K in keyof Events]: { event: K; value: Events[K] } }[keyof Events];
-const listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { changed: new Set(), status: new Set(), trouble: new Set() };
+const listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { changed: new Set(), status: new Set(), trouble: new Set(), asked: new Set() };
 
 const by = () => (who()?.listed ? who()!.id : undefined);
 
@@ -658,6 +666,8 @@ const tauri: Core = {
   },
   start: () => begin("start"),
   started: () => first("started"),
+  asked: () => first("asked"),
+  answered: (number, code, text) => first("answered", { number, code, text }),
   painted: () => call("painted"),
   closed: () => first("closed"),
   saved: () => first("saved"),

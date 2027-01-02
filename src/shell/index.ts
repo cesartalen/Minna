@@ -1,6 +1,6 @@
 import { tick } from "svelte";
 import { add, get, view, watch } from "../registry.svelte.ts";
-import { app, change, changePage } from "../state.svelte.ts";
+import { app, change, changePage, say, trouble } from "../state.svelte.ts";
 import type { Entry } from "../types.ts";
 import Agent from "./Agent.svelte";
 import Bar from "./Bar.svelte";
@@ -14,7 +14,7 @@ import { shell, toSpace, works } from "./shell.svelte.ts";
 import Space from "./Space.svelte";
 import Yours from "./Yours.svelte";
 
-async function find() {
+async function find(words: unknown) {
   shell.finding ||= shell.phone || !app.arrangement.column;
   await tick();
   // The column may be a plugin's, without a field of ours.
@@ -22,6 +22,11 @@ async function find() {
     app.dialog = "find";
     await tick();
   }
+  if (typeof words === "string") {
+    shell.words = words;
+    shell.finding ||= !!words;
+  }
+  await tick();
   const field = document.querySelector<HTMLInputElement>("#find");
   field?.focus();
   field?.select();
@@ -47,7 +52,8 @@ export default [
   ["piece", view("this-space", "This space", Space)],
   ["piece", view("help", "How this works", Help)],
   ["piece", view("agent", "Let an agent help", Agent)],
-  ["command", { id: "find", title: "Find, or say what you want", key: "/ or Ctrl f", run: (_) => void find() }],
+  ["command", { id: "find", title: "Find, or say what you want", key: "/ or Ctrl f", run: (words) => void find(words) }],
+  ["command", { id: "copy-link", title: "Copy a link for other programs", at: "list", run: (note) => void navigator.clipboard.writeText(`minna://open?note=${encodeURIComponent(String(note))}`).then(() => say("The link is copied. It opens the note in Minna."), trouble) }],
   ["command", { id: "settings", title: "Settings", key: "Ctrl ,", run: (plugin = "") => {
     app.dialog = "settings";
     void tick().then(() => {

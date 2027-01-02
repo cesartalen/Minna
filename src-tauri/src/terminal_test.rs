@@ -36,6 +36,16 @@ fn a_command_is_told_from_how_the_window_is_opened() {
     assert!(["changes", "what", "--help", "--json"].into_iter().all(is));
     let there = [r"C:\notes\a.md", "a.md", "./a", "src", ".", "D:"];
     assert!(!there.into_iter().any(is), "src is a folder here");
+    assert!(
+        !is("minna://open?note=a") && is("run"),
+        "a link opens the window"
+    );
+    let link = |word: &str| crate::meant::is_link(word);
+    assert!(link("minna://open") && link("MINNA:x"));
+    let long = format!("minna:{}", "x".repeat(30_000));
+    for no in ["", "minna", "https://a", "ååå:x", "a minna:", &long] {
+        assert!(!link(no), "{no}");
+    }
 }
 
 #[test]
@@ -343,7 +353,7 @@ fn asked_from_another_program_and_without_a_minna() {
         closed.code == 0 && closed.text.contains("Minna is not open, so"),
         "{closed:?}"
     );
-    for w in ["undo 1", "screenshot", "reload"] {
+    for w in ["undo 1", "screenshot", "reload", "run a"] {
         assert_eq!(run(w), say(NOBODY, "Minna is not open. Start it first.\n"));
     }
     assert_eq!(
@@ -374,6 +384,30 @@ fn asked_from_another_program_and_without_a_minna() {
         let all: Vec<_> = (0..6).map(|_| s.spawn(|| run("search boiler"))).collect();
         assert!(all.into_iter().all(|a| a.join().unwrap() == open));
     });
+
+    // A plugin that thinks holds up nobody, and a link waits for no answer.
+    thread::scope(|s| {
+        let slow = s.spawn(|| run("run cards a b --json"));
+        let taken = loop {
+            if let Some(call) = page.app.calls.take().pop() {
+                break call;
+            }
+        };
+        assert_eq!(taken.words, ["cards", "a", "b", "--json"]);
+        assert_eq!(run("search boiler"), open);
+        assert_eq!(super::open(&data, "minna://open?note=a".into()), None);
+        assert_eq!(page.app.calls.take()[0].link, "minna://open?note=a");
+        let odd = "one\u{1b}[2J\n";
+        page.app.calls.answer(taken.number, 1, odd.into());
+        let told = slow.join().unwrap();
+        assert_eq!((told.code, &*told.text), (1, "one\\u001b[2J\n"));
+    });
+    page.until("asked", |_| true);
+    let other = bench.base.join("other");
+    fs::create_dir_all(other.join(".minna")).unwrap();
+    fs::write(other.join(".minna/id"), "x").unwrap();
+    let no = super::run(&data, words("run cards"), other);
+    assert!(no.code == NOBODY && page.app.calls.take().is_empty());
     assert_eq!(
         fs::read_dir(asked(&data)).unwrap().count(),
         0,

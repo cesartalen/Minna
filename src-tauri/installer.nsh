@@ -7,6 +7,10 @@
   nsExec::Exec '"$INSTDIR\minna.com" --path-add'
   Pop $0
   SendMessage 0xFFFF 0x001A 0 "STR:Environment" /TIMEOUT=2000 ; terminals that are opened from now on know it
+  ; Links that begin with minna:// open Minna.
+  WriteRegStr HKCU "Software\Classes\minna" "" "URL:Minna"
+  WriteRegStr HKCU "Software\Classes\minna" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\minna\shell\open\command" "" '"$INSTDIR\minna.exe" "%1"'
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
@@ -16,5 +20,9 @@
     Pop $0
     SendMessage 0xFFFF 0x001A 0 "STR:Environment" /TIMEOUT=2000
     Delete "$INSTDIR\minna.com"
+    ReadRegStr $0 HKCU "Software\Classes\minna\shell\open\command" ""
+    ${If} $0 == '"$INSTDIR\minna.exe" "%1"' ; else they belong to another Minna
+      DeleteRegKey HKCU "Software\Classes\minna"
+    ${EndIf}
   ${EndIf}
 !macroend

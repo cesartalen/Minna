@@ -231,7 +231,7 @@ Keeping things:
 
 **extra** `{ id, at, mount(el, { note }) }`: something small of your own under the text of every open note (`at: "note"`), or at the top (`at: "bar"`, at most 36 high; on a phone it is in the page's menu, and may be shown twice at once). `note` is an id, undefined in the bar and in a note just begun.
 
-**settings** is next. `mark`, `drawing`, `suggest`, `file`, `hook`, `tool`, `look`, `piece` and `layout` are in the other file.
+**settings** is next. `mark`, `drawing`, `suggest`, `file`, `hook`, `tool`, `outside` (a command for a terminal, or a link from another program), `look`, `piece` and `layout` are in the other file.
 
 ### Settings
 

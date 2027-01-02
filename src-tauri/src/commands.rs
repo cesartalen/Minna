@@ -1,7 +1,9 @@
 //! What the page can call, one command for each call in `src/core.ts`, and the events it hears.
 
 use crate::{
-    ask, changes,
+    ask,
+    calls::{Call, Calls},
+    changes,
     desktop::{self, How, Small},
     drafts::{Draft, Drafts},
     edit,
@@ -45,6 +47,8 @@ pub enum Event {
     Changed(Changed),
     Status(Status),
     Trouble(CoreError),
+    /// There is something in `calls`.
+    Asked,
 }
 
 /// The way to the page. One counter for the whole program, so numbers never go back when another folder is opened.
@@ -71,6 +75,9 @@ impl Events {
     pub fn trouble(&self, error: CoreError) {
         eprintln!("{}", error.message);
         send(&lock(&self.page).1, Event::Trouble(error));
+    }
+    pub fn asked(&self) {
+        send(&lock(&self.page).1, Event::Asked);
     }
     /// The page is new, or was loaded again. What has happened until now is in what `start` gives.
     fn listen(&self, page: Channel<Event>) -> u64 {
@@ -122,6 +129,7 @@ pub struct App {
     pub events: Arc<Events>,
     /// What plugins have going outside Minna.
     pub powers: Powers,
+    pub calls: Calls,
     /// Held while a person is asked. How many times in a row they have said no to each plugin that made Minna ask, and when last.
     /// "": to what was pressed in Settings.
     asked: tokio::sync::Mutex<HashMap<String, (u8, Instant)>>,
@@ -152,6 +160,7 @@ impl App {
             now: Mutex::new(None),
             events: Arc::default(),
             powers: Powers::default(),
+            calls: Calls::default(),
             asked: Default::default(),
             choosing: Default::default(),
             waiting: AtomicBool::new(false),
@@ -333,6 +342,7 @@ impl App {
     fn start(self: &Arc<App>, page: Channel<Event>) -> R<Start> {
         // The page that began it has gone.
         let number = self.powers.new_page();
+        self.calls.new_page();
         // First the number, then the notes: what happens in between is told again, which does no harm.
         let seq = self.events.listen(page);
         let Kept {
@@ -772,6 +782,17 @@ pub fn started(app: Now) -> R<()> {
 #[tauri::command(async)]
 pub fn draft(app: Now, key: String, draft: Option<Draft>) -> R<()> {
     app.typed_now(key, draft)
+}
+
+/// What other programs want, see `calls.rs`. Each is given once.
+#[tauri::command(async)]
+pub fn asked(app: Now) -> Vec<Call> {
+    app.calls.take()
+}
+
+#[tauri::command(async)]
+pub fn answered(app: Now, number: u64, code: i32, text: String) {
+    app.calls.answer(number, code, text);
 }
 
 /// The page's first frame is ready, so the window never flashes white.

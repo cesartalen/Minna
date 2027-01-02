@@ -136,6 +136,11 @@ export interface Entries {
   /** Functions for other plugins, which find them with `minna.get("tool", id)`. There each gives a promise, whatever it gives here. It fails
    *  if the function throws, or when either of the two plugins stops before the answer is here. */
   tool: { id: string; title?: string; [name: string]: any };
+  /** For other programs. `terminal`: `minna run <id> some words` in a terminal, by an agent or the person. What it gives is printed, and what
+   *  is no text as JSON. If it throws, that is printed, and the program has failed. At most two minutes.
+   *  `link`: minna://run/<id>?front=sol&back=sun gives { front: "sol", back: "sun" }. Any page on the web can have such a link, so the person is
+   *  asked first, each time. What a plugin with one of these does to notes is told in "What changed", by its name. */
+  outside: { id: string; title?: string; more?: string; terminal?(words: string[]): unknown; link?(given: Record<string, string>): void };
   /** What a person can choose about the plugin, drawn by Minna in Settings. `id` is the plugin's own. Read them with `minna.settings`.
    *  `more` is a line above them: how one begins, for whoever has just turned it on. */
   settings: { id: string; more?: string; fields: Field[] };

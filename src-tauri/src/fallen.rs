@@ -104,7 +104,11 @@ fn by_force(app: &App) -> ! {
     app.no_window();
     let again = std::env::current_exe().and_then(|me| {
         std::process::Command::new(me)
-            .args(std::env::args_os().skip(1))
+            // A link has been followed, and may be why it fell.
+            .args(
+                (std::env::args_os().skip(1))
+                    .filter(|a| !crate::meant::is_link(&a.to_string_lossy())),
+            )
             .spawn()
     });
     if let Err(e) = again {

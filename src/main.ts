@@ -2,6 +2,7 @@ import "./app.css";
 import "./refuse.ts";
 import { mount } from "svelte";
 import App from "./App.svelte";
+import * as calls from "./calls.ts";
 import { core } from "./core.ts";
 import * as folder from "./notes.svelte.ts";
 import { start as follow } from "./making.svelte.ts";
@@ -61,6 +62,7 @@ if (start) {
     const ready = plugins.open(asked || !!start.safe);
     follow(ready);
     await ready;
+    if (start.folder) calls.start(); // another folder begins a new page
     if (start.repaired === "backup") state.say("Minna's own memory was damaged, so yesterday's copy of it is used. Your notes are untouched.");
     if (start.repaired === "empty") state.say("Minna begins with an empty history for this folder, so undo and your answers start again. Your notes are untouched.");
     if (start.fell) state.say(`Minna's window went down and was started again${start.safe ? ", without your plugins in case one of them did it" : ""}.${start.typing ? " The very last letters you typed may be missing." : ""}`);

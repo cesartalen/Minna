@@ -32,10 +32,12 @@ minna search WORDS       finds notes
 minna errors             how the plugins are doing: .minna/errors.txt
 minna screenshot         a picture of the window in .minna/shot.png, while a plugin is being made
 minna reload             loads the window again, while a plugin is being made
+minna run                the commands that plugins have for a terminal
+minna run NAME WORDS     runs one of them
 
 --json gives all there is to know, for changes, undo and search. In changes also the words before and after.
 The answer is 0 when it was done, 1 when it was not, 2 when the command is wrong, and 3 when no Minna can answer.
-undo, screenshot and reload need Minna to be open. The others then say how it was when it was closed.
+undo, screenshot, reload and run need Minna to be open. The others then say how it was when it was closed.
 ";
 const WRONG: i32 = 2;
 const NOBODY: i32 = 3;
@@ -69,7 +71,7 @@ pub fn run(data: &Path, words: Vec<String>, place: PathBuf) -> Answer {
     let (what, _, json) = read(&words);
     let mut answer = match what {
         "help" => say(0, HELP),
-        "changes" | "undo" | "search" | "errors" | "screenshot" | "reload" => {
+        "changes" | "undo" | "search" | "errors" | "screenshot" | "reload" | "run" => {
             let question = Question { words, place };
             match is_open(data) {
                 true => send(data, &question),
@@ -119,6 +121,14 @@ fn read(words: &[String]) -> (&str, Vec<&str>, bool) {
 /// One Minna runs for each place where data is kept, and holds this.
 fn is_open(data: &Path) -> bool {
     fs::File::open(data.join("app.lock")).is_ok_and(|lock| lock.try_lock_shared().is_err())
+}
+
+/// Gives a link to the Minna that is open. What it says if that did not go well.
+pub fn open(data: &Path, link: String) -> Option<String> {
+    let words = vec![link];
+    let place = PathBuf::new();
+    let answer = send(data, &Question { words, place });
+    (answer.code != 0).then_some(answer.text)
 }
 
 fn asked(data: &Path) -> PathBuf {
@@ -174,7 +184,7 @@ fn send(data: &Path, question: &Question) -> Answer {
     }
 }
 
-/// Answers for as long as Minna runs, one at a time.
+/// Answers for as long as Minna runs, one at a time, except that nobody waits for a plugin that another has asked.
 pub fn listen(
     data: &Path,
     app: Arc<App>,
@@ -208,23 +218,48 @@ pub fn listen(
                 if fs::remove_file(&path).is_err() {
                     continue;
                 }
+                let done = path.with_extension("done");
                 let answer = match question.map(|q| serde_json::from_slice::<Question>(&q)) {
+                    Ok(Ok(q)) if read(&q.words).0 == "run" => {
+                        let app = app.clone();
+                        thread::spawn(move || finish(&done, &ask_plugin(&app, &q)));
+                        continue;
+                    }
                     Ok(Ok(q)) => answer(&app, &q, &take, &page),
                     _ => say(WRONG, HELP),
                 };
-                // A virus scanner may hold it for a moment, and somebody waits for it.
-                let done = path.with_extension("done");
-                let _ = (0..20).any(|_| {
-                    let is_put = put(&done, &answer).is_ok();
-                    if !is_put {
-                        thread::sleep(Duration::from_millis(100));
-                    }
-                    is_put
-                });
+                finish(&done, &answer);
             }
         }
     });
     Ok(())
+}
+
+/// A virus scanner may hold it for a moment, and somebody waits for it.
+fn finish(done: &Path, answer: &Answer) {
+    let _ = (0..20).any(|_| {
+        let is_put = put(done, answer).is_ok();
+        if !is_put {
+            thread::sleep(Duration::from_millis(100));
+        }
+        is_put
+    });
+}
+
+/// `minna run`: the name and all that comes after it, also `--json`, are for the page.
+fn ask_plugin(app: &App, question: &Question) -> Answer {
+    let run = || -> R<Answer> {
+        let folder = app.chosen()?;
+        if let Some(no) = elsewhere(&question.place, &folder.root) {
+            return Ok(no);
+        }
+        let run = question.words.iter().position(|w| w == "run");
+        let mut words = question.words.clone();
+        words.drain(..=run.unwrap_or(0));
+        let (code, text) = app.calls.ask(words, || app.events.asked())?;
+        Ok(say(code, text))
+    };
+    run().unwrap_or_else(Answer::from)
 }
 
 fn answer(
@@ -234,6 +269,11 @@ fn answer(
     tell: impl Fn(&str) -> R<()>,
 ) -> Answer {
     let (what, rest, json) = read(&question.words);
+    if crate::meant::is_link(what) {
+        app.calls.link(what.into());
+        app.events.asked();
+        return say(0, "");
+    }
     let run = || -> R<Answer> {
         let folder = app.chosen()?;
         if let Some(no) = elsewhere(&question.place, &folder.root) {
@@ -277,7 +317,7 @@ fn answer(
 /// Without a Minna: what it knew when it was closed.
 fn alone(data: &Path, question: &Question) -> Answer {
     let (what, rest, json) = read(&question.words);
-    if ["undo", "screenshot", "reload"].contains(&what) {
+    if ["undo", "screenshot", "reload", "run"].contains(&what) {
         return say(NOBODY, "Minna is not open. Start it first.\n");
     }
     let run = || -> R<Answer> {
