@@ -1,6 +1,6 @@
 import { core, type Change, type Changed, type Gathered, type Note, type NoteId, type Part, type Parts, type Question, type Saved, type Start, type Term, type Text } from "./core.ts";
 import { app, backInTurn, inTurn, keep, renamed, spaceOf, step, trouble, where } from "./state.svelte.ts";
-import { set } from "./front.ts";
+import { read, set } from "./front.ts";
 import type { Deed } from "./types.ts";
 import { isPicture } from "./ui.ts";
 import { as, who, type Who } from "./who.ts";
@@ -218,6 +218,11 @@ class Notes {
       if (saved.ok) return saved;
     }
     throw { code: "changed", message: `“${this.get(id)?.title ?? id}” is changed all the time, so this was not done. Try again.` };
+  };
+  /** All front matter with types and levels. undefined while the text is fetched. */
+  properties = (id: NoteId) => {
+    const text = this.text(this.get(id)?.id ?? id);
+    return text === undefined ? undefined : read(text);
   };
   /** Changes one thing in the front matter. */
   set = (id: NoteId, key: string, value: Parameters<typeof set>[2], say?: string) => this.change(id, (text) => set(text, key, value), say);

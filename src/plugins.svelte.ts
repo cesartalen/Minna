@@ -308,7 +308,7 @@ const weigh = (x: unknown) => JSON.stringify(x)?.length ?? 0;
 const byItself = (id: string) => registry.has("hook", id) || registry.has("outside", id) || untrack(() => plugins.list.some((p) => p.id === id && p.powers.includes("listen")));
 
 /** What only reads. */
-const READS = new Set<unknown>(["url", "get", "list", "text", "of", "partOf", "links", "search", "read", "others", "readOther"]);
+const READS = new Set<unknown>(["url", "get", "list", "text", "properties", "of", "partOf", "links", "search", "read", "others", "readOther"]);
 /** Outside Minna nothing is read either. */
 const POWERS = new Set<unknown>(["internet", "programs", "disk", "desktop", "web", "webwords", "secrets", "listen"]);
 /** The one place that decides what a plugin can still do when it has stopped: read. All other functions fail, also those that are added later. */

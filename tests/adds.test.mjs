@@ -586,6 +586,27 @@ test("one thing in the front matter is changed while somebody writes in the note
   assert.equal(await page.evaluate(() => M.core.read([".minna/data/sort/list.json"]).then(([now]) => now.text)), "[1]");
 });
 
+test("a plugin reads and writes front matter with types and levels, also while somebody writes", async () => {
+  await own("");
+  await show("Well");
+  const was = await inFolder();
+  await write();
+  await page.keyboard.type(" begun");
+  await page.evaluate((id) => { window.seen = []; M.watch(() => M.notes.properties(id)?.reminders, (now) => seen.push(now)); }, boiler);
+  const add = (at) => page.evaluate(([id, at]) => M.notes.set(id, "Reminders", (now) => [...(now ?? []), { at, days: ["mon"], on: true }]).then((r) => r.ok), [boiler, at]);
+  assert.deepEqual(await Promise.all([add("09:30"), add("10:00")]), [true, true]); // none is lost
+  const both = [{ at: "09:30", days: ["mon"], on: true }, { at: "10:00", days: ["mon"], on: true }];
+  await until((both) => JSON.stringify(seen.at(-1)) === JSON.stringify(both), both);
+  assert.ok((await inFolder()).includes("Reminders:\n  - at: 09:30\n    days: [mon]\n    on: true\n  - at: 10:00\n"));
+  await until((id) => "reminders" in minna.notes.get(id).meta, boiler);
+  await has("Well begun");
+  await page.evaluate((id) => M.notes.set(id, "reminders", null), boiler);
+  await until(() => seen.at(-1) === undefined);
+  assert.equal((await inFolder()).replace(" begun", "").trimEnd(), was.trimEnd());
+  assert.deepEqual(await page.evaluate(() => M.notes.properties("Nowhere/None") ?? null), null);
+  await until(() => JSON.stringify(M.notes.properties("Nowhere/None")) === "{}");
+});
+
 test("what is dragged can be let go of in a form of a plugin's, which says what it would do", async () => {
   await own(`minna.add("form", { id: "hello-f", title: "Shelves", mount(el) {
     el.innerHTML = '<button class="row">One</button><div class="hello-a">A</div><div class="hello-b">B</div>';

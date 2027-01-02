@@ -327,6 +327,9 @@ export interface Minna extends Powers {
     get(id: NoteId): Note | undefined;
     /** undefined while it is fetched, "" if there is none. Also for ".minna/data/<plugin id>/places.json". */
     text(id: NoteId): string | undefined;
+    /** All front matter as it is meant: numbers, true and false, null, lists and objects in several levels. undefined while it is fetched, {} if
+     *  there is none. The names at the top are in small letters. What cannot be understood is a text, as written. */
+    properties(id: NoteId): { [name: string]: any } | undefined;
     /** The notes of a part. */
     of(part: string): Note[];
     /** The part a note lies in. */
@@ -337,8 +340,9 @@ export interface Minna extends Powers {
     search(query: string): Promise<Found>;
     /** `head` is that of the text it was made from: without it, the one `text` gave last. */
     save(id: NoteId, text: string, head?: number): Promise<Saved>;
-    /** One thing in the front matter, such as "read", and nothing else: `null` takes it away. For a note that somebody writes in too. */
-    set(id: NoteId, key: string, value: string | number | boolean | string[] | null): Promise<Saved>;
+    /** One thing in the front matter, such as "read", and nothing else: `null` takes it away. For a note that somebody writes in too. Lists and
+     *  objects may have several levels. A function gets what is there as `properties` gives it, just when it is written. */
+    set(id: NoteId, key: string, value: Json | undefined | ((now: any) => Json | undefined)): Promise<Saved>;
     /** Without a folder it goes to the inbox. */
     create(text: string, folder?: string): Promise<Saved>;
     /** With this very name, "Diary/2027-01-02", and not a letter more in the file, as `create` does. Error: taken. */

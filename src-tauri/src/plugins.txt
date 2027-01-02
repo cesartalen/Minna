@@ -170,7 +170,21 @@ later:                     meta.later    "". What is not there at all is undefin
 ---
 ```
 
-A person may write `genres: fantasy` too: `[note.meta.genres ?? []].flat()` is always a list. There are no comments and nothing deeper: `stars: 4 # good` is "4 # good".
+A person may write `genres: fantasy` too: `[note.meta.genres ?? []].flat()` is always a list. There are no comments in `meta` and nothing deeper: `stars: 4 # good` is "4 # good".
+
+`minna.notes.properties(id)` has types and levels, as other programs read them: `4` is a number, `true` is true, `"4"` in quotes is a text, and comments are left out.
+
+```
+---
+stars: 4                   properties(id).stars      4
+reminders:                 properties(id).reminders  [{ at: "09:30", days: ["mon", "tue"] }]
+  - at: 09:30
+    days: [mon, tue]
+later:                     properties(id).later      null
+---
+```
+
+It is undefined while the text is fetched, as `text`, so ask in `watch`, and {} when there is none. Dates are texts, and so is `[[Earthsea]]`, as written. What cannot be understood is a text too, so look at what you got. For many notes first choose by `meta`, which is there at once: `minna.notes.all.filter((n) => "reminders" in n.meta)`. What lies in levels is not in `meta` as it should be, only the name is.
 
 - Of many notes at once: `await minna.core.read(ids)` gives the texts of at most 1,000, null for one that is missing. `search` gives at most 50 hits, by words and not by signs such as `- [ ]`; `const [found] = await minna.core.gather(["boiler"])` gives the ids of all, in `core` and `rest`.
 - `minna.watch(read, run)` calls `run(read())` now, and again when anything of the above, or a setting, that `read` used has changed and `read` gives something else than last time. Lists and plain objects are the same when all in them is, so let `read` give all that `run` uses: `[minna.notes.all, minna.state.remembered["my-id/year"]]`. It gives a function that ends it. Inside `start` and `mount` the first call comes just after they have returned. Your own variables are not followed. What `run` does must not change what `read` gives, or it goes round for ever: then it is ended, and the person is told.
@@ -189,6 +203,7 @@ minna.undo(); minna.redo()
 await minna.together("Keeping a quotation", async () => { ... })   // all steps made inside are one step
 
 await minna.notes.set(id, "read", true)                       // one line of front matter. null takes it away
+await minna.notes.set(id, "reminders", (now) => [...(now ?? []), { at: "09:30", days: ["mon"] }])   // what is there, as properties gives it
 await minna.notes.change(id, (text) => text.replace("- [ ] Milk", "- [x] Milk"), "Ticking Milk")   // the whole file. The last is what Ctrl Z says
 await minna.notes.create("# A walk\n\nIt snowed.", "Diary")   // { ok, id }. Without a folder: the inbox
 await minna.notes.make("Diary/2027-01-02", "Snow.\n")          // the same with this very name, and not a letter more in the file: no date is added
@@ -198,7 +213,7 @@ await minna.notes.remove(id)                                  // to the bin
 ```
 
 - Change notes only when the person pressed something for it, or in a hook. Each is one step for Ctrl Z, but what a plugin with a hook changes is undone under "What changed" instead. In a field with words in it, Ctrl Z is the field's own. It goes to the page where the step was made, a moment after the file has changed.
-- `set` changes that line and not a byte more, also while somebody writes in the note. The value is a text, a number, true or false, or a list of texts, and gets quotes when it needs them. The same value again is no change.
+- `set` changes that line and not a byte more, also while somebody writes in the note. The value is a text, a number, true or false, a list or an object, in as many levels as you need, and gets quotes when it needs them, so that `"4"` stays a text and 4 a number. At the top a text becomes one line. The same value again is no change. A value in levels is written anew as a whole, without comments that stood in it.
 - `change` reads the file, calls your function with its text and saves what it gives, and does it over if somebody else was first. So the function is quick, not async, finds its place in the text it is given, and gives nothing if there is nothing to do. `set` takes words for Ctrl Z last too. A file of your own, `.minna/data/<your id>/list.json`, begins as "".
 - `save` is for when you must know what you had seen: `const [now] = await minna.core.read([id])`, and give `now.head`. If `ok` is false somebody else was first and nothing was written.
 - `create` takes the title from the first line after any front matter, or from `title:` in it. The file is named after it, without what a name cannot have, and with a number if there is one already: "Dune 2". So use the `id` it answers. The date is today unless `date:` says another. A diary day has its date as title: `---\ntitle: 2026-10-14\n---\n`.
