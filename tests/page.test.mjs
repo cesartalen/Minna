@@ -975,3 +975,22 @@ test("lit rows that touch are one block", async () => {
   await rest();
   assert.deepEqual(await sheet("house").locator(".row[data-lit]").evaluateAll((all) => all.map((e) => getComputedStyle(e).borderRadius)), ["0px", "0px"]);
 });
+
+
+test("an open menu follows its button when the window shrinks", async () => {
+  const opener = page.locator("button[aria-haspopup=dialog]").first();
+  await opener.evaluate((el) => Object.assign(el.style, {
+    position: "fixed", right: "24px", top: "100px", zIndex: "1000",
+  }));
+  await opener.click();
+  const menu = page.getByRole("dialog");
+  await menu.waitFor();
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.waitForFunction(() => {
+    const button = document.querySelector("button[aria-haspopup=dialog]");
+    const dialog = document.querySelector(".menu");
+    if (!button || !dialog) return false;
+    return Math.abs(button.getBoundingClientRect().right - dialog.getBoundingClientRect().right) < 3;
+  });
+  assert.ok(await menu.isVisible());
+});
