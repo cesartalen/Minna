@@ -34,8 +34,8 @@ export function told(n: Note, text = "") {
 /** A line without marks for links and weight. */
 const bare = (line: string) =>
   line
-    .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, (_, name: string) => name.split("/").pop()!)
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, (_, name: string) => name.split("/").pop()!)
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/(\*\*|__|`)(.+?)\1/g, "$2")
     .replace(/(^|\W)[*_](\S[^*_]*)[*_](?=\W|$)/g, "$1$2");
 

@@ -20,6 +20,12 @@ test("prose has the text and none of the marks", () => {
   assert.deepEqual(w.prose(""), []);
 });
 
+test("inline pictures keep their labels without an exclamation mark", () => {
+  assert.deepEqual(w.prose("Look ![a cat](cat.png) here."), ["Look a cat here."]);
+  assert.deepEqual(w.prose("Look ![[Animals/Cat|a cat]] here."), ["Look a cat here."]);
+  assert.deepEqual(w.prose("Look [a cat](cat.md) here."), ["Look a cat here."]);
+});
+
 test("a title that is the first line is not told again", () => {
   const line = note({ title: "Walked in the snow", untitled: true });
   assert.deepEqual(w.told(line, "Walked in the snow"), []);
