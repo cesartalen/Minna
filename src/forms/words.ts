@@ -123,7 +123,7 @@ export function marks(landmarks: Note[], year: string, today: Day, width: number
 }
 /** The letter a word is found under: without its accent, and in Korean the first part of the sign. */
 export function letter(term: string) {
-  const first = /[\p{L}\p{N}]/u.exec(term.normalize("NFC"))?.[0].normalize("NFD")[0]!.toUpperCase() ?? "#";
+  const [first = "#"] = /[\p{L}\p{N}]/u.exec(term.normalize("NFC"))?.[0].normalize("NFD").toUpperCase() ?? "";
   return "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"[first.charCodeAt(0) - 0x1100] ?? first;
 }
 /** By letter first, so that a word that begins with a picture stands among the others. */
