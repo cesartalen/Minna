@@ -185,6 +185,7 @@ test("what changes in the midst of a press takes no press away, and a file that 
 test("it lies on a page and on the free wall, and a small sheet shows only the page", async () => {
   await show();
   await page.evaluate(() => minna.run("close-note"));
+  await until(() => !document.querySelector(".pdf")); // it fades away
   await run("put", `file:${FILE}`);
   await paper(1).locator("canvas").waitFor();
   await page.getByRole("button", { name: "Free", exact: true }).click();
