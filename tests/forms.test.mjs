@@ -518,7 +518,14 @@ test("at rest no line is cut at the top either", async () => {
   await box.hover();
   for (const by of [333, 217, 158]) {
     await page.mouse.wheel(0, by);
-    await page.waitForTimeout(700);
+    // At rest: a third of a second without a change, however busy the computer is.
+    await box.evaluate(async (box) => {
+      for (let same = 0, was = NaN, i = 0; (same < 20 || i < 40) && i < 600; i++) {
+        await new Promise(requestAnimationFrame);
+        same = box.scrollTop === was ? same + 1 : 0;
+        was = box.scrollTop;
+      }
+    });
     const half = await box.evaluate((box) => {
       const { top } = box.getBoundingClientRect();
       const range = new Range();

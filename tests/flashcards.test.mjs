@@ -394,7 +394,7 @@ test("a plugin that has stopped can read, and nothing else that it was given wor
     }
     return { works: works.sort(), count: all.length, same: before === now(), late: !!own.get("command", "late") };
   });
-  assert.deepEqual(said.works, ["core.others", "core.read", "core.readOther", "core.search", "files.get", "files.read", "get", "list", "log.read", "notes.get", "notes.links", "notes.of", "notes.partOf", "notes.search", "notes.text", "settings.get", "url"]);
+  assert.deepEqual(said.works, ["core.others", "core.read", "core.readOther", "core.search", "files.get", "files.read", "get", "list", "log.read", "notes.get", "notes.links", "notes.of", "notes.partOf", "notes.properties", "notes.search", "notes.text", "settings.get", "url"]);
   assert.ok(said.count > 40, String(said.count));
   assert.deepEqual([said.same, said.late], [true, false]);
 });

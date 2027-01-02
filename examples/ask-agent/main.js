@@ -102,7 +102,7 @@ export function start(minna) {
   }
 
   function mount(el, props) {
-    const box = el.appendChild(make("section", "ask-agent", "", { ariaLabel: "Ask my agent" }));
+    const box = el.appendChild(make("section", "ask-agent", "", { ariaLabel: "Ask my agent", hidden: true }));
     const close = make("button", "tool sq", "×", { ariaLabel: "Close Ask my agent", onclick: () => (finishOf(panel.note), asked.delete(panel.note), tell(panel.note)) });
     const head = make("header", "ask-agent-head");
     head.append(make("h3", "", "Ask my agent"), close);
